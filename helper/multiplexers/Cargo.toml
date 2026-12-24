@@ -1,0 +1,21 @@
+[package]
+name = "dispatch-protocol-mux"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+control = []
+
+[dependencies]
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+
+[[bench]]
+name = "decode"
+path = "benches/decode.bench.rs"
+harness = false

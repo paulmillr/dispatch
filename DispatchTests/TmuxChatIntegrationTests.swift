@@ -4,27 +4,27 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TmuxChatIntegrationTests: XCTestCase {
+final class TmuxChatIntegrationTests: RecordedCase {
     func testChatDiscoversInactiveWindowsRoutesPromptsAndSurvivesMovesAndReconnect() async throws {
-        let endpoint = try CodexEndpointFixture(prefix: "dispatch-tmux-chat-", delay: 0.05, hooks: false)
+        let endpoint = try await CodexEndpointFixture(prefix: "dispatch-tmux-chat-", delay: 0.05, hooks: false)
         var passed = false
-        defer { endpoint.stop(removeState: passed) }
+        defer { await AppReplay.retire { await endpoint.stop(removeState: passed) } }
         try await endpoint.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previousChat }
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previousChat } }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         let workspace = app.workspace, chat = runtime.chat
         let command = CodexTestSupport.command(state: endpoint.state, binary: endpoint.binary)
-        _ = try app.server(["send-keys", "-t", "%0", command, "Enter"])
+        _ = try await app.server(["send-keys", "-t", "%0", command, "Enter"])
         // Let the first CLI finish migrating the shared, fresh fixture database
         // before launching another CLI against it. Both still precede attach.
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "First fixture CLI did not finish startup") {
-            try app.server(["capture-pane", "-p", "-t", "%0"]).contains("dispatch-fixture default")
+            try await app.server(["capture-pane", "-p", "-t", "%0"]).contains("dispatch-fixture default")
         }
-        _ = try app.server(["new-window", "-t", "edge", "/bin/sh"])
-        _ = try app.server(["send-keys", "-t", "%1", command, "Enter"])
+        _ = try await app.server(["new-window", "-t", "edge", "/bin/sh"])
+        _ = try await app.server(["send-keys", "-t", "%1", command, "Enter"])
         try await app.attach()
         func tab(_ pane: Int) throws -> TerminalTab {
             try XCTUnwrap(workspace.spaces.flatMap(\.tabs).first { app.target($0) == "%\(pane)" })
@@ -36,7 +36,7 @@ final class TmuxChatIntegrationTests: XCTestCase {
             for (pane, session) in [(0, a), (1, b)] {
                 print("PANE", pane, session.binding as Any, session.process as Any,
                       session.status as Any, session.active, session.discoveryBlocked, session.version as Any)
-                print(try app.server(["capture-pane", "-p", "-t", "%\(pane)"]))
+                await print(try app.server(["capture-pane", "-p", "-t", "%\(pane)"]))
             }
             throw error
         }
@@ -132,12 +132,12 @@ final class TmuxChatIntegrationTests: XCTestCase {
     }
 
     func testLayoutsRearrangeFourExistingWindowsWithoutCreatingShells() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        for index in 1..<4 { _ = try app.server(["new-window", "-d", "-n", "tab-\(index)", "/bin/sh"]) }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        for index in 1..<4 { _ = try await app.server(["new-window", "-d", "-n", "tab-\(index)", "/bin/sh"]) }
         try await app.attach(); try await app.ready()
         let workspace = app.workspace
-        let original = try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+        let original = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
         let windows = try XCTUnwrap(workspace.current).windows
         let originalIDs = Set(workspace.current!.tabs.map(\.id))
         var surfaces: [UUID: UInt] = [:]
@@ -157,7 +157,8 @@ final class TmuxChatIntegrationTests: XCTestCase {
                     surfaces[tab.id] = pointer
                 }
             }
-            XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"]), original)
+            let got = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+            XCTAssertEqual(try got, original)
             XCTAssertEqual(workspace.spaces.filter { $0.structured }.count, 1)
             XCTAssertEqual(Set(workspace.current!.tabs.map(\.id)), originalIDs)
             XCTAssertEqual(workspace.current?.windows.map(\.id), windows.map(\.id))
@@ -188,18 +189,19 @@ final class TmuxChatIntegrationTests: XCTestCase {
         XCTAssertTrue(workspace.canSplit)
         workspace.split(.columns)
         XCTAssertEqual(workspace.current?.layout.paneIDs.count, 2)
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"]), original)
+        let got2 = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got2, original)
         XCTAssertNil(app.runtime.helpers[.local]?.error)
     }
 
     func testExistingServerSplitRemainsInsideItsWindow() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        _ = try app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
-        for _ in 1..<4 { _ = try app.server(["new-window", "-d", "/bin/sh"]) }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
+        _ = try await app.server(["split-window", "-h", "-t", "%0", "/bin/sh"])
+        for _ in 1..<4 { _ = try await app.server(["new-window", "-d", "/bin/sh"]) }
         try await app.attach(); try await app.ready()
         let workspace = app.workspace
-        let original = try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+        let original = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
         let splitWindow = try XCTUnwrap(workspace.current?.windows.first { app.target($0) == "@0" })
         XCTAssertEqual(workspace.current?.layout.paneIDs.count, 2)
         XCTAssertTrue(workspace.applyLayout(.grid))
@@ -215,64 +217,13 @@ final class TmuxChatIntegrationTests: XCTestCase {
         XCTAssertEqual(workspace.current?.windows.first?.terminals.count, 2, "Move the whole window, preserving its existing split")
         XCTAssertFalse(workspace.canApplyLayout(.columns), "One server window cannot supply two native tabs")
         workspace.split(.columns)
-        XCTAssertEqual(try app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"]), original)
+        let got3 = try await app.server(["list-panes", "-s", "-F", "#{window_id}:#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(try got3, original)
         XCTAssertNil(app.runtime.helpers[.local]?.error)
     }
 
-    private func wait(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func wait(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(15), file: file, line: line,
                                          diagnostic: "tmux chat: \(TerminalRuntime.shared.helpers[.local]?.error ?? "No protocol error")", condition)
-    }
-}
-
-extension TmuxChatIntegrationTests {
-    /// A chat tab showing its transcript stops its terminal's stream after the grace (terminals.follow): what the agent
-    /// draws meanwhile reaches tmux, not this app. Showing the terminal again restores it from the server.
-    func testHiddenChatTerminalIsHeldAndRestoredWhenShown() async throws {
-        let endpoint = try CodexEndpointFixture(prefix: "dispatch-tmux-follow-", delay: 0.05, hooks: false)
-        var passed = false
-        defer { endpoint.stop(removeState: passed) }
-        try await endpoint.start(timeout: .seconds(15))
-        let runtime = TerminalRuntime.shared, previousChat = runtime.chat
-        runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previousChat }
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
-        let workspace = app.workspace, chat = runtime.chat
-        _ = try app.server(["send-keys", "-t", "%0", CodexTestSupport.command(state: endpoint.state, binary: endpoint.binary), "Enter"])
-        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Fixture CLI did not start") {
-            try app.server(["capture-pane", "-p", "-t", "%0"]).contains("dispatch-fixture default")
-        }
-        try await app.attach()
-        let tab = try XCTUnwrap(workspace.spaces.flatMap(\.tabs).first { app.target($0) == "%0" })
-        let session = chat.session(for: tab.id)
-        try await wait { session.active }
-        workspace.selectTab(tab.id)
-        try await app.ready()
-        let terminal = try XCTUnwrap(runtime.views[tab.id])
-        let helper = try XCTUnwrap(workspace.helper(containing: tab.id))
-        try XCTSkipUnless(helper.followsOutput == true && helper.hostsScreens == true, "The helper holds no output")
-        try await wait { terminal.onScreen && terminal.agentMenuScreen.contains("dispatch-fixture default") }
-        XCTAssertFalse(helper.holding(tab.id), "A terminal on screen follows")
-        chat.chooseChat(true, session: session)
-        try await wait { !terminal.onScreen }
-        try await TestSupport.eventually(timeout: .seconds(8), diagnostic: "The hidden terminal was not held") { helper.holding(tab.id) }
-        session.draft = "drawn while hidden"; chat.submit(session)
-        try await wait { !session.busy && session.turns.flatMap(\.items).contains { $0.text == "Local fixture reply: drawn while hidden" } }
-        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "tmux never drew the reply") {
-            try app.server(["capture-pane", "-p", "-t", "%0"]).contains("Local fixture reply: drawn while hidden")
-        }
-        // The renderer's text itself: agentMenuScreen would make the hidden tab follow (HelperWorkspace.screenRead).
-        XCTAssertFalse(terminal.surface?.readText(.active).contains("Local fixture reply: drawn while hidden") ?? true,
-                       "Held output never reaches the renderer")
-        chat.chooseChat(false, session: session)
-        try await wait { terminal.onScreen && !helper.holding(tab.id) }
-        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Shown again, the terminal was not restored:\n" + terminal.agentMenuScreen) {
-            terminal.agentMenuScreen.contains("Local fixture reply: drawn while hidden")
-        }
-        // The plain terminal again: the repaint left it at the server's screen and it follows new output.
-        XCTAssertTrue(terminal.agentMenuScreen.contains("dispatch-fixture default"))
-        XCTAssertNil(runtime.helpers[.local]?.error)
-        passed = testRun?.failureCount == 0
     }
 }

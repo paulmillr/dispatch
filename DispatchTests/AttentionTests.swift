@@ -1,23 +1,24 @@
 import AppKit
+import DispatchCore
+import DispatchWire
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class AttentionTests: XCTestCase {
-    func testDisabledHostDetectionUsesOrdinarySSHWithoutChangingSavedGrant() throws {
+final class AttentionTests: RecordedCase {
+    func testDisabledHostDetectionUsesOrdinarySSHWithoutChangingSavedGrant() async throws {
         let runtime = TerminalRuntime.shared
         let preferences = runtime.preferences
         runtime.preferences.enableHostDetection = false
-        let reply = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { runtime.preferences = preferences; try? FileManager.default.removeItem(at: reply) }
-        let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "attention-test", configuration: "hostname attention-test\nuser test\n"))
+        defer { AppReplay.retire { runtime.preferences = preferences } }
+        let scope = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "attention-test", configuration: "hostname attention-test\nuser test\n"))
         let coordinator = SSHCoordinator()
         let saved = coordinator.permissions.remembered(scope)
-        let request = SSHConsentRequest(id: System.uuid(), tabID: System.uuid(), token: "test", scope: scope, origin: try XCTUnwrap(AgentProcess.capture(System.pid)))
-        coordinator.consent(request, reply: reply)
-        let response = try JSONDecoder().decode(SSHConsentResponse.self, from: System.read(reply))
-        XCTAssertEqual(response.grant?.profile, .ordinary)
+        let ask = Api.PermissionRequest(scope: .init(executable: scope.executable, destination: scope.destination,
+                                                     account: scope.account, configurationFingerprint: scope.configurationFingerprint))
+        let decision = await coordinator.consent(ask)
+        XCTAssertEqual(decision.capabilities, [])
         XCTAssertEqual(coordinator.permissions.remembered(scope), saved)
     }
 
@@ -25,20 +26,19 @@ final class AttentionTests: XCTestCase {
         let runtime = TerminalRuntime.shared
         let preferences = runtime.preferences
         runtime.preferences.newHostPolicy = .full
-        let reply = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { runtime.preferences = preferences; try? FileManager.default.removeItem(at: reply) }
-        let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "full-\(System.uuid().uuidString)",
+        defer { AppReplay.retire { runtime.preferences = preferences } }
+        let scope = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "full-\(System.uuid().uuidString)",
                                                      configuration: "hostname full-policy\nuser test\n"))
         let coordinator = SSHCoordinator()
-        defer { coordinator.permissions.reset(scope) }
+        defer { AppReplay.retire { coordinator.permissions.reset(scope) } }
         coordinator.presentIntegrationConsent = { _, _ in XCTFail("Full features must not show the sheet"); return nil }
-        let request = SSHConsentRequest(id: System.uuid(), tabID: System.uuid(), token: "test", scope: scope, origin: try XCTUnwrap(AgentProcess.capture(System.pid)))
-        coordinator.consent(request, reply: reply)
-        try await TestSupport.eventually { (try? System.read(reply)) != nil }
-        let response = try JSONDecoder().decode(SSHConsentResponse.self, from: System.read(reply))
-        XCTAssertEqual(response.grant?.selectedFeatures, Set(SSHIntegrationFeature.allCases))
-        XCTAssertEqual(coordinator.permissions.remembered(scope), response.grant)
-        XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true])
+        let ask = Api.PermissionRequest(scope: .init(executable: scope.executable, destination: scope.destination,
+                                                     account: scope.account, configurationFingerprint: scope.configurationFingerprint))
+        let decision = await coordinator.consent(ask)
+        let expected = SSHCoordinator.fullFeatures.grant
+        XCTAssertEqual(decision.capabilities, expected.capabilities.sorted())
+        XCTAssertEqual(coordinator.permissions.remembered(scope), expected)
+        XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true, .agy: true])
     }
 
     func testPreferencesMigrateAndRoundTrip() throws {
@@ -46,16 +46,11 @@ final class AttentionTests: XCTestCase {
         XCTAssertTrue(old.attentionNotifications, "Notifications are on by default")
         XCTAssertTrue(old.attentionDockBadge)
         XCTAssertTrue(old.attentionSound)
-        XCTAssertTrue(old.attentionTextContent, "Banners show the reply's start until turned off")
+        XCTAssertFalse(old.attentionTextContent)
         XCTAssertFalse(old.shipsBell, "Nautical's bell is off until chosen")
         XCTAssertTrue(old.enableHostDetection)
-        XCTAssertTrue(old.allowClipboardWrites, "Programs can set the clipboard by default")
-        XCTAssertTrue(old.autoApproveUnsafePastes, "Existing settings retain automatic paste approval")
-        XCTAssertFalse(old.showGitBranches)
-        let large = try JSONDecoder().decode(Preferences.self, from: Data(#"{"largeSidebarItems":true}"#.utf8))
-        XCTAssertFalse(large.showGitBranches, "The removed sidebar switch is ignored")
-        var separate = large; separate.showGitBranches = false
-        XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(separate)).showGitBranches)
+        XCTAssertFalse(old.allowClipboardWrites)
+        XCTAssertFalse(old.autoApproveUnsafePastes)
         XCTAssertEqual(old.newHostPolicy, .ask, "Existing settings keep asking")
         let plain = try JSONDecoder().decode(Preferences.self, from: Data(#"{"enableHostDetection":false}"#.utf8))
         XCTAssertEqual(plain.newHostPolicy, .plain, "The old SSH helper switch off means Plain SSH")
@@ -69,8 +64,8 @@ final class AttentionTests: XCTestCase {
         updated.attentionSound = false
         updated.shipsBell = true
         updated.enableHostDetection = false
-        updated.allowClipboardWrites = false
-        updated.autoApproveUnsafePastes = false
+        updated.allowClipboardWrites = true
+        updated.autoApproveUnsafePastes = true
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(updated)), updated)
     }
 
@@ -93,11 +88,11 @@ final class AttentionTests: XCTestCase {
         done.turns[0].ended = .now
         done.hasNewMessages = true
         let attention = controller.attention
-        defer {
+        defer { AppReplay.retire {
             attention.stop()
             runtime.chat.close(waiting); runtime.chat.close(unread)
             runtime.workspace = previousWorkspace
-        }
+        } }
         XCTAssertEqual(attention.waitingCount, 1)
         XCTAssertEqual(attention.unreadCount, 1)
         XCTAssertEqual(attention.banner?.id, waiting)
@@ -137,7 +132,7 @@ final class AttentionTests: XCTestCase {
         controller.workspace.newLocalSpace()
         let id = controller.workspace.activeSurfaceID!
         let session = runtime.chat.session(for: id), attention = controller.attention
-        defer { runtime.chat.close(id) }
+        defer { AppReplay.retire { runtime.chat.close(id) } }
         session.active = true
         session.activeTurnID = "first"
         session.insert(ChatItem(id: "tool", kind: .tool, text: "Checking files", completed: true), turnID: "first")
@@ -170,7 +165,7 @@ final class AttentionTests: XCTestCase {
         controller.workspace.newLocalSpace()
         let id = controller.workspace.activeSurfaceID!
         let session = runtime.chat.session(for: id), attention = controller.attention
-        defer { runtime.chat.close(id) }
+        defer { AppReplay.retire { runtime.chat.close(id) } }
         session.insert(ChatItem(id: "response", kind: .assistant, text: "A response."), turnID: "turn")
         session.turns[0].ended = .now
         XCTAssertTrue(attention.transitions(attention.entries).isEmpty, "Disconnecting does not mean the response completed")
@@ -178,9 +173,6 @@ final class AttentionTests: XCTestCase {
         session.loadingHistory = true
         XCTAssertTrue(attention.transitions(attention.entries).isEmpty)
         session.loadingHistory = false
-        session.activityCheck = System.uuid()
-        XCTAssertTrue(attention.transitions(attention.entries).isEmpty)
-        session.activityCheck = nil
         session.awaitingPromptAck = true
         XCTAssertTrue(attention.transitions(attention.entries).isEmpty)
         session.awaitingPromptAck = false
@@ -209,7 +201,10 @@ final class AttentionTests: XCTestCase {
         let id = controller.workspace.activeSurfaceID!
         controller.workspace.updateTab(id, customTitle: "billing")
         let session = runtime.chat.session(for: id), attention = controller.attention
-        defer { runtime.chat.close(id) }
+        defer { AppReplay.retire { runtime.chat.close(id) } }
+        let original = runtime.preferences
+        defer { AppReplay.retire { runtime.preferences = original } }
+        runtime.preferences.attentionTextContent = true
         session.active = true; session.sessionID = "notification-preview"
         session.insert(ChatItem(id: "response", kind: .assistant, text: "Fixed **duplicate webhook processing**. All `12` tests pass."), turnID: "turn")
         session.turns[0].ended = .now
@@ -220,14 +215,13 @@ final class AttentionTests: XCTestCase {
         XCTAssertEqual(response.content.subtitle, "Done · " + entry.place)
         XCTAssertEqual(response.content.body, "Fixed duplicate webhook processing. All 12 tests pass.")
         XCTAssertEqual(response.content.userInfo["row"] as? String, session.transcriptRows.first?.id)
-        // Without text content: which pane and what happened, nothing of the reply or where it is.
+        // Without text content: only the event, even when the tab name is sensitive.
         // Set directly, as the cases above do: applying would also replace the chat theme and Liquid Glass the case
         // began with.
         let preferences = runtime.preferences
-        defer { runtime.preferences = preferences }
         runtime.preferences.attentionTextContent = false
         let bare = try XCTUnwrap(attention.notificationRequest(for: entry))
-        XCTAssertEqual(bare.content.title, "billing")
+        XCTAssertEqual(bare.content.title, "Dispatch")
         XCTAssertEqual(bare.content.body, "")
         XCTAssertEqual(bare.content.subtitle, "Done")
         runtime.preferences = preferences
@@ -279,7 +273,7 @@ final class AttentionTests: XCTestCase {
         controller.workspace.newLocalSpace()
         let id = controller.workspace.activeSurfaceID!
         let session = runtime.chat.session(for: id), attention = controller.attention
-        defer { runtime.chat.close(id) }
+        defer { AppReplay.retire { runtime.chat.close(id) } }
         session.active = true; session.sessionID = "original"
         session.insert(ChatItem(id: "response", kind: .assistant, text: "Done."), turnID: "turn")
         session.turns[0].ended = .now
@@ -319,11 +313,11 @@ final class AttentionTests: XCTestCase {
         controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: controller.workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { AppReplay.retire {
             window.contentView = nil; window.close()
             runtime.close([waiting, active])
             runtime.workspace = previousWorkspace
-        }
+        } }
         try await Task.sleep(for: .milliseconds(400))
         let snapshot = try await PresentationTestSupport.capture(window, named: "attention-1e", in: "attention-validation")
         let text = try snapshot.text()

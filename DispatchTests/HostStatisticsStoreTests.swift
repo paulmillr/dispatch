@@ -1,21 +1,24 @@
+import DispatchCore
+import DispatchWire
+import os
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostStatisticsStoreTests: XCTestCase {
+final class HostStatisticsStoreTests: RecordedCase {
     private final class Provider: SSHStatisticsSampling {
         let id = SSHConnectionID()
         let host = "remote-host"
         let uid: UInt32 = 1000
         let supportsStatistics = true
-        let scope: SSHIntegrationScope
+        let scope: HostIntegrationScope
         var samples = 0
         init(account: String = "alice", destination: String = "build") {
-            scope = SSHIntegrationScope(executable: "/usr/bin/ssh", destination: destination, configuration: "hostname host\nuser \(account)\n")!
+            scope = HostIntegrationScope(executable: "/usr/bin/ssh", destination: destination, configuration: "hostname host\nuser \(account)\n")!
         }
-        func sample() async throws -> SSHStatisticsCounters {
+        func measuredSample() async throws -> SSHStatisticsSample? {
             samples += 1
-            return .init(boot: "boot", monotonic: Double(samples), memoryTotal: 100, memoryUsed: 42, uptime: 123)
+            return SSHStatisticsSample(date: System.date(), counters: .init(memoryTotal: 100, memoryUsed: 42, uptime: 123))
         }
         func disks() async throws -> [SSHStatisticsDisk] {
             [.init(paths: ["/", "/home/alice"], identity: "same-fs", total: 1000, free: 900)]
@@ -33,9 +36,8 @@ final class HostStatisticsStoreTests: XCTestCase {
         XCTAssertEqual(unknown.state, .loading)
         XCTAssertNil(unknown.memoryTotal); XCTAssertNil(unknown.uptime); XCTAssertNil(unknown.cpu)
         XCTAssertNil(unknown.receivedPerSecond); XCTAssertNil(unknown.processes); XCTAssertNil(unknown.volumes)
-        XCTAssertNil(unknown.peakCPU)
         let token = try XCTUnwrap(store.subscribe(.ssh(key)))
-        defer { store.unsubscribe(token) }
+        defer { AppReplay.retire { store.unsubscribe(token) } }
         try await TestSupport.pause(for: .milliseconds(30))
         let value = store.snapshot(.ssh(key))
         XCTAssertEqual(value.memoryPercent, 42)
@@ -64,7 +66,7 @@ final class HostStatisticsStoreTests: XCTestCase {
 
     func testDefaultSourceUsesAvailableConnectionsBeforeRetainedHistory() throws {
         let remote = SSHStatisticsStore(), store = HostStatisticsStore(local: HostStats(), remote: remote)
-        defer { remote.reset() }
+        defer { AppReplay.retire { remote.reset() } }
         let host = HostID.authenticated("shared-machine"), a = Provider(destination: "a"), b = Provider(destination: "b")
         let first = try XCTUnwrap(remote.register(a, grant: .init(profile: .statistics), hostID: host))
         let second = try XCTUnwrap(remote.register(b, grant: .init(profile: .statistics), hostID: host))
@@ -100,43 +102,22 @@ final class HostStatisticsStoreTests: XCTestCase {
         XCTAssertTrue(value.disksStale)
     }
 
-    func testChartsBreakAtMissingSamplesAndAdvancePastDisconnectedHistory() {
-        let now = System.date()
-        var snapshot = HostStatisticsSnapshot(host: "remote", account: "alice", remote: true, state: .stale, date: now)
-        snapshot.history = [
-            .init(date: now.addingTimeInterval(-901), cpu: 99),
-            .init(date: now.addingTimeInterval(-20), cpu: 10),
-            .init(date: now.addingTimeInterval(-18)),
-            .init(date: now.addingTimeInterval(-16), cpu: 20),
-            .init(date: now.addingTimeInterval(-14), cpu: 30),
-            .init(date: now.addingTimeInterval(-2), cpu: 40),
-        ]
-        let segments = snapshot.historySegments(memory: false, at: now)
-        XCTAssertEqual(segments.map { $0.compactMap(\.cpu) }, [[10], [20, 30], [40]])
-        XCTAssertTrue(snapshot.historySegments(memory: true, at: now).isEmpty)
-        XCTAssertTrue(snapshot.historySegments(memory: false, at: now.addingTimeInterval(901)).isEmpty)
-        XCTAssertEqual(snapshot.date, now, "The last sample timestamp must not move with the chart clock")
-        XCTAssertEqual(snapshot.peakCPU, 40)
-        snapshot.history = [.init(date: now, cpu: .nan), .init(date: now, cpu: .infinity)]
-        XCTAssertNil(snapshot.peakCPU)
-    }
-
     func testChartBarsStayOnAFixedGridAndHoldOnlyEmptyBars() {
         // A minute boundary (60 000 × 15 s), plus 7 s into the newest bar.
         let base = Date(timeIntervalSinceReferenceDate: 900_000), now = base.addingTimeInterval(7)
         var snapshot = HostStatisticsSnapshot(host: "local", account: nil, remote: false, state: .ready, date: now)
         // Every 5 s: each bar's peak is its own samples'.
         snapshot.history = stride(from: -60.0, through: 5, by: 5).map { .init(date: base.addingTimeInterval($0), cpu: 50 + $0) }
-        let bars = snapshot.historyBars(memory: false, at: now)
+        let bars = snapshot.historyBars(.cpu, at: now)
         XCTAssertEqual(Array(bars.suffix(6)), [nil, 0, 15, 30, 45, 55])
         // The clock moving inside the newest bar changes no bar; crossing into the next shifts them all by one.
-        XCTAssertEqual(snapshot.historyBars(memory: false, at: now.addingTimeInterval(6)), bars)
-        XCTAssertEqual(Array(snapshot.historyBars(memory: false, at: now.addingTimeInterval(8)).suffix(6)), [0, 15, 30, 45, 55, nil])
+        XCTAssertEqual(snapshot.historyBars(.cpu, at: now.addingTimeInterval(6)), bars)
+        XCTAssertEqual(Array(snapshot.historyBars(.cpu, at: now.addingTimeInterval(8)).suffix(6)), [0, 15, 30, 45, 55, nil])
         // A 15 s cadence drifting past a bar, or the 60 s cadence while Dispatch is not shown: the missed bars take
         // the next sample. A gap past 65 s, a failed sample between them or a non-finite value leaves bars empty.
         func last(_ count: Int, _ points: [(TimeInterval, Double?)]) -> [Double?] {
             snapshot.history = points.map { .init(date: base.addingTimeInterval($0.0), cpu: $0.1) }
-            return Array(snapshot.historyBars(memory: false, at: now).suffix(count))
+            return Array(snapshot.historyBars(.cpu, at: now).suffix(count))
         }
         XCTAssertEqual(last(4, [(-31, 60), (-14, 70)]), [60, 70, 70, nil])
         XCTAssertEqual(last(7, [(-76, 60), (-14, 70)]), [60, 70, 70, 70, 70, 70, nil])
@@ -170,7 +151,7 @@ final class HostStatisticsStoreTests: XCTestCase {
         XCTAssertEqual(entry.latest?.counters.memoryUsed, 42)
         let local = HostStats(historyRetention: 0.025)
         local.latest.memoryTotal = 100; local.latest.memoryUsed = 42; local.state = .ready
-        local.history = [local.latest]; local.stop()
+        local.history = [local.latest.point]; local.stop()
         try await TestSupport.eventually(timeout: .seconds(1)) { local.history.isEmpty }
         XCTAssertEqual(local.history.capacity, 0)
         XCTAssertEqual(local.latest.memoryUsed, 42); XCTAssertEqual(local.state, .stale)
@@ -178,12 +159,15 @@ final class HostStatisticsStoreTests: XCTestCase {
 
     func testLocalBackgroundHistoryContinuesAfterLastViewerCloses() async throws {
         let local = HostStats()
-        defer { local.stop() }
+        defer { AppReplay.retire { local.stop() } }
         local.startBackgroundHistory()
         try await TestSupport.eventually { !local.history.isEmpty }
         XCTAssertTrue(local.latest.processes.isEmpty)
         XCTAssertTrue(local.disksStale)
+        // The view takes its sample (which its stats.get asked for) before it closes: unviewed, the helper pushes at its
+        // slow rate, which background history only reads (spec "Stats").
         let viewer = local.subscribe()
+        try await TestSupport.eventually { !local.latest.processes.isEmpty }
         local.unsubscribe(viewer)
         let count = local.history.count
         try await TestSupport.eventually(timeout: .seconds(8)) { local.history.count > count }
@@ -198,9 +182,11 @@ final class HostStatisticsStoreTests: XCTestCase {
     }
 
     func testLocalFirstRatesAreUnknownAndMemoryIsExplicitlyCollected() async throws {
-        var sampler = HostSampler()
+        let initial = Stats.host(Stats.Pushed(sample: Api.StatsSample(memoryTotal: 100, memoryUsed: 42)), storage: false, processes: false)
+        XCTAssertFalse(initial.cpuAvailable); XCTAssertFalse(initial.networkAvailable)
+        XCTAssertTrue(initial.memoryAvailable); XCTAssertEqual(initial.memoryTotal, 100)
+        let sampler = HostSampler()
         let value = try await sampler.sample(includeStorage: false)
-        XCTAssertFalse(value.cpuAvailable); XCTAssertFalse(value.networkAvailable)
         XCTAssertGreaterThan(value.memoryTotal, 0)
         XCTAssertEqual(HostSample().memoryTotal, 0)
         XCTAssertEqual(HostSample().uptime, 0)
@@ -241,9 +227,11 @@ extension HostStatisticsStoreTests {
 // At the end of the file: replays mark test steps by source line, so lines added above a recorded step stall it.
 extension HostStatisticsStoreTests {
     /// The local background wait is up to a minute: the first viewer must not wait for it, nor lose the CPU baseline.
+    /// Upstream's, 2dc162c9 DispatchTests/HostStatisticsStoreTests.swift:240-257 (spec "Stats": opening stats sends
+    /// current stats immediately).
     func testLocalFirstViewerSamplesAtOnceDuringALongBackgroundWait() async throws {
         let local = HostStats(backgroundCadence: { .seconds(3600) })
-        defer { local.stop() }
+        defer { AppReplay.retire { local.stop() } }
         local.startBackgroundHistory()
         try await TestSupport.eventually { local.history.count == 1 }
         XCTAssertTrue(local.latest.processes.isEmpty)
@@ -254,6 +242,48 @@ extension HostStatisticsStoreTests {
         XCTAssertTrue(local.latest.cpuAvailable, "Waking the sampler keeps its baseline")
         local.unsubscribe(viewer)
         XCTAssertTrue(local.disksStale)
+    }
+
+    /// Upstream testThisMacIsSampledEverySecondOnlyOnTheAdapter, on the spec's rule (spec "Stats": 1 s while
+    /// viewed; low-power mode halves the rate) instead of upstream's power-adapter split.
+    func testViewedStatisticsSampleEverySecondUnlessLowPower() {
+        XCTAssertEqual(StatisticsCadence.viewed(lowPower: false), .seconds(1))
+        XCTAssertEqual(StatisticsCadence.viewed(lowPower: true), .seconds(2))
+    }
+
+    /// This Mac's stats.get asks so far (DEBUG's record of the app's calls).
+    private static func statsGets() -> Int {
+        AppHelper.asked.withLock { $0.filter { if case .stats(.get) = $0.command { return $0.route == 0 }; return false }.count }
+    }
+
+    /// Only an open stats view asks for the helper's faster rate (spec "Stats"); the chart's history
+    /// reads what the helper pushes on its own, as upstream's background sampling skips what only a viewer needs
+    /// (upstream HostTrafficTests.testOnlyAViewerAsksForTheProcessList).
+    func testBackgroundStatsReadsDoNotAskForTheFasterRate() async throws {
+        let before = Self.statsGets()
+        let local = HostStats()
+        defer { AppReplay.retire { local.stop() } }
+        local.startBackgroundHistory()
+        try await TestSupport.eventually { !local.history.isEmpty }
+        XCTAssertEqual(Self.statsGets(), before, "Background history reads pushes without asking")
+        let viewer = local.subscribe()
+        try await TestSupport.eventually { Self.statsGets() == before + 1 }
+        local.unsubscribe(viewer)
+        try await TestSupport.pause(for: .milliseconds(100))
+        XCTAssertEqual(Self.statsGets(), before + 1, "A closed view asks no more")
+    }
+
+    /// A stats view asks at once, then once a minute to keep the rate (spec "Stats"), until it closes.
+    func testAStatsViewAsksAtOnceThenEveryMinuteUntilItCloses() async throws {
+        let before = Self.statsGets()
+        let waits = OSAllocatedUnfairLock(initialState: [Duration]())
+        // The second wait ends the view.
+        await Stats.viewing(sleep: { duration in
+            let count = waits.withLock { $0.append(duration); return $0.count }
+            if count > 1 { throw CancellationError() }
+        })
+        XCTAssertEqual(Self.statsGets(), before + 2)
+        XCTAssertEqual(waits.withLock { $0 }, [.seconds(60), .seconds(60)])
     }
 }
 
@@ -285,5 +315,39 @@ extension HostStatisticsStoreTests {
         XCTAssertEqual(StatisticsCadence.viewed(adapter: true, lowPower: true), .seconds(2))
         // The 1 s ticks are a subset of every other stats grid (2 s hosts, 15 s background, 60 s probes).
         XCTAssertEqual(System.tick(after: .seconds(117.4), minimum: .milliseconds(500), grid: .seconds(1)), .seconds(118))
+    }
+}
+
+extension HostStatisticsStoreTests {
+    private final class Recording: SSHStatisticsSampling {
+        let id = SSHConnectionID(), host = "remote-host", uid: UInt32 = 1000, supportsStatistics = true
+        let scope = HostIntegrationScope(executable: "/usr/bin/ssh", destination: "build", configuration: "hostname host\nuser alice\n")!
+        var points: [Stats.Recorded]?
+        func measuredSample() async throws -> SSHStatisticsSample? { nil }
+        func disks() async throws -> [SSHStatisticsDisk] { [] }
+        func history() async throws -> [Stats.Recorded] {
+            guard let points else { throw HerdrFailure("no recorder") }
+            return points
+        }
+    }
+
+    /// The host's own record fills the chart from its first draw, with all three numbers; what this app saw since stays,
+    /// and a host without a recorder leaves the chart as it was.
+    func testTheHostsOwnRecordFillsTheChart() async throws {
+        let remote = SSHStatisticsStore(backgroundInterval: .seconds(3600)), store = HostStatisticsStore(local: HostStats(), remote: remote)
+        defer { AppReplay.retire { remote.reset() } }
+        let provider = Recording()
+        let key = try XCTUnwrap(remote.register(provider, grant: .init(profile: .statistics)))
+        let entry = try XCTUnwrap(remote.series[key]), now = System.date()
+        entry.stop()
+        entry.history = [.init(date: now.addingTimeInterval(-40), cpu: 99), .init(date: now, cpu: 7)]
+        await store.readHistory(.ssh(key))
+        XCTAssertEqual(entry.history.map(\.cpu), [99, 7], "no recorder there")
+        provider.points = (0..<60).map { .init(date: now.addingTimeInterval(Double($0 - 60) * 15), cpu: Double($0), memory: 40, disk: 80) }
+        await store.readHistory(.ssh(key))
+        let snapshot = store.snapshot(.ssh(key))
+        XCTAssertEqual(snapshot.history.map(\.cpu), (0..<60).map(Double.init) + [7], "the record in place of what was seen, then the sample since")
+        XCTAssertEqual(snapshot.historyBars(.disk, at: now).compactMap { $0 }.count, 59)
+        XCTAssertEqual(Set(snapshot.historyBars(.memory, at: now).dropLast()), [40])
     }
 }

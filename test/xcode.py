@@ -21,10 +21,10 @@ import shards
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 import codex_fixture
-INPUTS = ("Dispatch", "DispatchTests", "helper", "Vendor", "ThirdPartyLicenses", "extras", "scripts", "test",
+INPUTS = ("Dispatch", "DispatchTests", "Packages", "helper", "Vendor", "ThirdPartyLicenses", "extras", "scripts", "test",
           "project.yml", "project-shared.yml",
           "Dispatch.xcodeproj/project.pbxproj", "Dispatch.xcodeproj/xcshareddata")
-IGNORED = {"target", "__pycache__", "LocalToolAudit", ".git", "xcuserdata", ".DS_Store"}
+IGNORED = {"target", "__pycache__", "LocalToolAudit", ".git", ".build", ".swiftpm", "xcuserdata", ".DS_Store"}
 # The tests' private root: short (macOS sun_path), and fixed, since journals record its paths.
 JOURNAL = '/tmp/dt-journal'
 # What test/vm.py copies into a guest that tests the host's build (DISPATCH_TEST_PREBUILT=1), and the manifest naming
@@ -38,13 +38,16 @@ PREBUILT_PRODUCTS = ('build/Build/Products/Debug/Dispatch.app', 'build/Build/Pro
 # Machine facts (home, temp dir, the bundle and checkout, the account, the machine's name and memory, variables) come
 # from System: read anywhere else they name this Mac in recorded requests, or meet recorded values with live ones, which
 # then replay nowhere else (docs/replay.md). The terminal engine gets them from the app; only its standalone parts (the
-# passwd entry, the HOME fallback, its own view) and its live Kitty media file access (the temp dir) read them itself.
+# passwd entry, the HOME fallback) read them itself; Kitty media files are the helper's to read.
 MACHINE = re.compile(r'ProcessInfo\.processInfo\.environment|NSHomeDirectory\(|homeDirectoryForCurrentUser|temporaryDirectory|resolvingSymlinksInPath'
                      r'|NSTemporaryDirectory\(|NSUserName\(|Bundle\.main\.(?!object\(|bundleIdentifier)|fileURLWithPath: #filePath'
                      r'|gethostname\(|physicalMemory|processInfo\.hostName|getpwuid|Machine\.current')
 SYSTEM = {'Dispatch/Helper/System.swift', 'Dispatch/Helper/AppReplay.swift', 'Vendor/Term/Sources/TermApple/Launch.swift',
-          'Vendor/Term/Sources/TermApple/Theme.swift', 'Vendor/Term/Sources/TermApple/TerminalView.swift',
-          'Vendor/Term/Sources/TermApple/KittyMedia.swift'}
+          'Vendor/Term/Sources/TermApple/Theme.swift'}
+# A repeated key traps `Dictionary(uniqueKeysWithValues:)`, and the app's keys often come from a helper, a host, a model or
+# a transcript, any of which may repeat one: app sources use `uniquingKeysWith:`, or say on the line why the keys are
+# unique (`// unique-keys: <why>`). Test sources are not checked.
+UNIQUE = re.compile(r'Dictionary\(uniqueKeysWithValues:(?!.*// unique-keys: \S)')
 # A process a test runs or waits for itself: replay neither records it nor sees it run (its watchdog calls the app
 # idle meanwhile). Tests run processes through TestSupport.live (to its end) or start (beside the test).
 PROCESS = re.compile(r'\.run\(\)|\.waitUntilExit\(\)')
@@ -59,7 +62,16 @@ def direct(root, pattern, folders, exempt):
 
 def machine(root):
     """Lines of app and test sources outside System that read a machine fact, as file:line."""
-    return direct(root, MACHINE, ('Dispatch', 'DispatchTests', 'Vendor/Term/Sources'), SYSTEM)
+    return direct(root, MACHINE, ('Dispatch', 'DispatchTests', 'Packages/DispatchCore/Sources', 'Vendor/Term/Sources'), SYSTEM)
+
+
+def unique_keys(root, folders=('Dispatch', 'Mobile', 'Packages/DispatchCore/Sources')):
+    """Lines of app sources that build a dictionary that traps on a repeated key, without saying why it cannot, as file:line.
+    A run checks the Mac app's sources; xcode.test.py checks both apps'."""
+    return [f'{path.relative_to(root)}:{number}' for folder in folders
+            for path in sorted((root / folder).rglob('*.swift'))
+            if 'Tests' not in path.relative_to(root).parts and 'UITests' not in path.relative_to(root).parts and path.is_file()
+            for number, line in enumerate(path.read_text().splitlines(), 1) if UNIQUE.search(line)]
 
 
 def processes(root):
@@ -84,7 +96,48 @@ def files(path):
                     yield Path(directory) / name
 
 
+_FILE_SHA256_CACHE = {}
+# Racy-clean guard: never trust a cached stat digest for a file modified within 1 s of the lookup/save.
+_STAT_CACHE_SETTLE_NS = 1_000_000_000
+
+
+def _file_sha256(item, metadata, disk_cache, now_ns):
+    stat_key = [metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_ino]
+    settled = max(metadata.st_mtime_ns, metadata.st_ctime_ns) <= now_ns - _STAT_CACHE_SETTLE_NS
+    path_key = str(item)
+    if settled:
+        cached = _FILE_SHA256_CACHE.get(path_key)
+        if cached is not None and cached[0] == stat_key:
+            return cached[1], False
+        entry = disk_cache.get(path_key)
+        if entry is not None and entry[0] == stat_key:
+            raw = bytes.fromhex(entry[1])
+            _FILE_SHA256_CACHE[path_key] = (stat_key, raw)
+            return raw, False
+    file_digest = hashlib.sha256()
+    with item.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            file_digest.update(chunk)
+    raw = file_digest.digest()
+    if settled:
+        _FILE_SHA256_CACHE[path_key] = (stat_key, raw)
+        disk_cache[path_key] = [stat_key, raw.hex()]
+        return raw, True
+    return raw, False
+
+
 def fingerprint(root, paths):
+    cache_path = root / "build/test-tools/sha256-cache.json"
+    disk_cache = {}
+    if cache_path.is_file():
+        try:
+            loaded = json.loads(cache_path.read_text())
+            if isinstance(loaded, dict):
+                disk_cache = loaded
+        except (OSError, ValueError):
+            disk_cache = {}
+    now_ns = time.time_ns()
+    dirty = False
     digest = hashlib.sha256()
     for source in sorted(paths):
         path = root / source
@@ -97,10 +150,17 @@ def fingerprint(root, paths):
             if item.is_symlink():
                 digest.update(os.readlink(item).encode())
             else:
-                with item.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
+                file_hash, updated = _file_sha256(item, metadata, disk_cache, now_ns)
+                dirty = dirty or updated
+                digest.update(file_hash)
             digest.update(b"\0")
+    if dirty and cache_path.parent.is_dir():
+        temporary = cache_path.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps(disk_cache))
+            temporary.replace(cache_path)
+        except OSError:
+            temporary.unlink(missing_ok=True)
     return digest.hexdigest()
 
 
@@ -181,7 +241,8 @@ def ensure_build(root, profile, force=False):
     with profile.stage("test_build"):
         subprocess.run(["xcodebuild", "-project", "Dispatch.xcodeproj", "-scheme", "Dispatch",
                         "-configuration", "Debug", "-derivedDataPath", "build",
-                        "-destination", "platform=macOS", "build-for-testing"], cwd=root, check=True)
+                        "-destination", "platform=macOS", "COMPILER_INDEX_STORE_ENABLE=NO",
+                        "build-for-testing"], cwd=root, check=True)
     # A plan an earlier Xcode/SDK wrote (Dispatch_macosx27.0-…) beside this build's would make two.
     plans = sorted((root / "build/Build/Products").glob("Dispatch_*.xctestrun"))
     if any(plan.stat().st_mtime >= started for plan in plans):
@@ -257,12 +318,17 @@ def corpus_missing(root):
 
 
 def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=None, capture=False,
-            replays=None, required=False, live=False, output=None, replay=False):
+            replays=None, required=False, live=False, output=None, replay=False, no_scrub=False):
+    if no_scrub and not capture:
+        raise ValueError("--no-scrub requires --capture")
     if found := machine(root):
         raise ValueError('Machine facts come from System (docs/replay.md); read directly at:\n  ' + '\n  '.join(found))
     if found := processes(root):
         raise ValueError('Test processes run through TestSupport.live or start (docs/replay.md); run directly at:\n  '
                          + '\n  '.join(found))
+    if found := unique_keys(root, ('Dispatch',)):
+        raise ValueError('Dictionary(uniqueKeysWithValues:) traps on a repeated key: use uniquingKeysWith:, or say why the keys '
+                         'are unique on the line (// unique-keys: <why>), at:\n  ' + '\n  '.join(found))
     selection = selection or resolve(tests, skips, benchmarks=benchmarks, root=root)
     tests = selection["selected"]
     build = output or root / "build"
@@ -323,6 +389,8 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         environment['TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING'] = '1'
         # A test with a journal in the corpus replays it; one without runs live (recorded with --capture).
         environment['TEST_RUNNER_DISPATCH_REPLAYS'] = linked(replays or root / 'replays')
+        # Helper-owned PTY replay endpoint (spec "Protocols", "Replays").
+        environment['TEST_RUNNER_DISPATCH_REPLAY_PEER'] = str(root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/replay-peer')
         # A diverging replay writes what it expected and got here, never into the corpus.
         (build / 'replay-diagnostics').mkdir(exist_ok=True)
         environment['TEST_RUNNER_DISPATCH_APP_DIAGNOSTICS'] = linked(build / 'replay-diagnostics')
@@ -342,6 +410,9 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         command = ["xcodebuild", "-xctestrun", str(plan), "-destination", "platform=macOS",
                    "-parallel-testing-enabled", "NO", "-resultBundlePath", str(result), "test-without-building"]
         command += ["-only-testing:" + test for test in tests]
+        # User rulings: hang=fail; 300s=red.
+        command += ["-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "300",
+                    "-maximum-test-execution-time-allowance", "300"]
         with profile.stage("xctest") as stage:
             try:
                 status = subprocess.run(command, cwd=root,
@@ -397,14 +468,22 @@ def execute(root, tests, skips=(), recheck=False, benchmarks=False, selection=No
         export_error = str(error)
     if recording:
         # The corpus keeps the run's passed tests (each replays on this helper, its ends agree).
-        if not corpus(root, recording, replays or root / 'replays', root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper'):
+        destination = root / 'build/captured-replays' if no_scrub else replays or root / 'replays'
+        with profile.stage('capture_store'):
+            stored = corpus(root, recording, destination, root / 'build/Build/Products/Debug/Dispatch.app/Contents/Resources/dispatch-helper')
+        if not stored:
             status = status or 1
             runner_error = (runner_error + '; ' if runner_error else '') + 'Some passed tests were not stored in the corpus'
-    # A secondary VM shard leaves the one release launch to the primary.
-    if (not required and selection['suite'] in ('full', 'exhaustive') and runner_error is None
-            and os.environ.get('DISPATCH_TEST_SHARD_PRIMARY', '1') == '1'):
+    # A secondary VM shard leaves the one release launch to the primary; a host-orchestrated VM run
+    # builds Release on the host in parallel with XCTest and runs release.py --app separately.
+    # An interrupted run (130) launches nothing more.
+    if (not required and selection['suite'] in ('full', 'exhaustive') and runner_error is None and status != 130
+            and os.environ.get('DISPATCH_TEST_SHARD_PRIMARY', '1') == '1'
+            and os.environ.get('DISPATCH_TEST_SKIP_RELEASE_LAUNCH') != '1'):
         with profile.stage('release_launch') as stage:
-            launch = subprocess.run([sys.executable, str(root / 'test/release.py')], cwd=root).returncode
+            release_app = os.environ.get('DISPATCH_TEST_RELEASE_APP')
+            command = [sys.executable, str(root / 'test/release.py')] + (['--app', release_app] if release_app else [])
+            launch = subprocess.run(command, cwd=root).returncode
             stage['exit_code'] = launch
             if launch:
                 stage['status'] = 'failed'
@@ -441,6 +520,7 @@ def arguments(description=__doc__):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--capture', action='store_true', help='Record live tests in build/captures/<TestFile>/<test>/ (failed ones too); store the passed ones in replays/')
     mode.add_argument('--replay', action='store_true', help='Replay only: the tests of build/captures, each from its own journal, failed ones included (they reproduce their failure; a test without a journal fails)')
+    parser.add_argument('--no-scrub', action='store_true', help='With --capture, store in private build/captured-replays, never public replays/')
     parser.add_argument('--live', action='store_true', help='Run every test live, ignoring the corpus in replays/')
     parser.add_argument('--tests-from', type=Path, help='Additional selectors from a non-empty JSON array')
     return parser
@@ -479,7 +559,7 @@ def main():
         return execute(ROOT, args.tests, args.skip,
                        recheck=args.recheck or os.environ.get("DISPATCH_TEST_RECHECK") == "1",
                        benchmarks=benchmarks, selection=selection, capture=args.capture, replay=args.replay,
-                       live=args.live)
+                       live=args.live, no_scrub=args.no_scrub)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print("Test runner: " + str(error), file=sys.stderr)
         return 1

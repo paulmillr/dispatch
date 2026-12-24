@@ -1,8 +1,9 @@
+import DispatchCore
 import SwiftUI
 
 /// A tab in files mode: under the strip a 34 pt header, then the files tab it shows. The
-/// Files tab is the outline with the transfer rows and footer under it and the preview on the right; Review (F3a's
-/// Changes, with comments) and Commits (F4a) are views of their own. Header, outline, transfer rows, footer and preview are separate views.
+/// Files tab is the outline with the transfer rows and footer under it and the preview on the right; Commits (F4a) is a
+/// view of its own. Header, outline, transfer rows, footer and preview are separate views.
 struct FilesView: View {
     let session: FilesSession
     /// The tab's pane has the focus (as for `ChatView`): the list takes the keyboard only then.
@@ -12,8 +13,9 @@ struct FilesView: View {
     /// Sorted levels kept between renders: the loading code replaces listings every 2 s.
     @State private var builder = FilesRowBuilder()
 
-    /// Settings › Files › Show hidden files; ⇧⌘. overrides it per tab (`FilesSession.showHidden`).
-    static var hiddenSetting: Bool { TerminalRuntime.shared.preferences.filesShowHidden }
+    /// A tab shows hidden files (dotfiles, ignored folders) until the header's eye or ⇧⌘. hides them for that tab
+    /// (`FilesSession.showHidden`). There is no setting for it: the eye is always in the list's header.
+    static let hiddenSetting = true
 
     var body: some View {
         let theme = ChatThemeStore.shared.current
@@ -48,7 +50,7 @@ struct FilesView: View {
             // One column with a file previewed in the list's place: the preview's header is the only row (the way back,
             // the file and its controls); search and the pane's toggle have nothing to act on there.
             if !(session.drilled && session.tab == .files) {
-                FilesHeader(session: session, root: root, focused: focused)
+                FilesHeader(session: session, root: root)
             }
             if let offline { FilesOfflineBar(session: session, host: offline.host, since: offline.since) }
             // The tabs change as the modes do: the old body fades down and out, the new one in. The animation is this
@@ -64,8 +66,6 @@ struct FilesView: View {
                                detail: FilePreviewPane(session: session, root: root))
                         .overlay { FilesWriteRefusal(session: session) }
                         .transition(tabTransition)
-                case .changes:
-                    GitChangesView(session: session, focused: focused).transition(tabTransition)
                 case .commits:
                     GitCommitsView(session: session, focused: focused).transition(tabTransition)
                 }
@@ -74,7 +74,7 @@ struct FilesView: View {
             .clipped()
             .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.modeSwitchDuration),
                        value: session.tab)
-            // Review, Commits and the preview leave files on double ⌃D as the list does (its outline takes the pair
+            // Commits and the preview leave files on double ⌃D as the list does (its outline takes the pair
             // itself); a text field or editor with the keyboard keeps ⌃D for itself.
             .filesExitPair(session)
         }
@@ -83,14 +83,20 @@ struct FilesView: View {
     private var tabTransition: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)) }
 
     /// The list and the preview's widths in a view `width` wide, from the user's `preference` (nil: the default) and
-    /// whether the preview is `hidden`. By default the preview takes 560 pt from 1,000 pt up and half below that; a
-    /// chosen width holds wherever it fits. Either way the list keeps 320 pt and the preview 240 pt, and under
+    /// whether the preview is `hidden`. By default the list, the least of the two, takes `defaultListShare` of the width
+    /// within 320–520 pt and the preview the rest (`defaultPreview`); a chosen width holds wherever it fits. Either way the list keeps 320 pt and the preview 240 pt, and under
     /// `columnsWidth` there is no room beside the list (`shape` stacks them or keeps one column; the preference is kept
     /// for when there is room). `preview` includes the 1 pt divider line at its leading edge.
     static func layout(width: CGFloat, preference: CGFloat?, hidden: Bool) -> FilesSplitColumns {
         guard !hidden, width >= columnsWidth else { return FilesSplitColumns(list: width, preview: nil) }
-        let preview = clampedPreview(preference ?? (width >= 1_000 ? 560 : width / 2), width: width)
+        let preview = clampedPreview(preference ?? defaultPreview(width: width), width: width)
         return FilesSplitColumns(list: width - preview, preview: preview)
+    }
+
+    /// The preview's default width in a view `width` wide: what the list's default (`defaultListShare` of the width,
+    /// within `minimumList` and `maximumDefaultList`) leaves, so the file or the commit has most of the room.
+    static func defaultPreview(width: CGFloat) -> CGFloat {
+        width - min(max((width * defaultListShare).rounded(), minimumList), maximumDefaultList)
     }
 
     /// How a split `width` × `height` shows its list and its detail. Where the two do not fit (`fitsBoth`), one view: a row chosen shows its detail in the
@@ -109,7 +115,7 @@ struct FilesView: View {
             let cap = (height * 0.4).rounded()
             return .stacked(list: min(listIdeal.map { $0.rounded(.up) } ?? cap, cap))
         }
-        let preview = clampedPreview(preference ?? width / 2, width: width)
+        let preview = clampedPreview(preference ?? defaultPreview(width: width), width: width)
         return .columns(FilesSplitColumns(list: width - preview, preview: preview))
     }
 
@@ -119,7 +125,7 @@ struct FilesView: View {
         width >= minimumList + minimumPreview || height >= minimumStack
     }
 
-    /// A space with this many panes or more (2 × 2, 3 × 2, 4 × 2) shows Files, Review and Commits one view at a time.
+    /// A space with this many panes or more (2 × 2, 3 × 2, 4 × 2) shows Files and Commits one view at a time.
     static let oneAtATimePanes = 4
     /// The narrowest view that shows the preview beside the list: half a MacBook's window (about 600 pt) gives a diff
     /// too little room beside a 320 pt list.
@@ -127,6 +133,9 @@ struct FilesView: View {
     /// The shortest view that stacks the list over the detail; a quarter of a laptop's window has one column.
     static let stackHeight: CGFloat = 560
     static let minimumList: CGFloat = 320
+    /// The list's default share of the width, and the most it takes by default on a wide view.
+    static let defaultListShare: CGFloat = 0.35
+    static let maximumDefaultList: CGFloat = 520
     static let minimumPreview: CGFloat = 240
     /// The shortest view that stacks the two when the tab asks for both: the list's 40% (160 pt) over 240 pt of detail.
     static let minimumStack: CGFloat = 400
@@ -169,10 +178,8 @@ struct FilesSplit<List: View, Detail: View>: View {
     let session: FilesSession
     let list: List
     let detail: Detail
-    /// The list's own height, which a stacked split gives it and no more (Review's few changes); nil: 40% of the view.
+    /// The list's own height, which a stacked split gives it and no more; nil: 40% of the view.
     var listIdeal: CGFloat?
-    /// One column opens on the detail rather than the list (Review, on the selected change's diff).
-    var opensOnDetail = false
     /// The space has many panes: one column whatever the size (`FilesView.shape`).
     @Environment(\.filesOneAtATime) private var oneAtATime
 
@@ -218,7 +225,6 @@ struct FilesSplit<List: View, Detail: View>: View {
             }
             .onChange(of: single, initial: true) { _, single in
                 if session.splitNarrow != single { session.splitNarrow = single }
-                if single, opensOnDetail, !session.narrowDetail { session.narrowDetail = true }
             }
             .overlay(alignment: .leading) {
                 if case .columns(let columns) = shape, let preview = columns.preview {

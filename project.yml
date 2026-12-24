@@ -13,6 +13,13 @@ targets:
       groups: [term]
       base:
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.term
+      configs:
+        # Vendor/Term rarely changes during app work: enable Xcode's CAS compiler cache on Term/TermApple only
+        # (not Dispatch) so clean Debug builds skip recompiling 22k LOC of WMO -O without slowing app edits.
+        Debug:
+          COMPILATION_CACHE_ENABLE_CACHING: YES
+          SWIFT_ENABLE_EXPLICIT_MODULES: YES
+          CLANG_ENABLE_EXPLICIT_MODULES: YES
   TermApple:
     type: framework.static
     platform: macOS
@@ -27,22 +34,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: yachts.dispatch.termapple
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
-  # Zstandard (Vendor/Zstd/PROVENANCE.md): Debug app journals are written and read with it. Only Debug code
-  # calls it, so a Release link takes nothing from the archive. Optimized in every configuration: the corpus is
-  # hundreds of megabytes expanded.
-  Zstd:
-    type: library.static
-    platform: macOS
-    sources:
-      - path: Vendor/Zstd/lib/common
-      - path: Vendor/Zstd/lib/compress
-      - path: Vendor/Zstd/lib/decompress
-    settings:
-      base:
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Vendor/Zstd/lib"]
-        GCC_PREPROCESSOR_DEFINITIONS: ["XXH_NAMESPACE=ZSTD_"]
-        GCC_OPTIMIZATION_LEVEL: "2"
-        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+      configs:
+        Debug:
+          COMPILATION_CACHE_ENABLE_CACHING: YES
+          SWIFT_ENABLE_EXPLICIT_MODULES: YES
+          CLANG_ENABLE_EXPLICIT_MODULES: YES
   Dispatch:
     type: application
     platform: macOS
@@ -50,37 +46,66 @@ targets:
       - name: Install SSH helpers
         # Built by the SSHHelpers target, in parallel with the terminal frameworks.
         script: python3 "$SRCROOT/scripts/build-ssh-helper.py" --install-only
-        inputFiles: ["$(SRCROOT)/build/helper-rust/bin/darwin-arm64", "$(SRCROOT)/build/helper-rust/bin/linux-aarch64", "$(SRCROOT)/build/helper-rust/bin/linux-x86_64", "$(SRCROOT)/build/helper-rust/bin/version", "$(SRCROOT)/build/helper-rust/bin/protocol-version"]
-        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/linux-aarch64.gz", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/linux-x86_64.gz", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/version", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/protocol-version"]
+        # The replay tools too: a change to the replay crate alone (replay-peer) leaves the helper's bytes as they were,
+        # and without them as inputs the app kept its earlier replay-peer.
+        inputFiles: ["$(SRCROOT)/build/helper-rust/bin/darwin-arm64", "$(SRCROOT)/build/helper-rust/bin/linux-aarch64", "$(SRCROOT)/build/helper-rust/bin/linux-x86_64", "$(SRCROOT)/build/helper-rust/bin/version", "$(SRCROOT)/build/helper-rust/bin/replay-peer", "$(SRCROOT)/build/helper-rust/bin/replay-worker", "$(SRCROOT)/build/helper-rust/bin/replay-parent-worker"]
+        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/linux-aarch64.gz", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/linux-x86_64.gz", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/helper/version", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/replay-peer"]
     postBuildScripts:
       - name: Bundle unified helper
         script: bash "$SRCROOT/scripts/bundle-helper.sh"
         basedOnDependencyAnalysis: false
       - name: Bundle Dispatch themes
-        # Always: the ghostty folder copy replaces the folder wholesale, even when this
-        # script's inputs and outputs look unchanged.
+        # Ghostty's themes and Dispatch's two in one file (TermApple's ThemePack): one file each was 94 in the app.
+        # Always: a theme added to the folder is no listed input. The pack is written only when it changed.
         basedOnDependencyAnalysis: false
         script: |
           set -euo pipefail
-          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ghostty/themes"
-          mkdir -p "$destination"
-          cp "$SRCROOT/extras/ghostty/dispatch" "$SRCROOT/extras/ghostty/dispatch-black" "$destination/"
-        inputFiles: ["$(SRCROOT)/extras/ghostty/dispatch", "$(SRCROOT)/extras/ghostty/dispatch-black"]
-        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ghostty/themes/dispatch", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ghostty/themes/dispatch-black"]
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ghostty"
+          rm -rf "$destination/themes"
+          python3 "$SRCROOT/scripts/pack-themes.py" "$destination/themes.conf" "$SRCROOT/Vendor/Term/Resources/ghostty/themes" "$SRCROOT/extras/ghostty/dispatch" "$SRCROOT/extras/ghostty/dispatch-black"
+        inputFiles: ["$(SRCROOT)/scripts/pack-themes.py", "$(SRCROOT)/Vendor/Term/Resources/ghostty/themes", "$(SRCROOT)/extras/ghostty/dispatch", "$(SRCROOT)/extras/ghostty/dispatch-black"]
+        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ghostty/themes.conf"]
+      - name: Bundle licenses
+        # Every license text in one page: one file each was 33 in the app. Always: a text added to the folder is no
+        # listed input. The page is written only when it changed.
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          python3 "$SRCROOT/scripts/pack-licenses.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses.html" "$SRCROOT/ThirdPartyLicenses" "$SRCROOT/Vendor/Term/Sources/TermApple/Resources/SymbolsNerdFont-LICENSE.txt"
+        inputFiles: ["$(SRCROOT)/scripts/pack-licenses.py", "$(SRCROOT)/ThirdPartyLicenses", "$(SRCROOT)/Vendor/Term/Sources/TermApple/Resources/SymbolsNerdFont-LICENSE.txt"]
+        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses.html"]
+      - name: Drop the Whisper kernels' copies
+        # The kernels are built into the code (Packages/WhisperEngine/Package.swift); SwiftPM copies them here as well.
+        basedOnDependencyAnalysis: false
+        script: rm -rf "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/WhisperEngine_WhisperEngine.bundle"
+      - name: Stamp the build's commit
+        # About Dispatch and Settings name the commit a local build came from (AppUpdater.commit). Shipping releases
+        # (scripts/release/app.sh: DISPATCH_STRIP_APP) get none: their build number is the commit, and both builders
+        # must make the same bytes. Without git (a tree copied without .git) there is nothing to stamp.
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/build-commit"
+          if [[ "${DISPATCH_STRIP_APP:-}" == YES ]] || ! commit="$(git -C "$SRCROOT" rev-parse --short HEAD 2>/dev/null)"; then
+            rm -f "$destination"; exit 0
+          fi
+          git -C "$SRCROOT" diff --quiet HEAD -- 2>/dev/null || commit+=-dirty
+          [[ "$(cat "$destination" 2>/dev/null || true)" == "$commit" ]] || printf '%s\n' "$commit" > "$destination"
     sources:
       - path: Dispatch
-        excludes: [Info.plist]
-      # Ghostty's shell integration and themes, vendored (Vendor/Term/Resources/PROVENANCE.md).
-      - path: Vendor/Term/Resources/ghostty
-        type: folder
-        buildPhase: resources
-      # The terminal's fonts: TermApple is linked into the app, so it finds them in the app bundle.
+        # The hook script is a fixture's (scripts/codex_fixture.py): the app has no use for it.
+        excludes: [Info.plist, Resources/Fonts, Resources/codex-chat-hook.sh]
+      # Every font in one folder, Fonts: Settings' and chat's, and the terminal engine's own (AppFont, FontCollection).
+      - path: Dispatch/Resources/Fonts
+        buildPhase: {copyFiles: {destination: resources, subpath: Fonts}}
       - path: Vendor/Term/Sources/TermApple/Resources
+        excludes: ["*.txt"]
+        buildPhase: {copyFiles: {destination: resources, subpath: Fonts}}
+      # Ghostty's shell integration, vendored (Vendor/Term/Resources/PROVENANCE.md); "Bundle Dispatch themes" packs its
+      # themes beside it.
+      - path: Vendor/Term/Resources/ghostty/shell-integration
         type: folder
-        buildPhase: resources
-      - path: ThirdPartyLicenses
-        type: folder
-        buildPhase: resources
+        buildPhase: {copyFiles: {destination: resources, subpath: ghostty}}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DISPATCH_BUNDLE_ID_PREFIX).app
@@ -94,14 +119,17 @@ targets:
         DEPLOYMENT_POSTPROCESSING: "$(DISPATCH_STRIP_APP)"
         STRIP_INSTALLED_PRODUCT: "$(DISPATCH_STRIP_APP)"
     dependencies:
+      - package: DispatchCore
       - package: Dictation
       - target: SSHHelpers
+      - package: DispatchProtocol
+        product: DispatchLink
+      - package: DispatchProtocol
+        product: DispatchWire
       # Linked into the app (static), nothing to embed.
       - target: Term
         embed: false
       - target: TermApple
-        embed: false
-      - target: Zstd
         embed: false
       # SwiftUI's VideoPlayer (_AVKit_SwiftUI) subclasses AVKit's player view, and nothing names AVKit itself:
       # unlinked, the first video played aborts (superclass metadata not found).

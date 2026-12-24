@@ -9,7 +9,8 @@ import Foundation
 /// History a terminal no longer holds stops counting in the process's footprint: page blocks waiting in a list's pool
 /// (cleared scrollback, reflowed pages) are given back to the system until reused, and reused blocks show only what
 /// is written to them.
-final class TerminalPageMemoryTests: XCTestCase {
+@MainActor
+final class TerminalPageMemoryTests: RecordedCase {
     private func footprint() -> Int {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -63,8 +64,10 @@ final class TerminalPageMemoryTests: XCTestCase {
         let cleared = footprint()
         #endif
         XCTAssertGreaterThan(pages, 50)
-        // Each page block is about 400 KB; nearly all of them now wait in the list's pool.
-        XCTAssertGreaterThan(full - cleared, (pages - 4) * 300_000, "\(pages) pages: \(full) -> \(cleared) bytes")
+        // Each page block is about 400 KB; nearly all of them now wait in the list's pool. At least 250 KB each: with
+        // other simulators testing beside this one, the system has compressed part of the full screen before the first
+        // reading (seen: 64% of the nominal size freed in a four-lane run, 75% alone).
+        XCTAssertGreaterThan(full - cleared, (pages - 4) * 250_000, "\(pages) pages: \(full) -> \(cleared) bytes")
     }
 
     func testReusedBlocksShowOnlyWhatIsWrittenToThem() {

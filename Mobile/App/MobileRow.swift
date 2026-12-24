@@ -79,7 +79,7 @@ struct MobileRow<Glyph: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottom) {
                 if separator {
-                    Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5)
+                    Rectangle().fill(Color.separatorLine).frame(height: 0.5)
                 }
             }
         }
@@ -205,16 +205,16 @@ struct MobileRow<Glyph: View>: View {
     let ai = Color(red: 0xa9 / 255, green: 0x8a / 255, blue: 0xe0 / 255)
     return ScrollView {
         VStack(spacing: 0) {
-            MobileRow(dot: .unread, tint: mba2, name: "codex", detail: "e2e · mba2", time: "9:31", subtitle: "astra-6 · needs approval") {
+            MobileRow(dot: .unread, tint: mba2, name: "codex", detail: "e2e · mba2", time: "9:31", subtitle: "astra 6 · needs approval") {
                 HostGlyph(host: HostRecord(name: "mba2", address: "mba2", user: "alex", auth: .password, system: .mac), size: 24)
             }
-            MobileRow(dot: .working, tint: mba2, name: "claude", detail: "app · mba2", time: "now", subtitle: "fable-5.1 · thinking 48s") {
+            MobileRow(dot: .working, tint: mba2, name: "claude", detail: "app · mba2", time: "now", subtitle: "fable 5.1 · thinking 48s") {
                 HostGlyph(host: HostRecord(name: "mba2", address: "mba2", user: "alex", auth: .password, system: .mac), size: 24)
             }
             MobileRow(dot: nil, tint: studio, name: "zsh", detail: "docs · studio", time: "Yesterday", subtitle: nil) {
                 HostGlyph(host: HostRecord(name: "studio", address: "studio", user: "alex", auth: .password, system: .mac), size: 24)
             }
-            MobileRow(dot: .unread, tint: ai, name: "claude", detail: "curves · ai", time: "Yesterday", subtitle: "fable-5.1 · finished", separator: false) {
+            MobileRow(dot: .unread, tint: ai, name: "claude", detail: "curves · ai", time: "Yesterday", subtitle: "fable 5.1 · finished", separator: false) {
                 Image(systemName: "hurricane").resizable().scaledToFit()
             }
         }

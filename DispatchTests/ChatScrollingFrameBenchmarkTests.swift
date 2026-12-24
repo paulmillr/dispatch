@@ -10,7 +10,7 @@ import XCTest
 /// Identical production-view workloads in the old and native container checkouts. Counts changes in the
 /// transcript's composited pixels, independently of input/display-link callbacks. Opt-in, optimized builds only.
 @MainActor
-final class ChatScrollingFrameBenchmarkTests: XCTestCase {
+final class ChatScrollingFrameBenchmarkTests: RecordedCase {
     func testSustainedScrollingFrameDelivery() async throws {
         guard let path = System.environment("DISPATCH_SCROLL_FRAMES_OUTPUT") else {
             throw XCTSkip("Run scripts/benchmark-chat-frames.py")
@@ -33,7 +33,7 @@ final class ChatScrollingFrameBenchmarkTests: XCTestCase {
             for speed in [2400.0, 6000.0] {
                 ToolPresentationCache.shared.removeAll()
                 let coordinator = ChatCoordinator(enabled: false)
-                defer { coordinator.stop() }
+                defer { AppReplay.retire { coordinator.stop() } }
                 let session = coordinator.session(for: System.uuid())
                 session.sessionID = "scroll-frames-" + shape; session.showChat = true
                 session.turns = fixture(expanded: shape == "expanded")

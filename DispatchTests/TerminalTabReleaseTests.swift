@@ -8,10 +8,10 @@ import XCTest
 /// after the retention and draws again when its tab is selected; a shown tab whose window is merely covered keeps it
 /// until memory pressure.
 @MainActor
-final class TerminalTabReleaseTests: XCTestCase {
+final class TerminalTabReleaseTests: RecordedCase {
     func testBackgroundTabReleasesAfterTheRetentionAndDrawsWhenSelected() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let retention = HiddenResources.retention
         defer { HiddenResources.retention = retention }
@@ -28,11 +28,11 @@ final class TerminalTabReleaseTests: XCTestCase {
         controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: controller.workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { AppReplay.retire {
             window.contentView = nil; window.close()
             runtime.stop(); runtime.workspace = previousWorkspace
-        }
-        func session(_ id: UUID) -> Session? { (runtime.views[id]?.surface as? SwiftBackend)?.session }
+        } }
+        func session(_ id: UUID) -> Session? { (runtime.views[id]?.surface as? PaneBackend)?.session }
         try await TestSupport.eventually(timeout: .seconds(10)) { (session(first)?.drawnFrames ?? 0) > 0 && session(first)!.gpuBytes > 0 }
         let terminal = try XCTUnwrap(runtime.views[first]), drawn = try XCTUnwrap(session(first))
 

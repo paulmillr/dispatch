@@ -13,8 +13,6 @@ struct WatchSnapshotBuilder {
     var protectedDataAvailable = true
     /// The hosts' statistics (`WatchHost.stats`); nil: none sent.
     var stats: (any WatchStatsSource)? = nil
-    /// Reviews just sent, their Undo still open (`WatchSnapshot.reviews`).
-    var reviews: WatchReviewEvents? = nil
 
     func build(at now: Date = Date()) -> WatchSnapshot {
         let hosts = composition.hosts, conversations = composition.conversations
@@ -26,7 +24,7 @@ struct WatchSnapshotBuilder {
         return WatchSnapshot(generated: now, phone: phone,
                              hosts: sessions.map { host($0, sameMachine: sameMachine[$0.id]) },
                              conversations: conversations.conversations.map(conversation),
-                             spaces: spaces(), tabs: tabs(), reviews: reviews?.open(at: now) ?? [])
+                             spaces: spaces(), tabs: tabs())
     }
 
     // MARK: Hosts
@@ -117,7 +115,7 @@ struct WatchSnapshotBuilder {
         let status = row.urgency == .running ? MobileComposition.status(row, session: session, detail: false) : nil
         return WatchConversation(
             host: row.key.host.uuidString, node: row.key.node, name: row.name, space: row.space,
-            tab: composition.tab(for: row.key)?.key, agent: agent(row.key, binding: row.binding),
+            tab: composition.tab(for: row.key)?.key, agent: agent(row.key, app: row.agent?.app),
             preview: summary.preview.map(WatchText.preview), attention: summary.attention, dot: row.dot.map(WatchDot.init),
             needsYou: summary.needsYou, busy: summary.busy, muted: row.muted, lastActivity: summary.lastActivity, stale: row.stale,
             step: status.map(AgentRow.progress), stepSymbol: status.flatMap(AgentRow.progressSymbol),
@@ -206,10 +204,8 @@ struct WatchSnapshotBuilder {
     }
 
     /// The agent's key once its thread named it (`MobileChatSession.agentKey`), else the bound executable's file name.
-    func agent(_ key: ChatConversationKey, binding: HelperTopology.Binding?) -> String? {
-        if let known = composition.conversations.sessions[key]?.agentKey { return known }
-        guard let executable = binding?.executable, !executable.isEmpty else { return nil }
-        return (executable as NSString).lastPathComponent
+    func agent(_ key: ChatConversationKey, app: String?) -> String? {
+        composition.conversations.sessions[key]?.agentKey ?? app?.nilIfEmpty
     }
 
     // MARK: Spaces
@@ -246,7 +242,7 @@ struct WatchSnapshotBuilder {
                     let pane = tab.agentPane
                     return WatchTab(host: workspace.id.uuidString, space: space.ref.key, key: tab.ref.key, name: label,
                                     program: tab.program, folder: workspace.host.abbreviate(tab.cwd), chat: tab.isChat,
-                                    agent: pane.flatMap { agent(ChatConversationKey(host: workspace.id, node: $0.key), binding: $0.agent) },
+                                    agent: pane.flatMap { agent(ChatConversationKey(host: workspace.id, node: $0.key), app: $0.agent?.app) },
                                     conversation: pane?.key, urgency: model.urgency(of: tab).map(WatchUrgency.init),
                                     status: TabsTabLine.line(tab, label: label, status: model.status),
                                     workingSince: tab.shell == nil ? pane.flatMap { model.status(workspace.id, $0.id)?.since } : nil,

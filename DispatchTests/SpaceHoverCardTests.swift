@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SpaceHoverCardTests: XCTestCase {
+final class SpaceHoverCardTests: RecordedCase {
     func testBottomEdgeTabHoverOpensAboveAndStaysAboveOnRefresh() throws {
         try DesktopTestSupport.requireUnlocked()
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
@@ -16,7 +16,7 @@ final class SpaceHoverCardTests: XCTestCase {
             spaceHover: .init(remote: false, route: "", backend: "terminal", title: "Bottom tab"),
             accepts: { _ in false }, drop: { _, _ in }))
         window.contentView = row; window.orderFront(nil)
-        defer { row.hover.dismiss(); window.close(); window.contentView = nil }
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil } }
         row.hover.present(from: row)
         let panel = try XCTUnwrap(row.hover.panel)
         let frame = window.convertToScreen(row.convert(row.bounds, to: nil))
@@ -28,9 +28,118 @@ final class SpaceHoverCardTests: XCTestCase {
         XCTAssertTrue(panel.ignoresMouseEvents)
     }
 
+    /// The rail's card (mockups/Mac R1) beside its disc: the space's name over its host and folder, and nothing of the
+    /// column card's line; it comes sooner than the column's card, the disc saying so little.
+    func testRailCardNamesTheSpaceWithItsHostAndFolderBesideTheRail() throws {
+        try DesktopTestSupport.requireUnlocked()
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let window = NSWindow(contentRect: NSRect(x: screen.minX + 40, y: screen.midY, width: 52, height: 42),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = HostRecord(id: .authenticated("fixture"), name: "build-box", destinations: ["ops@10.0.0.12"], order: 0)
+        var details = SpaceHoverDetails(remote: true, route: "ops@10.0.0.12", backend: "tmux", tabs: 3, host: host)
+        details.rail = SpaceHoverDetails.Rail(name: "billing", host: host, folder: "srv")
+        let row = ReorderTrackingView(configuration: LocalReorder(item: .space(System.uuid()), edge: .vertical,
+            spaceHover: details, accepts: { _ in false }, drop: { _, _ in }))
+        window.contentView = row; window.orderFront(nil)
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil } }
+        XCTAssertEqual(details.summary, "billing · build-box · srv")
+        row.hover.present(from: row)
+        let panel = try XCTUnwrap(row.hover.panel)
+        let frame = window.convertToScreen(row.convert(row.bounds, to: nil))
+        XCTAssertGreaterThanOrEqual(panel.frame.minX, frame.maxX, "Past the rail, over the content")
+        XCTAssertEqual(panel.frame.midY, frame.midY, accuracy: 1)
+        let card = try XCTUnwrap(panel.contentView as? NSHostingView<SpaceHoverCard>)
+        XCTAssertEqual(card.rootView.details.rail?.name, "billing")
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertNil(card.rootView.close, "No ✕ without a close action")
+        row.hover.dismiss()
+
+        // With a close action the card leads with a ✕ and takes clicks; the ✕ closes the card, then the space.
+        var closed = 0
+        details.rail = SpaceHoverDetails.Rail(name: "billing", host: host, folder: "srv", shortcut: "⌃2", closeLabel: "Detach space")
+        row.configuration.spaceHover = details
+        row.configuration.hoverClose = { closed += 1 }
+        XCTAssertEqual(details.summary, "billing · build-box · srv", "The shortcut is not read out with the name")
+        row.hover.present(from: row)
+        let closing = try XCTUnwrap(row.hover.panel)
+        XCTAssertFalse(closing.ignoresMouseEvents)
+        let close = try XCTUnwrap((closing.contentView as? NSHostingView<SpaceHoverCard>)?.rootView.close)
+        close()
+        XCTAssertEqual(closed, 1)
+        XCTAssertNil(row.hover.panel)
+    }
+
+    /// The rail's footer is one disc, a gauge with a warning dot while a host is disconnected; it shows every host beside the
+    /// rail with its CPU and memory (the disconnected one by its state), and a host's row opens that host's widget.
+    func testRailHostsDiscListsEveryHostAndOpensAHostsWidget() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
+        let workspace = controller.workspace
+        workspace.newLocalSpace()
+        for (name, state) in [("build-box", HostConnectionState.connected), ("homelab", .disconnected)] {
+            var remote = Space(name: name, directory: "/tmp")
+            let shell = SSHShell(destination: "ops@" + name)
+            remote.panes[0].tabs[0].machine = .ssh(shell)
+            let terminal = remote.tabs[0].id, generation = System.uuid()
+            workspace.hosts.begin(terminal, generation: generation, destination: shell.destination)
+            let greeting = SSHGreeting(version: 1, host: name, boot: "test", uid: 501, home: "/tmp", capabilities: [])
+            workspace.hosts.update(terminal, generation: generation, destination: shell.destination, greeting: greeting, state: state)
+            remote.hostID = .authenticated(name, uid: 501)
+            workspace.spaces.append(remote)
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 52, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings,
+                                                                   controller: controller, rail: true))
+        window.makeKeyAndOrderFront(nil)
+        let root = try XCTUnwrap(window.contentView)
+        var anchor: RailHostsAnchorView?
+        try await TestSupport.eventually {
+            root.layoutSubtreeIfNeeded()
+            anchor = PresentationTestSupport.views(of: RailHostsAnchorView.self, in: root).first
+            return anchor != nil
+        }
+        let presenter = try XCTUnwrap(anchor?.presenter)
+        defer { AppReplay.retire { presenter.dismiss(); window.orderOut(nil); window.contentView = nil; window.close() } }
+        XCTAssertEqual(PresentationTestSupport.accessibilityFrames(label: "Host stats: local and 2 more, 1 disconnected", in: window).count, 1)
+        _ = try await PresentationTestSupport.capture(window, named: "rail-hosts-disc", in: "sidebar-validation")
+        // A click shows the card at once, beside the rail, and keeps it while the pointer is elsewhere.
+        presenter.click()
+        let panel = try XCTUnwrap(presenter.panel)
+        let disc = window.convertToScreen(try XCTUnwrap(anchor).convert(try XCTUnwrap(anchor).bounds, to: nil))
+        XCTAssertGreaterThan(panel.frame.minX, disc.maxX, "Past the rail")
+        XCTAssertFalse(panel.ignoresMouseEvents, "Its rows take clicks")
+        XCTAssertTrue(presenter.pinned)
+        var rows: [NSRect] = []
+        try await TestSupport.eventually(diagnostic: "rows \(rows), visible \(panel.isVisible)") {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            rows = PresentationTestSupport.accessibilityFrames(matching: { $0.hasPrefix("rail-host-") }, in: panel)
+            return rows.count == 3
+        }
+        // This Mac's sampling starts with the card: its first sample fills its meters.
+        try await TestSupport.eventually { HostStatisticsStore.shared.snapshot(.local, includingHistory: false).cpu != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        let text = try await PresentationTestSupport.capture(panel.contentView!, named: "rail-hosts-card", in: "sidebar-validation").text()
+        for word in ["local", "build-box", "homelab", "CPU", "MEM", "DISK"] { XCTAssertTrue(text.contains(word), "\(word) in \(text)") }
+        // A row's click opens its host's widget from the disc, and the card goes.
+        let local = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("rail-host-\(HostID.local.rawValue)", in: panel).first)
+        try PresentationTestSupport.click(panel, at: NSPoint(x: local.midX, y: local.midY))
+        try await TestSupport.eventually { presenter.panel == nil }
+        try await TestSupport.eventually { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+        presenter.click()
+        XCTAssertNotNil(presenter.panel)
+        presenter.click()
+        XCTAssertNil(presenter.panel, "A second click closes it")
+    }
+
     /// One line: "local · tmux · 3 tabs", "ssh build-box · tmux · 3 tabs" (the host by its name, a login without a host of
     /// its own by its route); never a folder, the space's launch folder least of all.
-    func testRouteUsesTheSpacesAccountAndNeverItsLocalSSHLaunchDirectory() {
+    func testRouteUsesTheSpacesAccountAndNeverItsLocalSSHLaunchDirectory() async {
         let runtime = TerminalRuntime()
         var space = Space(name: "nightly", directory: System.home.path + "/src/nightly")
         let host = HostRecord(id: .authenticated("fixture"), name: "homelab", destinations: ["wrong@other", "ops@10.0.0.12"], order: 0)
@@ -107,7 +216,7 @@ final class SpaceHoverCardTests: XCTestCase {
         try DesktopTestSupport.requireUnlocked()
         // A real tmux pane: the helper names its multiplexer. Flat, because the card's text is read from offscreen
         // captures, which cannot draw Liquid Glass.
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let runtime = app.runtime
         var tab = try XCTUnwrap(app.workspace.activeTab)
@@ -132,7 +241,7 @@ final class SpaceHoverCardTests: XCTestCase {
         let row = ReorderTrackingView(configuration: LocalReorder(item: .tab(tab.id), edge: .horizontal,
             spaceHover: details, accepts: { _ in false }, drop: { _, _ in }))
         window.contentView = row; window.makeKeyAndOrderFront(nil)
-        defer { row.hover.dismiss(); window.close(); window.contentView = nil; runtime.chat.close(tab.id) }
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil; runtime.chat.close(tab.id) } }
         let key = NSApp.keyWindow
         row.hover.present(from: row)
         let panel = try XCTUnwrap(row.hover.panel)
@@ -208,7 +317,7 @@ final class SpaceHoverCardTests: XCTestCase {
             spaceHover: details, select: { selections += 1 }, accepts: { _ in false }, drop: { _, _ in }))
         window.contentView = row
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer { row.hover.dismiss(); window.close(); window.contentView = nil }
+        defer { AppReplay.retire { row.hover.dismiss(); window.close(); window.contentView = nil } }
         let point = NSPoint(x: 80, y: 40)
         // Exercise presentation directly: the hover timer requires foreground
         // activation, which macOS may withhold from a background test runner.
@@ -234,7 +343,7 @@ final class SpaceHoverCardTests: XCTestCase {
         // AppKit can immediately send another entered event and reopen it.
         let pointer = NSEvent.mouseLocation
         let desktop = try XCTUnwrap(NSScreen.screens.first).frame
-        defer { CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: desktop.maxY - pointer.y)) }
+        defer { AppReplay.retire { CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: desktop.maxY - pointer.y)) } }
         XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: window.frame.maxX + 20,
             y: desktop.maxY - window.frame.midY)), .success)
         row.hover.schedule(from: row)

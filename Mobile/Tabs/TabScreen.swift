@@ -49,9 +49,9 @@ extension TabScreen where Terminal == AnyView, Chat == AnyView {
 /// Files' modes. The views get the pane to show: Terminal the active pane, Chat the pane running the
 /// agent; Files shows the modes (`TabFilesSegment`) in the active pane's folder.
 /// A phone on its side (`MobileLandscape`, mockups L12–L15) gives the content the whole window: no header and no
-/// capsule, the chrome in a rail on the Dynamic Island's side (`TabRail`: Back and the menu disc, the five modes, the
-/// mode's action at its foot), the tab's title capsule for a moment as it opens; Review and Commits beside their panes
-/// with the mode's row heading the list.
+/// capsule, the chrome in a rail on the Dynamic Island's side (`TabRail`: Back and the menu disc, the four modes, the
+/// mode's action at its foot), the tab's title capsule for a moment as it opens; Commits beside its pane with the mode's
+/// row heading the list.
 struct TabScreen<Terminal: View, Chat: View>: View {
     let model: MobileTabs
     let ref: TabRef
@@ -73,12 +73,12 @@ struct TabScreen<Terminal: View, Chat: View>: View {
     @State private var filesMode: FilesMode?
     @Environment(\.tabsColumnWidth) private var column
     /// Chat's colours follow Settings › Terminal's scheme (`ChatPalette`): the tab's canvas under the header too.
-    @AppStorage(MobileSettings.terminalSchemeKey) private var schemeFile: String?
+    @SideScheme private var schemeFile
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.tabsSplitDetail) private var splitDetail
     @Environment(\.tabsSidebarToggle) private var sidebar
     /// The iPad split's detail column: the strip above (`PadStrip`) owns the switch; this screen shows the mode's body,
-    /// its context row and banner, and Review and Commits beside their panes.
+    /// its context row and banner, and Commits beside its pane.
     @Environment(\.tabsPadStrip) private var strip
     /// A phone on its side: the rail and the whole window (`sideways`).
     @Environment(\.mobileLandscape) private var landscape
@@ -99,7 +99,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
     private var modeButton: Bool { !strip && !sideways }
     /// A phone on its side (`MobileLandscape`): the rail beside the content, the strip's bodies.
     private var sideways: Bool { landscape && !strip && !splitDetail }
-    /// The strip's layout, on an iPad or on a phone's side: the five modes are the model's (`MobileTabs.modes`).
+    /// The strip's layout, on an iPad or on a phone's side: the four modes are the model's (`MobileTabs.modes`).
     private var wide: Bool { strip || sideways }
 
     var body: some View {
@@ -174,7 +174,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The mode's row (Files' folder, Review's branch) is part of the bar, under the header: the content scrolls
+        // The mode's row (Files' folder, Commits' branch) is part of the bar, under the header: the content scrolls
         // beneath both, through the system's scroll edge effect, as it does under the system's bars. The mode button in
         // the header is the one switch (`modeButton`): nothing else sits under it.
         .safeAreaBar(edge: .top, spacing: 0) {
@@ -238,19 +238,17 @@ struct TabScreen<Terminal: View, Chat: View>: View {
         let repository = repository(tab) == true
         return TabModeButton(shown: shown, agent: tab.isChat, segments: TabSegment.available(for: tab),
                              filesModes: FilesMode.available(repository: repository),
-                             filesMode: shown == .files && FilesMode.available(repository: repository).contains(currentMode) ? currentMode : nil,
-                             reviewCount: filesBadge) { segment, mode in
+                             filesMode: shown == .files && FilesMode.available(repository: repository).contains(currentMode) ? currentMode : nil) { segment, mode in
             if let mode { pick(mode) }
             choose(segment)
         }
     }
 
-    /// The five modes' switch in a phone's landscape rail: the iPad strip's, stood on end, its slots held while the
+    /// The four modes' switch in a phone's landscape rail: the iPad strip's, stood on end, its slots held while the
     /// repository is not known.
     private func modeSwitch(_ tab: MobileTab) -> some View {
         let modes = model.modes(tab, facts: gitFacts)
-        return PadModeSwitch(modes: modes.slots, axis: .vertical, enabled: Set(modes.available), selected: modes.shown,
-                             review: modes.available.contains(.review) ? filesBadge : 0) { setMode($0) }
+        return PadModeSwitch(modes: modes.slots, axis: .vertical, enabled: Set(modes.available), selected: modes.shown) { setMode($0) }
     }
 
     /// Shows a mode of the strip's layout. On a phone's side through `choose` and `pick`, so the segment and Files
@@ -315,12 +313,6 @@ struct TabScreen<Terminal: View, Chat: View>: View {
                         generation: gitFacts?.generation(ref.host) ?? 0, polling: current(tab) == .files)
     }
 
-    /// The capsule's Files badge: Review's count, while the host can show Files' modes (none over S1 and S2).
-    private var filesBadge: Int {
-        guard let host = model.workspace(ref.host)?.host, MobileFilesAvailability(host).showsModes else { return 0 }
-        return files.reviewCount(ref)
-    }
-
     private func repository(_ tab: MobileTab) -> Bool? {
         guard let gitWatch else { return nil }
         return gitFacts?.isRepository(gitWatch.key, directory: gitWatch.directory)
@@ -333,14 +325,14 @@ struct TabScreen<Terminal: View, Chat: View>: View {
         return FilesModeContext(tab: tab, host: host, mode: currentMode, directory: directory, git: facts,
                                 availability: MobileFilesAvailability(host),
                                 push: { route in
-                                    // The iPad's Review and Commits open a change or a commit in their pane, as
-                                    // a phone's on its side.
+                                    // The iPad's Commits opens a commit (or the uncommitted changes) in its pane,
+                                    // as a phone's on its side.
                                     if wide, route.opensInPane {
                                         model.paneRoutes[ref, default: [:]][route.mode] = route
                                     } else {
                                         path.append(.files(ref, route))
                                     }
-                                }, select: { pick($0) })
+                                })
     }
 
     // MARK: A phone on its side
@@ -383,8 +375,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
     }
 
     /// The shown mode's body at the window's full height: Terminal and Chat across it, Files' listing under its row,
-    /// Review and Commits beside their panes with the row heading the list; offline or a review just sent, its line
-    /// above.
+    /// Commits beside its pane with the row heading the list; offline, its line above.
     @ViewBuilder private func sidewaysContent(_ tab: MobileTab, workspace: MobileWorkspace?) -> some View {
         let shown = model.modes(tab, facts: gitFacts).shown
         switch shown {
@@ -396,7 +387,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
             } else {
                 TabNoAgent()
             }
-        case .files, .review, .commits:
+        case .files, .commits:
             if let workspace {
                 let context = filesContext(tab, host: workspace.host).with(mode: shown.filesMode ?? .files)
                 VStack(spacing: 6) {
@@ -411,8 +402,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
         }
     }
 
-    /// The mode's row (a breadcrumb or the branch, and its buttons) heading its list. Not the iPad's row: Create review
-    /// is the rail's foot here.
+    /// The mode's row (a breadcrumb or the branch, and its buttons) heading its list.
     private func sidewaysRow(_ context: FilesModeContext) -> AnyView? {
         guard context.availability.showsModes, let bar = files.bar(context) else { return nil }
         return AnyView(HStack(spacing: 10) { bar }
@@ -423,7 +413,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
             .environment(\.tabsPadStrip, false))
     }
 
-    /// Offline with Reconnect, or a review just sent with Undo: the line the phone's accessory is.
+    /// Offline with Reconnect: the line the phone's accessory is.
     private func sidewaysBanner(_ context: FilesModeContext) -> AnyView? {
         if case .offline(let host, let since) = context.availability {
             return AnyView(FilesOfflineAccessory(host: host, since: since) { files.reconnect(context.host.id) })
@@ -467,17 +457,13 @@ struct TabScreen<Terminal: View, Chat: View>: View {
     }
 
     /// The mode's action at the rail's foot: the keyboard in Terminal (held, the keys a program at rest needs), Reply in
-    /// Chat while its composer is folded, Create review in Review; none in the others.
+    /// Chat while its composer is folded; none in the others.
     @ViewBuilder private func railAction(_ tab: MobileTab, workspace: MobileWorkspace?) -> some View {
         switch model.modes(tab, facts: gitFacts).shown {
         case .terminal:
             if let terminal = rail.terminal { TabRailKeyboardButton(controller: terminal) }
         case .chat:
             if rail.replyShown { TabRailButton(title: "Reply", symbol: "arrowshape.turn.up.left.fill") { rail.reply() } }
-        case .review:
-            if let workspace, let action = files.railAction(filesContext(tab, host: workspace.host).with(mode: .review)) {
-                TabRailButton(title: action.title, symbol: action.symbol, count: action.count, action: action.action)
-            }
         case .files, .commits:
             EmptyView()
         }
@@ -485,8 +471,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
 
     // MARK: The iPad's strip layout
 
-    /// The shown mode's body: Terminal, Chat at a readable width, Files' listing, Review's and Commits' lists beside
-    /// their panes.
+    /// The shown mode's body: Terminal, Chat at a readable width, Files' listing, Commits' log beside its pane.
     @ViewBuilder private func stripBody(_ tab: MobileTab, workspace: MobileWorkspace?) -> some View {
         let shown = model.modes(tab, facts: gitFacts).shown
         switch shown {
@@ -501,7 +486,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
             } else {
                 TabNoAgent()
             }
-        case .files, .review, .commits:
+        case .files, .commits:
             if let workspace {
                 stripFiles(filesContext(tab, host: workspace.host), mode: shown.filesMode ?? .files)
             } else {
@@ -528,7 +513,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
                         header
                         files.body(shown)
                     }
-                case .review, .commits:
+                case .commits:
                     let chosen = model.paneRoutes[ref]?[mode]
                     let stale = chosen.map { !files.paneShows(ref, $0) } ?? false
                     let selection = stale ? nil : chosen
@@ -554,7 +539,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
     }
 
     /// The row under the strip (I1–I3): the mode's breadcrumb or branch with its buttons, and the banner the phone's
-    /// accessory is (offline with Reconnect, a review sent with Undo).
+    /// accessory is (offline with Reconnect).
     @ViewBuilder private func stripContext(_ tab: MobileTab, workspace: MobileWorkspace?) -> some View {
         let shown = model.modes(tab, facts: gitFacts).shown
         if let workspace, let mode = shown.filesMode {
@@ -856,8 +841,8 @@ struct TabHostDisc: View {
 }
 
 /// A phone tab's mode button (B7), the Mac strip's (`ChatModeSwitch`) on the phone: one system bar item, a menu, so the
-/// bar draws its glass. A tap opens it on every segment, as the Mac's click does: Terminal, Chat, then Files, Review and
-/// Commits (those two inside a repository), the shown one checked. Away from Terminal it is on, as a bar button that
+/// bar draws its glass. A tap opens it on every segment, as the Mac's click does: Terminal, Chat, then Files and Commits
+/// (inside a repository), the shown one checked. Away from Terminal it is on, as a bar button that
 /// filters is (Mail's): the symbol filled, in the accent; in Terminal off, its outline in the label colour naming where
 /// the tab would go: Chat on a tab that runs an agent, else Files. (A button-style Toggle draws on as a pink prominent
 /// disc and takes no menu.)
@@ -871,8 +856,6 @@ struct TabModeButton: View {
     let filesModes: [FilesMode]
     /// Files' mode shown, on Files.
     var filesMode: FilesMode? = nil
-    /// Review's comments, beside Review in the menu.
-    var reviewCount = 0
     /// Shows a segment, and Files' mode with it.
     let choose: (TabSegment, FilesMode?) -> Void
 
@@ -887,8 +870,8 @@ struct TabModeButton: View {
         }
     }
 
-    /// Chat shown, or Terminal with an agent to go to: the bubble; Files the shown mode's glyph (the folder, Review's
-    /// clipboard, Commits' clock); else the folder.
+    /// Chat shown, or Terminal with an agent to go to: the bubble; Files the shown mode's glyph (the folder, Commits'
+    /// clock); else the folder.
     static func symbol(shown: TabSegment, agent: Bool, filesMode: FilesMode? = nil) -> String {
         switch shown {
         case .chat: TabSegment.chat.symbol
@@ -917,8 +900,7 @@ struct TabModeButton: View {
             if segments.contains(.files) {
                 Section {
                     ForEach(filesModes) { mode in
-                        item(mode.title, mode.symbol, detail: mode == .review && reviewCount > 0 ? Self.comments(reviewCount) : nil,
-                             checked: shown == .files && (filesMode ?? .files) == mode) { choose(.files, mode) }
+                        item(mode.title, mode.symbol, checked: shown == .files && (filesMode ?? .files) == mode) { choose(.files, mode) }
                     }
                 }
             }
@@ -936,14 +918,10 @@ struct TabModeButton: View {
         .accessibilityIdentifier(Self.identifier)
     }
 
-    static func comments(_ count: Int) -> String { "\(count) \(count == 1 ? "comment" : "comments")" }
-
     /// A menu row checked when shown, as the system's toggles in a menu.
-    private func item(_ title: String, _ symbol: String, detail: String? = nil, checked: Bool,
-                      action: @escaping () -> Void) -> some View {
+    private func item(_ title: String, _ symbol: String, checked: Bool, action: @escaping () -> Void) -> some View {
         Toggle(isOn: Binding(get: { checked }, set: { _ in action() })) {
             Text(title)
-            if let detail { Text(detail) }
             Image(symbol: symbol)
         }
     }

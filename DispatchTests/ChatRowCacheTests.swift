@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatRowCacheTests: XCTestCase {
+final class ChatRowCacheTests: RecordedCase {
     private func tool(_ id: String) -> ChatItem {
         ChatItem(id: id, kind: .tool, text: #"{"cmd":"echo hello"}"#,
                  title: "exec_command", output: "hello", completed: true)
@@ -93,6 +93,38 @@ final class ChatRowCacheTests: XCTestCase {
         XCTAssertEqual(placed.last, "prompt:2", "A card with no anchor keeps its old place")
     }
 
+    /// An answered request is history: it follows the step it was about, or what the agent had last written when it
+    /// asked, not its whole turn, where "worked for …" and its receipt would sit above the composer.
+    func testAnAnsweredRequestFollowsItsStepNotItsTurn() {
+        let start = Date(timeIntervalSince1970: 1_750_000_000)
+        func said(_ id: String) -> ChatItem { ChatItem(id: id, kind: .assistant, text: id) }
+        let session = ChatSession(id: System.uuid())
+        session.turns = [ChatTurn(id: "one", started: start, items: [said("plan"), tool("a"), tool("b"), said("next")])]
+        let rows = { session.transcriptRows.map { $0.approval.map(\.key) ?? $0.item?.id ?? $0.id } }
+        let call = PendingApproval(key: "call", operation: "Run a?", toolItemID: "a", anchorTurnID: "one", anchorItemID: "plan") { _ in }
+        let panel = PendingApproval(key: "panel", operation: "Run it?", anchorTurnID: "one", anchorItemID: "next") { _ in }
+        let replaced = PendingApproval(key: "replaced", operation: "Run?", anchorTurnID: "one", anchorItemID: "gone") { _ in }
+        session.approvals = [call, panel, replaced]
+        XCTAssertEqual(rows(), ["plan", "next", "call", "panel", "replaced"], "pending ones wait last")
+        for approval in session.approvals { approval.resolve(.allow) }
+        session.turns[0].items += [tool("c"), said("done")]
+        session.turns[0].ended = start.addingTimeInterval(180)
+        XCTAssertEqual(rows(), ["plan", "call", "next", "panel", "replaced", "done", "worked-for:one"],
+                       "after the group holding its step, or the message it followed; a replaced one's nearest step")
+        session.turns.append(turn("two"))
+        XCTAssertEqual(rows().suffix(2).first, "worked-for:one", "\(rows())")
+
+        // The same command run again later: the receipt stays with the run it allowed.
+        let again = ChatSession(id: System.uuid())
+        func build(_ id: String) -> ChatItem { ChatItem(id: id, kind: .tool, text: "swift build", title: "Bash") }
+        let asked = PendingApproval(key: "asked", operation: "swift build", item: build("asked"), anchorTurnID: "one", anchorItemID: "second") { _ in }
+        again.turns = [ChatTurn(id: "one", started: start, items: [said("first"), build("1"), said("second"), build("2"), said("third"), build("3")]),
+                       ChatTurn(id: "two", started: start, items: [said("later"), build("4")])]
+        again.approvals = [asked]
+        asked.resolve(.allow)
+        XCTAssertEqual(again.transcriptRows.map { $0.approval?.key ?? $0.item?.id }, ["first", "second", "asked", "third", "later"])
+    }
+
     func testDecidedCardsOfUnloadedTurnsWaitForTheirHistory() {
         let session = ChatSession(id: System.uuid())
         session.turns = [turn("one"), turn("two")]
@@ -141,7 +173,7 @@ final class ChatRowCacheTests: XCTestCase {
         XCTAssertTrue(ChatPatch.isPatchOperation(ChatItem(id: "patch", kind: .tool, text: "", title: "tools.APPLY_PATCH")))
     }
 
-    func testTimingOnlyUpdatesPreserveProjectedToolFormattingIdentity() throws {
+    func testTimingOnlyUpdatesPreserveProjectedToolFormattingIdentity() async throws {
         let session = ChatSession(id: System.uuid()), start = Date(timeIntervalSince1970: 1_750_000_000)
         let wrapper = ChatItem(id: "wrapper", kind: .tool,
                                text: #"text(await tools.exec_command({cmd:"echo hello"}));"#,

@@ -19,10 +19,12 @@ import socket
 import socketserver
 import sys
 import tempfile
+import uuid
 import time
 import threading
 from profile import Profile
 from selection import normalize, failed_tests, resolve, describe, add_arguments
+import vmsync
 from environment import load as load_test_environment
 import shards
 
@@ -30,6 +32,8 @@ import shards
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL_ENVIRONMENT = load_test_environment()
 GUEST = "/Users/admin/dispatch-tests"
+# Suites that need the Linux SSH VM paired with this run: only the primary VM gets its profile.
+LINUX_SUITES = frozenset(name.split("/", 1)[1] for name in shards.PRIMARY_ONLY)
 # Where the guest keeps Codex (its Homebrew npm layout). The host copy is always the pinned one (pinned_tool('codex')).
 CODEX = Path("/opt/homebrew/lib/node_modules/@openai/codex/node_modules/"
              "@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
@@ -38,11 +42,14 @@ IMAGE = ("ghcr.io/cirruslabs/macos-tahoe-xcode@sha256:"
          "e0721ddeae3c7c037b764c1aebd0b2d245495c16622413f5a567d7110d18d863")
 # Every directory project.yml (the Mac app's project, all the guest builds) names: XcodeGen refuses the spec when a
 # target's sources or a local package are missing. The iPhone and Watch apps (project-mobile.yml) stay on the host.
-SOURCES = ["Dispatch", "DispatchTests", "Packages", "helper", "Vendor", "ThirdPartyLicenses", "scripts", "test", "extras",
+# Mobile without its project spec: nothing in the guest builds it, but a tree left from an earlier sync would go stale.
+SOURCES = ["Dispatch", "DispatchTests", "Mobile", "Packages", "helper", "Vendor", "ThirdPartyLicenses", "scripts", "test", "extras",
            "project.yml", "project-shared.yml", "build.sh"]
 # The replay corpus (its own repository at replays/, docs/replay.md): the guest's tests replay from it, and its Debug build
 # replays the helper captures. Synchronized whenever the host has it.
 CORPUS = "replays"
+# Cargo's project-local registry, for the guest's offline helper builds: never a user's Cargo credentials or config.
+REGISTRY = "build/cargo/registry"
 # The desktop the recordings were made on (a 1920 × 1080 pt Retina host): windows and terminal grids follow the
 # screen, so on a smaller one replays wait for sizes the app never reaches.
 DISPLAY = "1920x1080pt"
@@ -54,6 +61,19 @@ def run(*args, **kwargs):
 
 def guest(vm, *args, **kwargs):
     return run("tart", "exec", vm, *args, **kwargs)
+
+
+def raise_pty_limit(vm):
+    """The large herdr test opens 500 ptys and macOS allows 511: raise the guest's limit with its passwordless sudo, or
+    say why the test may run out."""
+    current = guest(vm, "/usr/sbin/sysctl", "-n", "kern.tty.ptmx_max", capture_output=True, text=True).stdout.strip()
+    if current.isdigit() and int(current) >= 999:
+        return
+    try:
+        guest(vm, "/usr/bin/sudo", "-n", "/usr/sbin/sysctl", "-w", "kern.tty.ptmx_max=999", capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        print(f"Warning: kern.tty.ptmx_max={current} in {vm} and sudo refused to raise it ({(error.stderr or '').strip()}); "
+              "the large herdr test may run out of ptys.", file=sys.stderr, flush=True)
 
 
 def shell(vm, script, *args, **kwargs):
@@ -124,7 +144,8 @@ def setup(vm, image):
         print("Downloading the Xcode VM (about 69 GB on the first run)...", flush=True)
         run("tart", "clone", image, vm, env={**os.environ, "TART_NO_AUTO_PRUNE": "1"})
     if not info(vm)["Running"]:
-        run("tart", "set", vm, "--cpu", "4", "--memory", "8192",
+        vm_cpus = "6" if host_resources()[2] >= 16 else "4"
+        run("tart", "set", vm, "--cpu", vm_cpus, "--memory", "8192",
             "--display", DISPLAY, "--no-display-refit")
     start(vm)
     shell(vm, r'''
@@ -219,7 +240,7 @@ print('Verified Rust toolchain: ' + str(len(actual)) + ' files and links')
 
 def inspect_binary(vm, binary):
     return guest(vm, "/usr/bin/python3", "-c", '''
-import hashlib, os, subprocess, sys
+import hashlib, os, shutil, subprocess, sys, tempfile
 binary = sys.argv[1]
 if os.access(binary, os.X_OK):
     digest = hashlib.sha256()
@@ -227,7 +248,13 @@ if os.access(binary, os.X_OK):
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(chunk)
     print(digest.hexdigest(), flush=True)
-    subprocess.run([binary, '--version'], check=True, timeout=10)
+    # In a home of its own: Codex writes ~/.codex/tmp on every start, and the guest account's home stays as it was.
+    home = tempfile.mkdtemp(prefix='dispatch-version-')
+    try:
+        subprocess.run([binary, '--version'], check=True, timeout=10,
+                       env={**os.environ, 'HOME': home, 'CODEX_HOME': home, 'CLAUDE_CONFIG_DIR': home})
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
 ''', str(binary), capture_output=True, text=True).stdout.splitlines()
 
 
@@ -235,10 +262,10 @@ def inspect_codex(vm):
     return inspect_binary(vm, CODEX)
 
 
-def sync_claude(vm):
-    """Copy the pinned native Claude Code (scripts/test-tools.lock.json), not whatever the host's PATH has."""
-    source = pinned_tool('claude').resolve()
-    destination = GUEST + '/test-tools/claude'
+def sync_native_agent(vm, name):
+    """Copy a single pinned native CLI and verify the guest can run that exact executable."""
+    source = pinned_tool(name).resolve()
+    destination = GUEST + '/test-tools/' + name
     digest = hashlib.sha256()
     with source.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
@@ -250,8 +277,8 @@ def sync_claude(vm):
     guest(vm, '/bin/mkdir', '-p', GUEST + '/test-tools')
     synchronize(vm, [str(source)], destination)
     checked = inspect_binary(vm, destination)
-    if len(checked) < 2 or checked[0] != digest.hexdigest() or 'Claude Code' not in checked[-1]:
-        raise RuntimeError('Guest Claude does not match the pinned native CLI')
+    if len(checked) < 2 or checked[0] != digest.hexdigest() or (name == 'claude' and 'Claude Code' not in checked[-1]):
+        raise RuntimeError(f'Guest {name} does not match the pinned native CLI')
     return checked[-1]
 
 
@@ -384,7 +411,7 @@ def sync_codex(vm):
     return version + " (pinned binary SHA-256 " + actual + ")\n"
 
 
-def synchronize(vm, sources, destination, relative=False):
+def synchronize(vm, sources, destination, relative=False, cwd=ROOT):
     # Checksums detect same-size edits with restored mtimes. Unchanged files keep
     # their guest timestamps; changed files get fresh timestamps for Xcode.
     command = ["/usr/bin/rsync", "--archive", "--no-times", "--checksum", "--delete",
@@ -394,8 +421,69 @@ def synchronize(vm, sources, destination, relative=False):
                "-e", shlex.join([sys.executable, str(ROOT / "scripts/tart-rsync.py")])]
     if relative:
         command.append("--relative")
-    return run(*command, *sources, vm + ":" + destination, cwd=ROOT,
+    return run(*command, *sources, vm + ":" + destination, cwd=cwd,
                capture_output=True, text=True).stdout
+
+
+def synchronize_workspace(vm, sources, base=ROOT, destination=GUEST + "/workspace/", name="workspace"):
+    """`sources` (top-level entries of `base`) into the guest's `destination` as `synchronize` would (relative,
+    deleting what the host no longer has), sending only the paths written since this checkout last did
+    (test/vmsync.py); the full `--checksum` sync when the guest's copy may be another's or the record is missing, old
+    or no help. Every source is an entry of `base` itself: a relative sync through a deeper path (build/cargo/registry
+    from the workspace) prunes everything else in the directories it passes (the guest's build/rust, build/tools)."""
+    if any("/" in source for source in sources):
+        raise ValueError("synchronize_workspace takes entries of its base, not deeper paths: " + ", ".join(sources))
+    record_path = ROOT / "build" / "vm-tests" / (vm + "-" + name + "-sync.json")
+    token_path = destination + ".dispatch-sync"
+    current = vmsync.scan(base, sources)
+    record = vmsync.load(record_path)
+    reason = None
+    if record is None:
+        reason = "no record of the guest's copy"
+    elif record.get("root") != str(base):
+        reason = "recorded for another checkout"
+    elif time.time() - record.get("full", 0) > vmsync.FULL_AGE:
+        reason = "last full sync over a day ago"
+    else:
+        token = shell(vm, 'cat "$1" 2>/dev/null || true', token_path, capture_output=True, text=True).stdout.strip()
+        if token != record.get("token"):
+            reason = "another checkout synchronized the guest since"
+    if reason is None:
+        changed, deleted, type_changed = vmsync.plan(record["entries"], current)
+        if type_changed:
+            reason = "a path changed type"
+        elif len(changed) + len(deleted) > vmsync.FULL_CHANGES:
+            reason = f"{len(changed) + len(deleted)} paths changed"
+        elif not all(vmsync.safe(path) for path in deleted):
+            reason = "an unexpected path to delete"
+    if reason is not None:
+        guest(vm, "/bin/mkdir", "-p", destination)
+        statistics = synchronize(vm, sources, destination, relative=True, cwd=base)
+        token = str(uuid.uuid4())
+        shell(vm, 'printf %s "$2" > "$1"', token_path, token)
+        vmsync.save(record_path, {"root": str(base), "token": token, "full": time.time(), "entries": current})
+        return "Full sync (" + reason + ")\n" + statistics
+    if deleted:
+        # Deepest first: a file, or a directory the host no longer has with whatever the guest made in it.
+        run("tart", "exec", "-i", vm, "/bin/bash", "-c",
+            'cd "$1" || exit 1; while IFS= read -r -d "" path; do '
+            'if [ -d "$path" ] && [ ! -L "$path" ]; then rm -rf -- "$path"; else rm -f -- "$path"; fi; done',
+            "dispatch-vm", destination, input="".join(path + "\0" for path in deleted).encode())
+    statistics = ""
+    if changed:
+        # The listed paths only: no recursion into a listed directory (its entries are listed when they changed).
+        # Changed files get fresh guest timestamps, as the full sync gives them, and identical content none.
+        with tempfile.NamedTemporaryFile("w", prefix="dispatch-sync-", suffix=".txt") as listing:
+            listing.write("".join(path + "\n" for path in changed))
+            listing.flush()
+            statistics = run("/usr/bin/rsync", "--archive", "--no-recursive", "--dirs", "--no-times", "--checksum",
+                             "--files-from=" + listing.name, "--stats", "--rsync-path=/usr/bin/rsync",
+                             "-e", shlex.join([sys.executable, str(ROOT / "scripts/tart-rsync.py")]),
+                             ".", vm + ":" + destination, cwd=base, capture_output=True, text=True).stdout
+    record["entries"] = current
+    vmsync.save(record_path, record)
+    return f"Incremental sync: {len(changed)} changed, {len(deleted)} deleted of {len(current)} paths\n" + statistics
+
 
 
 def test(vm, tests, recheck=False, benchmarks=False, selection=None, **shard):
@@ -436,6 +524,14 @@ def sync_helper(vm):
     """Give the guest the host's last Debug helper build and corpus replay stamp (scripts/build-ssh-helper.py): a guest
     whose helper sources match them by content reuses both instead of building the helper (1-3 min) and replaying the
     corpus in every VM. Other sources make the guest build its own, as before."""
+    # Release cannot reuse the Debug variant, and changed sources rebuild it too.
+    # Both Cargo invocations stay offline: copy only the project-local registry,
+    # never a user's Cargo credentials/config, and do not delete sibling builds.
+    registry = ROOT / REGISTRY
+    if registry.is_dir():
+        # From inside build/cargo, so the sync passes no directory of the guest's build/ it could prune.
+        synchronize_workspace(vm, [registry.name], base=registry.parent,
+                              destination=GUEST + "/workspace/" + str(Path(REGISTRY).parent) + "/", name="registry")
     helper = ROOT / "build/helper-rust"
     variant = helper / "variants/local-capture"
     if not (variant / "inputs").is_file():
@@ -475,11 +571,51 @@ def sync_products(vm):
     return "".join(synchronize(vm, [str(ROOT / path)], GUEST + "/workspace/" + str(Path(path).parent) + "/") for path in paths)
 
 
+def host_release_build(log_path):
+    """Build the hardened Release app on the host in parallel with VM XCTest runs (DISPATCH_SETUP_OFFLINE=1)."""
+    started = time.perf_counter()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        code = subprocess.run([str(ROOT / "build.sh"), "--release"], cwd=ROOT,
+                              env={**os.environ, "DISPATCH_SETUP_OFFLINE": "1"},
+                              stdout=log, stderr=subprocess.STDOUT).returncode
+    return code, time.perf_counter() - started
+
+
+def sync_release_app(vm):
+    """Copy the host-built Release Dispatch.app into the guest for test/release.py --app."""
+    app = ROOT / "build/Build/Products/Release/Dispatch.app"
+    if not app.is_dir():
+        raise RuntimeError("Host Release app is missing: " + str(app))
+    destination = GUEST + "/workspace/build/Build/Products/Release/"
+    guest(vm, "/bin/mkdir", "-p", destination)
+    return synchronize(vm, [str(app)], destination)
+
+
+def guest_release_launch(vm, log_path):
+    """Sync the host-built Release app into `vm` and run the hardened launch/quit smoke test (~10 s)."""
+    started = time.perf_counter()
+    sync_release_app(vm)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        try:
+            shell(vm, r'''
+set -euo pipefail
+export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+cd /Users/admin/dispatch-tests/workspace
+exec caffeinate -di /usr/bin/python3 test/release.py --app build/Build/Products/Release/Dispatch.app
+''', stdout=log, stderr=subprocess.STDOUT)
+            code = 0
+        except subprocess.CalledProcessError as error:
+            code = error.returncode
+    return code, time.perf_counter() - started
+
+
 def prepare_test_inputs(vm, profile, needs_codex=True, prebuilt=True):
     def sync_sources():
         with profile.stage("source_sync") as stage:
             corpus = (ROOT / CORPUS).is_dir()
-            stage["statistics"] = synchronize(vm, SOURCES + [CORPUS] * corpus, GUEST + "/workspace/", relative=True)
+            stage["statistics"] = synchronize_workspace(vm, SOURCES + [CORPUS] * corpus)
             if not corpus:
                 # A corpus left from an earlier run would replay recordings this checkout does not have.
                 shell(vm, 'rm -rf "$1/workspace/' + CORPUS + '"', GUEST)
@@ -540,9 +676,12 @@ def run_stamp():
 
 
 def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selection=None, host_run=None,
-               stamp=None, shard_classes=None, primary=True, host_ready=False, live=False, guest_build=False):
+               stamp=None, shard_classes=None, primary=True, host_ready=False, live=False, guest_build=False,
+               capture=False, skip_release_launch=False):
     fast = selection is not None and selection['suite'] == 'fast'
     selected = selection['selected'] if selection else tests
+    host_release = (not guest_build and not shard_classes and not skip_release_launch
+                    and selection is not None and selection['suite'] in ('full', 'exhaustive'))
     if not fast:
         pinned_tool('codex')  # Fail before booting when ./build.sh --test hasn't prepared the pin.
     started = time.perf_counter()
@@ -576,11 +715,14 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
     result = None
     try:
         version = prepare_test_inputs(vm, profile, needs_codex=not fast, prebuilt=not guest_build)
+        if not fast:
+            raise_pty_limit(vm)
         profile.data['tool_versions'] = {} if fast else {'codex': version.strip()}
-        if not fast and (not selected or 'DispatchTests' in selected or any('Claude' in test for test in selected)):
-            with profile.stage('claude_sync'):
-                profile.data['tool_versions']['claude'] = sync_claude(vm)
-                print('Testing ' + profile.data['tool_versions']['claude'], flush=True)
+        for name, match in [('claude', 'Claude'), ('agy', 'Antigravity')]:
+            if not fast and (not selected or 'DispatchTests' in selected or any(match in test for test in selected)):
+                with profile.stage(name + '_sync'):
+                    profile.data['tool_versions'][name] = sync_native_agent(vm, name)
+                    print('Testing ' + name + ' ' + profile.data['tool_versions'][name], flush=True)
         if not fast and (not selected or 'DispatchTests' in selected or any('/Pi' in test or '/SSHPi' in test or '/SSHLinuxPi' in test for test in selected)):
             with profile.stage('pi_sync'):
                 profile.data['tool_versions']['pi'] = sync_pi(vm)
@@ -598,6 +740,20 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
                         arguments += ['--skip', case]
         if live:
             arguments = [*arguments, '--live']
+        if capture:
+            # The guest records as a host would (xcode.py --capture); its build/captures come back with the results,
+            # without scrubbing into public replays. Publishing on the host still requires test/scrub.py store --vm.
+            # A guest keeps no capture of an earlier run.
+            shell(vm, 'rm -rf "$1/workspace/build/captures"', GUEST)
+            arguments = [*arguments, '--capture', '--no-scrub']
+        release_build_result = {}
+        release_thread = None
+        if host_release:
+            def _build_release():
+                code, elapsed = host_release_build(output / "release-build.log")
+                release_build_result.update(code=code, seconds=elapsed)
+            release_thread = threading.Thread(target=_build_release, daemon=True)
+            release_thread.start()
         with (output / "test.log").open("wb") as log:
             log.write(version.encode())
             log.flush()
@@ -615,7 +771,8 @@ export DISPATCH_TEST_SHARD="$5"
 export DISPATCH_TEST_SHARD_PRIMARY="$6"
 export DISPATCH_TEST_PREBUILT="$7"
 export DISPATCH_TEST_SSH_PASSWORD="$8"
-shift 8
+export DISPATCH_TEST_SKIP_RELEASE_LAUNCH="$9"
+shift 9
 cd /Users/admin/dispatch-tests/workspace
 exec caffeinate -di /bin/bash test/vm-guest.sh "$@"
 ''', "1" if linux else "0", "1" if recheck else "0",
@@ -625,18 +782,40 @@ exec caffeinate -di /bin/bash test/vm-guest.sh "$@"
                           ",".join(shard_classes or []), "1" if primary else "0", "0" if guest_build else "1",
                           # The guest account's password (docs/vm_testing.md: admin), for the password login test.
                           os.environ.get("DISPATCH_VM_PASSWORD", "admin"),
+                          "1" if (skip_release_launch or host_release) else "0",
                           *arguments, stdout=log, stderr=subprocess.STDOUT)
                 result = 0
             except subprocess.CalledProcessError as error:
                 result = error.returncode
         completed = True
+        if release_thread is not None:
+            release_thread.join()
+            build_code = release_build_result.get("code", 1)
+            build_seconds = release_build_result.get("seconds", 0.0)
+            profile.data['stages'].append({
+                'name': 'host_release_build',
+                'status': 'passed' if build_code == 0 else 'failed',
+                'seconds': build_seconds,
+                'exit_code': build_code,
+            })
+            if build_code != 0:
+                print(f"Host Release build failed (exit {build_code}); log: {output / 'release-build.log'}", file=sys.stderr, flush=True)
+                result = result or build_code
+            else:
+                with profile.stage("release_launch") as stage:
+                    launch_code, _ = guest_release_launch(vm, output / "release-launch.log")
+                    stage["exit_code"] = launch_code
+                    if launch_code != 0:
+                        stage["status"] = "failed"
+                        print(f"Release launch failed (exit {launch_code}); log: {output / 'release-launch.log'}", file=sys.stderr, flush=True)
+                        result = result or launch_code
         with profile.stage("artifacts"):
             with (output / "artifacts.tar").open("wb") as stream:
                 shell(vm, r'''
 set -euo pipefail
 cd /Users/admin/dispatch-tests/workspace
 set --
-for item in build/TestResults.xcresult build/TestSummary.json build/TestProfile.json build/TestTimings.json build/TestCases.json build/TestPreflight.json build/*audit* build/*validation*; do
+for item in build/TestResults.xcresult build/TestSummary.json build/TestProfile.json build/TestTimings.json build/TestCases.json build/TestPreflight.json build/*audit* build/*validation* build/captures; do
     [[ ! -e "$item" ]] || set -- "$@" "$item"
 done
 COPYFILE_DISABLE=1 tar -cf - --files-from /dev/null "$@"
@@ -687,6 +866,8 @@ def linux_connection(vm, server, tools=None):
                    endpoint["hostname"], shlex.join(command), **kwargs)
 
     start(vm)
+    # Through Lima's forwarded port on loopback, even for a VM with its own address (vzNAT, linux_udp): the relay is a
+    # background process, and macOS's local network privacy can refuse it that address (seen: the relayed ssh reset).
     with ssh_bridge(vm, endpoint["sshAddress"], endpoint["sshLocalPort"]) as (gateway, port):
         try:
             linux_profile(vm, remote, gateway, port, tools or {})
@@ -958,11 +1139,40 @@ def test_sharded(vm, shard_vm, args, groups, loads):
     describe_plan(names, groups, loads, selection)
     started = time.perf_counter()
     run("/bin/bash", "scripts/setup.sh", cwd=ROOT, env={**os.environ, "DISPATCH_SETUP_OFFLINE": "1"})
-    if not getattr(args, "guest_build", False):
+    host_build_seconds = 0.0
+    guest_build = getattr(args, "guest_build", False)
+    if not guest_build:
+        build_started = time.perf_counter()
         host_build(args.recheck)
+        host_build_seconds = time.perf_counter() - build_started
     stamp = run_stamp()
+    output = ROOT / "build/vm-tests" / stamp
+    host_release = not guest_build and selection['suite'] in ('full', 'exhaustive')
     runs = [stamp + "-shard" + str(index + 1) for index in range(len(names))]
     processes = []
+    synced = set()
+    sync_lock = threading.Lock()
+    release_build_result = {}
+    release_thread = None
+
+    def maybe_start_release_build(label):
+        nonlocal release_thread
+        with sync_lock:
+            synced.add(label)
+            if not host_release or release_thread is not None or len(synced) < len(names):
+                return
+            def _build():
+                code, elapsed = host_release_build(output / "release-build.log")
+                release_build_result.update(code=code, seconds=elapsed)
+            release_thread = threading.Thread(target=_build, daemon=True)
+            release_thread.start()
+
+    def relay_output(stream, label):
+        for line in stream:
+            if line.startswith("Running tests inside "):
+                maybe_start_release_build(label)
+            print(f"[{label}] {line}", end="", flush=True)
+
     for index, (name, group, run_id) in enumerate(zip(names, groups, runs)):
         command = [sys.executable, str(Path(__file__).resolve()), "--vm", name, "test", *args.tests]
         command += ["--suite", args.suite] if args.suite else []
@@ -971,13 +1181,14 @@ def test_sharded(vm, shard_vm, args, groups, loads):
         command += ["--recheck"] if args.recheck else []
         command += ["--benchmarks"] if args.benchmarks else []
         command += ["--live"] if args.live else []
-        command += ["--guest-build"] if getattr(args, "guest_build", False) else []
+        command += ["--capture"] if getattr(args, "capture", False) else []
+        command += ["--guest-build"] if guest_build else []
+        command += ["--skip-release-launch"] if host_release else []
         command += ["--shard-classes", ",".join(group), "--shard-role", "primary" if index == 0 else "secondary",
                     "--run-id", run_id, "--host-ready"]
         # Same process group: Ctrl-C reaches each runner exactly as it would unsharded.
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        relay = threading.Thread(target=lambda stream, label: [print(f"[{label}] {line}", end="", flush=True) for line in stream],
-                                 args=(process.stdout, name), daemon=True)
+        relay = threading.Thread(target=relay_output, args=(process.stdout, name), daemon=True)
         relay.start()
         processes.append((process, relay))
     codes = []
@@ -990,8 +1201,7 @@ def test_sharded(vm, shard_vm, args, groups, loads):
             process.wait()
         print("\nInterrupted. Stop the VMs before starting another test run.", file=sys.stderr)
         return 130
-    output = ROOT / "build/vm-tests" / stamp
-    output.mkdir(parents=True)
+    output.mkdir(parents=True, exist_ok=True)
     summaries, timings, missing = [], [], []
     for run_id in runs:
         build = ROOT / "build/vm-tests" / run_id / "build"
@@ -1000,10 +1210,32 @@ def test_sharded(vm, shard_vm, args, groups, loads):
             timings.append(json.loads((build / "TestTimings.json").read_text()))
         except (OSError, ValueError):
             missing.append(run_id)
+    release_info = None
+    release_code = 0
+    if release_thread is not None:
+        release_thread.join()
+        build_code = release_build_result.get("code", 1)
+        build_seconds = release_build_result.get("seconds", 0.0)
+        release_info = {"build_exit_code": build_code, "build_seconds": build_seconds}
+        if build_code != 0:
+            print(f"Host Release build failed (exit {build_code}); log: {output / 'release-build.log'}", file=sys.stderr, flush=True)
+            release_code = build_code
+        elif not missing and not any(t.get("runner_error") for t in timings):
+            with host_lock("dispatch-vm-" + vm):
+                launch_code, launch_seconds = guest_release_launch(vm, output / "release-launch.log")
+            release_info.update(launch_exit_code=launch_code, launch_seconds=launch_seconds, vm=vm)
+            if launch_code != 0:
+                print(f"Release launch failed (exit {launch_code}); log: {output / 'release-launch.log'}", file=sys.stderr, flush=True)
+                release_code = launch_code
+            else:
+                print(f"Release launch passed in {launch_seconds:.1f}s (host build {build_seconds:.1f}s overlapped)", flush=True)
     merged = shards.merge_timings(selection, timings)
-    merged.update(wall_seconds=time.perf_counter() - started, exit_codes=codes, missing_shard_results=missing,
+    merged.update(wall_seconds=time.perf_counter() - started, host_build_seconds=host_build_seconds,
+                  exit_codes=codes, missing_shard_results=missing,
                   shards=[{"vm": name, "run": run_id, "exit_code": code, "classes": group, "planned_seconds": load}
                           for name, run_id, code, group, load in zip(names, runs, codes, groups, loads)])
+    if release_info is not None:
+        merged["release_launch"] = release_info
     (output / "TestTimings.json").write_text(json.dumps(merged, indent=2) + "\n")
     if summaries:
         summary = shards.merge_summaries(summaries)
@@ -1018,12 +1250,38 @@ def test_sharded(vm, shard_vm, args, groups, loads):
         print(f"Incomplete sharded selection: {len(merged['missing_identifiers'])} missing, "
               f"{len(merged['unexpected_identifiers'])} unexpected, "
               f"{len(merged['duplicate_identifiers'])} repeated", file=sys.stderr)
-    result = next((code for code in codes if code), 0) or (0 if merged["complete"] and not missing else 1)
+    result = next((code for code in codes if code), 0) or release_code or (0 if merged["complete"] and not missing else 1)
     print(f"Sharded run {'passed' if result == 0 else 'failed'} in {merged['wall_seconds'] / 60:.1f} min. "
           f"Merged results: {output}", flush=True)
     if summaries and summary["failedTests"]:
         print("Rerun failures: python3 test/vm.py test --failed " + stamp, flush=True)
     return result
+
+
+def on_host(args):
+    """An explicit selection of fast cases only (test/suites.json: no desktop focus, live agent or SSH host), run
+    plainly: it needs nothing the VM gives, and here it skips the VM's file transfers. Recording, live runs, guest
+    builds, shards and --in-vm stay in the VM."""
+    selection = args.selection
+    if (selection["suite"] != "explicit" or args.in_vm or args.live or args.capture or args.guest_build
+            or args.benchmarks or args.shard_classes or args.shards == "2"):
+        return False
+    tiers = json.loads((ROOT / "test/suites.json").read_text())["cases"]
+    return all(tiers.get(case) == "fast" for case in selection["selected"])
+
+
+def test_on_host(args):
+    print("Every selected case is a fast one: running on this Mac (--in-vm for the VM).", flush=True)
+    arguments = [sys.executable, str(ROOT / "test/xcode.py"), *args.tests]
+    for skip in args.skip:
+        arguments += ["--skip", skip]
+    if args.recheck:
+        arguments.append("--recheck")
+    # test/xcode.py's journal (/tmp/dt-journal) is one per Mac: one host run at a time from here, across checkouts.
+    with host_lock("dispatch-host-xctest", blocking=True):
+        return subprocess.run(arguments, cwd=ROOT,
+                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+                                   "PATH": str(ROOT / "build/test-tools/bin") + ":" + os.environ.get("PATH", "")}).returncode
 
 
 def stop(vm):
@@ -1044,6 +1302,10 @@ def main():
     add_arguments(tests)
     tests.add_argument("--failed", help="Rerun only failures from a run ID, directory, or TestSummary.json")
     tests.add_argument("--live", action="store_true", help="Run every test live, ignoring the replay corpus (xcode.py --live)")
+    tests.add_argument("--capture", action="store_true", help="Record the tests in the guest (xcode.py --capture); its "
+                       "build/captures come back in the results, to store with python3 test/scrub.py store --vm")
+    tests.add_argument("--in-vm", action="store_true",
+                       help="Run in the VM even when every selected case is a fast one, which otherwise runs on this Mac")
     tests.add_argument("--guest-build", action="store_true",
                        help="Build in each guest with its own Xcode instead of testing this Mac's build (the default)")
     tests.add_argument("--shards", choices=["auto", "1", "2"],
@@ -1055,6 +1317,7 @@ def main():
     tests.add_argument("--shard-role", choices=["primary", "secondary"], default="primary", help=argparse.SUPPRESS)
     tests.add_argument("--run-id", help=argparse.SUPPRESS)
     tests.add_argument("--host-ready", action="store_true", help=argparse.SUPPRESS)
+    tests.add_argument("--skip-release-launch", action="store_true", help=argparse.SUPPRESS)
     cloning = commands.add_parser("clone-shard", help="Clone the prepared VM as the second VM for --shards 2 (stops it briefly)")
     cloning.add_argument("--shard-vm", help="Name of the new VM (default: VM name + -2)")
     remote = commands.add_parser("linux", help="Pair an archived Linux SSH VM with the macOS test client, without downloading images")
@@ -1099,6 +1362,8 @@ def main():
     names += [args.shard_vm] if args.command in ("test", "clone-shard") else []
     if any(not name or not name[0].isalnum() or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for c in name) for name in names):
         parser.error("Use a simple local VM name (letters, digits, dots, underscores, hyphens).")
+    if args.command == "test" and on_host(args):
+        return test_on_host(args)
     if not shutil.which("tart"):
         parser.error("Install Tart first: brew install openai/tools/tart")
     try:
@@ -1125,11 +1390,12 @@ def main():
                 linux(args.vm, args.server, {key: value for key, value in
                       (("agent", args.agent), ("claude", args.claude), ("codex", args.codex), ("pi", args.pi), ("supportedTmux", args.tmux)) if value})
             else:
-                shard = {"stamp": args.run_id, "host_ready": args.host_ready}
+                shard = {"stamp": args.run_id, "host_ready": args.host_ready,
+                         "skip_release_launch": args.skip_release_launch}
                 if args.shard_classes:
                     shard.update(shard_classes=args.shard_classes.split(","), primary=args.shard_role == "primary")
                 return test(args.vm, args.tests, recheck=args.recheck, benchmarks=args.benchmarks,
-                            selection=args.selection, live=args.live, guest_build=args.guest_build, **shard)
+                            selection=args.selection, live=args.live, guest_build=args.guest_build, capture=args.capture, **shard)
     except (RuntimeError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print("VM runner: " + str(error), file=sys.stderr)
         return 1

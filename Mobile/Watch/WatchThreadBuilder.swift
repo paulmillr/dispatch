@@ -1,6 +1,6 @@
 import Foundation
 
-/// A conversation as a watch thread page (docs/watch.md, "The page"): what `ChatThreadView` shows, flattened for a small
+/// A conversation as a watch thread page (docs/watch.md, Behaviour, Thread): what `ChatThreadView` shows, flattened for a small
 /// screen. Rows keep the phone's ids (`ChatThreadRow.id`'s form), so the watch's cache keys stay the same across pages;
 /// tools stay out, as the phone's thread leaves them to the turn's caption.
 @MainActor
@@ -22,7 +22,7 @@ enum WatchThreadBuilder {
             model: session.modelLabel, phase: phase, reason: reason, working: session.working,
             activity: session.activity, workingSince: session.workingSince, items: Array(all.suffix(limit)),
             earlier: all.count > limit || session.hasEarlier, queueStopped: session.queueStopped,
-            canStop: session.phase == .verified && session.working, route: route(session), notes: notes(session),
+            canStop: session.phase == .verified && session.turnRunning, route: route(session), notes: notes(session),
             failure: session.failure)
         for approval in session.approvals where approval.pending.pending {
             if approval.pending.questions != nil {
@@ -101,8 +101,8 @@ enum WatchThreadBuilder {
         for item in summary.steps {
             let step = ChatStep(item, directory: directory)
             guard step.kind == .patch, !step.failed else { continue }
-            additions += step.additions
-            deletions += step.deletions
+            additions = additions.adding(saturating: step.additions)
+            deletions = deletions.adding(saturating: step.deletions)
             files.formUnion(ToolPresentation(item).documents.map(\.path))
         }
         return WatchTurnSummary(steps: summary.steps.count, seconds: summary.duration, files: files.count, additions: additions,
@@ -152,7 +152,7 @@ enum WatchThreadBuilder {
             notes.append("Codex is asking for approval in its terminal. To get its approvals here, pick Trust all under “Hooks need review” there.")
         }
         if session.phase == .verified, !session.terminalAttached {
-            notes.append("Attaching the terminal… messages wait in the queue until it shows.")
+            notes.append(session.terminalNote)
         }
         if let result = session.commandResult {
             notes.append(result.title + (result.text.isEmpty ? "" : "\n" + result.text))

@@ -68,7 +68,7 @@ struct SpaceSwitcherSheet: View {
     private func content(_ space: MobileSpace, workspace: MobileWorkspace, now: Date) -> some View {
         let rows = model.rows(in: space)
         let shells = space.kind == .plainShell
-        let connected = workspace.client != nil
+        let connected = workspace.route != nil
         return ScrollView {
             VStack(spacing: 14) {
                 VStack(spacing: 0) {

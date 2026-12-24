@@ -7,45 +7,49 @@ import XCTest
 
 /// The Swift terminal's session and process lifecycle below Dispatch's views.
 @MainActor
-final class SwiftTerminalSessionTests: XCTestCase {
-    func testTerminalViewTracksItsWindowBackingScale() {
-        final class Window: NSWindow {
-            var reportedScale: CGFloat?
-            override var backingScaleFactor: CGFloat { reportedScale ?? super.backingScaleFactor }
+final class SwiftTerminalSessionTests: RecordedCase {
+    func testSearchMatchesAreHighlightedUntilTheSearchEnds() throws {
+        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
+        session.setSize(width: 400, height: 120)
+        session.locked { Array("plain text\r\nfind me here\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+        func pixels() -> [UInt8] {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 120, mipmapped: false)
+            (descriptor.usage, descriptor.storageMode) = ([.renderTarget, .shaderRead], .shared)
+            let target = session.device.makeTexture(descriptor: descriptor)!
+            guard let commands = session.render(into: target) else { XCTFail("Metal frame was not submitted"); return [] }
+            commands.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: 400 * 120 * 4)
+            target.getBytes(&bytes, bytesPerRow: 400 * 4, from: MTLRegionMake2D(0, 0, 400, 120), mipmapLevel: 0)
+            return bytes
         }
-        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
-        let window = Window(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
-        let view = TermApple.TerminalView(frame: frame)
-        window.reportedScale = view.session.layer.contentsScale == 1 ? 2 : 1
-        window.contentView = view
-        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
-        window.reportedScale = window.backingScaleFactor == 1 ? 2 : 1
-        view.viewDidChangeBackingProperties()
-        XCTAssertEqual(view.session.layer.contentsScale, window.backingScaleFactor)
+        func action(_ name: String) { _ = session.locked { session.surface.bindingAction(Array(name.utf8)) } }
+        let plain = pixels()
+        action("search:find")
+        let found = pixels()
+        XCTAssertNotEqual(found, plain, "The match is highlighted")
+        XCTAssertFalse(session.locked { session.surface.searchHighlights.changed }, "The frame took the highlights")
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
+        action("end_search")
+        XCTAssertEqual(pixels(), plain, "Ending the search draws the rows as before")
+
+        action("search:find")
+        _ = pixels()
+        session.locked { Array("find again\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while session.locked({ session.surface.searchHighlights.matches.count }) < 2, Date() < deadline {
+            _ = pixels()
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
     }
 
-    func testTerminalViewClearsLinkHoverOnExit() throws {
-        let view = TermApple.TerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
-        let session = view.session
-        session.locked {
-            let surface = session.surface
-            Array("\u{1B}]8;;https://example.com\u{1B}\\link\u{1B}]8;;\u{1B}\\".utf8).withUnsafeBufferPointer { surface.feed($0) }
-            let size = surface.size, scale = session.layer.contentsScale
-            surface.mousePos(x: Double(size.padding.left + size.cell.width / 2) / scale,
-                             y: Double(size.padding.top + size.cell.height / 2) / scale, mods: .super)
-            XCTAssertFalse(surface.drawLinks().isEmpty)
-        }
-        XCTAssertTrue(view.trackingAreas.contains { $0.options.contains(.mouseEnteredAndExited) })
-        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: .command,
-                                                         timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
-        try XCTSkipIf(NSEvent.pressedMouseButtons != 0, "A pressed mouse button keeps drag tracking active")
-        view.mouseExited(with: event)
-        XCTAssertTrue(session.locked { session.surface.drawLinks().isEmpty })
-    }
-
+    /// Only a web address with a host opens without asking; everything else confirms, by its scheme or, without one, as a
+    /// local target (a path `/usr/bin/open` would open, an app or a script among them).
     func testTerminalLinksConfirmNonWebSchemes() {
         XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "https://example.com"))
-        XCTAssertNil(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"))
+        XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "/tmp/report.txt"), "local")
+        XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "report.txt"), "local")
+        XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "https:///no-host"), "https", "a web scheme without a host asks")
         XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "file:///Applications/App.app"), "file")
         XCTAssertEqual(TerminalLinkPolicy.confirmationScheme(for: "ssh://host"), "ssh")
     }
@@ -104,46 +108,6 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(RenderSize.pixels(points: .max, dpi: .infinity), 0)
     }
 
-    /// Darwin's POSIX shared-memory descriptors cannot be read with read/pread. Exercise the
-    /// page-aligned bounded mmap path with a deliberately unaligned requested range.
-    func testKittySharedMemoryReadsOnlyTheRequestedRange() throws {
-        let name = "/dsp-\(getpid())-\(arc4random())"
-        let bytes = Int(sysconf(_SC_PAGESIZE)) * 2
-        let expected: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF]
-        // Darwin's shm_open takes its creation mode as a variadic int. Swift cannot import it.
-        let writer = Process()
-        writer.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        writer.arguments = ["-c", """
-        import ctypes, mmap, os, sys
-        libc = ctypes.CDLL(None, use_errno=True)
-        libc.shm_open.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        name = os.fsencode(sys.argv[1])
-        fd = libc.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, ctypes.c_int(0o600))
-        if fd < 0:
-            raise OSError(ctypes.get_errno(), "shm_open")
-        try:
-            os.ftruncate(fd, 2 * mmap.PAGESIZE)
-            with mmap.mmap(fd, 2 * mmap.PAGESIZE) as memory:
-                memory[mmap.PAGESIZE + 1:mmap.PAGESIZE + 5] = bytes.fromhex("de ad be ef")
-        except BaseException:
-            libc.shm_unlink(name)
-            raise
-        finally:
-            os.close(fd)
-        """, name]
-        let result = try TestSupport.live(writer, input: Data(), timeout: 10)
-        XCTAssertEqual(result.status, 0, String(decoding: result.errors, as: UTF8.self))
-        guard result.status == 0 else { return }
-        defer { shm_unlink(name) }
-
-        let actual = try KittyFiles(environment: ["TMPDIR": "/tmp"]).sharedMemory(Array(name.utf8)) { size in
-            XCTAssertEqual(size, bytes)
-            let start = Int(sysconf(_SC_PAGESIZE)) + 1
-            return start..<(start + expected.count)
-        }
-        XCTAssertEqual(actual, expected)
-    }
-
     func testSynchronizedOutputKeepsTheLastFrameUntilEndOrTimeout() async throws {
         let session = try Session(config: Config(), scale: 1, machine: System.machine.launch)
         let width = 240, height = 100
@@ -171,11 +135,9 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertNotEqual(second, first)
         feed("\u{1B}[?2026h\rthird")
         XCTAssertEqual(try pixels(), second)
-        for _ in 0..<50 {
-            if session.locked({ session.surface.terminal.synchronizedOutputID == nil }) { break }
-            try await Task.sleep(for: .milliseconds(50))
+        try await TestSupport.eventually(timeout: .milliseconds(2500)) {
+            session.locked { session.surface.terminal.synchronizedOutputID == nil }
         }
-        XCTAssertNil(session.locked { session.surface.terminal.synchronizedOutputID })
         XCTAssertNotEqual(try pixels(), second)
     }
 
@@ -295,41 +257,17 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(plain.readUnmarkedText(), plain.readText(.active))
     }
 
-    /// A process writing far more than one pty read: every byte arrives, in order, including the
-    /// output written right before it exits.
-    func testFloodArrivesCompleteAndInOrder() async throws {
-        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
-        session.setSize(width: 800, height: 600)
-        let exited = expectation(description: "child exited")
-        session.onExit = { _ in exited.fulfill() }
-        try session.start(Launch(command: "/usr/bin/seq 1 200000", directory: System.home.path, overrides: [], config: Config(),
-                                 environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1))
-        await fulfillment(of: [exited], timeout: 30)
-        // The screen: the last numbers, then the cursor's empty row.
-        let rows = session.locked { session.surface.terminal.grid.rows }
-        let expected = (200002 - rows...200000).map(String.init)
-        try await TestSupport.eventually(timeout: .seconds(10)) {
-            let text = session.locked { String(decoding: session.surface.readText(.active), as: UTF8.self) }
-            return text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } == expected
-        }
-        session.close()
-    }
-
-    /// A relaunched tab: its saved text is on screen, faint, before the new process's first
-    /// output, which is not; the text saved next is the shell's screen even under a full-screen program.
-    /// A restored SSH tab shows the text with no process until it reconnects.
+    /// A restored tab shows its saved text dimmed on the primary screen with no process, and reading
+    /// history ignores an active alternate screen.
     func testRestoredHistoryPrecedesTheProcessDimmedAndIsReadFromThePrimaryScreen() async throws {
-        let view = TerminalView(id: System.uuid(), directory: "/tmp"), config = SwiftEngine.parse("", dark: true)
-        let backend = try XCTUnwrap(SwiftBackend(config: config, view: view, renderer: NSView(), scale: 1,
-                                                 allowHostMedia: false, history: TerminalHistoryStore.replay("old one\nold two")))
-        defer { backend.close() }
+        let config = SwiftEngine.parse("", dark: true)
+        let backend = try XCTUnwrap(SwiftBackend(config: config, renderer: NSView(), scale: 1,
+                                                 history: TerminalHistoryStore.replay("old one\nold two")))
+        defer { AppReplay.retire { backend.close() } }
         XCTAssertTrue(backend.readText(.screen).hasPrefix("old one\nold two"))
         XCTAssertEqual(backend.foregroundPID, 0)
-        XCTAssertFalse(backend.needsConfirmQuit, "Nothing runs before the process starts")
-        XCTAssertTrue(backend.start(config: config, command: "/bin/sh -c 'echo NEW; exec sleep 30'", environment: [], directory: "/tmp"))
-        XCTAssertFalse(backend.start(config: config, command: "/usr/bin/true", environment: [], directory: "/tmp"), "A terminal runs one process")
-        try await TestSupport.eventually(timeout: .seconds(10)) { backend.readText(.screen).contains("NEW") }
-        // The launcher's login banner may come before the command's output.
+        XCTAssertFalse(backend.needsConfirmQuit, "Nothing runs in a read-only preview")
+        backend.session.locked { Array("NEW\r\n".utf8).withUnsafeBufferPointer { backend.session.surface.feed($0) } }
         let lines = backend.readText(.screen).split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         XCTAssertEqual(lines.prefix(2), ["old one", "old two"])
         let new = try XCTUnwrap(lines.firstIndex(of: "NEW"))
@@ -465,111 +403,13 @@ final class SwiftTerminalSessionTests: XCTestCase {
         XCTAssertEqual(gaps, [], "│ breaks at rows \(gaps) (cell \(cell), line at x \(x))")
     }
 
-    /// Once the child is reaped its PID can belong to another process: the pty must forget it, so
-    /// closing never signals or waits for a process group that is no longer ours.
-    func testReapedChildIsForgotten() async throws {
-        let launch = try Launch(command: "/usr/bin/true", directory: System.home.path, overrides: [], config: Config(),
-                                environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1)
-        let exited = expectation(description: "child exited")
-        let pty = try Pty(size: winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0), launch: launch,
-                          onRead: { _, _ in }, onExit: { _ in exited.fulfill() })
-        XCTAssertNotNil(pty.pid)
-        await fulfillment(of: [exited], timeout: 10)
-        XCTAssertNil(pty.pid)
-        pty.close()
-    }
-
-    /// A child can ignore SIGHUP. Closing must return promptly, escalate to SIGKILL, and reap it
-    /// without blocking the main actor.
-    func testClosingKillsAChildThatIgnoresHangup() async throws {
-        let launch = try Launch(
-            command: #"/bin/sh -c 'trap "" HUP; printf ready; while :; do sleep 1; done'"#,
-            directory: System.home.path,
-            overrides: [],
-            config: Config(),
-            environment: System.inherited,
-            machine: System.machine.launch, resources: nil,
-            id: 1
-        )
-        let ready = expectation(description: "child installed its SIGHUP handler")
-        ready.assertForOverFulfill = false
-        let pty = try Pty(
-            size: winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0),
-            launch: launch,
-            onRead: { _, bytes in
-                if String(decoding: bytes, as: UTF8.self).contains("ready") { ready.fulfill() }
-            },
-            onExit: { _ in }
-        )
-        await fulfillment(of: [ready], timeout: 10)
-        let child = try XCTUnwrap(pty.pid)
-        let clock = ContinuousClock(), started = clock.now
-        pty.close()
-        XCTAssertLessThan(started.duration(to: clock.now), .seconds(1))
-        try await TestSupport.eventually {
-            System.process("gone", child) { kill(child, 0) == -1 && errno == ESRCH }
-        }
-    }
-
-    /// Writes still queued when the terminal closes (the child never reads: they wait for room) run
-    /// out after the terminal let go of the pty: every descriptor the pty opened must still close,
-    /// wherever the pty's last reference goes away.
-    func testClosingWithQueuedWritesReleasesThePty() async throws {
-        // Descriptors by file identity: other threads may reuse a closed descriptor's number for another file.
-        func open() -> [Int32: String] { System.process("descriptors", "pty") {
-            Dictionary(uniqueKeysWithValues: (0..<getdtablesize()).compactMap { fd -> (Int32, String)? in
-                var info = stat()
-                return fstat(fd, &info) == 0 ? (fd, "\(info.st_dev):\(info.st_ino):\(info.st_rdev)") : nil
-            })
-        } }
-        let before = open()
-        let launch = try Launch(command: "/bin/sleep 60", directory: System.home.path, overrides: [], config: Config(),
-                                environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1)
-        var pty: Pty? = try Pty(size: winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0), launch: launch,
-                                onRead: { _, _ in }, onExit: { _ in })
-        let descriptors = open().filter { before[$0.key] != $0.value }
-        XCTAssertFalse(descriptors.isEmpty)
-        var rejected = 0
-        for _ in 0..<100_000 where pty?.write(Array("0123456789abcde\n".utf8)) == false { rejected += 1 }
-        XCTAssertGreaterThan(rejected, 0, "A child that never reads must exert bounded backpressure")
-        pty?.close()
-        pty = nil
-        func remaining() -> [Int32: String] { let now = open(); return descriptors.filter { now[$0.key] == $0.value } }
-        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Still open (fd: device:inode:rdev): \(remaining())") {
-            remaining().isEmpty
-        }
-    }
-
-    /// Output asking nothing of the host (no title, bell, clipboard...) never wakes the main queue:
-    /// a hidden, unfocused session parses a whole flood without one main-queue post.
-    func testHiddenOutputDoesNotWakeTheMainQueue() async throws {
-        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
-        session.setSize(width: 800, height: 600)
-        session.setVisible(false)
-        session.setFocus(false)
-        let exited = expectation(description: "child exited")
-        session.onExit = { _ in exited.fulfill() }
-        try session.start(Launch(command: "/usr/bin/seq 1 200000", directory: System.home.path, overrides: [], config: Config(),
-                                 environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1))
-        await fulfillment(of: [exited], timeout: 30)
-        let rows = session.locked { session.surface.terminal.grid.rows }
-        try await TestSupport.eventually(timeout: .seconds(10)) {
-            session.locked { String(decoding: session.surface.readText(.active), as: UTF8.self) }.split(separator: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.last == "200000"
-        }
-        XCTAssertEqual(session.locked { session.wakes }, 0, "\(rows) rows")
-        session.close()
-    }
-
-    /// A closed session is freed once its host lets go: nothing it started (pty threads, frame
+    /// A closed session is freed once its host lets go: nothing it started (timers, frame
     /// pacing) keeps it alive.
     func testClosedSessionIsReleased() async throws {
         weak var released: Session?
         do {
             let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
             released = session
-            try session.start(Launch(command: "/bin/sleep 60", directory: System.home.path, overrides: [], config: Config(),
-                                     environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1))
             session.close()
         }
         try await TestSupport.eventually(timeout: .seconds(10)) { released == nil }
@@ -580,23 +420,17 @@ final class SwiftTerminalSessionTests: XCTestCase {
     /// own blocks: the process's shared ones also serve the host app's terminals.
     func testClosedTerminalWarmsTheNext() async throws {
         let blocks = SharedPageBlocks()
-        func flood() async throws -> Session {
+        let payload = Array((1...200_000).map { "\($0)\r\n" }.joined().utf8)
+        func flood() throws -> Session {
             let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch, blocks: blocks)
             session.setSize(width: 800, height: 600)
-            let exited = expectation(description: "child exited")
-            session.onExit = { _ in exited.fulfill() }
-            try session.start(Launch(command: "/usr/bin/seq 1 200000", directory: System.home.path, overrides: [], config: Config(),
-                                     environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1))
-            await fulfillment(of: [exited], timeout: 30)
-            try await TestSupport.eventually(timeout: .seconds(10)) {
-                session.locked { String(decoding: session.surface.readText(.active), as: UTF8.self) }.contains("200000")
-            }
+            session.locked { payload.withUnsafeBufferPointer { session.surface.feed($0) } }
             return session
         }
-        do { try await flood().close() }
+        do { try flood().close() }
         try await TestSupport.eventually(timeout: .seconds(10)) { blocks.held > 0 }
         let (held, taken, missed) = (blocks.held, blocks.taken, blocks.missed)
-        try await flood().close()
+        try flood().close()
         XCTAssertEqual(blocks.missed, missed, "held \(held) after the first, the next took \(blocks.taken - taken)")
     }
 
@@ -662,27 +496,21 @@ final class SwiftTerminalSessionTests: XCTestCase {
         }
     }
 
-    /// A remote-backed session keeps inline graphics but cannot make Kitty file or shared-memory
-    /// requests against the Mac running Dispatch.
+    /// Sessions keep inline graphics and fail closed on Kitty file or shared-memory requests.
     func testKittyHostMediaCanBeDisabled() throws {
         let url = System.temporary.appendingPathComponent("dispatch-kitty-media-\(System.uuid())")
         try Data([255, 0, 0, 255]).write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         let request = "\u{1b}_Ga=q,t=f,f=32,s=1,v=1,S=4,i=7;"
             + Data(url.path.utf8).base64EncodedString() + "\u{1b}\\"
-
-        func response(allowHostMedia: Bool) throws -> String {
-            let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch, allowHostMedia: allowHostMedia)
-            return session.locked {
-                Array(request.utf8).withUnsafeBufferPointer { session.surface.feed($0) }
-                var replies: [UInt8] = []
-                session.surface.drain(reply: { replies += $0 }, event: { _ in })
-                return String(decoding: replies, as: UTF8.self)
-            }
+        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
+        let response = session.locked {
+            Array(request.utf8).withUnsafeBufferPointer { session.surface.feed($0) }
+            var replies: [UInt8] = []
+            session.surface.drain(reply: { replies += $0 }, event: { _ in })
+            return String(decoding: replies, as: UTF8.self)
         }
-
-        XCTAssertTrue(try response(allowHostMedia: true).contains("OK"))
-        XCTAssertTrue(try response(allowHostMedia: false).contains("EINVAL: unsupported medium"))
+        XCTAssertTrue(response.contains("EINVAL: unsupported medium"))
     }
 
     /// Kitty is ignored before payload buffering when its storage limit is zero. When enabled,
@@ -710,22 +538,6 @@ final class SwiftTerminalSessionTests: XCTestCase {
         let replies = feed(commands, to: enabled)
         XCTAssertEqual(enabled.surface.terminal.view.primary.images.placements.count, ImageStorage.maxPlacements)
         XCTAssertTrue(replies.contains("p=\(ImageStorage.maxPlacements + 1);ENOMEM"), replies)
-    }
-
-    /// Workspace SSH/remote Herdr tabs and generic remote-output views such as the SSH login sheet
-    /// all fail closed, while an ordinary local terminal retains host media support.
-    func testTerminalViewSelectsHostMediaOnlyForTrustedLocalOutput() {
-        XCTAssertTrue(TerminalView(id: System.uuid(), directory: "/tmp").allowHostMedia)
-        XCTAssertFalse(TerminalView(id: System.uuid(), directory: "/tmp", machine: .ssh(SSHShell(destination: "host"))).allowHostMedia)
-        // A remote helper's multiplexer tab (its space lives on an SSH link) and a space whose host is elsewhere.
-        let runtime = TerminalRuntime(), workspace = Workspace()
-        runtime.workspace = workspace
-        var remote = Space(name: "remote", directory: "/tmp"); remote.remote = SSHConnectionID()
-        var moved = Space(name: "moved", directory: "/tmp"); moved.hostID = .authenticated("host")
-        workspace.spaces = [remote, moved]
-        XCTAssertFalse(runtime.view(for: remote.tabs[0]).allowHostMedia)
-        XCTAssertFalse(runtime.view(for: moved.tabs[0]).allowHostMedia)
-        XCTAssertFalse(TerminalView(id: System.uuid(), directory: "/tmp", launchCommand: "/usr/bin/ssh host", allowHostMedia: false).allowHostMedia)
     }
 
     /// Oversized PNG dimensions are rejected from IHDR, before ImageIO is allowed to construct a
@@ -786,86 +598,12 @@ final class SwiftTerminalSessionTests: XCTestCase {
         search.free(session.surface.terminal)
     }
 
-    /// The find bar's matches are drawn: a frame lays the open search's highlights on the rows (as the iPhone's
-    /// renderer does), and ending the search draws the rows as before. Output that arrives while the search is open
-    /// is searched again by a later frame, so its match is drawn too.
-    func testSearchMatchesAreHighlightedUntilTheSearchEnds() throws {
-        let session = try Session(config: SwiftEngine.parse("", dark: true), scale: 1, machine: System.machine.launch)
-        session.setSize(width: 400, height: 120)
-        session.locked { Array("plain text\r\nfind me here\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
-        func pixels() -> [UInt8] {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 400, height: 120, mipmapped: false)
-            (descriptor.usage, descriptor.storageMode) = ([.renderTarget, .shaderRead], .shared)
-            let target = session.device.makeTexture(descriptor: descriptor)!
-            guard let commands = session.render(into: target) else { XCTFail("Metal frame was not submitted"); return [] }
-            commands.waitUntilCompleted()
-            var bytes = [UInt8](repeating: 0, count: 400 * 120 * 4)
-            target.getBytes(&bytes, bytesPerRow: 400 * 4, from: MTLRegionMake2D(0, 0, 400, 120), mipmapLevel: 0)
-            return bytes
-        }
-        func action(_ name: String) { _ = session.locked { session.surface.bindingAction(Array(name.utf8)) } }
-        let plain = pixels()
-        action("search:find")
-        let found = pixels()
-        XCTAssertNotEqual(found, plain, "The match is highlighted")
-        XCTAssertFalse(session.locked { session.surface.searchHighlights.changed }, "The frame took the highlights")
-        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
-        action("end_search")
-        XCTAssertEqual(pixels(), plain, "Ending the search draws the rows as before")
-
-        action("search:find")
-        _ = pixels()
-        session.locked { Array("find again\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
-        let deadline = Date(timeIntervalSinceNow: 2)
-        while session.locked({ session.surface.searchHighlights.matches.count }) < 2, Date() < deadline {
-            _ = pixels()
-            Thread.sleep(forTimeInterval: 0.005)
-        }
-        XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 2, "New output's match is found by a later frame")
-    }
-
-    func testFirstResponderInABackgroundWindowHasNoTerminalFocus() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 160), styleMask: .titled, backing: .buffered, defer: false)
-        let view = TermApple.TerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
-        window.contentView = view
-        XCTAssertTrue(window.makeFirstResponder(view))
-        XCTAssertFalse(window.isKeyWindow)
-        XCTAssertFalse(view.session.locked { view.session.surface.focused })
-    }
-
-    /// The reusable AppKit view may approve a local paste, but it must never silently approve a
-    /// clipboard read initiated by terminal output.
-    func testTerminalViewDoesNotAutomaticallyConfirmProgramClipboardRequests() {
-        XCTAssertTrue(TerminalView.automaticallyConfirmsClipboard(.paste(.standard)))
-        XCTAssertFalse(TerminalView.automaticallyConfirmsClipboard(.list(.standard)))
-        XCTAssertFalse(TerminalView.automaticallyConfirmsClipboard(.osc52Read(.standard)))
-    }
-
-    func testEmbeddedTerminalRelinksWhenItsWindowOrDisplayChanges() {
-        let frame = NSRect(x: 0, y: 0, width: 320, height: 160)
-        let first = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
-        let second = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
-        let view = TermApple.TerminalView(frame: frame)
-        let session = view.session
-        let initial = session.relinks
-        first.contentView = view
-        XCTAssertEqual(session.relinks, initial + 1)
-        second.contentView = view
-        XCTAssertEqual(session.relinks, initial + 2)
-        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: first)
-        XCTAssertEqual(session.relinks, initial + 2)
-        NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: second)
-        XCTAssertEqual(session.relinks, initial + 3)
-        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: NSWorkspace.shared)
-        XCTAssertEqual(session.relinks, initial + 4)
-    }
-
     /// A terminal's frames get a new display link when its view moves to another display and when
     /// the displays wake (a link whose display went away can stay silent); not for the same display.
     func testDisplayChangesAndWakeRelinkTheFrames() throws {
-        let backend = try XCTUnwrap(SwiftBackend(config: SwiftEngine.parse("", dark: true), view: TerminalView(id: System.uuid(), directory: "/tmp"),
-                                                 renderer: NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100)), scale: 1, allowHostMedia: false))
-        defer { backend.close() }
+        let backend = try XCTUnwrap(SwiftBackend(config: SwiftEngine.parse("", dark: true),
+                                                 renderer: NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100)), scale: 1))
+        defer { AppReplay.retire { backend.close() } }
         backend.setDisplayID(1)
         backend.setDisplayID(1)
         XCTAssertEqual(backend.session.relinks, 0, "The first display, and the same one again, keep the link")
@@ -885,10 +623,10 @@ final class SwiftTerminalSessionTests: XCTestCase {
         content.addSubview(view)
         window.contentView = content
         window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let scale = window.backingScaleFactor
         let session = try Session(config: SwiftEngine.parse("", dark: true), scale: scale, machine: System.machine.launch)
-        defer { session.close() }
+        defer { AppReplay.retire { session.close() } }
         session.host(in: view)
         session.setSize(width: Int(400 * scale), height: Int(200 * scale))
         func draws() async throws -> Bool {
@@ -934,9 +672,15 @@ final class SwiftTerminalSessionTests: XCTestCase {
             session.host(in: view)
             session.setSize(width: Int(400 * scale), height: Int(200 * scale))
             // About 200 lines a second for 3 s: a change at every refresh.
-            try session.start(Launch(command: "/bin/sh -c 'i=0; while [ $i -lt 600 ]; do echo line $i; i=$((i+1)); sleep 0.005; done'",
-                                     directory: System.home.path, overrides: [], config: Config(),
-                                     environment: System.inherited, machine: System.machine.launch, resources: nil, id: 1))
+            let feeder = Task { @MainActor in
+                for i in 0..<600 {
+                    guard !Task.isCancelled else { break }
+                    session.locked { Array("line \(i)\r\n".utf8).withUnsafeBufferPointer { session.surface.feed($0) } }
+                    session.pump(urgent: false)
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+            defer { feeder.cancel() }
             // Past the input window of the host's own setup (FrameDemand.inputWindow).
             try await Task.sleep(for: .milliseconds(600))
             let before = session.drawnFrames, start = ContinuousClock.now
@@ -964,10 +708,10 @@ final class SwiftTerminalSessionTests: XCTestCase {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         window.contentView = view
         window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let scale = window.backingScaleFactor
         let session = try Session(config: SwiftEngine.parse("", dark: true), scale: scale, machine: System.machine.launch)
-        defer { session.close() }
+        defer { AppReplay.retire { session.close() } }
         session.host(in: view)
         session.setSize(width: Int(400 * scale), height: Int(200 * scale))
         func draws() async throws -> Bool {

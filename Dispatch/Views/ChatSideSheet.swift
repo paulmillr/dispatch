@@ -36,9 +36,9 @@ struct ChatSideSheet: View {
                         Label(permission.title, systemImage: "diamond.fill").foregroundStyle(theme.accent)
                         ChatCodeBlock(code: permission.operation, language: permission.language, title: "Requested operation")
                         HStack {
-                            Button { side.resolvePermission(true) } label: { ApprovalKeyLabel(title: "Allow Once", key: shortcutsEnabled ? "⇧⌘⏎" : nil) }
+                            Button { side.resolvePermission(true, shown: permission.id) } label: { ApprovalKeyLabel(title: "Allow Once", key: shortcutsEnabled ? "⇧⌘⏎" : nil) }
                                 .accessibilityLabel("Allow Once")
-                            Button { side.resolvePermission(false) } label: { ApprovalKeyLabel(title: "Deny", key: shortcutsEnabled ? "⇧⌘⌫" : nil) }
+                            Button { side.resolvePermission(false, shown: permission.id) } label: { ApprovalKeyLabel(title: "Deny", key: shortcutsEnabled ? "⇧⌘⌫" : nil) }
                                 .accessibilityLabel("Deny")
                         }.buttonStyle(ApprovalButtonStyle())
                     }.font(theme.typography.detail).padding(10).chatPanel()
@@ -136,12 +136,11 @@ struct ChatSideSheet: View {
         Text(Self.readout(side))
             .font(theme.typography.detail).foregroundStyle(theme.muted.opacity(0.65))
             .lineLimit(1).truncationMode(.middle)
-            .help(side.model + (Self.effort(side).map { " · effort: " + $0 } ?? ""))
+            .help(ChatModelControls.label(for: side.model) + (Self.effort(side).map { " · effort: " + $0 } ?? ""))
     }
 
     static func readout(_ side: ChatSideConversation) -> String {
-        ([ChatModelControls.label(for: side.model)] + [effort(side)].compactMap { $0 }
-            + (side.steps > 0 ? ["\(side.steps) steps"] : [])).joined(separator: " · ")
+        ([ChatModelControls.label(for: side.model)] + [effort(side)].compactMap { $0 }).joined(separator: " · ")
     }
 
     private static func effort(_ side: ChatSideConversation) -> String? {

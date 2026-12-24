@@ -72,6 +72,9 @@ final class Frames: NSObject {
         link.preferredFrameRateRange = fast ? .default : CAFrameRateRange(minimum: paced, maximum: paced, preferred: paced)
     }
 
+    /// Whether a change waits for a refresh to draw it (any thread).
+    var pending: Bool { demand.pending }
+
     /// Hidden: no frames (the link pauses at its next refresh); shown: a frame at the next refresh.
     func show(_ visible: Bool) {
         if demand.show(visible) { perform { self.link?.isPaused = false } }

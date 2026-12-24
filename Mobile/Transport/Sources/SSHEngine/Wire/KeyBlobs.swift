@@ -27,6 +27,9 @@ public enum ECDSACurve: String, Sendable, Hashable, CaseIterable {
 public enum PublicKeyBlob: Sendable, Hashable {
   /// The 32-byte Ed25519 public key.
   case ed25519([UInt8])
+  case mldsa65([UInt8])
+  case mldsa87([UInt8])
+  case mldsa87P384([UInt8], point: [UInt8])
   /// An uncompressed SEC1 point (`ECDSACurve.pointBytes`).
   case ecdsa(ECDSACurve, point: [UInt8])
   /// Minimal big-endian magnitudes (no leading zero byte).
@@ -44,6 +47,14 @@ public enum PublicKeyBlob: Sendable, Hashable {
         let key = try reader.readString(limit: 32)
         guard key.count == 32 else { throw .invalidValue }
         return .ed25519(key)
+      case SignatureAlgorithm.mldsa65.rawValue, SignatureAlgorithm.mldsa87.rawValue:
+        let is65 = type == SignatureAlgorithm.mldsa65.rawValue
+        let count = is65 ? 1952 : 2592
+        let key = try reader.readString(limit: count)
+        guard key.count == count else { throw .invalidValue }
+        return is65 ? .mldsa65(key) : .mldsa87(key)
+      case SignatureAlgorithm.mldsa87P384.rawValue:
+        return try Self.readComposite(&reader)
       case "ssh-rsa":
         // RFC 4253 §6.6: e, then n.
         let exponent = try reader.readMPInt(limit: 1 + Limits.rsaExponentBytes)
@@ -63,10 +74,25 @@ public enum PublicKeyBlob: Sendable, Hashable {
     }
   }
 
+  // draft-ietf-sshm-composite-sigs-01 §4.1.2. The point alone carries an inner length.
+  static func readComposite(_ reader: inout WireReader) throws(WireError) -> PublicKeyBlob {
+    let count = ECDSACurve.p384.pointBytes
+    let bytes = try reader.readString(limit: 2592 + 4 + count)
+    return try WireReader.decode(bytes) { (inner: inout WireReader) throws(WireError) in
+      let key = try inner.readBytes(count: 2592)
+      let point = try inner.readString(limit: count)
+      guard point.count == count, point.first == 4 else { throw .invalidValue }
+      return .mldsa87P384(key, point: point)
+    }
+  }
+
   /// The type name the blob starts with: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa`, ...
   public var keyType: String {
     switch self {
     case .ed25519: "ssh-ed25519"
+    case .mldsa65: SignatureAlgorithm.mldsa65.rawValue
+    case .mldsa87: SignatureAlgorithm.mldsa87.rawValue
+    case .mldsa87P384: SignatureAlgorithm.mldsa87P384.rawValue
     case .ecdsa(let curve, _): curve.keyType
     case .rsa: "ssh-rsa"
     }
@@ -77,7 +103,13 @@ public enum PublicKeyBlob: Sendable, Hashable {
     var writer = WireWriter(capacity: 128)
     writer.writeName(keyType)
     switch self {
-    case .ed25519(let key):
+    case .mldsa87P384(let key, let point):
+      var inner = WireWriter(capacity: key.count + 4 + point.count)
+      inner.writeBytes(key)
+      inner.writeString(point)
+      guard let bytes = try? inner.finish() else { return [] }
+      writer.writeString(bytes)
+    case .ed25519(let key), .mldsa65(let key), .mldsa87(let key):
       writer.writeString(key)
     case .ecdsa(let curve, let point):
       writer.writeName(curve.rawValue)

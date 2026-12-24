@@ -1,8 +1,9 @@
 /// Private key files, as the app imports them: the one entry point of Keys/.
 ///
 /// Read: OpenSSH (`openssh-key-v1`; plain, or passphrase-protected with bcrypt and any cipher `KeyFileCipher` names),
-/// and unencrypted PEM (`RSA PRIVATE KEY`, `EC PRIVATE KEY`, `PRIVATE KEY`), each holding one Ed25519, ECDSA
-/// P-256/384/521 or RSA (2048 to 16384 bits) key. Refused (`KeyFileRefusal`): PuTTY files, encrypted PEM and PKCS#8,
+/// and unencrypted PEM (`RSA PRIVATE KEY`, `EC PRIVATE KEY`, `PRIVATE KEY`), each holding one key. Also reads
+/// OpenSSH ML-DSA-87/P-384 composite keys and unencrypted PKCS#8 ML-DSA-65/87 seeds.
+/// Refused (`KeyFileRefusal`): PuTTY files, encrypted PEM and PKCS#8,
 /// DSA, security keys, certificates, public keys, other formats and key types, bcrypt rounds above the limit.
 ///
 /// Order of checks: the size (`Limits.keyFileBytes`); a PuTTY header; text (tab, line feed, carriage return and

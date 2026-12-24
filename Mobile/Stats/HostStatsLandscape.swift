@@ -145,7 +145,7 @@ struct HostStatsLandscape: View {
 
     /// "CPU now 34%, peak 82% · avg 31%. Memory now 34%, …" for VoiceOver.
     static func chartValue(_ stats: HostStatistics, at now: Date) -> String {
-        HostStatistics.Metric.allCases.map { metric in
+        [HostStatistics.Metric.cpu, .memory].map { metric in
             "\(metric.title) " + StatStripCard.chartValue(stats.bars(metric, at: now), peak: stats.peak(metric, at: now),
                                                           average: stats.average(metric, at: now))
         }.joined(separator: ". ")
@@ -158,7 +158,7 @@ struct HostStatsLandscape: View {
         let cpuPeak = stats.peak(.cpu, at: now).map { "peak \(HostStatsFormat.percent($0))%" }
         var memoryPeak: String?
         if let peak = stats.peak(.memory, at: now), let total = sample?.memoryTotal {
-            memoryPeak = "peak " + HostStatsFormat.sizeText(UInt64(Double(total) * peak / 100))
+            memoryPeak = "peak " + HostStatsFormat.sizeText(HostStatsFormat.share(total, percent: peak))
         }
         return HStack(alignment: .bottom, spacing: 32) {
             HostStatsLegendItem(title: "CPU", swatch: session.host.tint.color, value: HostStatsFormat.percent(sample?.cpu),
@@ -286,7 +286,7 @@ struct HostStatsChart: View {
             var path = Path()
             path.move(to: CGPoint(x: 0, y: y))
             path.addLine(to: CGPoint(x: size.width, y: y))
-            context.stroke(path, with: .color(Color(uiColor: .separator)),
+            context.stroke(path, with: .color(Color.separatorLine),
                            style: StrokeStyle(lineWidth: 0.5, dash: line == 0 ? [] : [3, 3]))
         }
     }
@@ -329,7 +329,7 @@ struct HostStatsChart: View {
     private func readout(_ index: Int) -> some View {
         let cpuText = cpu[index].map { "\(HostStatsFormat.percent($0))%" } ?? "—"
         let memoryText = memory.indices.contains(index) ? memory[index].map { percent in
-            memoryTotal.map { HostStatsFormat.sizeText(UInt64(Double($0) * percent / 100)) } ?? "\(HostStatsFormat.percent(percent))%"
+            memoryTotal.map { HostStatsFormat.sizeText(HostStatsFormat.share($0, percent: percent)) } ?? "\(HostStatsFormat.percent(percent))%"
         } ?? "—" : "—"
         return VStack(alignment: .leading, spacing: 1) {
             Text(HostStatsFormat.time(HostStatistics.barStart(index, at: now, count: cpu.count)))

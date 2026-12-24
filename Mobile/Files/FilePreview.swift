@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 import ImageIO
@@ -62,12 +63,9 @@ final class FilePreview {
     /// Share and Save to Photos copy a file to the phone (`download`) up to this, in `chunk` reads.
     static let downloadLimit: UInt64 = 4 * 1024 * 1024 * 1024
     static let chunk: UInt64 = 8 * 1024 * 1024
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
 
     /// A video Photos takes (by its name: the preview shows a video as a binary's kind and size).
-    var isVideo: Bool { Self.videoExtensions.contains((name as NSString).pathExtension.lowercased()) }
-    static let imageExtensions = FilePreviewContent.imageExtensions
-    static let markdownExtensions = FilePreviewContent.markdownExtensions
+    var isVideo: Bool { FilePreviewContent.isVideo(name) }
 
     init(path: String, host: String, source: @escaping @MainActor () -> (any MobileFilesSource)?) {
         self.path = path
@@ -113,11 +111,6 @@ final class FilePreview {
         case .markdown: return .markdown
         case .text: return .text(language: CodeSyntax.language(name))
         }
-    }
-
-    /// A window may end midway through a valid scalar; malformed bytes still fail.
-    static func decode(_ data: Data, partial: Bool) -> String? {
-        FilePreviewContent.text(data, allowingIncompleteSuffix: partial)
     }
 
     /// Reads the file (once: a loaded preview stays as it is).
@@ -187,7 +180,7 @@ final class FilePreview {
             }
         case .markdown:
             let truncated = UInt64(first.data.count) < size
-            guard let text = Self.decode(first.data, partial: truncated) else {
+            guard let text = FilePreviewContent.text(first.data, allowingIncompleteSuffix: truncated) else {
                 format = FileFormat.describe(first.data)
                 content = .binary
                 return
@@ -195,7 +188,7 @@ final class FilePreview {
             await show(.markdown(text, truncated: truncated), text: text, language: "markdown")
         case .text(let language):
             let truncated = UInt64(first.data.count) < size
-            guard let text = Self.decode(first.data, partial: truncated) else {
+            guard let text = FilePreviewContent.text(first.data, allowingIncompleteSuffix: truncated) else {
                 format = FileFormat.describe(first.data)
                 content = .binary
                 return
@@ -212,7 +205,7 @@ final class FilePreview {
         do {
             let whole = try await source.read(path, offset: 0, length: revision.size, revision: revision)
             guard whole.revision == revision, UInt64(whole.data.count) == revision.size,
-                  let text = Self.decode(whole.data, partial: false) else { throw FilesSourceError.changed(path) }
+                  let text = FilePreviewContent.text(whole.data) else { throw FilesSourceError.changed(path) }
             switch content {
             case .text(_, let language, _):
                 await show(.text(text, language: language, truncated: false), text: text, language: language)

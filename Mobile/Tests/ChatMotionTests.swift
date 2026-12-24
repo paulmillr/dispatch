@@ -6,13 +6,13 @@ import XCTest
 /// its glint and the light on "thinking", the reconnect banner's dots. Each loop asks for its rate, runs only on screen
 /// in the foreground, and at any instant draws what the SwiftUI frame for that instant (`animationDateOverride`) draws.
 @MainActor
-final class ChatMotionTests: XCTestCase {
+final class ChatMotionTests: RecordedCase {
     private var windows: [UIWindow] = []
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for window in windows { window.isHidden = true }
         windows = []
-    }
+    } }
 
     private func show(_ view: some View, size: CGSize) throws -> UIWindow {
         let scene = try XCTUnwrap(TestSupport.windowScene())
@@ -43,24 +43,21 @@ final class ChatMotionTests: XCTestCase {
         layer.animation(forKey: CompositorView.animationKey)?.preferredFrameRateRange.preferred
     }
 
-    /// The ◆'s breathing and the dots at `glow`, the satellite at `orbit`, the glint and the label's light at `sweep`, each
-    /// within what the screen and Low Power Mode allow.
+    /// The ◆'s breathing, its satellite, the glint, the label's light and the dots all ask for `MotionRate.loops`: one
+    /// faster loop would have the whole screen composited at its rate.
     func testEachLoopAsksForItsRate() async throws {
         let window = try show(Self.all, size: CGSize(width: 402, height: 300))
         var found: [CompositorView] = []
         try await TestSupport.eventually { found = self.loops(in: window); return found.count == 4 && found.allSatisfy(\.running) }
-        let screen = window.windowScene?.screen.maximumFramesPerSecond ?? 60
-        func expected(_ cap: Int) -> Float { Float(min(screen, MotionRate.limit, cap)) }
         let orbit = try XCTUnwrap(found.lazy.compactMap { $0 as? ChatOrbitLoop.OrbitView }.first)
-        XCTAssertEqual(Self.rate(orbit.diamond), expected(MotionRate.glow))
-        XCTAssertEqual(Self.rate(orbit.orbit), expected(MotionRate.orbit))
+        XCTAssertEqual(Self.rate(orbit.diamond), 30)
+        XCTAssertEqual(Self.rate(orbit.orbit), 30)
         let scan = try XCTUnwrap(found.lazy.compactMap { $0 as? ChatScanLoop.ScanView }.first)
-        XCTAssertEqual(Self.rate(scan.band), expected(MotionRate.sweep))
+        XCTAssertEqual(Self.rate(scan.band), 30)
         let shimmer = try XCTUnwrap(found.lazy.compactMap { $0 as? ChatShimmerLoop.ShimmerView }.first)
-        XCTAssertEqual(Self.rate(shimmer.band), expected(MotionRate.sweep))
+        XCTAssertEqual(Self.rate(shimmer.band), 30)
         let dots = try XCTUnwrap(found.lazy.compactMap { $0 as? ChatDotsLoop.DotsView }.first)
-        XCTAssertEqual(dots.dots.map(Self.rate), Array(repeating: expected(MotionRate.glow), count: 3))
-        XCTAssertEqual([MotionRate.glow, MotionRate.orbit, MotionRate.sweep], [30, 60, 60])
+        XCTAssertEqual(dots.dots.map(Self.rate), Array(repeating: 30, count: 3))
     }
 
     /// Low Power Mode stills the glint and the label's light (`MotionRate.decorates`) and keeps the ◆, its satellite and
@@ -86,12 +83,34 @@ final class ChatMotionTests: XCTestCase {
         try await TestSupport.eventually { scan.running && shimmer.running }
     }
 
+    func testQuietWorkingGlyphSlowsOnlyInLowPowerAndResumesOnOutput() async throws {
+        MotionRate.pin(lowPower: true)
+        defer { MotionRate.pin(lowPower: nil) }
+        func glyph(_ revision: Int, after delay: Duration) -> some View {
+            ChatThinkingGlyph(revision: revision, quietAfter: delay).environment(\.reduceMotionOverride, false)
+        }
+        let host = UIHostingController(rootView: glyph(1, after: .zero))
+        let window = try show(EmptyView(), size: CGSize(width: 402, height: 300))
+        window.rootViewController = host
+        func rates() -> [Float?] {
+            guard let orbit = self.loops(in: window).first as? ChatOrbitLoop.OrbitView else { return [] }
+            return [orbit.diamond, orbit.orbit].map(Self.rate)
+        }
+        try await TestSupport.eventually { rates() == [15, 15] }
+        host.rootView = glyph(2, after: .seconds(10))
+        try await TestSupport.eventually { rates() == [30, 30] }
+        host.rootView = glyph(3, after: .zero)
+        try await TestSupport.eventually { rates() == [15, 15] }
+        MotionRate.pin(lowPower: false)
+        try await TestSupport.eventually { rates() == [30, 30] }
+    }
+
     /// An Agents row's mark while its agent works: the thinking glyph, and in Low Power Mode the still dot (no loop at
     /// all); leaving it brings the glyph back.
     func testAWorkingAgentsRowKeepsAStillDotInLowPowerMode() async throws {
         let row = ChatConversation(key: ChatConversationKey(host: UUID(), node: "a"), terminal: 1, hostName: "studio",
                                    name: "Billing webhooks", space: nil, spaceNode: nil, cwd: nil,
-                                   binding: HelperTopology.Binding(session: "a", transcript: nil, pid: nil, start: nil, executable: nil),
+                                   chat: 1,
                                    summary: ChatConversationSummary(),
                                    urgency: PaneUrgency(waiting: false, working: true, unread: false), muted: false, unread: false)
         XCTAssertEqual(row.dot, .working)
@@ -233,4 +252,3 @@ final class ChatMotionTests: XCTestCase {
         }
     }
 }
-

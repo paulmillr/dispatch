@@ -3,20 +3,20 @@ import SwiftUI
 // iPad, third pass: the Mac's layout. The sidebar is the Spaces tree alone (no bottom bar; New and Edit in its bar
 // row). The detail column opens with the space's tab strip: one glass track of tab pills (state dot, agent or
 // terminal glyph, title) spanning the strip, the pills sharing it equally as the Mac's tabs do, "+" after it, and the mode button at the trailing end (`PadModeButton`): the shown
-// mode's glyph and title, its menu Terminal, Chat, Files, Review (its count) and Commits, as the Mac's and the phone's.
+// mode's glyph and title, its menu Terminal, Chat, Files and Commits, as the Mac's and the phone's.
 // No title header, no capsule.
 
 enum PadMode: Int, CaseIterable, Identifiable {
-    case terminal, chat, files, review, commits
+    case terminal, chat, files, commits
     var id: Int { rawValue }
     var symbol: String {
         switch self {
         case .terminal: "apple.terminal"; case .chat: "dispatch.chat"; case .files: "folder"
-        case .review: "pencil.and.list.clipboard"; case .commits: "clock.arrow.circlepath"
+        case .commits: "clock.arrow.circlepath"
         }
     }
     var title: String {
-        switch self { case .terminal: "Terminal"; case .chat: "Chat"; case .files: "Files"; case .review: "Review"; case .commits: "Commits" }
+        switch self { case .terminal: "Terminal"; case .chat: "Chat"; case .files: "Files"; case .commits: "Commits" }
     }
 }
 
@@ -24,13 +24,14 @@ enum PadMode: Int, CaseIterable, Identifiable {
 struct PadStrip: View {
     var mode: PadMode = .files
     var selectedTab = 0
-    var reviewBadge: Int? = 3
     /// The sidebar hidden: its toggle with the needs-you count leads the strip, then the space's name.
     var sidebarHidden = false
+    /// Beside the rail (`PadRail`), which has the toggle: the space's name alone.
+    @Environment(\.padBesideRail) private var besideRail
     var body: some View {
         HStack(spacing: 10) {
-            if sidebarHidden {
-                SidebarPill()
+            if sidebarHidden { SidebarPill() }
+            if sidebarHidden || besideRail {
                 HStack(spacing: 6) {
                     Image(systemName: "apple.logo").font(.caption).foregroundStyle(hostTint)
                     Text("app").font(.subheadline.weight(.semibold))
@@ -93,7 +94,7 @@ struct PadStrip: View {
     }
 }
 
-/// The detail column under the strip: the mode's context row (Files, Review, Commits), an optional banner, the content.
+/// The detail column under the strip: the mode's context row (Files, Commits), an optional banner, the content.
 struct PadStripShell<Content: View, Context: View, Trailing: View>: View {
     let mode: PadMode
     var selectedTab = 0
@@ -151,7 +152,6 @@ struct PadStripScreen: View {
                 case .terminal: PadStripTerminal(sidebarHidden: sidebarHidden)
                 case .chat: PadStripChat(sidebarHidden: sidebarHidden)
                 case .files: PadStripFiles(sidebarHidden: sidebarHidden)
-                case .review: PadStripReview(empty: empty)
                 case .commits: PadStripCommits(empty: empty)
                 }
             }
@@ -186,25 +186,6 @@ struct PadStripFiles: View {
                     Text("9 items").font(.footnote).foregroundStyle(.tertiary).padding(.top, 14)
                 }
             }
-        }
-    }
-}
-
-struct PadStripReview: View {
-    var empty = false
-    var body: some View {
-        PadStripShell(mode: .review, selectedTab: 1) {
-            HStack(spacing: 4) {
-                Text(MockGit.branch).font(.subheadline.weight(.semibold))
-                Text("· 8 files").font(.subheadline).foregroundStyle(.secondary)
-                Counts(add: MockGit.additions, del: MockGit.deletions, font: .system(.subheadline, design: .monospaced))
-            }
-            .lineLimit(1)
-        } trailing: {
-            CreateReviewPill()
-            BarButton(symbol: "magnifyingglass")
-        } content: {
-            PadReviewBody(empty: empty)
         }
     }
 }

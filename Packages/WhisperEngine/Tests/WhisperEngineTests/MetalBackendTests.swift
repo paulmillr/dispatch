@@ -547,13 +547,16 @@ final class MetalBackendTests: XCTestCase {
     XCTAssertEqual(fresh.statistics.dispatches, 0, "init's own work is not in the caller's statistics")
   }
 
-  func testKernelSourcesAreLocatedWithoutBundleModule() throws {
-    let directory = try MetalKernelLibrary.kernelDirectory()
-    for name in MetalKernelLibrary.sourceFiles {
-      XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path), name)
+  /// The kernels are built into the code (Package.swift), each as its file is, so an app needs no resource bundle.
+  func testKernelSourcesAreBuiltIn() throws {
+    let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../Sources/WhisperEngine/Kernels").standardizedFileURL
+    let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "PROVENANCE.md" && !$0.hasPrefix(".") }
+    XCTAssertEqual(Set(MetalKernelLibrary.sourceFiles.map(\.name)), Set(files))
+    for (name, text) in MetalKernelLibrary.sourceFiles {
+      XCTAssertEqual(Data(text), try Data(contentsOf: folder.appendingPathComponent(name)), name)
     }
-    XCTAssertFalse(MetalKernelLibrary.kernelDirectoryCandidates().isEmpty)
-    XCTAssertFalse(try MetalKernelLibrary.source().isEmpty)
+    XCTAssertFalse(MetalKernelLibrary.source().contains("#include \""), "each header appears once, in dependency order")
   }
 
   func testRecordedFailureSurfacesOnceAndSkipsDispatches() throws {

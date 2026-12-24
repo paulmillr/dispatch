@@ -1,3 +1,4 @@
+import DispatchCore
 import XCTest
 #if canImport(AppKit)
 @testable import DispatchApp
@@ -5,81 +6,73 @@ import XCTest
 @testable import DispatchMobile
 #endif
 
-@MainActor final class ChatDraftTests: XCTestCase {
+@MainActor final class ChatDraftTests: RecordedCase {
     private func collection(_ store: ChatDraftMemoryStore = ChatDraftMemoryStore()) -> ChatDraftCollection {
         ChatDraftCollection(repository: ChatDraftRepository(store: store))
     }
-    /// Drafts nobody edited for 30 days are gone at the next read; newer ones, and a conversation's newer drafts, stay.
-    func testUntouchedDraftsExpire() throws {
+    /// A draft nobody edited for 30 days is gone at the next read; an older file's saved drafts fold into the one
+    /// draft, oldest first, kept while any part of it is newer.
+    func testUntouchedDraftsExpireAndSavedDraftsFoldIntoOne() throws {
         let store = ChatDraftMemoryStore(), old = Date().addingTimeInterval(-31 * 24 * 3600)
         var stale = ChatDraft(text: "old working"); stale.modified = old
-        var kept = ChatDraft(text: "old saved"); kept.modified = old
+        var kept = ChatDraft(text: "old saved"); kept.modified = old.addingTimeInterval(60)
         let recent = ChatDraft(text: "recent saved")
         store.buckets = [
             "gone": ChatDraftBucket(working: stale, saved: [kept], selected: kept.id),
-            "mixed": ChatDraftBucket(working: stale, saved: [kept, recent], selected: kept.id),
+            "mixed": ChatDraftBucket(working: stale, saved: [recent, kept], selected: kept.id),
         ]
         let repository = ChatDraftRepository(store: store)
         XCTAssertEqual(Set(repository.buckets.keys), ["mixed"])
         let mixed = try XCTUnwrap(repository.buckets["mixed"])
-        XCTAssertEqual(mixed.saved.map(\.text), ["recent saved"])
-        XCTAssertTrue(mixed.working.isEmpty)
-        XCTAssertNil(mixed.selected, "The selected draft expired")
+        XCTAssertEqual(mixed.working.text, "old working\n\nold saved\n\nrecent saved")
+        XCTAssertTrue(mixed.working.multiline)
+        XCTAssertTrue(mixed.saved.isEmpty); XCTAssertNil(mixed.selected)
     }
 
-    func testKeepSwitchEditRenameDeleteAndStickyMultiline() throws {
-        let drafts = collection()
+    /// One draft: its text, selection and editor mode are kept as typed, and come back with the conversation.
+    func testTheDraftKeepsTextSelectionAndEditorMode() throws {
+        let store = ChatDraftMemoryStore(), drafts = collection(store)
+        drafts.bind(host: "ssh:stable-host", agent: "pi", conversation: "conversation")
         drafts.edit(text: "\nFirst 🧑🏽‍💻\nsecond", multiline: true, selection: NSRange(location: 2, length: 2))
-        XCTAssertTrue(drafts.current.multiline)
-        drafts.keep()
-        XCTAssertFalse(drafts.current.multiline); XCTAssertTrue(drafts.current.isEmpty)
-        let id = try XCTUnwrap(drafts.saved.first?.id)
-        XCTAssertEqual(drafts.saved.first?.label, "First 🧑🏽‍💻")
-        drafts.edit(text: "unfinished")
-        drafts.select(id)
-        XCTAssertEqual(drafts.current.selection, NSRange(location: 2, length: 2))
         drafts.edit(text: "one line")
-        XCTAssertTrue(drafts.current.multiline)
-        XCTAssertEqual(drafts.saved.map(\.id), [id])
-        drafts.rename(id, title: "Custom")
-        XCTAssertEqual(drafts.current.label, "Custom")
-        drafts.navigate(1); XCTAssertEqual(drafts.current.text, "unfinished")
-        drafts.navigate(-1); XCTAssertEqual(drafts.current.text, "one line")
-        drafts.keep()
-        XCTAssertTrue(drafts.current.isEmpty)
-        XCTAssertEqual(drafts.saved.map(\.text), ["one line", "unfinished"])
-        drafts.delete(id); XCTAssertEqual(drafts.saved.count, 1)
-        drafts.undoDelete(); XCTAssertEqual(drafts.saved.first?.id, id)
-        drafts.edit(text: " \n "); drafts.keep(); XCTAssertEqual(drafts.saved.count, 2)
+        XCTAssertTrue(drafts.current.multiline, "editor mode stays until it is left")
+        drafts.persist(flush: true)
+        let reopened = collection(store)
+        reopened.bind(host: "ssh:stable-host", agent: "pi", conversation: "conversation")
+        XCTAssertEqual(reopened.current.text, "one line"); XCTAssertTrue(reopened.current.multiline)
+        XCTAssertEqual(reopened.current.selection, NSRange(location: 2, length: 2))
+        reopened.discard()
+        XCTAssertTrue(reopened.current.isEmpty); XCTAssertFalse(reopened.current.multiline, "a new draft starts out of editor mode")
     }
-    func testIsolationMigrationReconnectAndRecoveryMenu() throws {
-        let store = ChatDraftMemoryStore(), repository = ChatDraftRepository(store: ChatDraftMemoryStore())
+
+    /// The draft follows the tab: into the conversation discovery names, and into another the tab moves to (after
+    /// that conversation's own draft), leaving none behind.
+    func testTheDraftFollowsTheTabIntoAnotherConversation() throws {
+        let repository = ChatDraftRepository(store: ChatDraftMemoryStore())
         let drafts = ChatDraftCollection(repository: repository)
-        drafts.edit(text: "before identity"); drafts.keep(); drafts.edit(text: "working")
+        drafts.edit(text: "before identity")
         let provisional = drafts.scope
         drafts.bind(host: "local", agent: "codex", conversation: "one")
         XCTAssertNil(repository.buckets[provisional])
-        XCTAssertEqual(drafts.saved.map(\.text), ["before identity"])
-        XCTAssertEqual(drafts.current.text, "working")
-        let original = drafts.scope
-        drafts.bind(host: "ssh:host", agent: "codex", conversation: "one")
-        XCTAssertTrue(drafts.current.isEmpty)
-        drafts.edit(text: "remote")
-        drafts.bind(host: "local", agent: "codex", conversation: "one")
-        XCTAssertEqual(drafts.scope, original); XCTAssertEqual(drafts.current.text, "working")
-        drafts.bind(host: "local", agent: "claude", conversation: "one")
-        XCTAssertTrue(drafts.current.isEmpty)
-        XCTAssertTrue(drafts.recoverable.contains(original))
-        drafts.recover(original); XCTAssertEqual(drafts.saved.map(\.text), ["before identity", "working"])
-        XCTAssertNil(repository.buckets[original])
-        let first = collection(store)
-        first.bind(host: "ssh:stable-host", agent: "pi", conversation: "conversation")
-        first.edit(text: "reconnect\ntext", multiline: true); first.persist(flush: true)
-        let reopened = collection(store)
-        reopened.bind(host: "ssh:stable-host", agent: "pi", conversation: "conversation")
-        XCTAssertEqual(reopened.current.text, "reconnect\ntext"); XCTAssertTrue(reopened.current.multiline)
+        XCTAssertEqual(drafts.current.text, "before identity")
+        let one = drafts.scope
+        drafts.bind(host: "local", agent: "codex", conversation: "two")
+        XCTAssertEqual(drafts.current.text, "before identity", "it went along")
+        XCTAssertNil(repository.buckets[one], "nothing left behind")
+        let other = ChatDraftCollection(repository: repository)
+        other.bind(host: "local", agent: "claude", conversation: "three"); other.edit(text: "three's own")
+        other.bind(host: "local", agent: "claude", conversation: "elsewhere")
+        other.discard(); other.persist(flush: true)
+        drafts.bind(host: "local", agent: "claude", conversation: "three")
+        XCTAssertEqual(drafts.current.text, "before identity", "an empty conversation takes the tab's draft")
+        drafts.discard()
+        drafts.bind(host: "local", agent: "codex", conversation: "two")
+        XCTAssertTrue(drafts.current.isEmpty, "an empty draft carries nothing")
     }
-    func testDeliveryFailureTargetsOriginalRevisionAndConversation() throws {
+
+    /// A failed send comes back ahead of what was typed since, once however often it fails; a send that fails after
+    /// the tab moved on comes back there; a command sent without consuming the draft leaves later typing alone.
+    func testFailedDeliveryComesBackAheadOfNewerTyping() throws {
         let drafts = collection()
         drafts.bind(host: "local", agent: "codex", conversation: "first")
         drafts.edit(text: "send this")
@@ -87,71 +80,47 @@ import XCTest
         XCTAssertTrue(drafts.current.isEmpty)
         drafts.edit(text: "newer text")
         drafts.finish(delivery, success: false)
-        XCTAssertEqual(drafts.current.text, "newer text")
-        XCTAssertEqual(drafts.saved.map(\.text), ["send this"])
+        XCTAssertEqual(drafts.current.text, "send this\n\nnewer text")
         drafts.finish(delivery, success: false)
-        XCTAssertEqual(drafts.saved.count, 1, "A completion is idempotent")
+        XCTAssertEqual(drafts.current.text, "send this\n\nnewer text", "A completion is idempotent")
+        drafts.discard(); drafts.edit(text: "in the first")
         let next = try XCTUnwrap(drafts.prepareDelivery(consume: true))
         drafts.bind(host: "local", agent: "codex", conversation: "second")
         drafts.edit(text: "second conversation")
         drafts.finish(next, success: false)
-        XCTAssertEqual(drafts.current.text, "second conversation"); XCTAssertTrue(drafts.saved.isEmpty)
-        drafts.bind(host: "local", agent: "codex", conversation: "first")
-        XCTAssertEqual(drafts.saved.map(\.text), ["send this", "newer text"])
-        drafts.select(drafts.saved[0].id)
+        XCTAssertEqual(drafts.current.text, "in the first\n\nsecond conversation")
+        XCTAssertTrue(drafts.repository.buckets.values.allSatisfy { $0.recovery.isEmpty })
+        drafts.discard(); drafts.edit(text: "/status")
         let command = try XCTUnwrap(drafts.prepareDelivery(consume: false))
         drafts.edit(text: "edited during send")
         drafts.finish(command, success: true)
         XCTAssertEqual(drafts.current.text, "edited during send")
     }
-    func testFailedDeliveryDoesNotDuplicateUnchangedSavedDraftAfterSelectionChanges() throws {
-        let drafts = collection()
-        drafts.edit(text: "Original"); drafts.keep()
-        let original = try XCTUnwrap(drafts.saved.first)
-        drafts.select(original.id)
-        let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-        drafts.select(nil); drafts.edit(text: "New working text")
-        drafts.finish(delivery, success: false)
-        XCTAssertEqual(drafts.saved, [original])
-        XCTAssertEqual(drafts.current.text, "New working text")
-    }
 
-    func testProvisionalReconnectPreservesSelectedReplacementDraftWithEmptyWorkingBuffer() throws {
-        let drafts = collection()
-        drafts.edit(text: "Retained conversation draft")
-        let retained = drafts.scope
-        drafts.beginProvisional()
-        drafts.edit(text: "Replacement draft"); drafts.keep()
-        let replacement = try XCTUnwrap(drafts.saved.first)
-        drafts.select(replacement.id)
-        drafts.resumeProvisional(retained)
-        XCTAssertEqual(drafts.scope, retained)
-        XCTAssertEqual(drafts.selected, replacement.id)
-        XCTAssertEqual(drafts.current.text, "Replacement draft")
-        XCTAssertEqual(drafts.bucket.working.text, "Retained conversation draft")
-        XCTAssertEqual(drafts.saved.map(\.text), ["Replacement draft"])
-    }
-
-    func testConversationDiscoveryKeepsNewWorkingTextVisibleAlongsideRetainedDrafts() throws {
-        for retainedSelection in [false, true] {
+    /// Two deliveries of one revision (a steer's) that both fail bring it back once; an unchanged draft adds nothing.
+    func testRepeatedFailedDeliveriesRestoreOneRevision() throws {
+        for switchConversation in [false, true] {
             let drafts = collection()
-            drafts.bind(host: "local", agent: "codex", conversation: "known")
-            drafts.edit(text: "Retained saved"); drafts.keep()
-            let saved = try XCTUnwrap(drafts.saved.first)
-            drafts.edit(text: "Retained working")
-            if retainedSelection { drafts.select(saved.id) }
-            drafts.beginProvisional()
-            drafts.edit(text: "Typed before discovery", selection: NSRange(location: 6, length: 3))
-            let visible = drafts.current
-            drafts.bind(host: "local", agent: "codex", conversation: "known")
-            XCTAssertEqual(drafts.current, visible)
-            XCTAssertNil(drafts.selected)
-            XCTAssertEqual(drafts.saved.map(\.text), ["Retained saved", "Retained working"])
-            XCTAssertEqual(Set((drafts.saved + [drafts.bucket.working]).map(\.id)).count, 3)
+            drafts.bind(host: "local", agent: "codex", conversation: "first")
+            drafts.edit(text: "Submitted version")
+            let first = try XCTUnwrap(drafts.prepareDelivery(consume: false))
+            let second = try XCTUnwrap(drafts.prepareDelivery(consume: false))
+            drafts.edit(text: "Newer edit")
+            if switchConversation { drafts.bind(host: "local", agent: "codex", conversation: "second") }
+            drafts.finish(first, success: false)
+            drafts.finish(second, success: false)
+            XCTAssertEqual(drafts.current.text, "Submitted version\n\nNewer edit")
         }
+        let drafts = collection()
+        drafts.edit(text: "Unchanged")
+        let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
+        drafts.finish(delivery, success: false)
+        XCTAssertEqual(drafts.current.text, "Unchanged")
     }
 
-    func testPendingDeliveryFollowsProvisionalReconnectAndDiscoveryWithoutReplacingNewTyping() throws {
+    /// A send under way when discovery or a provisional reconnect moves the draft ends in the conversation it went
+    /// to: its success leaves the new typing alone, its failure puts it back ahead.
+    func testPendingDeliveryFollowsProvisionalReconnectAndDiscovery() throws {
         for consume in [false, true] {
             for success in [false, true] {
                 let store = ChatDraftMemoryStore(), drafts = collection(store)
@@ -163,178 +132,98 @@ import XCTest
                 drafts.beginProvisional()
                 drafts.edit(text: "Submitted text")
                 let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: consume))
-                drafts.edit(text: "New typing", selection: NSRange(location: 2, length: 3))
-                let current = drafts.current
+                drafts.edit(text: "New typing")
                 drafts.resumeProvisional(retained)
                 drafts.bind(host: "local", agent: "codex", conversation: "known")
-                XCTAssertEqual(drafts.current, current)
+                let typed = "Known working draft\n\nRetained provisional draft\n\nNew typing"
+                XCTAssertEqual(drafts.current.text, typed)
                 drafts.finish(delivery, success: success)
                 drafts.finish(delivery, success: success)
-                XCTAssertEqual(drafts.current, current)
-                XCTAssertEqual(drafts.saved.map(\.text), ["Retained provisional draft", "Known working draft"] + (success ? [] : ["Submitted text"]))
+                XCTAssertEqual(drafts.current.text, success ? typed : "Submitted text\n\n" + typed)
                 XCTAssertTrue(drafts.bucket.recovery.isEmpty)
                 XCTAssertNil(drafts.repository.buckets[delivery.scope])
                 let restarted = collection(store)
                 restarted.bind(host: "local", agent: "codex", conversation: "known")
-                XCTAssertEqual(restarted.current, current)
-                XCTAssertEqual(restarted.saved, drafts.saved)
+                XCTAssertEqual(restarted.current.text, drafts.current.text)
             }
         }
     }
 
-    func testUndoDeletionAfterFailedDeliveryDoesNotDuplicateRestoredDraft() throws {
-        for occupied in [false, true] {
-            let drafts = collection()
-            drafts.edit(text: "Submitted"); drafts.keep()
-            let original = try XCTUnwrap(drafts.saved.first)
-            drafts.select(original.id)
-            let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-            drafts.delete(original.id)
-            if occupied { drafts.edit(text: "New working draft") }
-            drafts.finish(delivery, success: false)
-            drafts.undoDelete()
-            let records = drafts.saved + [drafts.bucket.working]
-            XCTAssertEqual(records.filter { $0.revision == original.revision }.count, 1)
-            XCTAssertEqual(Set(records.map(\.id)).count, records.count)
-            XCTAssertEqual(drafts.current.text, occupied ? "New working draft" : "Submitted")
-            XCTAssertFalse(drafts.canUndoDelete)
-        }
-    }
-
-    func testUndoDeletionAfterEditingFailedDeliverySnapshotKeepsBothVersionsSelectable() throws {
-        let drafts = collection()
-        drafts.edit(text: "Submitted"); drafts.keep()
-        let original = try XCTUnwrap(drafts.saved.first)
-        drafts.select(original.id)
-        let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-        drafts.delete(original.id)
-        drafts.finish(delivery, success: false)
-        drafts.edit(text: "Edited restored draft")
-        drafts.undoDelete()
-        XCTAssertEqual(drafts.current.text, "Edited restored draft")
-        XCTAssertEqual(drafts.saved.map(\.text), ["Submitted"])
-        XCTAssertNotEqual(drafts.saved.first?.id, drafts.current.id)
-        drafts.keep()
-        XCTAssertEqual(Set(drafts.saved.map(\.id)).count, 2)
-    }
-
-    func testDeliveryCompletionAfterConversationSwitchPreservesEditedSelectionAndFailedSnapshot() throws {
-        for success in [true, false] {
-            let drafts = collection()
-            drafts.bind(host: "local", agent: "codex", conversation: "first")
-            drafts.edit(text: "Original"); drafts.keep()
-            let original = try XCTUnwrap(drafts.saved.first)
-            drafts.select(original.id)
-            let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-            drafts.edit(text: "Edited during send")
-            drafts.bind(host: "local", agent: "codex", conversation: "second")
-            drafts.finish(delivery, success: success)
-            drafts.bind(host: "local", agent: "codex", conversation: "first")
-            XCTAssertEqual(drafts.selected, original.id)
-            XCTAssertEqual(drafts.current.text, "Edited during send")
-            XCTAssertEqual(drafts.saved.map(\.text), success ? ["Edited during send"] : ["Edited during send", "Original"])
-            XCTAssertEqual(Set(drafts.saved.map(\.id)).count, drafts.saved.count)
-        }
-    }
-
-    func testFailedDeliveryRestoredToWorkingBufferHasDistinctIdentityFromEditedSavedDraft() throws {
-        let drafts = collection()
-        drafts.edit(text: "Original"); drafts.keep()
-        let original = try XCTUnwrap(drafts.saved.first)
-        drafts.select(original.id)
-        let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-        drafts.edit(text: "Edited saved draft")
-        drafts.select(nil)
-        drafts.finish(delivery, success: false)
-        XCTAssertEqual(drafts.current.text, "Original")
-        XCTAssertEqual(drafts.saved.map(\.text), ["Edited saved draft"])
-        XCTAssertNotEqual(drafts.current.id, original.id)
-        drafts.keep()
-        XCTAssertEqual(Set(drafts.saved.map(\.id)).count, 2)
+    /// The iPhone's queue edit sets the draft aside, on disk, and brings it back after whatever the edit left.
+    func testQueueEditSetsTheDraftAsideAndBringsItBack() throws {
+        let store = ChatDraftMemoryStore(), drafts = collection(store)
+        drafts.bind(host: "ios:phone", agent: "codex", conversation: "queue")
+        drafts.edit(text: "half written")
+        drafts.setAside()
+        XCTAssertTrue(drafts.current.isEmpty)
+        drafts.edit(text: "queued message, edited")
+        drafts.discard(); drafts.bringBackAside()
+        XCTAssertEqual(drafts.current.text, "half written")
+        drafts.setAside(); drafts.edit(text: "kept edit")
+        drafts.bringBackAside()
+        XCTAssertEqual(drafts.current.text, "kept edit\n\nhalf written")
+        drafts.discard(); drafts.edit(text: "aside at quit"); drafts.setAside(); drafts.persist(flush: true)
+        let restarted = collection(store)
+        restarted.bind(host: "ios:phone", agent: "codex", conversation: "queue")
+        XCTAssertEqual(restarted.current.text, "aside at quit", "an edit the app quit in brings the draft back")
     }
 
     #if canImport(AppKit)
-    func testAtomicJSONRoundTripAndRestartNeverQueuesSnapshots() throws {
-        let url = System.temporary.appendingPathComponent(System.uuid().uuidString).appendingPathComponent("drafts.json")
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let store = ChatDraftFileStore(url: url)
-        let drafts = ChatDraftCollection(repository: ChatDraftRepository(store: store))
+    func testStoredRoundTripAndRestartNeverQueuesSnapshots() throws {
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let url = directory.appendingPathComponent("durable.sqlite")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        func store() throws -> ChatDraftSQLiteStore {
+            ChatDraftSQLiteStore(store: try SQLiteKeyValueStore(url: url, disposable: false), legacyURL: nil)
+        }
+        let drafts = ChatDraftCollection(repository: ChatDraftRepository(store: try store()))
         drafts.bind(host: "local", agent: "codex", conversation: "same")
-        drafts.edit(text: "in flight\nλ", selection: NSRange(location: 1, length: 3)); drafts.keep()
-        let record = try XCTUnwrap(drafts.saved.first)
-        drafts.select(record.id)
+        drafts.edit(text: "in flight\nλ", selection: NSRange(location: 1, length: 3))
         _ = try XCTUnwrap(drafts.prepareDelivery(consume: true))
         drafts.edit(text: "typing"); drafts.persist(flush: true)
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
-        let restarted = ChatSession(id: System.uuid(), draftRepository: ChatDraftRepository(store: store))
-        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let restarted = ChatSession(id: System.uuid(), draftRepository: ChatDraftRepository(store: try store()))
         restarted.sessionID = "same"
-        XCTAssertEqual(restarted.draft, "typing")
-        XCTAssertEqual(restarted.drafts.saved, [record])
+        // A delivery the quit did not see end comes back in the draft, never queued.
+        XCTAssertEqual(restarted.draft, "in flight\nλ\n\ntyping")
         XCTAssertTrue(restarted.queuedMessages.isEmpty); XCTAssertNil(restarted.submissionID)
         restarted.drafts.persist(flush: true)
-        let again = ChatSession(id: System.uuid(), draftRepository: ChatDraftRepository(store: store)); again.sessionID = "same"
-        XCTAssertEqual(again.drafts.saved, [record])
+        let again = ChatSession(id: System.uuid(), draftRepository: ChatDraftRepository(store: try store())); again.sessionID = "same"
+        XCTAssertEqual(again.draft, "in flight\nλ\n\ntyping")
     }
     #endif
+
+    /// An older build's `drafts.json` moves into the store once, and goes.
+    func testLegacyFileMovesIntoTheStoreOnce() throws {
+        struct Legacy: Encodable { var version = 1; var buckets: [String: ChatDraftBucket] }
+        let url = System.temporary.appendingPathComponent(System.uuid().uuidString + "-drafts.json")
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
+        var bucket = ChatDraftBucket(); bucket.working.text = "from the old file"
+        try JSONEncoder().encode(Legacy(buckets: ["scope": bucket])).write(to: url)
+        let kv = try SQLiteKeyValueStore.inMemory(disposable: false)
+        XCTAssertEqual(try ChatDraftSQLiteStore(store: kv, legacyURL: url).load()["scope"]?.working.text, "from the old file")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try ChatDraftSQLiteStore(store: kv, legacyURL: url).load()["scope"]?.working.text, "from the old file")
+    }
 
     func testRestartRecoversRepeatedPendingRevisionOnlyOnceAlongsideNewerEdit() throws {
         let store = ChatDraftMemoryStore()
         let drafts = collection(store)
         drafts.bind(host: "local", agent: "codex", conversation: "repeat-send")
-        drafts.edit(text: "Submitted version"); drafts.keep()
-        let original = try XCTUnwrap(drafts.saved.first)
-        drafts.select(original.id)
+        drafts.edit(text: "Submitted version")
         _ = try XCTUnwrap(drafts.prepareDelivery(consume: false))
         _ = try XCTUnwrap(drafts.prepareDelivery(consume: false))
         drafts.edit(text: "Newer edit"); drafts.persist(flush: true)
         let restarted = collection(store)
         restarted.bind(host: "local", agent: "codex", conversation: "repeat-send")
-        XCTAssertEqual(restarted.current.text, "Newer edit")
-        XCTAssertEqual(restarted.saved.map(\.text), ["Newer edit", "Submitted version"])
-        XCTAssertEqual(Set(restarted.saved.map(\.id)).count, 2)
+        XCTAssertEqual(restarted.current.text, "Submitted version\n\nNewer edit")
         restarted.persist(flush: true)
         let again = collection(store)
         again.bind(host: "local", agent: "codex", conversation: "repeat-send")
-        XCTAssertEqual(again.saved, restarted.saved)
+        XCTAssertEqual(again.current.text, restarted.current.text)
     }
 
-    func testRepeatedFailedDeliveriesRestoreOneRevisionInActiveAndInactiveConversation() throws {
-        for switchConversation in [false, true] {
-            let drafts = collection()
-            drafts.bind(host: "local", agent: "codex", conversation: "first")
-            drafts.edit(text: "Submitted version"); drafts.keep()
-            drafts.select(try XCTUnwrap(drafts.saved.first).id)
-            let first = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-            let second = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-            drafts.edit(text: "Newer edit")
-            if switchConversation { drafts.bind(host: "local", agent: "codex", conversation: "second") }
-            drafts.finish(first, success: false)
-            drafts.finish(second, success: false)
-            drafts.bind(host: "local", agent: "codex", conversation: "first")
-            XCTAssertEqual(drafts.saved.map(\.text), ["Newer edit", "Submitted version"])
-            XCTAssertEqual(drafts.current.text, "Newer edit")
-        }
-    }
-
-    func testManualRecoveryDeduplicatesPendingVersionsWithoutReplacingDestinationDraft() throws {
-        let drafts = collection()
-        drafts.bind(host: "local", agent: "codex", conversation: "first")
-        drafts.edit(text: "Submitted version"); drafts.keep()
-        drafts.select(try XCTUnwrap(drafts.saved.first).id)
-        _ = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-        _ = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-        drafts.edit(text: "Newer edit")
-        let source = drafts.scope
-        drafts.bind(host: "local", agent: "codex", conversation: "second")
-        drafts.edit(text: "Destination draft")
-        drafts.recover(source)
-        XCTAssertEqual(drafts.current.text, "Destination draft")
-        XCTAssertEqual(drafts.saved.map(\.text), ["Newer edit", "Submitted version"])
-        XCTAssertEqual(Set(drafts.saved.map(\.id)).count, 2)
-        XCTAssertFalse(drafts.recoverable.contains(source))
-    }
     func testWriteFailurePreservesVisibleDraftAndCanRetry() throws {
         final class FailingStore: ChatDraftPersistence {
             var fail = true
@@ -409,14 +298,17 @@ extension ChatDraftTests {
         XCTAssertEqual(store.buckets[old]?.working.text, "old conversation")
     }
     #endif
-    func testSuccessfulCommandConsumesItsSavedRevisionAfterSwitchingDrafts() throws {
+    func testSuccessfulCommandConsumesItsRevisionOnly() throws {
         let drafts = ChatDraftCollection(repository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        drafts.edit(text: "/status"); drafts.keep()
-        let id = try XCTUnwrap(drafts.saved.first?.id); drafts.select(id)
+        drafts.edit(text: "/status")
         let delivery = try XCTUnwrap(drafts.prepareDelivery(consume: false))
-        drafts.select(nil); drafts.edit(text: "next")
         drafts.finish(delivery, success: true)
-        XCTAssertEqual(drafts.current.text, "next"); XCTAssertTrue(drafts.saved.isEmpty)
+        XCTAssertTrue(drafts.current.isEmpty, "the command sent is consumed")
+        drafts.edit(text: "/status")
+        let again = try XCTUnwrap(drafts.prepareDelivery(consume: false))
+        drafts.edit(text: "next")
+        drafts.finish(again, success: true)
+        XCTAssertEqual(drafts.current.text, "next")
     }
     func testRetryAfterReadFailurePreservesDiskDraftsAlongsideNewTyping() throws {
         final class Store: ChatDraftPersistence {
@@ -431,7 +323,6 @@ extension ChatDraftTests {
         }
         let seed = collection()
         seed.bind(host: "local", agent: "codex", conversation: "existing")
-        seed.edit(text: "Saved before restart"); seed.keep()
         seed.edit(text: "Earlier working text"); seed.persist(flush: true)
         _ = try XCTUnwrap(seed.prepareDelivery(consume: true))
         seed.edit(text: "Newer disk working text"); seed.persist(flush: true)
@@ -443,34 +334,26 @@ extension ChatDraftTests {
         store.readable = true
         drafts.persist(flush: true)
         XCTAssertNil(repository.error)
+        // The disk's draft, read only now, comes in ahead of the typing at the next save.
         drafts.edit(text: "Continued typing"); drafts.persist(flush: true)
-        let texts = Set(store.buckets.values.flatMap { $0.saved.map(\.text) + [$0.working.text] })
-        XCTAssertTrue(texts.isSuperset(of: ["Saved before restart", "Earlier working text", "Newer disk working text", "Continued typing"]))
-        XCTAssertEqual(drafts.current.text, "Continued typing")
+        let expected = "Earlier working text\n\nNewer disk working text\n\nContinued typing"
+        XCTAssertEqual(drafts.current.text, expected)
+        XCTAssertFalse(store.buckets.keys.contains { $0.hasPrefix("recovered:") })
         let restarted = ChatDraftCollection(repository: ChatDraftRepository(store: store))
         restarted.bind(host: "local", agent: "codex", conversation: "existing")
-        XCTAssertEqual(restarted.current.text, "Continued typing")
-        XCTAssertEqual(restarted.recoverable.count, 1)
-        for key in restarted.recoverable { restarted.recover(key) }
-        XCTAssertEqual(Set(restarted.saved.map(\.text)), ["Saved before restart", "Earlier working text", "Newer disk working text"])
-        XCTAssertEqual(restarted.saved.count, 3)
-        XCTAssertEqual(restarted.current.text, "Continued typing")
-        let reopened = ChatDraftCollection(repository: ChatDraftRepository(store: store))
-        reopened.bind(host: "local", agent: "codex", conversation: "existing")
-        XCTAssertEqual(reopened.saved.count, 3)
-        XCTAssertTrue(reopened.recoverable.isEmpty)
+        XCTAssertEqual(restarted.current.text, expected)
         XCTAssertTrue(store.buckets.values.allSatisfy { $0.recovery.isEmpty })
     }
 
     func testUnreadableStoreIsNotOverwrittenByAnEmptyCollection() throws {
-        let url = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let malformed = Data("existing damaged recovery".utf8); try malformed.write(to: url)
-        let repository = ChatDraftRepository(store: ChatDraftFileStore(url: url))
+        let kv = try SQLiteKeyValueStore.inMemory(disposable: false)
+        let malformed = Data("existing damaged recovery".utf8)
+        try kv.save(malformed, namespace: LocalStores.Namespace.drafts, key: "damaged")
+        let repository = ChatDraftRepository(store: ChatDraftSQLiteStore(store: kv, legacyURL: nil))
         let current = ChatDraftCollection(repository: repository)
-        current.edit(text: "still editable"); current.keep()
-        XCTAssertNotNil(repository.error); XCTAssertEqual(current.saved.first?.text, "still editable")
-        XCTAssertEqual(try Data(contentsOf: url), malformed)
+        current.edit(text: "still editable"); current.persist(flush: true)
+        XCTAssertNotNil(repository.error); XCTAssertEqual(current.current.text, "still editable")
+        XCTAssertEqual(try kv.loadAll(namespace: LocalStores.Namespace.drafts), ["damaged": malformed])
     }
 }
 
@@ -526,38 +409,28 @@ extension ChatDraftTests {
         XCTAssertFalse(drafts.shape.hasAttachments)
     }
 
-    /// An upload names the draft it was started for: it lands there whether that draft is the working one, a saved
-    /// one the user switched away from, or one of the conversation the collection showed before; a gone draft is nil.
+    /// An upload names the draft it was started for: it lands there while that draft is the current one, or in the
+    /// conversation the collection showed before; a sent or discarded draft is nil.
     func testAttachToADraftByIdentity() throws {
         let store = ChatDraftMemoryStore()
         let drafts = collection(store)
         drafts.bind(host: "local", agent: "claude", conversation: "first")
         let scope = drafts.scope
         drafts.edit(text: "kept")
-        let kept = drafts.current.id
-        drafts.keep()
         let working = drafts.current.id
-        XCTAssertEqual(drafts.attach([attachment("chart.png")], toDraft: kept, scope: scope), true)
-        XCTAssertTrue(drafts.current.attachments.isEmpty, "Not the draft shown now")
-        XCTAssertEqual(drafts.saved.first { $0.id == kept }?.attachments.map(\.name), ["chart.png"])
-        XCTAssertFalse(drafts.shape.hasAttachments)
-        XCTAssertEqual(drafts.shape.id, working)
         XCTAssertEqual(drafts.attach([attachment("deck.png")], toDraft: working, scope: scope), true)
         XCTAssertEqual(drafts.current.attachments.map(\.name), ["deck.png"])
         XCTAssertTrue(drafts.shape.hasAttachments)
+        XCTAssertEqual(drafts.shape.id, working)
+        XCTAssertEqual(try store.load()[scope]?.working.attachments.count, 1, "Saved at once")
 
-        // The chat moved to another conversation: the draft is in the first one's bucket, saved there.
-        drafts.bind(host: "local", agent: "claude", conversation: "second")
-        XCTAssertEqual(drafts.attach([attachment("notes.png")], toDraft: kept, scope: scope), true)
-        XCTAssertTrue(drafts.current.attachments.isEmpty)
-        XCTAssertEqual(drafts.repository.buckets[scope]?.saved.first { $0.id == kept }?.attachments.map(\.name),
-                       ["chart.png", "notes.png"])
-        XCTAssertEqual(try store.load()[scope]?.saved.first { $0.id == kept }?.attachments.count, 2, "Saved at once")
-
-        XCTAssertNil(drafts.attach([attachment("gone.png")], toDraft: System.uuid(), scope: drafts.scope), "Gone")
-        XCTAssertNil(drafts.attach([attachment("gone.png")], toDraft: kept, scope: "unknown"))
+        // A send consumed it: an upload started for it lands nowhere.
+        _ = try XCTUnwrap(drafts.prepareDelivery(consume: true))
+        XCTAssertNil(drafts.attach([attachment("late.png")], toDraft: working, scope: scope), "Gone")
+        XCTAssertNil(drafts.attach([attachment("gone.png")], toDraft: System.uuid(), scope: drafts.scope))
+        XCTAssertNil(drafts.attach([attachment("gone.png")], toDraft: working, scope: "unknown"))
         XCTAssertTrue(drafts.contains(drafts.current.id))
-        XCTAssertFalse(drafts.contains(kept))
+        XCTAssertFalse(drafts.contains(working))
     }
 
     func testFailedDeliveryRestoresTheAttachments() throws {
@@ -576,7 +449,6 @@ extension ChatDraftTests {
         let again = try XCTUnwrap(drafts.prepareDelivery(consume: true))
         drafts.finish(again, success: true)
         XCTAssertTrue(drafts.current.isEmpty)
-        XCTAssertTrue(drafts.saved.isEmpty)
     }
 }
 
@@ -587,10 +459,10 @@ extension ChatDraftTests {
         XCTAssertFalse(drafts.current.multiline, "a second line alone is no editor mode")
         drafts.edit(multiline: true); drafts.edit(text: "one line")
         XCTAssertTrue(drafts.current.multiline, "editor mode stays until it is left")
-        XCTAssertTrue(ChatDraftShape(ChatDraft(text: "/compact", multiline: true), hasSaved: false).command)
-        XCTAssertFalse(ChatDraftShape(ChatDraft(text: "/compact\nnow"), hasSaved: false).command, "more than one line is text")
+        XCTAssertTrue(ChatDraftShape(ChatDraft(text: "/compact", multiline: true)).command)
+        XCTAssertFalse(ChatDraftShape(ChatDraft(text: "/compact\nnow")).command, "more than one line is text")
 
-        drafts.keep()
+        drafts.discard()
         XCTAssertTrue(drafts.current.isEmpty)
         XCTAssertFalse(drafts.current.multiline, "a new draft starts out of editor mode")
     }

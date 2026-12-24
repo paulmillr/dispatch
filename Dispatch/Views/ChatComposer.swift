@@ -18,7 +18,6 @@ struct ChatComposer: NSViewRepresentable {
     var sendNow: (() -> Void)?
     var queueAction: ((UUID, String) -> Void)?
     var alternateSendChanged: ((Bool) -> Void)?
-    var showShortcuts: (() -> Void)?
     /// Attachments (ChatCoordinator.attach): whether the draft takes them now, files or image data to upload, and the
     /// open panel (⇧⌘A).
     var canAttach: () -> Bool = { false }
@@ -43,7 +42,7 @@ struct ChatComposer: NSViewRepresentable {
         text.textContainer?.widthTracksTextView = true
         text.delegate = context.coordinator; text.submit = submit; text.pickModel = pickModel
         text.interrupt = interrupt; text.canStop = canStop; text.exitChat = exitChat; text.exitPrompt = exitPrompt
-        text.sendNow = sendNow; text.queueAction = queueAction; text.showShortcuts = showShortcuts
+        text.sendNow = sendNow; text.queueAction = queueAction
         text.canAttach = canAttach; text.attach = attach; text.chooseAttachments = chooseAttachments
         text.session = session
         configureFocus(text)
@@ -119,7 +118,7 @@ struct ChatComposer: NSViewRepresentable {
         }
         text.submit = submit; text.pickModel = pickModel
         text.interrupt = interrupt; text.canStop = canStop; text.exitChat = exitChat; text.exitPrompt = exitPrompt
-        text.sendNow = sendNow; text.queueAction = queueAction; text.showShortcuts = showShortcuts
+        text.sendNow = sendNow; text.queueAction = queueAction
         text.canAttach = canAttach; text.attach = attach; text.chooseAttachments = chooseAttachments
         text.session = session
         configureFocus(text)
@@ -191,7 +190,6 @@ struct ChatComposer: NSViewRepresentable {
         private var exitArmedAt: TimeInterval?
         var queueAction: ((UUID, String) -> Void)?
         var pickModel: ((ChatModelPicker.Column, Bool) -> Void)?
-        var showShortcuts: (() -> Void)?
         var canAttach: () -> Bool = { false }
         var attach: (([ChatAttachmentSource]) -> Void)?
         var chooseAttachments: ((NSWindow?) -> Void)?
@@ -280,7 +278,7 @@ struct ChatComposer: NSViewRepresentable {
             // Chat tabs answer the same prefix keys as their terminal; ⌃B twice keeps the editor's ⌃B.
             if let session, !hasMarkedText(), TerminalRuntime.shared.workspace?.prefixKeys.handle(event, surface: session.id) == true { return }
             if commandCompletionShortcut(event) || latestMessagesShortcut(event) || commandReturnShortcut(event) { return }
-            if editorStopShortcut(event) || editorModeShortcut(event) || helpShortcut(event) || exitShortcut(event) || queueShortcut(event)
+            if editorStopShortcut(event) || editorModeShortcut(event) || exitShortcut(event) || queueShortcut(event)
                 || commandShortcut(event) || attachShortcut(event) { return }
             if event.keyCode == 53, !hasMarkedText(), !multiline,
                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -303,7 +301,7 @@ struct ChatComposer: NSViewRepresentable {
                 }
             }
             if commandCompletionShortcut(event) || latestMessagesShortcut(event) { return true }
-            if editorStopShortcut(event) || editorModeShortcut(event) || helpShortcut(event) || exitShortcut(event) || queueShortcut(event)
+            if editorStopShortcut(event) || editorModeShortcut(event) || exitShortcut(event) || queueShortcut(event)
                 || commandShortcut(event) || modelShortcut(event) || attachShortcut(event) { return true }
             return super.performKeyEquivalent(with: event)
         }
@@ -421,7 +419,6 @@ struct ChatComposer: NSViewRepresentable {
             }
             return false
         }
-        override func saveDraft() { session?.drafts.keep() }
         /// Esc twice stops the agent in editor mode as out of it (a queued message's edit first leaves editor mode, as
         /// before); only ⌘E, or Esc while nothing can be stopped, leaves editor mode.
         private func editorStopShortcut(_ event: NSEvent) -> Bool {
@@ -447,12 +444,6 @@ struct ChatComposer: NSViewRepresentable {
                   event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift],
                   canAttach(), let chooseAttachments else { return false }
             chooseAttachments(window); return true
-        }
-        private func helpShortcut(_ event: NSEvent) -> Bool {
-            guard !hasMarkedText(), event.keyCode == 44,
-                  event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-                  let showShortcuts else { return false }
-            showShortcuts(); return true
         }
         private func modelShortcut(_ event: NSEvent) -> Bool {
             guard !hasMarkedText(), session?.drafts.current.multiline != true,

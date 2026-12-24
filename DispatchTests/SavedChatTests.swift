@@ -5,7 +5,7 @@ import XCTest
 /// Settings › On launch › Reopen spaces and history saves each tab's chat as the app quits (`SavedChatStore`): what it
 /// had loaded, read once at the next launch, read-only until its agent binds again.
 @MainActor
-final class SavedChatTests: XCTestCase {
+final class SavedChatTests: RecordedCase {
     private func turns(_ count: Int, items: Int = 3, text: Int = 40, prefix: String = "turn") -> [ChatTurn] {
         let start = Date(timeIntervalSince1970: 1_750_000_000)
         return (0..<count).map { index in
@@ -44,7 +44,7 @@ final class SavedChatTests: XCTestCase {
 
     /// The file holds each chat as it was, is read once, and is private and excluded from backups; one too old, of
     /// another version or damaged gives nothing.
-    func testChatsRoundTripOnceAndOnlyWhileFresh() throws {
+    func testChatsRoundTripOnceAndOnlyWhileFresh() async throws {
         let store = SavedChatStore(url: directory().appendingPathComponent("saved-chats.json"))
         let first = System.uuid(), second = System.uuid()
         let saved = [(first, chat(turns: turns(5))), (second, chat(turns: turns(2, prefix: "other"), multiplexed: true))]
@@ -74,7 +74,7 @@ final class SavedChatTests: XCTestCase {
         try data.write(to: store.url)
         XCTAssertTrue(store.take().isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))
-        try System.write(Data("{\"version\":2}\n".utf8), to: store.url, permissions: 0o600)
+        try await System.write(Data("{\"version\":2}\n".utf8), to: store.url, permissions: 0o600)
         XCTAssertTrue(store.take().isEmpty)
         try store.save([])
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path), "nothing to save removes the file")

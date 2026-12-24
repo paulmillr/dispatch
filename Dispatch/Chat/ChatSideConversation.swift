@@ -9,14 +9,24 @@ enum ChatSideMode: String {
         guard let name = parts.first, let mode = Self(rawValue: String(name.dropFirst())), name.first == "/" else { return nil }
         return (mode, parts.count > 1 ? String(parts[1]) : "")
     }
-    static let boundary = "You are in a separate side conversation. The inherited thread is reference context only. Do not continue its task or goal. Answer only new messages in this side conversation. Do not interact with the main thread or its agents."
 
-    /// Read-only forks also remove environment tools, apps, MCP servers and
-    /// delegation. A prompt alone is not a permissions boundary.
-
+    /// Ends a fork's process (`chat.side.close` on the parent's chat link); `closed` hears that the helper closed it.
+    @MainActor
+    static func close(_ main: ChatLink, session: String?, closed: (@MainActor (String) -> Void)? = nil) {
+        guard let session, let chat = UInt32(session) else { return }
+        Task { @MainActor in
+            do {
+                try await main.closeSide(chat: chat)
+                closed?(session)
+            } catch {}
+        }
+    }
 }
 
 struct ChatSidePermission: Equatable {
+    /// The request it shows (`HelperChat.Interaction.id`): an answer names it, so a request that replaced it under the
+    /// user's tap is never the one answered.
+    let id: String
     let title: String
     let operation: String
     let language: String
@@ -52,7 +62,6 @@ final class ChatSideConversation: Identifiable {
     var questions: [ChatSideQuestion] = []
     var hasQuestions: Bool { !questions.isEmpty || permission != nil }
     var waitingForAnswer: Bool { questions.contains { $0.blocking && !$0.submitted } }
-    var steps = 0
     @ObservationIgnored private var task: Task<Void, Never>?
     var model: String
     /// The parent's effort when the side opened, which its fork runs on.
@@ -70,14 +79,6 @@ final class ChatSideConversation: Identifiable {
         sendHelper()
     }
 
-    private func append(id: String, text: String, replace: Bool) {
-        guard text.utf8.count <= 1_048_576 else { failure = "Side reply exceeded the display limit."; close(); return }
-        if let index = messages.firstIndex(where: { $0.id == id }) {
-            if replace { messages[index].text = text }
-            else if messages[index].text.utf8.count + text.utf8.count <= 1_048_576 { messages[index].text += text }
-        } else { messages.append(.init(id: id, user: false, text: text)) }
-    }
-
     func answerQuestion(_ question: ChatSideQuestion, skip: Bool = false) {
         answerHelper(question, skip: skip)
     }
@@ -87,14 +88,16 @@ final class ChatSideConversation: Identifiable {
         questions.removeAll()
     }
 
-    func resolvePermission(_ allow: Bool) {
-        guard let helper, let interaction, let question = interaction.questions.first else { return }
-        // Read-only side chats never allow; option 0 allows, 1 denies.
-        var input = HelperChat.Input(helper.route)
-        input.interaction = interaction.id
-        input.answers = [question.id: .options([allow && !mode.readOnly ? 0 : 1])]
+    /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since.
+    func resolvePermission(_ allow: Bool, shown: String?) {
+        guard let interaction, interaction.id == shown,
+              let resolved = interaction.sidePermissionAnswer(allow: allow, readOnly: mode.readOnly) else { return }
+        let operation = permission?.operation ?? ""
         clearPermission()
-        call("interactions.answer", input)
+        guard let helper else { return }
+        SafetyHistory.shared.record(.side, resolved.choice, scope: interaction.id, operation: operation)
+        let session = helper.route.session
+        perform { try await $0.answer(interaction.id, answers: resolved.answers, session: session) }
     }
 
     private func clearPermission() {
@@ -123,7 +126,8 @@ extension ChatSideConversation {
     /// Ends a fork's process: `chat.side.close` names the fork's own session (the helper keeps forks by terminal and
     /// fork session, and refuses the parent's), sent through the parent's helper.
     private static func end(_ fork: HelperChat.Route, on parent: HelperChat) {
-        Task { let _: HelperClient.Empty? = try? await parent.call("chat.side.close", input: .init(fork)) }
+        guard let link = try? parent.linked() else { return }
+        ChatSideMode.close(link, session: fork.session)
     }
 
     func start(helper parent: HelperChat, question: String) {
@@ -176,16 +180,17 @@ extension ChatSideConversation {
     }
 
     private func receive(_ value: HelperChat.Interaction) {
-        if value.questions.isEmpty {
+        switch value.presentation {
+        case .closed:
             if interaction?.id == value.id { clearPermission() }
             questions.removeAll { $0.id == value.id }
-            return
-        }
-        if let display = value.permission {
+        case .permission(let display):
             interaction = value; permission = display
-        } else if let session = helper?.route.session, !questions.contains(where: { $0.id == value.id }),
-                  let question = ChatSideQuestion(interaction: value, session: session) {
-            questions.append(question)
+        case .toolQuestions, .standalone:
+            if let session = helper?.route.session, !questions.contains(where: { $0.id == value.id }),
+               let question = ChatSideQuestion(interaction: value, session: session) {
+                questions.append(question)
+            }
         }
     }
 
@@ -196,9 +201,8 @@ extension ChatSideConversation {
         messages.append(.init(id: "pending-" + System.uuid().uuidString, user: true, text: text))
         draft = ""; draftMultiline = false; draftSelection = NSRange(location: 0, length: 0)
         busy = true; failure = nil
-        var input = HelperChat.Input(helper.route)
-        input.text = text; input.mode = "prompt"; input.command = false
-        call("chat.send", input) { [weak self] in
+        let session = helper.route.session
+        perform({ try await $0.send(text, mode: .prompt, attachments: nil, session: session) }) { [weak self] in
             guard let self, draft.isEmpty else { return }
             draft = text
         }
@@ -207,21 +211,20 @@ extension ChatSideConversation {
     private func answerHelper(_ question: ChatSideQuestion, skip: Bool) {
         guard !closed, ready, let helper, questions.contains(where: { $0 === question }),
               !question.submitted, skip || question.complete else { return }
-        var input = HelperChat.Input(helper.route)
-        input.interaction = question.id
-        input.answers = skip ? Dictionary(uniqueKeysWithValues: question.questions.map { ($0.id, .skip) }) : question.answers
+        let answers = question.wireAnswers(skip: skip)
+        let session = helper.route.session
         question.submitted = true
         messages.append(.init(id: System.uuid().uuidString, user: true, text: question.summary(skip: skip)))
         question.clearAnswers()
-        call("interactions.answer", input)
+        perform { try await $0.answer(question.id, answers: answers, session: session) }
     }
 
     /// One user action on the side binding; failure shows in the sheet and runs `failed`.
-    private func call(_ method: String, _ input: HelperChat.Input, failed: (() -> Void)? = nil) {
+    private func perform(_ body: @escaping @MainActor (ChatLink) async throws -> HelperChat.Sent, failed: (() -> Void)? = nil) {
         guard let helper = helper ?? parent else { return }
         Task { [weak self] in
             do {
-                let sent: HelperChat.Sent = try await helper.call(method, input: input)
+                let sent = try await body(try helper.linked())
                 try sent.confirmed()
             } catch {
                 guard let self, !closed else { return }
@@ -236,8 +239,8 @@ extension ChatCoordinator {
     @discardableResult
     func openSideConversation(_ mode: ChatSideMode, question: String, session: ChatSession, consumeDraft: Bool = true) -> Bool {
         guard enabled, sessions[session.id] === session, session.active, session.sideConversation == nil,
-              !session.inputBlocked, !session.reviewing, session.command == nil, session.submissionID == nil, session.modelPicker == nil,
-              session.nativePrompt == nil, session.commandEditor == nil, !session.nativeInputInFlight,
+              !session.inputBlocked, session.command == nil, session.submissionID == nil, session.modelPicker == nil,
+              !session.nativeInputInFlight,
               !session.loadingHistory, !session.approvals.contains(where: \.pending),
               let parent = session.sessionID, let helper = session.helper else { return false }
         // A side conversation takes text only: the draft (and its files) stay for the main conversation.

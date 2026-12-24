@@ -1,3 +1,5 @@
+import DispatchWire
+import CoreText
 import Foundation
 import Metal
 import QuartzCore
@@ -34,37 +36,36 @@ final class TerminalSession: @unchecked Sendable {
         case endSearch
     }
 
-    /// Frame times on the render thread: building the frame (snapshot, shaping, encoding) and until the GPU finished.
+    /// One frame's stage boundaries; renderer encoding and GPU completion share the final interval.
     struct FrameStats: Sendable {
+        struct Frame: Sendable {
+            var requested: Double, started: Double, drawable: Double, acquired: Double, sampled: Double, built: Double, done: Double
+        }
         var frames = 0
-        var build: [Double] = []
-        var total: [Double] = []
+        var samples: [Frame] = []
+        var build: [Double] { samples.map { ($0.built - $0.started) * 1000 } }
+        var total: [Double] { samples.map { ($0.done - $0.started) * 1000 } }
         var bytesFed = 0
         /// Output batches parsed (fewer than the feed's events when they were coalesced).
         var batches = 0
     }
 
-    let surface: Surface
+    private let core: MetalSurfaceSession
+    var surface: Surface { core.surface }
     let layer = CAMetalLayer()
-    private let metal: MetalRenderer
-    private var cells: CellRenderer
-    private(set) var config: Config
-    private(set) var scale: Double
-    private var look = DrawConfig()
+    var config: Config { core.config }
+    var scale: Double { core.scale }
     /// Settings' "Bold text as bright colors" (`TerminalConfiguration.boldIsBright`), applied to `look`.
     private var boldIsBright = false
     /// What frames draw bold text with: bright colours or the cell's own (tests).
-    var drawsBoldBright: Bool { look.bold != nil }
-    private var state = RenderState()
-    /// When the open search last read the terminal (Ghostty's 24 ms search refresh); a frame request is on its way
-    /// for a refresh the interval held back (under `lock`).
-    private var snapshotCoordinator = SurfaceSnapshotCoordinator()
+    var drawsBoldBright: Bool { core.look.bold != nil }
+    private var images = MobileDrawing.Images()
+    /// What the last state drawn left on the screen, for the next to draw only its changed rows; nil once anything else
+    /// wrote the screen (output parsed, a reset): the next draw is whole.
+    private var drawn: MobileDrawing.Drawn?
+    private var imageBlobs: [Data: Data] = [:]
     private let host = TerminalSurfaceHost()
 
-    private let lock = NSRecursiveLock()
-    private let drawLock = NSLock()
-    private let turn = NSCondition()
-    private var demand = 0, handoff = 0
     /// Set once in `init` and never replaced: the parse task requests frames from its own thread, also after `close`.
     private var frames: TerminalFrames?
     /// Frames of output alone (a program printing, a spinner, an agent's status line) at most this many a second; 0:
@@ -90,8 +91,6 @@ final class TerminalSession: @unchecked Sendable {
     private var sink: (@Sendable (Data) -> Void)?
     /// The grid changed (the feed's `resize`). Main queue.
     var onGrid: (@MainActor (TerminalFeedSize) -> Void)?
-    /// A batch of output was parsed (the parse task's thread).
-    var onParsed: (@Sendable () -> Void)?
     /// The surface's actions. Main queue.
     var onEvent: (@MainActor (Event) -> Void)? {
         get { host.onEvent }
@@ -130,33 +129,22 @@ final class TerminalSession: @unchecked Sendable {
     /// `scale`: the screen's scale (pixels per point). The size is 800x600 pixels until the host sets it.
     init(configuration: TerminalConfiguration, scale: Double) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Failure.noMetalDevice }
-        metal = try MetalRenderer(device: device)
-        config = configuration.config()
-        let scale = RenderSize.contentScale(scale)
-        self.scale = scale
-        cells = try SurfaceSessionCore.cells(config, scale)
-        var size = RenderSize(screen: (800, 600), cell: SurfaceSessionCore.cell(cells))
-        size.pad(SurfaceSessionCore.padding(config, scale), .off)
-        var o = TerminalOptions(cols: size.grid.cols, rows: size.grid.rows)
-        (o.blocks, o.kitty, o.maxScrollbackBytes, o.kittyImageStorageLimit) = (SharedPageBlocks.shared, .appleInline, config.scrollbackLimitBytes, 0)
-        o.maxScrollbackLines = config.scrollbackLimitLines
-        (o.cursorStyle, o.cursorBlink) = (config.cursorStyle, config.cursorBlink)
-        var options = HandlerOptions()
-        (options.version, options.checksumReports) = (ghosttyVersion, config.checksumReports)
-        surface = Surface(terminal: Terminal(o), options: options, size: size,
-                          now: { DispatchTime.now().uptimeNanoseconds }, entropy: { n in (0..<n).map { _ in UInt8.random(in: .min ... .max) } })
-        surface.setContentScale(x: scale, y: scale)
-        surface.host = host
-        host.surface = surface
+        core = try MetalSurfaceSession(device: device, config: configuration.config(), scale: scale,
+                                       kittyImageStorageLimit: 0)
+        core.surface.host = host
+        host.surface = core.surface
         layer.device = device
-        layer.pixelFormat = metal.pixelFormat
-        layer.contentsScale = scale
+        layer.pixelFormat = core.metal.pixelFormat
+        layer.contentsScale = core.scale
         layer.isOpaque = true
         layer.contentsGravity = .topLeft
         layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         layer.maximumDrawableCount = 3
         boldIsBright = configuration.boldIsBright
-        apply()
+        core.applyConfig { look, config in
+            customizeLook(&look, config: config)
+        }
+        core.onRequestFrame = { [weak self] in self?.frames?.request() }
         frames = TerminalFrames(outputFramesPerSecond: MotionRate.terminalOutput) { [weak self] in self?.present() }
     }
 
@@ -166,30 +154,24 @@ final class TerminalSession: @unchecked Sendable {
     func close() { frames?.stop() }
 
     func locked<T>(_ body: () throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body()
+        try core.locked(body)
     }
 
-    private func exclusive<T>(_ body: () -> T) -> T {
-        drawLock.lock()
-        defer { drawLock.unlock() }
-        return locked(body)
-    }
+    /// The shortest time between two frames of output alone now (`TerminalFrames.outputInterval`): what a state waits
+    /// at most before it is drawn while states arrive faster than frames show them. Any thread.
+    var outputInterval: Double { frames?.outputInterval ?? 0 }
 
-    private func demanded<T>(_ body: () -> T) -> T {
-        turn.lock(); demand += 1; turn.unlock()
-        lock.lock()
-        turn.lock(); demand -= 1; turn.unlock()
-        defer { lock.unlock(); turn.lock(); handoff += 1; turn.broadcast(); turn.unlock() }
-        return body()
-    }
-
-    private func yieldToDemand() {
-        turn.lock()
-        defer { turn.unlock() }
-        let (generation, deadline) = (handoff, Date(timeIntervalSinceNow: 0.001))
-        while demand > 0, handoff == generation, turn.wait(until: deadline) {}
+    /// State is presentation data. Drawing does not parse a terminal stream or emit program replies.
+    func draw(_ value: Api.PtyState, blobs: [Data: Data]? = nil) {
+        locked {
+            if let blobs { imageBlobs = blobs }
+            let wanted = Set(value.images.map { Data($0.hash) })
+            imageBlobs = imageBlobs.filter { wanted.contains($0.key) }
+            surface.stream.handler.setMode(Mode("wraparound"), false)
+            MobileDrawing.draw(value, on: surface, over: &drawn)
+            images.draw(value.images, blobs: imageBlobs, on: surface)
+        }
+        frames?.request()
     }
 
     /// Program output (the feed's task): parsed now, replies sent back, a frame requested, the host's work posted.
@@ -198,6 +180,7 @@ final class TerminalSession: @unchecked Sendable {
         let post = locked { () -> Bool in
             let now = DispatchTime.now().uptimeNanoseconds
             if surface.focused, now &- blink.reset > 500_000_000 { blink = (true, now) }
+            drawn = nil
             data.withUnsafeBytes { surface.feed($0.bindMemory(to: UInt8.self)) }
             surface.drain(reply: { replies += $0 }, event: { _ in })
             guard !posted, !surface.stream.handler.surface.isEmpty else { return false }
@@ -206,20 +189,24 @@ final class TerminalSession: @unchecked Sendable {
         }
         statsLock.withLock { stats.bytesFed += data.count; stats.batches += 1 }
         if !replies.isEmpty { output?(Data(replies)) }
-        onParsed?()
         frames?.request()
         if post { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pump(urgent: false) } } }
-        yieldToDemand()
+        core.yieldToDemand()
+    }
+
+    private func clearScreenAndHistory(drain: Bool) {
+        locked {
+            drawn = nil
+            surface.touchClearSelection()
+            let bytes: [UInt8] = Array("\u{1B}c\u{1B}[3J".utf8)
+            bytes.withUnsafeBufferPointer { surface.feed($0) }
+            if drain { surface.drain(reply: { _ in }, event: { _ in }) }
+        }
     }
 
     /// Clears the screen and its history for a new attachment, whose output repaints everything.
     func reset() {
-        locked {
-            surface.touchClearSelection()
-            let bytes: [UInt8] = Array("\u{1B}c\u{1B}[3J".utf8)
-            bytes.withUnsafeBufferPointer { surface.feed($0) }
-            surface.drain(reply: { _ in }, event: { _ in })
-        }
+        clearScreenAndHistory(drain: true)
         frames?.request()
     }
 
@@ -230,7 +217,7 @@ final class TerminalSession: @unchecked Sendable {
         var replies: [UInt8] = []
         let changedGrid = locked { () -> TerminalFeedSize? in
             posted = false
-            SurfaceSessionCore.pump(surface, reply: { replies += $0 })
+            core.drainMessages { replies += $0 }
             guard surface.terminal.grid != grid else { return nil }
             grid = surface.terminal.grid
             return currentSize
@@ -250,53 +237,44 @@ final class TerminalSession: @unchecked Sendable {
 
     /// The terminal's part of a frame, under `lock` (with `drawLock` held): what changed, the search's refresh and
     /// highlights, the rows drawn. Whether a main-queue pump must take the surface's new messages.
-    private func snapshot() -> ([(cp: UInt32, wide: Bool)]?, RenderSize, Bool) {
-        let snapshot = snapshotCoordinator.capture(surface, cells: &cells, look: look, blinkVisible: blink.visible,
-                                                   state: &state, now: DispatchTime.now().uptimeNanoseconds)
-        if let delay = snapshot.searchRefreshDelay {
-            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(Int(delay))) { [weak self] in
-                guard let self else { return }
-                self.locked { self.snapshotCoordinator.searchRefreshFired() }
-                self.frames?.request()
-            }
-        }
+    private func snapshot() -> (SurfaceSnapshotCoordinator.Snapshot, Bool) {
+        let snapshot = core.captureSnapshot(blinkVisible: blink.visible)
         let post = !posted && !surface.stream.handler.surface.isEmpty
         if post { posted = true }
-        return (snapshot.preedit, snapshot.size, post)
+        return (snapshot, post)
     }
 
     /// A frame into the layer's next drawable (render thread). Only the snapshot of the terminal happens under the
     /// lock; shaping and encoding run after it while output keeps being parsed.
     private func present() {
-        drawLock.lock()
-        defer { drawLock.unlock() }
-        let started = CACurrentMediaTime()
-        let size = layer.drawableSize
-        guard size.width >= 1, size.height >= 1, let drawable = layer.nextDrawable() else { return }
-        let (preedit, renderSize, post) = demanded { snapshot() }
-        // The Mac pumps again when the scrollbar changed, for the scroller it shows: nothing here shows one, and the
-        // pump's frame drew every frame that added a line a second time.
-        if post { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pump(urgent: false) } } }
-        let c = cells.contents(preedit: preedit, state: &state)
-        state.dirty = .false
-        var u = FrameUniforms(size: renderSize, cell: SurfaceSessionCore.cell(cells), cols: c.cols, rows: c.rows, background: c.background,
-                              opacity: look.backgroundOpacity, block: c.block)
-        u.minContrast = Float(config.minimumContrast)
-        let built = CACurrentMediaTime()
-        let committed = metal.draw(c, u, gray: cells.gray, color: cells.color, into: drawable.texture,
-                                   glow: config.glow ? Glow() : nil) { [weak self] in
-            drawable.present()
-            let done = CACurrentMediaTime()
-            self?.statsLock.withLock {
-                guard let self else { return }
-                self.stats.frames += 1
-                if self.stats.build.count < 100_000 {
-                    self.stats.build.append((built - started) * 1000)
-                    self.stats.total.append((done - started) * 1000)
+        let requested = CACurrentMediaTime()
+        core.withDrawLock {
+            let started = CACurrentMediaTime()
+            let size = layer.drawableSize
+            guard size.width >= 1, size.height >= 1, let drawable = layer.nextDrawable() else { return }
+            let available = CACurrentMediaTime()
+            let (acquired, content) = core.demanded { (CACurrentMediaTime(), snapshot()) }
+            let sampled = CACurrentMediaTime()
+            let (snapshot, post) = content
+            // The Mac pumps again when the scrollbar changed, for the scroller it shows: nothing here shows one, and the
+            // pump's frame drew every frame that added a line a second time.
+            if post { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pump(urgent: false) } } }
+            let frame = core.prepareFrame(from: snapshot)
+            let built = CACurrentMediaTime()
+            let committed = core.draw(frame, into: drawable.texture) { [weak self] in
+                drawable.present()
+                let done = CACurrentMediaTime()
+                self?.statsLock.withLock {
+                    guard let self else { return }
+                    self.stats.frames += 1
+                    if self.stats.samples.count < 100_000 {
+                        self.stats.samples.append(.init(requested: requested, started: started, drawable: available,
+                                                        acquired: acquired, sampled: sampled, built: built, done: done))
+                    }
                 }
             }
+            if committed == nil { frames?.request() }
         }
-        if committed == nil { frames?.request() }
     }
 
     /// Frame timings and bytes fed so far; `reset` starts a new measurement.
@@ -309,23 +287,18 @@ final class TerminalSession: @unchecked Sendable {
 
     /// A whole frame, at the output's pace (the cursor's blink, a new attachment).
     func refresh() {
-        exclusive { state.dirty = .full }
+        core.markDirty()
         frames?.request()
     }
 
     /// Hidden: no frames (output is still parsed), and after a short retention the renderer's buffers and atlas
     /// textures go back (the layer keeps its last frame); shown: a whole frame.
     func setVisible(_ visible: Bool) {
-        exclusive {
-            surface.occlusion(visible)
-            if visible { state.dirty = .full }
-        }
-        if visible { hiddenResources.show() } else { hiddenResources.hide(.afterRetention) }
+        core.setVisible(visible)
         frames?.show(visible)
     }
-    private lazy var hiddenResources = HiddenResources { [weak self] _ in self?.metal.releaseResources() }
     /// GPU memory the renderer holds between frames (checks).
-    var rendererBytes: Int { metal.heldBytes }
+    var rendererBytes: Int { core.rendererBytes }
 
     /// The view's size in points: the drawable and the surface in pixels.
     @MainActor func setSize(width: Double, height: Double) {
@@ -340,11 +313,9 @@ final class TerminalSession: @unchecked Sendable {
         pump()
     }
 
-    /// A grid with no view (a presence the Chat segment keeps): the size in pixels that holds it exactly. `drawn`: a
-    /// view shows it at that size (the server's grid, `TerminalPresence.shownGrid`), so the drawable follows.
-    @MainActor func setGrid(columns: Int, rows: Int, drawn: Bool = false) {
+    /// A grid with no view (a presence the Chat segment keeps): the size in pixels that holds it exactly.
+    @MainActor func setGrid(columns: Int, rows: Int) {
         let (width, height) = pixels(columns: columns, rows: rows)
-        if drawn { layer.drawableSize = CGSize(width: width, height: height) }
         locked { surface.setSize(width: width, height: height) }
         pump()
     }
@@ -359,31 +330,11 @@ final class TerminalSession: @unchecked Sendable {
         return (dimension(columns, cell.width, padding.left, padding.right), dimension(rows, cell.height, padding.top, padding.bottom))
     }
 
-    /// The grid a view of this size in points holds, and its cell in pixels (what `resize` asks the server for).
-    @MainActor func fitting(width: Double, height: Double) -> TerminalFeedSize {
-        let (cell, padding) = locked { (surface.size.cell, surface.size.padding) }
-        let pixel = { (points: Double) -> Int in
-            let value = (points * self.scale).rounded()
-            guard value.isFinite, value > 0 else { return 0 }
-            return value >= Double(RenderSize.maxPixelDimension) ? RenderSize.maxPixelDimension : Int(value)
-        }
-        let pixels = (pixel(width), pixel(height))
-        let columns = (pixels.0 - padding.left - padding.right) / max(1, cell.width)
-        let rows = (pixels.1 - padding.top - padding.bottom) / max(1, cell.height)
-        return TerminalFeedSize(columns: max(1, columns), rows: max(1, rows), cellWidth: cell.width, cellHeight: cell.height)
-    }
-
     /// The screen's scale: fonts and padding at the new resolution.
     @MainActor func setScale(_ scale: Double) {
-        let scale = RenderSize.contentScale(scale)
-        guard scale != self.scale else { return }
-        exclusive {
-            self.scale = scale
-            surface.setContentScale(x: scale, y: scale)
-            layer.contentsScale = scale
-            rebuild()
+        if core.setScale(scale, onScaleChanged: { layer.contentsScale = $0 }) {
+            pump()
         }
-        pump()
     }
 
     @MainActor func setFocus(_ focused: Bool) {
@@ -413,36 +364,21 @@ final class TerminalSession: @unchecked Sendable {
     /// A new configuration: colours and options at once; fonts and padding when they changed.
     @MainActor func configure(_ configuration: TerminalConfiguration) {
         let next = configuration.config()
-        exclusive {
+        core.configure(next) { look, config in
             boldIsBright = configuration.boldIsBright
-            let fonts = SurfaceSessionCore.needsRendererRebuild(from: config, to: next)
-            config = next
-            if fonts { rebuild() }
-            apply()
+            customizeLook(&look, config: config)
         }
         pump()
     }
 
-    /// The config's colours and options (the Mac's Session.apply).
-    private func apply() {
-        let c = config
-        SurfaceSessionCore.apply(c, to: surface, look: &look)
+    /// Phone-specific overrides layered onto `MetalSurfaceSession.applyConfig`.
+    private func customizeLook(_ look: inout DrawConfig, config: Config) {
         // Search matches in the app's amber (the state amber of the working dot), the selected one brighter, both with
         // dark text: the terminal keeps its dark theme in either appearance.
         (look.searchBackground, look.searchForeground) = (.color(Self.searchMatch), .color(RGB(r: 0, g: 0, b: 0)))
         (look.searchSelectedBackground, look.searchSelectedForeground) = (.color(Self.searchSelected), .color(RGB(r: 0, g: 0, b: 0)))
-        host.writes = c.clipboardWrite == .allow
+        host.writes = config.clipboardWrite == .allow
         look.bold = boldIsBright ? .bright : nil
-        state.dirty = .full
-    }
-
-    /// Fonts at the config's size and the current scale, the padding in pixels, a whole frame.
-    private func rebuild() {
-        guard let next = try? SurfaceSessionCore.cells(config, scale) else { return }
-        cells = next
-        metal.invalidateTextures()
-        surface.setCell(SurfaceSessionCore.cell(cells), padding: SurfaceSessionCore.padding(config, scale))
-        state = RenderState()
     }
 
     /// The search highlights: `StateWorking` (#D9B36A) for every match, a brighter amber for the selected one.
@@ -452,11 +388,7 @@ final class TerminalSession: @unchecked Sendable {
     /// A full reset of the terminal's state (RIS, then the history erased): modes, colours, the screen and its
     /// history, the selection. What the program shows next draws on a fresh terminal.
     @MainActor func fullReset() {
-        locked {
-            surface.touchClearSelection()
-            let bytes: [UInt8] = Array("\u{1B}c\u{1B}[3J".utf8)
-            bytes.withUnsafeBufferPointer { surface.feed($0) }
-        }
+        clearScreenAndHistory(drain: false)
         pump()
     }
 
@@ -464,11 +396,9 @@ final class TerminalSession: @unchecked Sendable {
     /// the selected one. The frame's terminal part runs as a frame's does; the rows it marks stay marked, so the next
     /// real frame still draws them.
     func searchHighlightRows() -> [[(x: ClosedRange<Int>, selected: Bool)]] {
-        drawLock.lock()
-        defer { drawLock.unlock() }
-        let (highlights, post) = locked { () -> ([[(x: ClosedRange<Int>, selected: Bool)]], Bool) in
-            let post = snapshot().2
-            return (state.highlights, post)
+        let (highlights, post) = core.exclusive { () -> ([[(x: ClosedRange<Int>, selected: Bool)]], Bool) in
+            let (_, post) = snapshot()
+            return (core.searchHighlights, post)
         }
         if post { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pump(urgent: false) } } }
         return highlights
@@ -476,6 +406,7 @@ final class TerminalSession: @unchecked Sendable {
 
     /// The background colour (the view behind the drawable's edges).
     var background: RGB { locked { config.background } }
+
 }
 
 /// The surface's host: actions become `TerminalSession.Event`s on the main queue. Remote program clipboard reads are

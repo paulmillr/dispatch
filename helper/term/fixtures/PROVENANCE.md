@@ -1,0 +1,42 @@
+# Fixture provenance
+
+Written by `corpus.py` from the replay corpus (`replays/`, see docs/replay.md); do not edit.
+
+| fixture | recording | SHA-256 | channel | kept |
+| --- | --- | --- | --- | --- |
+| codex.stream | ThinkingAnimationTests/testRealCodexShowsThinkingBeforeAndDuringReportedSummary/3df2869a816c19049ad5179659a4cdfa8da43ac1a05ebd4aee8774763b185dc3.rpl.zst | 2596607cd12395647527e68351be68f2f661894ea528634915a0344c22db401f | mux/1 | all |
+| claude.stream | ClaudeChatIntegrationTests/testLocalDiscoveryComposerThinkingToolsAndExit/e82d0d48985a45de86ae8138c422ce4924050a9a2a92486dcfc7021faaa2bf53.rpl.zst | 7acbe773507169de2e3689f2786cbd31c0209ab4cf12edf32d2106d1d8a8ea15 | mux/1 | all |
+| seq.stream | SwiftTerminalSessionTests/testFloodArrivesCompleteAndInOrder/08d2b2d99fdb85360c6f11b91c1a086e7ae4f0ae4cfe240c6135ba315690d09c.rpl.zst | 4a697464965df25760f35fd9652251622bdfb8ab508cbe19edf9808020a153e0 | app/3 | first 262144 output bytes |
+| yes.stream | TmuxOutputPerformanceTests/testContinuousOutputCanBeInterrupted/89b6c987df0ad40378eb78db4d0506b97b7a00e089fe55042448e40e4d5233b6.rpl.zst | fdd2a5931d73b0685beda4d9a7d1914400f010ef8ec2ea2889edcf4aac91059e | app/21 | first 262144 output bytes |
+| shell.stream | SSHShellIntegrationTests/testProgramClipboardWritesFollowSettingOnlyOverHelperConnections/521aa4f4a8cdb8a93385b19813a95fe495b2a666bf180df6df4de316984fb703.rpl.zst | 45d2f9a7f9d30b23abb4a0348536043897a7177ec69d3790d8393b9947671773 | mux/1 | all |
+
+## Kitty graphics
+
+| fixture | written by | from |
+| --- | --- | --- |
+| apps/pi-image.stream | apps/apps.py (`pi-image`, with apps/images.py) | Pi showing two images its `read` tool read (apps/apps.md): the app's icons Dispatch/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png (SHA-256 8b835d6e2423792d36032150c2de9303b56194c79981cdfdb27b2bed9ea2e207) and icon_16x16-2x.png (03821cbdbb864dc362861b9feb121df357fa2455c0a60b16ea4dd6c79423e9ff) |
+| kitty.stream | kitty.py | cases around the app's 32x32 icon (above) and the payloads upstream Ghostty's tests keep (commit b58ef1d678be2747c830bc1b1e6c0a086afecf9a, src/terminal/kitty/testdata/): image-rgb-zlib_deflate-128x96-2147483647-raw.data (6869744d4ff0c14f6cacd9b83d83d8e84dba6df8237233a01e0035b6a0b122aa), image-rgb-none-20x15-2147483647-raw.data (3422f5c19f5dcb11337383841b4354a18ba95ea5b0b9e7ca905ac4d397a33c0c), image-png-none-50x76-2147483647-raw.data (dedaf6740787df1c11e5d1c5d20352aa41d0c619e548a5156bd8a6bc131f880e), image-png-zlib_deflate-50x76-2147483647-raw.data (723db7ce4e3fb0fddd07e289281aae0dba1f6651aeb718f8ef86a9f6d1cf3ae0) |
+| kitty.expected | ghostty/ (`kitty` mode, helper/verify.md) | libghostty-vt's (commit above) transcript of kitty.stream, apps/pi-image.stream and claude.stream (its probe), its refusals of an image for its content read as OK (this crate reads only an image's size) |
+| limits.stream | limits.py | same recorded20x15 RGB fixture above; opaque RGBA derived by appending alpha255 to each pixel. Geometry query boundaries and exact per-format quota/eviction cases from upstream limits at the commit above: graphics_image.zig SHA-256 d6f00f45535752912593f683f49af549deea9d1b9ed18a90a7bdebeaeef174db, graphics_storage.zig a2c29c02531f00b939485a9e45eeb8198d55648f116282c31e37bed84677328d, apc.zig 78f3b6d7edca0f1594a721cde6ff3b969808dbdefbe6f56e525c1b77c206c7cb. Reader tests repeat this real unpadded payload in memory at8MiB/65MiB boundaries without giant fixtures. |
+| limits.expected | ghostty/ (`kitty` mode) | libghostty-vt's whole graphics transcript of limits.stream. Existing image-content refusal normalization applies to geometry-only queries; quota cases always contain complete valid pixel data. |
+| inflate.stream | inflate.py | Python's zlib on the first 4 KiB (and 32 KiB) of claude.stream |
+
+## Upstream parity
+
+| fixture | written by | from |
+| --- | --- | --- |
+| parity.stream | parity.py | cases of upstream Ghostty's behavior (commit b58ef1d678be2747c830bc1b1e6c0a086afecf9a) the app's port did not have |
+| parity.expected | ghostty/ (`parity` mode, helper/verify.md) | libghostty-vt's (commit above) transcript of parity.stream |
+| src/osc.test.rs variants | one-digit opcode changes over parity.stream's original titles | Ghostty's OSC0/2 shared title parser and ignored OSC1 stream handler at the commit above: src/terminal/osc/parsers/change_window_title.zig SHA-256 a8f667f3ae75b21804af5d09bc162fd1db11002628475eff1a585cc7cf2dbe64, src/terminal/osc/parsers/change_window_icon.zig de226417292925e8ecbe535ceb378882bb1173d80f11788b4c5991282ec0f663, src/terminal/stream.zig 80eddfddac6320f62ce90ba5350583c1b0e7ce9b25e0526240effc5ff5cf74ff. Whole Snapshot/reply equivalence supplements the C API's exposed title/screen observations. |
+| reports.stream | reports.py | upstream's `DECRQCRA enabled` and `size report csi_21_t title enabled` tests, checksum reset cases and all 32 checksum flag combinations over parity.stream's states; stream_terminal.zig SHA-256 e06ca0da8cd3b783aa9562207935219698ffd3c7f65618eef3e49363dea6b0ff, xt_checksum.zig 39ef6892b763039ca2d593825a7d0d4df51cbb0efe58f7e6656aff0672c12f3a, at the commit above |
+| reports.expected | ghostty/ (`parity` mode with `GHOSTTY_REPORTS=1`) | libghostty-vt's (commit above) transcript of reports.stream with title and checksum reports enabled |
+| fractions.stream | fractions.py | fraction.zig's named syntax/range/rounding cases, expanded for15-digit precision and long3/6/9 fractions, asymmetric RGB and dynamic foreground queries; fraction.zig SHA-256 c9e62da197254fed131e0cb466d49c588248af14b1c421afc909bc966a911d1c, color.zig39985833f57ac86889a238fe0abe4cf25323f7e2491d8dafed0a1e30202c6bb1 at the commit above |
+| fractions.expected | ghostty/ (`parity` mode) | libghostty-vt's whole transcript of fractions.stream, captured before changing the intensity parser; existing expected files unchanged |
+| resize-wrap.stream | resize-wrap.py | Terminal.zig's "resize pending wrap live and saved cursors" seven-case matrix over both buffers, and "saved cursor survives repeated widening"; printString's LF translated to its CR LF operations. Original resize.stream appended unchanged: every historical resize case is now compared with upstream whole state. Terminal.zig SHA-256 dd8e2840da1ab560bcf94c880ff0d9f7a412a52fa141e9a89f5c2308c4ab36a6 and Screen.zig 82274434afc3638a1415e8029df0135e74f99477f380398b9fea148b7d50934e at the commit above. |
+| resize-wrap.expected | ghostty/ (`parity` mode) | actual libghostty-vt whole state/reply transcript, captured before changing resize behavior. Existing resize.stream keeps its historical app-port expectations. |
+| inactive.stream | inactive.py | first 15 source-derived resize-wrap.stream cases, transformed through upstream Terminal.switchScreenMode's 47/1047/1049 entry and 47/1049 exit modes; alternate cursorSetPos(1,1), destination heights 1/2/4/6. 360 cases. Same Terminal.zig and Screen.zig hashes above; PageList.zig c7008280a3dafdcafb48779540faa5605544587b92cbef32b2e52eec678506b0 at the commit above. |
+| inactive-recorded.stream | inactive.py --recorded | same 360 transformations over all 15 original resize.stream recordings (fixtures/ghostty.py); historical text/cursor expectations ignored, original output and resize inputs preserved. |
+| inactive.expected, inactive-recorded.expected | ghostty/ (`parity` mode) | actual libghostty-vt whole-state/reply transcripts, frozen before changing inactive cursor/reflow behavior. Existing oracle inputs and expectations unchanged. |
+| keys.stream | keys.py | key_encode.zig's named macOS/IME tests and ctrlSeq rules (same SHA-256 as the keys.txt source below), including neither/both/left/right Option policies and known/unknown physical Ctrl mappings; ghostty/ keys mode separately compares all keys, composition states, physical mappings and modifier sides directly to libghostty-vt |
+| src/dnd.test.rs's cases | by hand from upstream's tests | src/terminal/kitty/dnd_test.zig at the commit above (SHA-256 59cbaf981ee8067b5043260f75e222df63968c6cc08cc59199e47589ae6980dd): its commands, drags and expected bytes |
+| src/keys.txt | src/tables.py | src/input/function_keys.zig (44867663fd3c67a470cd0315b5643e5353a309de6e816a210eccaca20a33de82), src/input/kitty.zig (19e022f678d67178b7fc5cf2276d2888fb21323258b30498229bfaec17e5837f), src/input/key_encode.zig (b628b7d2877b1fac2ae789f394990ef934c3fbc5a0a0998ead28de34a0a76e66), src/input/paste.zig (062ac3248d99760f95cd0a1ad7053b7b33b171aff8a70ce78ddf30b61a9c19f7) at the commit above |

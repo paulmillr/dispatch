@@ -18,12 +18,10 @@ struct ChatTranscriptView: View {
         let revision: Int
         let history: Int
         let approvals: Int
-        let generation: UUID?
     }
     private struct SearchHistory: Equatable {
         let query: String
         let conversation: String?
-        let generation: UUID?
     }
 
     var body: some View {
@@ -33,7 +31,7 @@ struct ChatTranscriptView: View {
         let searching = !query.isEmpty
         let request = SearchRequest(query: query, revision: searching ? session.revision : 0,
                                     history: searching ? session.historyRevision : 0,
-                                    approvals: searching ? session.approvals.count : 0, generation: session.historyGeneration)
+                                    approvals: searching ? session.approvals.count : 0)
         return GeometryReader { geometry in
             followingLatest(searchAndLifecycle(transcript(geometry, directory: directory), query: query,
                                                request: request))
@@ -42,7 +40,8 @@ struct ChatTranscriptView: View {
 
     private func transcript(_ geometry: GeometryProxy, directory: String) -> some View {
         let rows = session.presentedTranscriptRows
-        let rowsByID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        // Row ids are unique by construction (ChatTranscriptRow, ToolOrchestration); a repeat keeps the first.
+        let rowsByID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let watches = theme.radioLog ? ChatRadioLog.watches(rows) : [:]
         let typingTurn = session.presentedTypingTurn
         var ids = rows.map(\.id)
@@ -66,7 +65,11 @@ struct ChatTranscriptView: View {
             haloMaxWidth: theme.typography.characterWidth * 80, haloAccent: theme.accent,
             haloInView: { [weak session] inView in
                 if session?.replyBubbleInView != inView { session?.replyBubbleInView = inView }
-            }, typing: session.typingReveals) { id, width in
+            }, typing: session.typingReveals,
+            commandReturn: { [weak session, coordinator] in
+                guard let session, let question = session.questions.first, !question.submitted else { return false }
+                return question.advance { skip in coordinator.answerQuestion(question, skip: skip, session: session) }
+            }) { id, width in
             let content: AnyView
             if id == "earlier" { content = AnyView(earlierMessages) }
             else if id == "radio-header" { content = AnyView(ChatRadioLogHeader(surface: session.id)) }
@@ -156,7 +159,7 @@ struct ChatTranscriptView: View {
                     session.search.selected = selected.flatMap { id in matches.firstIndex { $0.id == id } }
                 } catch is CancellationError { } catch { session.search.status = error.localizedDescription }
             }
-            .task(id: SearchHistory(query: query, conversation: session.sessionID, generation: session.historyGeneration)) {
+            .task(id: SearchHistory(query: query, conversation: session.sessionID)) {
                 guard !query.isEmpty else { session.search.status = nil; return }
                 do {
                     while true {
@@ -203,9 +206,6 @@ struct ChatTranscriptView: View {
 
     private func followingLatest(_ content: some View) -> some View {
         content
-            .onChange(of: session.historyGeneration) { _, _ in
-                session.scrollPosition.beginOpeningHistoryPreload()
-            }
             .onChange(of: session.hasEarlier) { _, _ in
                 session.scrollPosition.geometryChanged()
             }
@@ -532,9 +532,36 @@ private struct ChatTranscriptRowView: View {
     /// The row is in the live turn (`newest`: its newest item, still streaming unless complete); nil otherwise.
     var streaming: ChatTypedMarkdown.Streaming? = nil
     @MotionReduced private var reduceMotion
+    /// The bubble's border: the reading column, or the chat's width once extended (animated as it changes).
     private var bubbleWidth: CGFloat {
         theme.radioLog ? ChatRadioLog.messageWidth(contentWidth, theme: theme) + 32 - (row.item?.kind == .tool ? 10 : 0)
-            : min(contentWidth, theme.typography.characterWidth * 80)
+            : fullWidth ? contentWidth : column
+    }
+    private var column: CGFloat { min(contentWidth, theme.typography.characterWidth * 80) }
+    /// What the bubble's content wraps to: the border's width, but the column while the border widens, so the text
+    /// re-wraps once, when the border has arrived, never on every frame of its move. Narrowing, it re-wraps at once
+    /// and the border follows it in.
+    private var contentCap: CGFloat {
+        (fullWidth && !inSet(session.fullWidthWidening) ? contentWidth : column) - 32
+    }
+    /// The message is extended, or the message whose tool group this step is in (`ChatSession.fullWidth`).
+    private var fullWidth: Bool { inSet(session.fullWidth) }
+    private func inSet(_ ids: Set<String>) -> Bool { ids.contains(row.id) || row.toolGroupID.map { ids.contains($0) } == true }
+    /// Extend or collapse this message (and its tool group's steps): the border moves (ease-out, none with
+    /// Reduce Motion), and the content re-wraps before it narrows or after it has widened.
+    private func setFullWidth(_ on: Bool) {
+        let ids = ChatSession.fullWidthIDs(row.id, group: row.group?.id)
+        let session = session
+        guard let animation = InterfaceMotion.animation(reduce: MotionStore.reduced, duration: 0.25) else {
+            for id in ids { if on { session.fullWidth.insert(id) } else { session.fullWidth.remove(id) } }
+            return
+        }
+        if on { session.fullWidthWidening.formUnion(ids) }
+        withAnimation(animation) {
+            for id in ids { if on { session.fullWidth.insert(id) } else { session.fullWidth.remove(id) } }
+        } completion: {
+            if on { session.fullWidthWidening.subtract(ids) }
+        }
     }
     private var isBubble: Bool {
         row.placeholder || row.group != nil || row.item?.kind == .assistant || row.item?.kind == .tool || row.item?.isNarration == true
@@ -546,12 +573,16 @@ private struct ChatTranscriptRowView: View {
         .environment(\.chatMessageMenu, messageMenu)
     }
 
-    /// Right-clicking a message's text (`ChatMessageMenu`): Copy Message, Reply on an agent's, Info. Tools, notices
-    /// and reasoning summaries keep their own.
+    /// Right-clicking a message's text (`ChatMessageMenu`): Copy Message, Reply and Extend Message on an agent's, Info.
+    /// Extend Message is for the agent's bubbles, which span the column (a user's hugs its text, so its border's end is not known
+    /// before the text re-wraps), and not in the radio log, whose columns keep their measure. Tools, notices and
+    /// reasoning summaries keep their own.
     private var messageMenu: ChatMessageMenu? {
         guard let item = row.item, item.kind == .assistant || item.kind == .user || item.isNarration else { return nil }
-        return ChatMessageMenu(id: row.id, text: item.text, reply: item.kind == .user ? nil : { reply(to: item) },
-                               info: messageInfo(row.time ?? row.replyTime))
+        let agent = item.kind != .user
+        return ChatMessageMenu(id: row.id, text: item.text, reply: agent ? { reply(to: item) } : nil,
+                               info: messageInfo(row.time ?? row.replyTime),
+                               fullWidth: agent && !theme.radioLog && isBubble ? (fullWidth, { setFullWidth($0) }) : nil)
     }
 
     private func reply(to item: ChatItem) { session.reply(quoting: item.text) }
@@ -640,6 +671,9 @@ private struct ChatTranscriptRowView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
+                // The content's own width, never animated: it re-wraps once (`contentCap`) while the border moves.
+                .frame(maxWidth: theme.radioLog ? .infinity : max(0, contentCap), alignment: .leading)
+                .animation(nil, value: contentCap)
                 .padding(.horizontal, 16)
                 .padding(.top, row.bubbleStart ? 12 : 3)
                 .padding(.bottom, row.bubbleEnd ? 12 : 3)

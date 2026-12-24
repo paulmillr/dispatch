@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -78,10 +79,10 @@ extension FilesCoordinator {
             now: { System.date() })
     }
 
-    /// Settings › Features › Files › Show hidden files, and Git. Files always follows the shell’s directory.
+    /// Hidden files shown by default (`FilesView.hiddenSetting`), and Settings › Features › Git. Files always follows
+    /// the shell’s directory.
     static func preferences() -> Preferences {
-        let values = TerminalRuntime.shared.preferences
-        return Preferences(showHidden: values.filesShowHidden, git: values.gitEnabled)
+        Preferences(showHidden: FilesView.hiddenSetting, git: TerminalRuntime.shared.preferences.gitEnabled)
     }
 
     // MARK: Entry points
@@ -220,7 +221,7 @@ extension FilesCoordinator {
             watch.root = root
         }
         if let root {
-            let expanded = session.expanded.filter { Self.path($0, isInside: root) }
+            let expanded = session.expanded.filter { FilesPath.isWithin($0, root) }
             if expanded != session.expanded { session.expanded = expanded }
         }
         let hidden = session.showsHidden(default: preferences.showHidden)
@@ -266,11 +267,11 @@ extension FilesCoordinator {
 
     /// The root moved: what is outside it goes, and a shell `cd` clears the selection.
     private func retarget(_ session: FilesSession, to root: String, shellMoved: Bool) {
-        let listings = session.listings.filter { Self.path($0.key, isInside: root) }
+        let listings = session.listings.filter { FilesPath.isWithin($0.key, root) }
         if listings.count != session.listings.count { session.listings = listings }
-        let selection: Set<String> = shellMoved ? [] : session.selection.filter { Self.path($0, isInside: root) }
+        let selection: Set<String> = shellMoved ? [] : session.selection.filter { FilesPath.isWithin($0, root) }
         if selection != session.selection { session.selection = selection }
-        if let anchor = session.anchor, shellMoved || !Self.path(anchor, isInside: root) { session.anchor = nil }
+        if let anchor = session.anchor, shellMoved || !FilesPath.isWithin(anchor, root) { session.anchor = nil }
     }
 
     private func load(_ plan: Plan, _ session: FilesSession, _ watch: Watch) async {
@@ -279,8 +280,13 @@ extension FilesCoordinator {
             await withTaskGroup(of: (String, Result<FileListing, FilesSourceError>).self) { group in
                 for path in plan.paths {
                     group.addTask {
-                        do { return (path, .success(try await source.list(path, hidden: hidden))) }
-                        catch { return (path, .failure(Self.failure(error, source: source, path: path))) }
+                        // One return after the do/catch: Swift 6.4.2's optimizer (Release builds) loses a child task whose
+                        // do and catch each return, and the group yields nothing, so every listing came back empty and
+                        // files mode said "Loading…" for good. Debug builds were unaffected.
+                        let result: Result<FileListing, FilesSourceError>
+                        do { result = .success(try await source.list(path, hidden: hidden)) }
+                        catch { result = .failure(Self.failure(error, source: source, path: path)) }
+                        return (path, result)
                     }
                 }
                 var results: [(String, Result<FileListing, FilesSourceError>)] = []
@@ -306,7 +312,7 @@ extension FilesCoordinator {
         let now = environment.now()
         var listings = session.listings
         var listed = false, offline = false
-        for (path, result) in results where Self.path(path, isInside: plan.root) {
+        for (path, result) in results where FilesPath.isWithin(path, plan.root) {
             let previous = listings[path]
             switch result {
             case .success(let listing):
@@ -376,7 +382,7 @@ extension FilesCoordinator {
     }
 
     private nonisolated static func failure(_ error: any Error, source: any FilesSource, path: String) -> FilesSourceError {
-        HelperFilesSource.map(error, path: path, host: source.endpoint.isLocal ? nil : source.hostLabel ?? "The host")
+        FilesSourceError(error, path: path, host: source.endpoint.isLocal ? nil : source.hostLabel ?? "The host")
     }
 
     // MARK: Paths and comparisons
@@ -387,10 +393,6 @@ extension FilesCoordinator {
         var path = path
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         return path
-    }
-
-    nonisolated static func path(_ path: String, isInside root: String) -> Bool {
-        path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
     }
 
     static func same(_ a: FilesAvailability, _ b: FilesAvailability) -> Bool {

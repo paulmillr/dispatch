@@ -1,4 +1,6 @@
+import DispatchCore
 import Foundation
+import TermApple
 
 /// Color schemes the user adds: Ghostty theme files in `~/.config/dispatch/themes`, which Dispatch writes when a theme
 /// is imported, made or added, and Ghostty's own `~/.config/ghostty/themes`, which it only reads. A theme is chosen by
@@ -95,14 +97,21 @@ enum CustomThemes {
     }
 }
 
+/// The color schemes the app comes with, by name: Ghostty's and Dispatch's own two, packed in one file (`ThemePack`), read
+/// once.
+enum BundledThemes {
+    static let texts = ThemePack(resources: System.resources.appendingPathComponent("ghostty").path).themes
+    static var names: Set<String> { Set(texts.keys) }
+}
+
 /// What `theme =` says for a chosen scheme name: a bundled name as is, a custom one by its file's path, and anything
 /// the terminal couldn't find as Dispatch's own scheme, so a deleted or renamed theme never stops the terminal.
 enum ThemeResolution {
-    static func value(for name: String, resources: URL = System.resources) -> (value: String, missing: Bool) {
+    static func value(for name: String) -> (value: String, missing: Bool) {
         if let url = CustomThemes.url(named: name) { return (url.path, false) }
         guard CustomThemes.valid(name) else { return ("dispatch-black", true) }
-        let places = [resources.appendingPathComponent("ghostty/themes"), CustomThemes.ghosttyDirectory]
-        if places.contains(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path) }) {
+        if BundledThemes.texts[name] != nil
+            || FileManager.default.fileExists(atPath: CustomThemes.ghosttyDirectory.appendingPathComponent(name).path) {
             return (name, false)
         }
         return ("dispatch-black", true)

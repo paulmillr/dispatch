@@ -1,3 +1,5 @@
+import DispatchCore
+import DispatchWire
 import Foundation
 #if canImport(AppKit)
 import AppKit
@@ -8,13 +10,11 @@ import OSLog
 
 enum ChatPromptBoundary: Sendable {
     case local(Date)
-    case preparingRemote
     case firstRemoteTurn
 
     func accepts(_ record: ChatRecord) -> Bool {
         switch self {
         case .local(let date): return record.date >= date
-        case .preparingRemote: return false
         case .firstRemoteTurn: return true
         }
     }
@@ -28,12 +28,9 @@ struct ChatItem: Identifiable, Equatable, Sendable {
     var text: String { didSet { presentationID = System.uuid() } }
     var title: String = "" { didSet { presentationID = System.uuid() } }
     var output: String = "" { didSet { presentationID = System.uuid() } }
-    var completed = false { didSet { presentationID = System.uuid() } }
+    var completed: Bool = false { didSet { presentationID = System.uuid() } }
     var exitCode: Int? { didSet { presentationID = System.uuid() } }
     var patch: ChatPatch? { didSet { presentationID = System.uuid() } }
-    var processID: String? { didSet { presentationID = System.uuid() } }
-    var shellCommand: String? { didSet { presentationID = System.uuid() } }
-    var commandSource: String? { didSet { presentationID = System.uuid() } }
     var source: HelperChat.Record? { didSet { presentationID = System.uuid() } }
     /// The directory the agent recorded for this tool call, when its input omits one.
     var directory: String? { didSet { presentationID = System.uuid() } }
@@ -47,8 +44,8 @@ struct ChatItem: Identifiable, Equatable, Sendable {
 
     static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.text == rhs.text && lhs.title == rhs.title &&
-        lhs.output == rhs.output && lhs.completed == rhs.completed && lhs.exitCode == rhs.exitCode && lhs.patch == rhs.patch && lhs.processID == rhs.processID &&
-        lhs.shellCommand == rhs.shellCommand && lhs.commandSource == rhs.commandSource && lhs.directory == rhs.directory && lhs.hiddenPatchRequests == rhs.hiddenPatchRequests && lhs.source == rhs.source &&
+        lhs.output == rhs.output && lhs.completed == rhs.completed && lhs.exitCode == rhs.exitCode && lhs.patch == rhs.patch &&
+        lhs.directory == rhs.directory && lhs.hiddenPatchRequests == rhs.hiddenPatchRequests && lhs.source == rhs.source &&
         lhs.attachments == rhs.attachments
     }
     static func contentID(_ text: String) -> String {
@@ -103,9 +100,6 @@ struct ChatItem: Identifiable, Equatable, Sendable {
         updated.attachments = ChatAttachment.merge(updated.attachments, keeping: previous.attachments)
         updated.completed = updated.completed || previous.completed
         updated.exitCode = updated.exitCode ?? previous.exitCode
-        updated.processID = updated.processID ?? previous.processID
-        updated.shellCommand = updated.shellCommand ?? previous.shellCommand
-        updated.commandSource = updated.commandSource ?? previous.commandSource
         updated.directory = updated.directory ?? previous.directory
         if updated.patch == nil { updated.patch = previous.patch }
         // Delayed history or a repeated partial snapshot must not roll back a final patch.
@@ -122,7 +116,7 @@ struct ChatItem: Identifiable, Equatable, Sendable {
 /// Saved at quit with history on (`SavedChats`): what the item shows and merges by, not its view revision.
 extension ChatItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, kind, rowID, text, title, output, completed, exitCode, patch, processID, shellCommand, commandSource, source
+        case id, kind, rowID, text, title, output, completed, exitCode, patch, source
         case directory, hiddenPatchRequests, attachments
     }
 }
@@ -136,19 +130,32 @@ extension ChatItem {
 
 struct ChatTurn: Identifiable, Sendable {
     var id: String { didSet { invalidatePresentation() } }
-    var started = Date() { didSet { invalidatePresentation() } }
+    var started: Date = Date() { didSet { invalidatePresentation() } }
     var ended: Date? { didSet { invalidatePresentation() } }
+    /// A native duration confirms a turn that the assistant already ended. It is not another visible ending.
+    var durableEnd: Date?
     var fileOffset: UInt64? { didSet { invalidatePresentation() } }
     var items: [ChatItem] = [] { didSet { itemsRevision = System.uuid(); invalidatePresentation() } }
     private(set) var itemsRevision = System.uuid()
     private(set) var presentationRevision = System.uuid()
+
+    /// Returns true only for the presentation of this end, not a later revision of its persistence time.
+    @discardableResult
+    mutating func finish(_ record: ChatRecord) -> Bool {
+        if let durable = record.durableEnd {
+            durableEnd = max(durableEnd ?? durable, durable)
+            if ended == record.date { return false }
+        }
+        ended = record.date
+        return true
+    }
 
     mutating func invalidatePresentation() { presentationRevision = System.uuid() }
 }
 
 /// Saved at quit with history on (`SavedChats`): the turn and its items, not their view revisions.
 extension ChatTurn: Codable {
-    private enum CodingKeys: String, CodingKey { case id, started, ended, fileOffset, items }
+    private enum CodingKeys: String, CodingKey { case id, started, ended, durableEnd, fileOffset, items }
 }
 
 @MainActor @Observable
@@ -156,7 +163,7 @@ extension ChatTurn: Codable {
 /// decision and any answers.
 final class PendingApproval: Identifiable {
     enum Decision: String { case allow, deny, terminal, expired }
-    let id = System.uuid()
+    let id: UUID = System.uuid()
     let key: String
     let interaction: String?
     let operation: String
@@ -168,6 +175,9 @@ final class PendingApproval: Identifiable {
     /// The turn that was last when the request arrived: where its receipt goes once decided when no
     /// tool call claims it (a native panel names none), not after every later turn.
     let anchorTurnID: String?
+    /// The last item of that turn when the request arrived, while the turn ran: its receipt follows it. Nil when the
+    /// turn had already ended.
+    let anchorItemID: String?
     let questions: ClaudeQuestions?
     let questionDraft: ClaudeQuestionDraft?
     private(set) var answers: [String: String]?
@@ -179,7 +189,7 @@ final class PendingApproval: Identifiable {
     var expires: Date?
     @ObservationIgnored private let complete: (PendingApproval) -> Void
     init(key: String, interaction: String? = nil, operation: String, item: ChatItem? = nil, turnID: String? = nil, toolItemID: String? = nil,
-         anchorTurnID: String? = nil, questions: ClaudeQuestions? = nil, complete: @escaping (PendingApproval) -> Void) {
+         anchorTurnID: String? = nil, anchorItemID: String? = nil, questions: ClaudeQuestions? = nil, complete: @escaping (PendingApproval) -> Void) {
         self.key = key
         self.interaction = interaction
         self.operation = operation
@@ -187,17 +197,44 @@ final class PendingApproval: Identifiable {
         self.turnID = turnID
         self.toolItemID = toolItemID
         self.anchorTurnID = anchorTurnID
+        self.anchorItemID = anchorItemID
         self.complete = complete
         self.questions = questions
         questionDraft = questions.map(ClaudeQuestionDraft.init)
     }
     var pending: Bool { decision == nil }
+
+    /// Where a decided request's receipt goes in its turn, on the Mac and the iPhone: after this item of `items`, its
+    /// tool call or else what the agent had last written when it asked, so it reads in order with what came after.
+    /// Nil at the turn's end: while pending (it waits by the composer), or when nothing says where it belongs.
+    func receiptIndex(in items: [ChatItem]) -> Int? {
+        guard !pending else { return nil }
+        if let toolItemID, let call = items.lastIndex(where: { $0.id == toolItemID }) { return call }
+        let anchor = anchorItemID.flatMap { id in items.lastIndex { $0.id == id } }
+        // The same command may run more than once: this request's call is the first from the anchor on, else the latest.
+        if let item {
+            let calls = items.indices.filter { items[$0].kind == .tool && items[$0].title == item.title && items[$0].text == item.text }
+            if let call = anchor.map({ anchor in calls.first { $0 >= anchor } }) ?? calls.last { return call }
+        }
+        // The item it followed can be replaced once the agent's record is read: the turn's last step is nearest then.
+        return anchor ?? (anchorItemID == nil ? nil : items.lastIndex { $0.kind == .tool })
+    }
+
     func retire() { decision = .expired }
-    func resolve(_ value: Decision) {
+    func resolve(_ value: Decision, forSession: Bool = false, history: SafetyHistory = .shared) {
         guard decision == nil else { return }
         // Questions require the explicit, complete answer payload below.
         guard questions == nil || value != .allow else { return }
         decision = value
+        if questions == nil, value != .expired {
+            let choice: SafetyRecord.Choice = switch value {
+            case .allow: forSession ? .session : .allow
+            case .deny: .deny
+            case .terminal: .terminal
+            case .expired: .deny
+            }
+            history.record(.approval, choice, scope: interaction ?? key, operation: operation)
+        }
         complete(self)
     }
     /// Freeze both the receipt and the typed wire answers before invoking delivery.
@@ -317,7 +354,7 @@ struct ChatToolGroup: Identifiable {
     var elapsed: TimeInterval? { timing.value.elapsed }
     // Separate from the stable disclosure identity. A rebuilt cached group
     // refreshes its summary without hashing every child's revision during draw.
-    let presentationID = System.uuid()
+    let presentationID: UUID = System.uuid()
 
     init(id: String, children: [ChatTranscriptRow], steps: [ChatToolStep] = []) {
         self.id = id; self.children = children; timing = ChatToolSteps(steps)
@@ -387,7 +424,7 @@ struct ChatSendFlight: Equatable {
 /// Where the places a message flies between are laid out, in the chat's flight space. Written from layout, read by the
 /// flight each frame; nothing observes it.
 @MainActor final class ChatFlightFrames {
-    static let space = "chat-send-flight"
+    static let space: String = "chat-send-flight"
     private var frames: [ChatSendFlight.Place: CGRect] = [:]
     #if canImport(AppKit)
     weak var coordinateView: NSView?
@@ -454,16 +491,16 @@ struct ChatTranscriptRow: Identifiable {
     var group: ChatToolGroup? = nil
     var toolGroupID: String? = nil
     var turnID: String? = nil
-    var bubbleStart = true
-    var bubbleEnd = true
+    var bubbleStart: Bool = true
+    var bubbleEnd: Bool = true
     var workedFor: TimeInterval? = nil
     var replyTime: Date? = nil
     /// When a message was sent or received, for the radio log's time column; nil when unknown.
     var time: Date? = nil
     /// The agent's last message in a finished turn: the radio log signs it off with "out".
-    var signsOff = false
+    var signsOff: Bool = false
     /// The reply placeholder (`ChatSession.pendingReply`): an empty assistant bubble.
-    var placeholder = false
+    var placeholder: Bool = false
     /// A shown step of a tool group: its place on the expanded group's timeline.
     var timeline: Timeline? = nil
 
@@ -485,7 +522,7 @@ struct ChatTranscriptRow: Identifiable {
     }
 
     /// How many adjacent notices with this text the row stands for (`ChatNoticeFold`).
-    var repeats = 1
+    var repeats: Int = 1
 }
 
 /// Claude Code writes every interim report of a background agent ("… is waiting on its own background work") as a turn
@@ -512,23 +549,23 @@ enum ChatNoticeFold {
 }
 
 struct ChatQueuedMessage: Identifiable {
-    let id = System.uuid()
+    let id: UUID = System.uuid()
     var text: String
     #if canImport(AppKit)
     var process: AgentProcess?
     #endif
-    var binding: HelperTopology.Binding? = nil
+    var binding: HelperChat.Binding? = nil
     var host: String? = nil
     var delivery: ChatDraftDelivery? = nil
-    var isCommand = false
+    var isCommand: Bool = false
     var conversation: String? = nil
     var generation: UUID? = nil
-    var pause: ChatQueuePause? = nil
+    var pause: ChatQueuePauseReason? = nil
     var native: HelperChat.Queued? = nil
     /// Being added to the native queue.
-    var pending = false
+    var pending: Bool = false
     /// The host's queue store refused it: this Mac delivers it itself, as before the store.
-    var local = false
+    var local: Bool = false
     /// Files it carries (`ChatDraft.attachments`); a native row's attachment previews as placeholders. Such a
     /// message is not edited here: the helper keeps attachment rows read-only, and an edit would drop them.
     var attachments: [ChatAttachment] = []
@@ -539,25 +576,12 @@ struct ChatQueuedMessage: Identifiable {
     #if canImport(AppKit)
     @MainActor func matches(_ session: ChatSession) -> Bool {
         process == session.process && host == session.host
-            && (binding == nil || (binding?.pid == session.binding?.pid
-                                  && binding?.start == session.binding?.start
-                                  && binding?.executable == session.binding?.executable))
+            && (binding == nil || ChatProcessIdentity(pid: binding?.pid, start: binding?.start, executable: binding?.executable)
+                .matches(pid: session.binding?.pid, start: session.binding?.start, executable: session.binding?.executable))
             && (generation == nil || generation == session.queueGeneration)
             && (conversation == nil || conversation == session.sessionID)
     }
     #endif
-}
-
-enum ChatQueuePause: Equatable {
-    case uncertain, destinationChanged, stopped, needsEdit(String)
-    var description: String {
-        switch self {
-        case .uncertain: "Queue paused: delivery could not be confirmed. Check the terminal, then edit or discard this message."
-        case .destinationChanged: "Queue paused: this message belongs to another conversation or agent. Edit it to send here, or discard it."
-        case .stopped: "Queue paused after Stop. Resume when ready."
-        case .needsEdit(let reason): reason
-        }
-    }
 }
 
 /// A setting's choices, each with the title Settings lists it by (a dropdown on the Mac, a picker on iPhone).
@@ -600,7 +624,7 @@ struct ChatInputNotSent: LocalizedError {
         // A helper's refusal typed nothing unless it says `uncertain` (core api.rs Multiplexer.keys);
         // a connection that ended after the request may have lost the reply to a send that ran.
         if let failure = error as? HelperFailure {
-            return ["uncertain", "connection_closed", "limit", "invalid_response"].contains(failure.code)
+            return ChatDeliveryPolicy.isUncertainHelperCode(failure.code)
         }
         return true
     }
@@ -722,9 +746,9 @@ final class ChatSession: Identifiable {
         let atBottom: Bool
     }
     let id: UUID // stable terminal tab ID
-    let terminalSearch = ContentSearch()
-    let search = ContentSearch()
-    @ObservationIgnored var searchIndex = ChatSearch()
+    let terminalSearch: ContentSearch = ContentSearch()
+    let search: ContentSearch = ContentSearch()
+    @ObservationIgnored var searchIndex: ChatSearch = ChatSearch()
     var searchMatches: [ChatSearch.Match] = []
     var searchMatch: ChatSearch.Match? {
         guard search.visible, let index = search.selected, searchMatches.indices.contains(index) else { return nil }
@@ -744,15 +768,14 @@ final class ChatSession: Identifiable {
             return fields.filter { !$0.2.isEmpty }.map { .init(id: row.id + ":" + $0.0, row: row.id, label: $0.1, text: $0.2) }
         }
     }
-    let token = System.uuid().uuidString
     var sessionID: String? {
         didSet { if sessionID == nil, oldValue != nil { draftCollection.beginProvisional() } }
     }
     /// The bound agent on this Mac (nil for an agent on an SSH host).
     var process: AgentProcess?
     /// The helper's binding: the agent's process identity on whichever host runs it.
-    var binding: HelperTopology.Binding?
-    @ObservationIgnored var helper: HelperChat?
+    var binding: HelperChat.Binding?
+    var helper: HelperChat?
     @ObservationIgnored var helperTask: Task<Void, Never>?
     /// The upload of a held row to the host's queue, while it runs: Stop waits for it, so the
     /// helper stops what it was just given instead of receiving it after the stop.
@@ -765,26 +788,21 @@ final class ChatSession: Identifiable {
     var helperCommands: [String] = []
     var agentTitle: String { helperTitle ?? "Agent" }
     var supportsQueue: Bool { helper != nil }
-    var agentID = "codex"
-    /// A conversation belongs to its host: the same id on another SSH host is another conversation.
-    var ownershipKey: String? { sessionID.map { (host.map { "ssh:" + $0 + ":" } ?? "") + agentID + ":" + $0 } }
-    var discoveryBlocked = false
-    var loadingHistory = false
-    var hasEarlier = false
-    var loadingEarlier = false
+    var agentID: String = "codex"
+    var discoveryBlocked: Bool = false
+    var loadingHistory: Bool = false
+    var hasEarlier: Bool = false
+    var loadingEarlier: Bool = false
     var earlierError: String?
-    var historyGeneration: UUID?
-    var historyRevision = 0
-    var hasNewMessages = false { didSet { if !hasNewMessages, finishedUnseen { finishedUnseen = false } } }
+    var historyRevision: Int = 0
+    var hasNewMessages: Bool = false { didSet { if !hasNewMessages, finishedUnseen { finishedUnseen = false } } }
     /// A turn ended while its output was not in sight, and nobody has looked since: the tab keeps its unread mark even
     /// when the queue already sent the next message and the agent works again (`AgentActivity`). Seeing the output
     /// (`hasNewMessages` cleared) clears it.
-    var finishedUnseen = false
-    /// The composer's ⌘/ sheet; here so the Help menu can open it.
-    var shortcutsPresented = false
+    var finishedUnseen: Bool = false
     /// Chat shows a transcript and composer rather than the setup placeholder.
     var hasConversation: Bool { hasOpenedChat || sessionID != nil || active || !draft.isEmpty }
-    @ObservationIgnored let scrollPosition = ChatScrollPosition()
+    @ObservationIgnored let scrollPosition: ChatScrollPosition = ChatScrollPosition()
     @ObservationIgnored private var toolGroupIdentities: [String: String] = [:]
     var promptBoundary: ChatPromptBoundary? {
         didSet {
@@ -805,8 +823,8 @@ final class ChatSession: Identifiable {
         }
     }
     @ObservationIgnored var optimisticPromptBoundary: ChatPromptBoundary?
-    @ObservationIgnored var optimisticPromptRetained = false
-    @ObservationIgnored var optimisticPromptDelivered = false
+    @ObservationIgnored var optimisticPromptRetained: Bool = false
+    @ObservationIgnored var optimisticPromptDelivered: Bool = false
     var turns: [ChatTurn] = [] {
         didSet {
             cachedRows = nil; cachedVisibleRows = nil
@@ -881,17 +899,17 @@ final class ChatSession: Identifiable {
     var landedReply: ChatLandedReply?
     /// Whether the placeholder's bubble is in the transcript's view (the transcript document reports it while the
     /// placeholder shows). Scrolled away, the composer keeps the activity.
-    var replyBubbleInView = true
+    var replyBubbleInView: Bool = true
     /// Armed by a sent prompt: the placeholder shows once both the delay passed and the agent acknowledged.
     private var replyArm: (afterTurn: String?, delayed: Bool, token: UUID)?
     @ObservationIgnored private var cachedVisibleRows: [ChatTranscriptRow]?
-    @ObservationIgnored let toolLayouts = ChatToolLayoutCache()
-    @ObservationIgnored let transcriptArrivals = ChatTranscriptArrivals()
+    @ObservationIgnored let toolLayouts: ChatToolLayoutCache = ChatToolLayoutCache()
+    @ObservationIgnored let transcriptArrivals: ChatTranscriptArrivals = ChatTranscriptArrivals()
     /// Live replies typing out as they stream (`ChatTypingReveals`): presentation only, never saved.
-    @ObservationIgnored let typingReveals = ChatTypingReveals()
+    @ObservationIgnored let typingReveals: ChatTypingReveals = ChatTypingReveals()
     /// The message flying to its bubble or queue row now, if any.
     var sendFlight: ChatSendFlight?
-    @ObservationIgnored let flightFrames = ChatFlightFrames()
+    @ObservationIgnored let flightFrames: ChatFlightFrames = ChatFlightFrames()
     /// Queue rows a flight carried their message out of: they stay hidden while it sends.
     @ObservationIgnored var flownQueuedIDs: Set<UUID> = []
     var expandedToolGroups: Set<String> = [] {
@@ -901,7 +919,7 @@ final class ChatSession: Identifiable {
     }
     var collapsedToolGroups: Set<String> = [] { didSet { cachedVisibleRows = nil; releaseTranscript(.reading) } }
     /// Settings › Chat mode's Tool steps (`ChatCoordinator.toolSteps`): how groups show until opened or closed.
-    var toolSteps = ChatToolGroupDisclosure.current { didSet { if toolSteps != oldValue { cachedVisibleRows = nil; releaseTranscript(.reading) } } }
+    var toolSteps: ChatToolGroupDisclosure = .current { didSet { if toolSteps != oldValue { cachedVisibleRows = nil; releaseTranscript(.reading) } } }
     var collapsedLiveTools: Set<String> = []
 
     /// The turn the agent is working on. A prompt shows the agent busy before its turn starts, while `activeTurnID`
@@ -1007,7 +1025,7 @@ final class ChatSession: Identifiable {
 
     /// Whether records out of view hold the transcript between presentations (off while testing, as the typed
     /// reveal: recorded tests read rows as records land; its own test turns it on).
-    static var readingHoldEnabled = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
+    static var readingHoldEnabled: Bool = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
     /// The longest a record out of view waits to be presented while the reader reads earlier rows.
     static let readingHold: TimeInterval = 0.25
     @ObservationIgnored private var readingRelease: DispatchWorkItem?
@@ -1072,10 +1090,10 @@ final class ChatSession: Identifiable {
         // call is in a turn, show the card there instead of after every later turn, where its receipt would sit
         // above the composer for good. Without a call ID (Claude's PermissionRequest hook may omit it), a resolved
         // request's call is the latest tool item with its tool and arguments; a pending one stays last, since an
-        // earlier identical call is not the one it is asking about. A resolved one no call claims follows the turn
-        // that was last when it arrived (the iPhone's ChatThreadView placement). A decided one whose turn is not loaded
-        // (a replacement reloads only the latest page) belongs to earlier history: it shows once that page is read,
-        // never above the composer meanwhile.
+        // earlier identical call is not the one it is asking about. A resolved one that arrived while a turn ran, or
+        // that no call claims, stays in the turn that was last when it arrived (the iPhone's ChatThreadView placement).
+        // A decided one whose turn is not loaded (a replacement reloads only the latest page) belongs to earlier
+        // history: it shows once that page is read, never above the composer meanwhile.
         if let unplaced = grouped[nil], !unplaced.isEmpty {
             let ids = Set(unplaced.compactMap(\.toolItemID))
             let matched = unplaced.filter { !$0.pending }.compactMap(\.item)
@@ -1090,9 +1108,11 @@ final class ChatSession: Identifiable {
             let anchors = Set(unplaced.filter { !$0.pending }.compactMap(\.anchorTurnID)).intersection(turns.map(\.id))
             grouped[nil] = nil
             for approval in unplaced {
+                let anchor = approval.pending ? nil : approval.anchorTurnID.flatMap { anchors.contains($0) ? $0 : nil }
                 let owner = approval.toolItemID.flatMap { owners[$0] }
+                    ?? (approval.anchorItemID == nil ? nil : anchor)
                     ?? (approval.pending ? nil : approval.item.flatMap { calls[$0.title + "\n" + $0.text] })
-                    ?? (approval.pending ? nil : approval.anchorTurnID.flatMap { anchors.contains($0) ? $0 : nil })
+                    ?? anchor
                 if owner == nil, !approval.pending, approval.anchorTurnID != nil { continue }
                 grouped[owner, default: []].append(approval)
             }
@@ -1109,10 +1129,8 @@ final class ChatSession: Identifiable {
                 prepared = preparedRows(for: turn, usedGroupIDs: &usedGroupIDs)
                 displayedTurns[turn.id] = prepared
             }
-            rows.append(contentsOf: prepared.rows)
-            for approval in grouped[turn.id] ?? [] {
-                rows.append(ChatTranscriptRow(id: "approval-\(approval.id)", item: nil, approval: approval))
-            }
+            guard let approvals = grouped[turn.id] else { rows.append(contentsOf: prepared.rows); continue }
+            rows.append(contentsOf: Self.placing(approvals, in: prepared, of: turn))
         }
         rows = ChatNoticeFold.fold(rows, text: { $0.item?.kind == .notice ? $0.item?.text : nil }) { first, _ in first.repeats += 1 }
         if displayedTurns.count > turns.count { displayedTurns.retain(Set(turns.map(\.id))) }
@@ -1133,6 +1151,30 @@ final class ChatSession: Identifiable {
         return rows
     }
 
+    /// A turn's rows with its requests: a decided one after the row that shows its step (`receiptIndex`; the whole
+    /// group, when the step is in one), the others after the turn.
+    private static func placing(_ approvals: [PendingApproval], in turn: TurnRows, of source: ChatTurn) -> [ChatTranscriptRow] {
+        var placed: [Int: [ChatTranscriptRow]] = [:], last: [ChatTranscriptRow] = []
+        var shown: [String: Int]?
+        for approval in approvals {
+            let row = ChatTranscriptRow(id: "approval-\(approval.id)", item: nil, approval: approval)
+            guard let index = approval.receiptIndex(in: source.items) else { last.append(row); continue }
+            if shown == nil {
+                var rows: [String: Int] = [:]
+                for (index, row) in turn.rows.enumerated() {
+                    if let id = row.item?.id { rows[id] = index }
+                    for child in row.group?.children ?? [] { if let id = child.item?.id { rows[id] = index } }
+                }
+                shown = rows
+            }
+            // An item without a row (reasoning that isn't shown) counts as the one before it.
+            placed[source.items[...index].reversed().lazy.compactMap { shown?[$0.id] }.first ?? -1, default: []].append(row)
+        }
+        var rows = placed[-1] ?? []
+        for (index, row) in turn.rows.enumerated() { rows.append(row); rows += placed[index] ?? [] }
+        return rows + last
+    }
+
     /// A native record orders by its transcript position (its item date is the epoch),
     /// so it shows its own time; a reply without a known time shows none.
     private func replyTime(_ item: ChatItem, turnID: String) -> Date? { Self.replyTime(item, turnID: turnID, dates: itemDates) }
@@ -1147,7 +1189,7 @@ final class ChatSession: Identifiable {
 
     /// Whether a finished turn's Claude or Pi thinking folds into its step group (off while testing, as
     /// `readingHoldEnabled`: recorded tests read the thinking rows; its own tests turn it on).
-    static var foldsThinkingEnabled = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
+    static var foldsThinkingEnabled: Bool = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
     /// How long a finished reply stands before its turn folds: its own landing motion ends first.
     static var thinkingFoldDelay: TimeInterval = 1.2
     /// Turns seen ending here whose thinking still shows, until `attemptThinkingFold` lets them go. Every other ended
@@ -1286,7 +1328,7 @@ final class ChatSession: Identifiable {
         return TurnRows(revision: turn.presentationRevision, itemsRevision: turn.itemsRevision, displayedItems: items,
                         rows: rows, groupIDs: groupIDs, toolRevisions: toolRevisions)
     }
-    var showChat = false { didSet { acknowledgeVisibleOutput(); if !showChat { releaseTranscript(.reading) } } }
+    var showChat: Bool = false { didSet { acknowledgeVisibleOutput(); if !showChat { releaseTranscript(.reading) } } }
     // A moved pane may mount its new view before the outgoing view disappears.
     // Removing the old presentation must not hide the new one.
     private var presentations: Set<UUID> = []
@@ -1298,9 +1340,9 @@ final class ChatSession: Identifiable {
         let chat: Bool
         let reason: String
     }
-    static let viewLog = Logger(subsystem: "yachts.dispatch.app", category: "ChatPresentation")
+    static let viewLog: Logger = Logger(subsystem: "yachts.dispatch.app", category: "ChatPresentation")
     private(set) var viewTransitions: [ViewTransition] = []
-    private(set) var hasOpenedChat = false
+    private(set) var hasOpenedChat: Bool = false
     /// The tab's terminal just ran a line that starts an agent Chat follows (`ChatCoordinator.terminalSubmitted`), by
     /// launch key: the tab shows a quiet cover instead of the agent's first terminal frames until Chat opens (in the
     /// same turn, `setView`) or the wait runs out.
@@ -1321,15 +1363,15 @@ final class ChatSession: Identifiable {
     /// needs the user, as on the iPhone.
     var agentAttention: String?
     var inputBlocked: Bool { discoveryBlocked || terminalAttention != nil }
-    var manualViewChoice = false
+    var manualViewChoice: Bool = false
     /// The user sent /exit or /quit to the current agent: Terminal is shown whichever of the
     /// command's reply and the agent's exit arrives first, and no state brings Chat back.
-    var exitRequested = false
-    var active = false
+    var exitRequested: Bool = false
+    var active: Bool = false
     /// The agent exited (not a lost connection or a withdrawn integration), until an agent reports its state here
     /// again: its transcript stays readable, but the tab is a terminal again (`ChatCoordinator.chatLeads`).
-    var agentExited = false
-    var busy = false { didSet {
+    var agentExited: Bool = false
+    var busy: Bool = false { didSet {
         cachedVisibleRows = nil; releaseTranscript(.reading)
         if !busy { submittedThinkingAt = nil; endPendingReply() }
         updateWorkingSince()
@@ -1351,16 +1393,13 @@ final class ChatSession: Identifiable {
     var nativeActivity: String?
     var submissionID: UUID?
     var interruptionID: UUID?
-    var activityCheck: UUID?
-    var activityNeedsRefresh = false
-    var activityRetryAfter: Date?
     var activeTurnID: String? { didSet { cachedVisibleRows = nil; releaseTranscript(.reading) } }
     /// An unresolved interaction from a disconnected helper cannot regain authority as a native card.
-    var retiredInteraction = false
-    var awaitingPromptAck = false { didSet { if !awaitingPromptAck { showPendingReplyIfDue() } } }
+    var retiredInteraction: Bool = false
+    var awaitingPromptAck: Bool = false { didSet { if !awaitingPromptAck { showPendingReplyIfDue() } } }
     /// A helper chat's prompt started its turn and the helper has not reported its state since: the last state (often
     /// still idle) says nothing about that turn, so the chat counts as busy until the next state or the turn's end.
-    var starting = false
+    var starting: Bool = false
     /// A Claude or Pi slash command awaiting its turn, output, or menu.
     /// A native command sent to the agent whose printed output has not arrived yet (its result's title).
     @ObservationIgnored var observedCommand: (title: String, output: String?)?
@@ -1385,26 +1424,23 @@ final class ChatSession: Identifiable {
     }
     var draftIsCommand: Bool { drafts.shape.command }
     var composerHeight: CGFloat = 28
-    var directDraftDelivery: ChatDraftDelivery?
     func clearDraft() { drafts.discard() }
-    func finishDirectDraft(success: Bool) {
-        guard let delivery = directDraftDelivery else { return }
-        drafts.finish(delivery, success: success); directDraftDelivery = nil
-    }
     var queuedMessages: [ChatQueuedMessage] = []
     /// A queue operation (add, edit, move, send) is in flight; its snapshot waits in helperQueueSnapshot.
-    var queueBusy = false
+    var queueBusy: Bool = false
     var queueError: String?
     var helperQueueSnapshot: [HelperChat.Queued]?
     /// The producer's own queue (chat.open native_queue); otherwise core holds and drains it.
-    var helperNativeQueue = false
+    var helperNativeQueue: Bool = false
     /// Send now was asked for a row while the host was still taking it: sent once it holds it.
     var sendAfterUpload: UUID?
-    var queueGeneration = System.uuid()
+    var queueGeneration: UUID = System.uuid()
     var queueWaiting: String?
-    var queueRetryAfter: Date?
+    /// The agent refused a queued row as not ready (its prompt not showing): the row stays queued, unpaused, and this
+    /// Mac sends it again no sooner than then (`ChatCoordinator.drainQueue`).
+    var queueRetryAt: ContinuousClock.Instant?
     var queuePaused: String? { queuedMessages.first?.pause?.description }
-    func pauseQueued(_ id: UUID, reason: ChatQueuePause) {
+    func pauseQueued(_ id: UUID, reason: ChatQueuePauseReason) {
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         queuedMessages[index].pause = reason
     }
@@ -1417,14 +1453,17 @@ final class ChatSession: Identifiable {
         // authenticated snapshot arrives. Unsynchronized drafts remain recoverable.
         if replacing { queuedMessages.removeAll { !$0.held } }
         queueBusy = false; queueError = nil; helperQueueSnapshot = nil
-        queueGeneration = System.uuid(); queueWaiting = nil; queueRetryAfter = nil
+        queueGeneration = System.uuid(); queueWaiting = nil; queueRetryAt = nil
         for index in queuedMessages.indices where queuedMessages[index].pause != .uncertain {
             queuedMessages[index].pause = .destinationChanged
         }
     }
     var queuedSubmissionID: UUID?
-    /// The helper accepted `chat.attachments` (hello features): the composer may offer attachments.
-    var acceptsAttachments = false
+    /// Attachments are available for a live helper chat whose host route is open.
+    var acceptsAttachments: Bool {
+        guard let helper, helper.transcript == nil else { return false }
+        return ChatLink.route(helper.endpoint) != nil
+    }
     /// Files being read and uploaded for drafts (`ChatCoordinator.attach`); never persisted, a quit drops them.
     var attachmentUploads: [ChatAttachmentUpload] = []
     /// The uploads of the draft the composer shows (each belongs to the draft it was started for).
@@ -1449,9 +1488,8 @@ final class ChatSession: Identifiable {
     var editingQueuedDraftID: UUID?
     var selectedQueuedID: UUID?
     var hoveredQueuedID: UUID?
-    var commandSelection = 0
+    var commandSelection: Int = 0
     var sideConversation: ChatSideConversation?
-    var reviewing = false
     var matchingCommands: [String] {
         guard let prefix = drafts.shape.commandPrefix else { return [] }
         let commands = ["/terminal"] + (active ? helperCommands.filter { $0 != "/terminal" } : [])
@@ -1468,9 +1506,9 @@ final class ChatSession: Identifiable {
     /// Text in the agent's own prompt that did not move to the draft and is in the way of sending: the strip above the
     /// composer says so and offers Clear and Open in Terminal. Mac only; until a send lands or the terminal shows.
     var terminalPromptNotice: String?
-    var clearingTerminalPrompt = false
+    var clearingTerminalPrompt: Bool = false
     /// `adoptTerminalTypeahead` is running: one at a time, or the text would be erased and moved twice.
-    var adoptingTerminalPrompt = false
+    var adoptingTerminalPrompt: Bool = false
     private var activityStatus: String?
     var status: String? {
         get { terminalAttention ?? submissionFailure ?? activityStatus }
@@ -1496,11 +1534,9 @@ final class ChatSession: Identifiable {
     var modelPicker: ChatModelPicker?
     var command: ChatCommandRequest?
     var commandResult: ChatCommandResult?
-    var commandEditor: String?
-    var commandEditorText = ""
     var questions: [ChatSideQuestion] = []
     var waitingForAnswer: Bool {
-        questions.contains { $0.blocking && !$0.submitted } || (questions.isEmpty && nativePrompt?.title.hasPrefix("Question ") == true)
+        questions.contains { $0.blocking && !$0.submitted }
             || approvals.contains { $0.pending && $0.questions != nil }
     }
     func clearQuestions() {
@@ -1508,46 +1544,46 @@ final class ChatSession: Identifiable {
         if !questions.isEmpty { focusRequest = System.uuid() }
         questions = []
     }
-    var nativePrompt: ChatNativePrompt?
-    @ObservationIgnored var claudePromptObservedAt: ContinuousClock.Instant?
     var nativeInputs: Set<UUID> = []
     var nativeInputInFlight: Bool { !nativeInputs.isEmpty }
     var serviceTier: String?
     var collaborationMode: String?
     var threadName: String?
-    var confirmedConversation: String?
-    var confirmedConversationInput: Date?
     var goal: ChatGoal?
-    var goalUpdatedAt = Date()
+    var goalUpdatedAt: Date = Date()
     var usage: ChatUsage?
-    var settingsRevision = 0
-    var goalRevision = 0
-    @ObservationIgnored var modelChoices = ChatModelChoicesCache()
-    /// The last rung of a model ladder this chat used: where turning its security model off returns to.
-    @ObservationIgnored var lastModelRung: String?
-    @ObservationIgnored var configurationRequest: UUID?
-    @ObservationIgnored private(set) var configurationRevision = System.uuid()
+    var settingsRevision: Int = 0
+    var goalRevision: Int = 0
+    @ObservationIgnored var modelChoices: ChatModelChoicesCache = ChatModelChoicesCache()
+    @ObservationIgnored private(set) var configurationRevision: UUID = System.uuid()
     var version: String?
     var expanded: Set<String> = []
+    /// The agent's messages shown at the chat's full width rather than the reading column (a message's Extend Message, for a
+    /// table wider than 80 characters), by row; a message with a tool group widens its group's steps with it, by the
+    /// group's id. View state: never saved.
+    var fullWidth: Set<String> = []
+    /// Of those, the ones widening now: their border moves out first and their content keeps the column until it
+    /// arrives, then re-wraps once (`ChatTranscriptRowView.setFullWidth`).
+    var fullWidthWidening: Set<String> = []
+    static func fullWidthIDs(_ row: String, group: String?) -> [String] { [row] + (group.map { [$0] } ?? []) }
     var scrollAnchor: String?
-    var atBottom = true { didSet {
+    var atBottom: Bool = true { didSet {
         acknowledgeVisibleOutput()
         if atBottom {
             releaseTranscript(.reading)
             if !oldValue { for held in heldThinkingTurns { scheduleThinkingFold(held, after: 0.3) } }
         }
     } }
-    var scrollToLatestRequest = System.uuid()
-    var focusRequest = System.uuid()
-    var revision = 0
+    var scrollToLatestRequest: UUID = System.uuid()
+    var focusRequest: UUID = System.uuid()
+    var revision: Int = 0
     @ObservationIgnored var followRevision: Int?
-    var transcriptAvailable = false
-    var stoppedTurnID: String?
+    var transcriptAvailable: Bool = false
     var transcriptPath: String?
     typealias ItemIdentity = ChatTranscript.ItemIdentity
     /// The transcript's ordering keys, seen records and record positions (ChatTranscript, shared with the iPhone);
     /// `turns` stays this session's own observed property and goes to the shared merge by reference.
-    @ObservationIgnored var transcriptIndex = ChatTranscript.Index()
+    @ObservationIgnored var transcriptIndex: ChatTranscript.Index = ChatTranscript.Index()
     var itemDates: [ItemIdentity: Date] { transcriptIndex.itemDates }
     var itemOffsets: [ItemIdentity: UInt64] { transcriptIndex.itemOffsets }
     var seen: Set<String> { transcriptIndex.seen }
@@ -1587,7 +1623,10 @@ final class ChatSession: Identifiable {
         guard latestOutputIsVisible else { return }
         if hasNewMessages { hasNewMessages = false }
         if finishedUnseen { finishedUnseen = false }
+        outputSeen?()
     }
+    /// The newest output came into sight (the Mac clears what its terminal marked meanwhile: a bell).
+    @ObservationIgnored var outputSeen: (() -> Void)?
 
     func revealLatestMessages() {
         atBottom = true
@@ -1596,13 +1635,6 @@ final class ChatSession: Identifiable {
         scrollToLatestRequest = System.uuid()
     }
 
-    func finishPatches(in turnID: String) {
-        guard let turn = turns.first(where: { $0.id == turnID }) else { return }
-        for var item in turn.items where item.patch != nil && !item.completed {
-            item.patch?.state = .interrupted; item.completed = true
-            insert(item, turnID: turnID)
-        }
-    }
     /// A conversation replaced inside the same agent process (/clear, /new) keeps
     /// that process's model and effort; the agent does not report them again
     /// until its next reply. `keepingTranscript`: the same conversation under a new
@@ -1612,13 +1644,12 @@ final class ChatSession: Identifiable {
         search.close(); search.query = ""; searchMatches = []; searchIndex = ChatSearch()
         transcriptArrivals.reset(); typingReveals.reset()
         sideConversation?.close(); sideConversation = nil
-        reviewing = false
         draftCollection.persist(flush: true)
-        command?.cancel(); command = nil; commandResult = nil; commandEditor = nil
+        command = nil; commandResult = nil
         clearQuestions()
-        nativePrompt = nil; nativeInputs.removeAll(); claudePromptObservedAt = nil
+        nativeInputs.removeAll()
         terminalPromptNotice = nil
-        serviceTier = nil; collaborationMode = nil; threadName = nil; goal = nil; confirmedConversation = nil
+        serviceTier = nil; collaborationMode = nil; threadName = nil; goal = nil
         settingsRevision = 0; goalRevision = 0; usage = nil
         invalidateQueuedDestination(replacing: true)
         queuedSubmissionID = nil
@@ -1632,14 +1663,13 @@ final class ChatSession: Identifiable {
         approvals = []
         if !keepingTranscript {
             turns = []; transcriptIndex = ChatTranscript.Index(); toolLayouts.removeAll()
-            hasEarlier = false; loadingEarlier = false; earlierError = nil; historyGeneration = nil
+            hasEarlier = false; loadingEarlier = false; earlierError = nil
             hasNewMessages = false; scrollPosition.clear(); toolGroupIdentities = [:]; patchPairs = [:]; displayedTurns = [:]
         }
         transcriptPath = nil; transcriptAvailable = false; version = nil
         loadingHistory = false; promptBoundary = nil
-        busy = false; subagents = []; shells = []; nativeActivity = nil; submissionID = nil; interruptionID = nil; activityCheck = nil; activeTurnID = nil; awaitingPromptAck = false; starting = false; observedCommand = nil; stoppedTurnID = nil
-        activityNeedsRefresh = false; activityRetryAfter = nil
-        submissionFailure = nil; status = nil; title = nil; transcriptTitle = nil; configurationRequest = nil
+        busy = false; subagents = []; shells = []; nativeActivity = nil; submissionID = nil; interruptionID = nil; activeTurnID = nil; awaitingPromptAck = false; starting = false; observedCommand = nil
+        submissionFailure = nil; status = nil; title = nil; transcriptTitle = nil
         if !keepingConfiguration { reportedModel = nil; effort = nil }
         configurationRevision = System.uuid()
         terminalAttention = nil; agentAttention = nil
@@ -1657,7 +1687,6 @@ final class ChatSession: Identifiable {
 
     func applyConfiguration(model: String, effort: String?, revision: UUID? = nil) {
         guard revision == nil || revision == configurationRevision else { return }
-        configurationRequest = nil
         // Every chat.state carries these: an unchanged one writes nothing (the footer reads them).
         if reportedModel != model { reportedModel = model }
         if self.effort != effort { self.effort = effort }
@@ -1858,17 +1887,13 @@ final class ChatSession: Identifiable {
         guard let pending = optimisticPrompt else { return }
         if optimisticPromptDelivered { optimisticPromptRetained = true; return }
         if restoreDraft {
-            if directDraftDelivery != nil { finishDirectDraft(success: false) }
-            else { drafts.restore(ChatDraft(text: pending.text, multiline: pending.text.contains("\n"), attachments: pending.attachments)) }
+            drafts.restore(ChatDraft(text: pending.text, multiline: pending.text.contains("\n"), attachments: pending.attachments))
         }
         optimisticPrompt = nil
         followRevision = atBottom ? revision + 1 : nil
         revision += 1
     }
 
-    func expireApprovals() {
-        for approval in approvals where approval.decision == nil && !approval.pending { approval.resolve(.expired) }
-    }
     func relinquish() {
         // Subscription failure can precede process exit and presentation retention. Keep the
         // old request's retirement even after its card no longer reports itself as pending.
@@ -1886,22 +1911,15 @@ struct ChatUsage: Sendable, Equatable {
     var contextWindow: Int?
     var costUSD: Double?
     /// The model is used through a subscription (Pi): the cost is what the tokens would have cost, not a charge.
-    var subscription = false
+    var subscription: Bool = false
 
-    init?(_ payload: [String: Any]) {
-        guard let info = payload["info"] as? [String: Any] else { return nil }
-        let total = info["total_token_usage"] as? [String: Any] ?? [:]
-        let last = info["last_token_usage"] as? [String: Any] ?? [:]
-        func counter(_ value: Any?) -> Int? {
-            guard let value = value as? Int, value >= 0 else { return nil }
-            return value
-        }
-        input = counter(total["input_tokens"])
-        output = counter(total["output_tokens"])
-        contextTokens = counter(last["total_tokens"])
-        contextWindow = counter(info["model_context_window"])
-        if let cost = info["total_cost_usd"] as? Double, cost.isFinite, cost >= 0 { costUSD = cost }
-        subscription = info["subscription"] as? Bool ?? false
+    init?(_ usage: Api.ChatUsage) {
+        input = usage.input.map { Int(clamping: $0) }
+        output = usage.output.map { Int(clamping: $0) }
+        contextTokens = usage.last.map { Int($0) }
+        contextWindow = usage.window.map { Int($0) }
+        if let cost = usage.costUsd, cost.isFinite, cost >= 0 { costUSD = cost }
+        subscription = usage.subscription ?? false
         guard input != nil || output != nil || contextTokens != nil || contextWindow != nil || costUSD != nil else { return nil }
     }
     var contextRemaining: Double? {
@@ -1927,8 +1945,7 @@ struct ChatUsage: Sendable, Equatable {
 
 struct ChatRecord: Sendable {
     enum Action: Sendable {
-        case item(ChatItem), started, ended, compacted, metadata(String, String), configuration(model: String, effort: String?)
-        case settings(ChatAgentSettings), goal(ChatGoal?), usage(ChatUsage), title(String)
+        case item(ChatItem), started, ended
         /// Text a native slash command printed without starting a model turn.
         case commandOutput(String)
     }
@@ -1937,7 +1954,7 @@ struct ChatRecord: Sendable {
     let date: Date
     let action: Action
     var fileOffset: UInt64? = nil
-    var reviewing: Bool? = nil
+    var durableEnd: Date? = nil
 
     /// Stable, lowercase SHA-256 keys without 32 printf/NSString allocations.
     static func contentKey(_ bytes: Data) -> String {
@@ -1985,7 +2002,7 @@ enum AgentInput {
 
     static func records(_ item: ChatItem, prompt: String, attachments: Int = 0) -> Bool {
         guard item.kind == .user else { return false }
-        // The helper takes attachment references out of a user record's text (helper/PROTOCOL.md, Attachments); a
+        // The helper takes attachment references out of a user record's text (helper/bin/src/parts/chat/attachments.rs); a
         // record that names some must name as many as were sent. One that names none is an agent that kept only text.
         guard item.attachments.isEmpty ? attachments == 0 || !prompt.isEmpty : item.attachments.count == attachments else { return false }
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2005,9 +2022,20 @@ struct ChatLimitWindow: Decodable, Equatable, Sendable {
     let name: String
     let used: Int
     let resets_at: TimeInterval
+    /// The models it counts, where the agent has several groups' windows (Antigravity: "Gemini", "Third-party").
+    var group: String? = nil
 
-    /// "5-hour", "Weekly"; another length (`window_<minutes>`, Codex) in the largest whole unit.
-    var title: String {
+    /// One window among an agent's: its group and length.
+    var id: String { (group ?? "") + "/" + name }
+
+    /// "5-hour", "Weekly"; another length (`window_<minutes>`, Codex) in the largest whole unit; with its group
+    /// before it ("Gemini weekly").
+    var title: String { group.map { "\($0) \(length.lowercased())" } ?? length }
+
+    /// Whether the agent said when it resets (Antigravity says none for a group not used yet).
+    var resetKnown: Bool { resets_at > 0 }
+
+    private var length: String {
         if name == "five_hour" { return "5-hour" }
         if name == "seven_day" { return "Weekly" }
         guard name.hasPrefix("window_"), let minutes = Int(name.dropFirst("window_".count)), minutes > 0 else { return name }
@@ -2065,6 +2093,10 @@ struct ChatLimitsWording: Equatable {
             Self(agent: "Codex", title: "Show Codex limits here?", plan: "Your ChatGPT plan",
                  explanation: "Dispatch asks Codex only when you \(opening), at most \(pace). Codex then asks OpenAI for your plan's usage.",
                  none: "No limits to show. Codex reports them when you sign in with ChatGPT.")
+        case "agy":
+            Self(agent: "Antigravity", title: "Show Antigravity limits here?", plan: "Your Antigravity quota",
+                 explanation: "Dispatch asks Antigravity only when you \(opening), at most \(pace). It runs agy usage, which asks Google for your quota.",
+                 none: "No limits to show. Antigravity reports them when you sign in with Google, not with a Gemini API key.")
         default: nil
         }
     }

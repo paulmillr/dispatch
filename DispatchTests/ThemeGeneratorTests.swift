@@ -1,9 +1,10 @@
+import DispatchCore
 import XCTest
 @testable import DispatchApp
 
 /// Made color schemes: OKLab conversions, the contrast floor and slot roles over every mode, harmony and style, and
 /// a sweep of seeds.
-final class ThemeGeneratorTests: XCTestCase {
+final class ThemeGeneratorTests: RecordedCase {
     func testOKLabMatchesReferenceValuesAndRoundTrips() {
         // CSS Color 4's OKLab values for the sRGB primaries and white.
         let references: [(String, Double, Double, Double)] = [

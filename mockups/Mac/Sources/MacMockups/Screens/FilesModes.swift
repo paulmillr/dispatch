@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
 
-// Files mode's three tabs as the Mac app draws them, the sidebar hidden (FilesView, FilesHeader, FilesOutline, FilePreviewPane,
-// FileTextPreview, FileTransferRows, GitChangesView, GitDiffView, ReviewViews, GitCommitsView): the files header over a
-// list | detail split, the detail 560 points wide once the view is 1,000 wide (FilesView.layout). Fictional repository:
-// `app` (in ~/src) on `dark-mode`, up to date with origin/dark-mode, with the working tree of the kit's `git status`
-// sample: Sources/Theme/Palette.swift and Sources/Views/Sidebar.swift modified, Sources/Theme/Contrast.swift untracked.
+// Files mode's two tabs, Files and Commits, as the Mac app draws them, the sidebar hidden (FilesView, FilesHeader,
+// FilesOutline, FilePreviewPane, FileTextPreview, FileTransferRows, GitDiffView, GitCommitsView, GitUncommittedView):
+// the files header over a list | detail split, the detail 560 points wide once the view is 1,000 wide
+// (FilesView.layout). Fictional repository: `app` (in ~/src) on `dark-mode`, up to date with origin/dark-mode; its
+// working tree has Sources/Theme/Palette.swift staged, Sources/Views/Sidebar.swift and README.md modified, and
+// Sources/Theme/Contrast.swift untracked.
 
 enum FilesModes {
     static let screens: [Screen] = [
@@ -16,20 +17,17 @@ enum FilesModes {
         Screen("J1g-files-glass", group: "files", "Files on Liquid Glass: today's bars, and the proposal at rest and scrolled") {
             FilesGlassBoard()
         },
-        Screen("J2-review", group: "files", "Review: the changes, a diff with a comment and a comment being written") {
-            // FilesTab.tabName: "Review" and the branch.
-            window(tab: "Review dark-mode", segment: .review) { ReviewTab() }
-        },
-        Screen("J2b-review-finish", group: "files", "Review: Finish your review, before sending it to the agent") {
-            window(tab: "Review dark-mode", segment: .review, finishing: true) { ReviewTab(composing: false) }
-        },
         Screen("J3-commits", group: "files", "Commits: the graph, a commit's summary, files and diff") {
             // FilesTab.tabName: the open commit's subject.
             window(tab: CommitsTab.commits[0].subject, segment: .commits) { CommitsTab() }
         },
+        Screen("J3b-commits-uncommitted", group: "files", "Commits: the uncommitted changes selected, their files by area and a diff") {
+            // FilesTab.tabName: no commit open, "Commits" and the branch.
+            window(tab: "Commits dark-mode", segment: .commits) { CommitsTab(uncommitted: true) }
+        },
     ]
 
-    @MainActor static func window<Content: View>(tab: String, segment: FilesSegment, finishing: Bool = false,
+    @MainActor static func window<Content: View>(tab: String, segment: FilesSegment,
                                                  width: CGFloat = 1180, height: CGFloat = 780, floating: Bool = false,
                                                  @ViewBuilder content: () -> Content) -> some View {
         DispatchWindow(width: width, height: height, sidebar: nil) {
@@ -54,24 +52,12 @@ enum FilesModes {
                     }
                 }
                 .background(ChatColors.current.terminal)
-                // ReviewHeaderButton's popover (`.popover(arrowEdge: .bottom)`), under Create review.
-                .overlayPreferenceValue(CreateReviewAnchor.self) { anchor in
-                    if finishing, let anchor {
-                        GeometryReader { geometry in
-                            let button = geometry[anchor]
-                            // Centred under the button as macOS places a popover, kept inside the window here.
-                            let x = min(max(8, button.midX - FinishReview.width / 2), geometry.size.width - FinishReview.width - 8)
-                            FinishReview(arrow: button.midX - x)
-                                .offset(x: x, y: button.maxY + 2)
-                        }
-                    }
-                }
             }
         }
     }
 }
 
-enum FilesSegment { case files, review, commits }
+enum FilesSegment { case files, commits }
 
 // MARK: Shared
 
@@ -110,54 +96,33 @@ struct GlassCapsule: View {
 }
 
 /// The files header (FilesHeader): the tab's name (FilesPill), where you are (crumbs and the follow link on Files; the
-/// repository line, and on Review Create review with the comments' count), the search and the pane's toggle on one
-/// glass pill. The files tabs are the strip's mode button's (its glyph names the one shown, its menu switches).
+/// repository line on Commits), the search and the pane's toggle on one glass pill. The files tabs are the strip's mode button's (its glyph names the one shown, its menu switches).
 struct FilesHeader: View {
     let segment: FilesSegment
     /// One column with a commit open in the log's place (FilesSession.drilled): "‹ Commits", back to the log, then the
     /// commit's subject; ↑ ↓ step through the log.
     var commit: String?
-    /// One column on a change's diff: "‹ Review", back to the changes, then the change (its name opens the others,
-    /// `fileMenu` open) and where it is among them; ↑ ↓ step through them.
-    var reviewFile = false
-    var fileMenu = false
     /// Proposal (J1g): no fill of its own; it floats over the content's scroll edge.
     var floating = false
     /// FilesHeader.height: expanded(34).
     static var height: CGFloat { t.expanded(34) }
     var body: some View {
         HStack(spacing: 12) {
-            FilesPill(segment: segment, back: commit != nil || reviewFile)
+            FilesPill(segment: segment, back: commit != nil)
             if segment == .files {
                 HStack(spacing: 6) {
                     Crumbs()
                     // followToggle: lit while the view follows the shell's cd (FilesSession.followsShell, the default).
                     HeaderButton(symbol: "link", on: true)
                 }
-            } else if reviewFile {
-                // FilesHeader.opened: the change (changesMenu) and "2 of 3".
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Badge(letter: "M", side: 14, plain: true)
-                        Text("Sidebar.swift").font(t.font(.label, weight: .semibold)).foregroundStyle(p.ink)
-                        Image(systemName: "chevron.up.chevron.down").font(t.symbol(.micro, weight: .semibold))
-                    }
-                    .fixedSize()
-                    .padding(.horizontal, 6).frame(height: t.expanded(22))
-                    .background(RoundedRectangle(cornerRadius: 6).fill(p.ink.opacity(fileMenu ? 0.12 : 0)))
-                    .padding(.horizontal, -6)
-                    Text("2 of 3").font(t.font(.caption)).foregroundStyle(p.detail).fixedSize()
-                }
-                .lineLimit(1)
             } else if let commit {
                 Text(commit).font(t.font(.label, weight: .semibold)).foregroundStyle(p.ink).lineLimit(1)
             } else {
                 RepositoryLine()
             }
-            if segment == .review { CreateReviewButton(count: 3) }
             Spacer(minLength: 0)
-            if commit != nil || reviewFile {
-                // stepButton: the previous and next change or commit.
+            if commit != nil {
+                // stepButton: the previous and next commit.
                 HStack(spacing: Mock.glass ? 2 : 12) {
                     HeaderButton(symbol: "chevron.up")
                     HeaderButton(symbol: "chevron.down")
@@ -235,34 +200,6 @@ struct RepositoryLine: View {
     }
 }
 
-/// Where Create review is, for its popover (J2b).
-struct CreateReviewAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
-}
-
-/// ReviewHeaderButton in ReviewCreateButtonStyle: title and icon in white at the header's label size, 10 in, expanded(22)
-/// tall, on a capsule of the theme's blue at 90%.
-struct CreateReviewButton: View {
-    /// ReviewHeaderButton.countPill: the review's comments, in the blue on white.
-    var count: Int? = 3
-    var body: some View {
-        HStack(spacing: 6) {
-            Label("Create Review", systemImage: "text.bubble.fill").labelStyle(.titleAndIcon)
-            if let count {
-                Text("\(count)").font(t.font(.caption)).foregroundStyle(theme.blue)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(.white))
-            }
-        }
-            .font(t.font(.label)).foregroundStyle(.white)
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, 10).frame(height: t.expanded(22))
-            .background(Capsule().fill(theme.blue.opacity(0.9)))
-            .anchorPreference(key: CreateReviewAnchor.self, value: .bounds) { $0 }
-    }
-}
-
 /// FilesSplit at FilesView.layout's widths: the detail 560 once the view is 1,000 wide (else half, within the list's
 /// 320 and the preview's 240), its 1-point `Chrome.border` inside that width; none under 900.
 struct FilesSplit<List: View, Detail: View>: View {
@@ -288,8 +225,8 @@ struct FilesSplit<List: View, Detail: View>: View {
     }
 }
 
-/// GitChangeBadge: the status letter in its kind's colour, plain at the body size semibold (Review), or at the caption
-/// size on its tint at 12% (14% deleted) on a 5-point corner (Commits).
+/// GitChangeBadge: the status letter in its kind's colour, plain at the body size semibold (the diff's header), or at the
+/// caption size on its tint at 12% (14% deleted) on a 5-point corner (the commit's files).
 struct Badge: View {
     let letter: String
     var side: CGFloat = 20
@@ -326,20 +263,6 @@ struct Counts: View {
     }
 }
 
-/// FilePreviewButtonStyle: the body size, 10 in, 22 tall; prominent, the ink at 90% on a glass capsule (flat: a 7% well),
-/// else the ink at 60% with no ground.
-@MainActor func previewButton(_ title: String, prominent: Bool = true) -> some View {
-    Text(title).font(t.font(.body))
-        .foregroundStyle(theme.ink.opacity(prominent ? 0.9 : 0.6))
-        .lineLimit(1).fixedSize()
-        .padding(.horizontal, 10).frame(height: 22)
-        .background {
-            if prominent {
-                if Mock.glass { GlassCapsule() } else { RoundedRectangle(cornerRadius: 5).fill(theme.ink.opacity(0.07)) }
-            }
-        }
-}
-
 /// FilePreviewIconButtonStyle: the ink at 60%, 5 in, at least 22 × 22; lit (the ink, an 8% wash) while on.
 struct IconButton<Label: View>: View {
     var on = false
@@ -374,25 +297,6 @@ struct WrapGlyph: View {
     }
 }
 
-/// A text editor as ReviewTextEditor draws it: the chat reply font (ChatTypography.reply) 8 × 6 in, the caret in the
-/// ink (ChatCaretTextView), on the terminal's ground in a 6-point frame of `border`; at least `minimum` tall.
-struct Editor: View {
-    let text: String
-    var caret = true
-    let minimum: CGFloat
-    var body: some View {
-        HStack(spacing: 0) {
-            Text(text).font(ChatType.reply).foregroundStyle(theme.ink).lineLimit(1)
-            if caret { Rectangle().fill(theme.ink).frame(width: 1.5, height: ChatType.replyLineHeight - 2).padding(.leading, 1) }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .frame(height: max(ChatType.replyLineHeight + 12, minimum), alignment: .topLeading)
-        .background(theme.terminal, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border))
-    }
-}
-
 // MARK: Code
 
 /// A run of code coloured by an ANSI index of the terminal scheme (nil: the foreground).
@@ -421,18 +325,15 @@ func pl(_ s: String) -> (String, Int?) { (s, nil) }
 
 enum DiffRow {
     case hunk(String, String)
-    case line(old: Int?, new: Int?, Code, hoverPlus: Bool = false, draft: Bool = false)
+    case line(old: Int?, new: Int?, Code)
     /// GitDiffView.gapRow: the lines between two hunks, opened from the file.
     case gap(Int)
-    case comment(location: String, text: String)
-    case composer(location: String, draft: String)
 }
 
 /// GitDiffView.rowsView in Diff mode: hunk headers, two number gutters, the sign column and the code, green and red
-/// washes, gaps; reviewing, the 20-point column for the + ahead of every line and the cards under their line.
+/// washes, gaps.
 struct DiffBody: View {
     let rows: [DiffRow]
-    var review = true
     /// How far the diff is scrolled down.
     var scroll: CGFloat = 0
     /// Proposed for narrow panes: one number column (the new line's, a deleted line's old number in `faint`).
@@ -440,13 +341,11 @@ struct DiffBody: View {
     /// Long lines wrap under their code's start instead of running off the pane.
     var wrap = false
 
-    /// ReviewLineAction's column.
-    private var inset: CGFloat { review ? 20 : 0 }
     /// GitDiffView.gutterWidth: two digits of the numbers' font, + 12, at least 34.
     private var gutter: CGFloat {
         max(34, (2 * CodeMetrics.digitWidth * (CodeMetrics.size - 1.5) / CodeMetrics.size + 12).rounded(.up))
     }
-    private var codeLeading: CGFloat { inset + gutter * (oneGutter ? 1 : 2) + 14 }
+    private var codeLeading: CGFloat { gutter * (oneGutter ? 1 : 2) + 14 }
 
     var body: some View {
         GeometryReader { geometry in
@@ -463,8 +362,6 @@ struct DiffBody: View {
     }
 
     @ViewBuilder private func rowView(_ row: DiffRow, pane: CGFloat) -> some View {
-        // reviewRow: in line with the code, no wider than the pane.
-        let cardWidth = max(oneGutter ? 200 : 260, min(pane - codeLeading - 14, 720))
         switch row {
         case .hunk(let range, let section):
             HStack(spacing: 10) {
@@ -476,10 +373,9 @@ struct DiffBody: View {
             .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
             .background(theme.blue.opacity(0.07))
             .padding(.vertical, 4)
-        case .line(let old, let new, let code, let hoverPlus, let draft):
+        case .line(let old, let new, let code):
             let tint: Color = old == nil ? theme.green.opacity(0.10) : new == nil ? theme.red.opacity(0.10) : .clear
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                if inset > 0 { Color.clear.frame(width: inset, height: 1) }
                 if oneGutter {
                     number(new ?? old, faint: new == nil)
                 } else {
@@ -502,16 +398,6 @@ struct DiffBody: View {
             .frame(maxWidth: .infinity, minHeight: CodeMetrics.rowHeight, maxHeight: wrap ? nil : CodeMetrics.rowHeight,
                    alignment: .leading)
             .background(tint)
-            // ReviewLineAction: the comment being written tints its lines; the + shows on the line under the pointer.
-            .background(draft ? theme.blue.opacity(0.14) : .clear)
-            .overlay(alignment: .leading) {
-                if hoverPlus {
-                    Image(systemName: "plus").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 16, height: 16)
-                        .background(theme.blue, in: RoundedRectangle(cornerRadius: 4))
-                        .padding(.leading, 3)
-                }
-            }
         case .gap(let count):
             HStack(spacing: 8) {
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
@@ -524,14 +410,6 @@ struct DiffBody: View {
             .background(Chrome.window)
             .overlay(alignment: .top) { theme.border.frame(height: 1) }
             .overlay(alignment: .bottom) { theme.border.frame(height: 1) }
-        case .comment(let location, let text):
-            CommentCard(location: location, text: text)
-                .frame(width: cardWidth, alignment: .leading)
-                .padding(.leading, codeLeading).padding(.vertical, 6)
-        case .composer(let location, let draft):
-            CommentComposer(location: location, draft: draft)
-                .frame(width: cardWidth, alignment: .leading)
-                .padding(.leading, codeLeading).padding(.vertical, 6)
         }
     }
 
@@ -542,61 +420,14 @@ struct DiffBody: View {
     }
 }
 
-/// ReviewCommentCard: where it is, Edit and Delete (not prominent), the text at the label size; 8 · 10 · 10 · 8 in,
-/// on `Chrome.window` in an 8-point frame of `border`.
-struct CommentCard: View {
-    let location: String
-    let text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "text.bubble").foregroundStyle(theme.blue)
-                Text(location).foregroundStyle(theme.ink)
-                Spacer(minLength: 8)
-                previewButton("Edit", prominent: false)
-                previewButton("Delete", prominent: false)
-            }
-            .font(t.font(.body)).lineLimit(1)
-            Text(text).font(t.font(.label)).foregroundStyle(theme.ink).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(EdgeInsets(top: 8, leading: 10, bottom: 10, trailing: 8))
-        .background(Chrome.window, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.border))
-    }
-}
-
-/// ReviewComposer: what it comments on, the editor (at least 30 tall), the keys, Cancel and Comment; 10 in, on
-/// `Chrome.window` in an 8-point frame of the blue at 50%.
-struct CommentComposer: View {
-    let location: String
-    let draft: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(location).font(t.font(.body)).foregroundStyle(theme.muted)
-            Editor(text: draft, minimum: 30)
-            HStack(spacing: 8) {
-                Text("⏎ comments · ⌥⏎ / ⇧⏎ new line · esc cancels").font(t.font(.caption)).foregroundStyle(theme.muted)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                previewButton("Cancel", prominent: false)
-                previewButton("Comment")
-            }
-        }
-        .padding(10)
-        .background(Chrome.window, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.blue.opacity(0.5)))
-    }
-}
-
-/// GitDiffView.header: 40 tall, 14 in, 10 apart: the status letter (Review only; GitCommitDiff passes no kind), the
-/// path, the counts at the body size, then wrap (FileWrapGlyph, off: `diffWrap`), comment on the file (Review) and
+/// GitDiffView.header: 40 tall, 14 in, 10 apart: the status letter (an uncommitted change's; GitCommitDiff passes no
+/// kind), the path, the counts at the body size, then Copy the diff, wrap (FileWrapGlyph, off: `diffWrap`) and
 /// Diff | Source; a 1-point `border` under it.
 struct DiffHeader: View {
     var letter: String?
     let path: String
     let added: Int
     let removed: Int
-    var review = true
     /// A compact split (FilesView.columnsWidth): Diff | Source as glyphs, wrap on (`FilesSession.wraps`).
     var compact = false
     var body: some View {
@@ -607,10 +438,9 @@ struct DiffHeader: View {
                     .layoutPriority(1)
                 Counts(added: added, removed: removed).font(t.font(.body))
                 Spacer(minLength: 0)
+                // Copy the diff (`doc.on.clipboard`), then wrap.
+                IconButton { Image(systemName: "doc.on.clipboard").font(.system(size: 11)).frame(width: 14, height: 14) }
                 IconButton(on: compact) { WrapGlyph() }
-                if review {
-                    IconButton { Image(systemName: "text.bubble").font(.system(size: 11, weight: .medium)).frame(width: 14, height: 14) }
-                }
                 if compact { GlyphModePicker() } else { ModePicker() }
             }
             .padding(.horizontal, 14)
@@ -641,207 +471,6 @@ struct ModePicker: View {
                     if Mock.glass { Capsule().fill(GlassTone.selected) } else { RoundedRectangle(cornerRadius: 4).fill(p.selectedControl) }
                 }
             }
-    }
-}
-
-// MARK: Review
-
-struct Change {
-    let letter: String
-    let name: String
-    let folder: String
-    let added: Int
-    var removed = 0
-    var comments = 0
-    var selected = false
-}
-
-struct ReviewTab: View {
-    /// J2b: the popover's editor has the keyboard; the composer is closed.
-    var composing = true
-    let unstaged = [
-        Change(letter: "M", name: "Palette.swift", folder: "Sources/Theme", added: 4, removed: 2, comments: 2),
-        Change(letter: "M", name: "Sidebar.swift", folder: "Sources/Views", added: 6, removed: 1, comments: 1, selected: true),
-    ]
-    let untracked = [Change(letter: "U", name: "Contrast.swift", folder: "Sources/Theme", added: 27)]
-
-    var body: some View {
-        FilesSplit {
-            VStack(alignment: .leading, spacing: 0) {
-                // GitChangesList.summary: the files and their totals, expanded(28) tall, 4 down.
-                HStack(spacing: 8) {
-                    Text("3 files").foregroundStyle(p.detail)
-                    Counts(added: 37, removed: 3, totals: true)
-                    Spacer(minLength: 0)
-                }
-                .font(t.font(.body)).lineLimit(1)
-                .padding(.leading, 14).padding(.trailing, 12)
-                .frame(height: t.expanded(28)).padding(.top, 4)
-                group("Unstaged", unstaged)
-                group("Untracked", untracked)
-                Spacer(minLength: 0)
-            }
-        } detail: {
-            VStack(alignment: .leading, spacing: 0) {
-                DiffHeader(letter: "M", path: "Sources/Views/Sidebar.swift", added: 6, removed: 1)
-                // Writing, the diff is scrolled to the composer: the first hunk's header and five lines are above.
-                DiffBody(rows: composing ? Self.diff : Self.diff.compactMap { row in
-                    if case .composer = row { return nil }
-                    if case .line(let old, let new, let code, _, _) = row { return .line(old: old, new: new, code) }
-                    return row
-                }, scroll: composing ? 4 + 30 + 5 * CodeMetrics.rowHeight : 0)
-            }
-        }
-    }
-
-    /// GitChangesList.group (semibold ink, the count `detail`, expanded(26) tall, 6 down) and GitChangeRow: the plain
-    /// 14-point letter, the name at the content size and its folder `detail`, 8 apart; the comments in blue; the counts.
-    @ViewBuilder func group(_ title: String, _ changes: [Change]) -> some View {
-        HStack {
-            Text(title).fontWeight(.semibold).foregroundStyle(p.ink)
-            Spacer(minLength: 8)
-            Text("\(changes.count)").foregroundStyle(p.detail)
-        }
-        .font(t.font(.body))
-        .padding(.leading, 14).padding(.trailing, 12)
-        .frame(height: t.expanded(26)).padding(.top, 6)
-        ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
-            HStack(spacing: 8) {
-                Badge(letter: change.letter, side: 14, plain: true)
-                HStack(spacing: 8) {
-                    Text(change.name).font(t.font(.content)).foregroundStyle(p.ink).layoutPriority(1)
-                    Text(change.folder).font(t.font(.body)).foregroundStyle(p.detail).truncationMode(.head)
-                }
-                .lineLimit(1)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                if change.comments > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "text.bubble.fill").font(.system(size: 9))
-                        Text("\(change.comments)")
-                    }
-                    .font(t.font(.body)).foregroundStyle(theme.blue)
-                }
-                Counts(added: change.added, removed: change.removed).font(t.font(.body))
-            }
-            .padding(.leading, 14).padding(.trailing, 12)
-            .frame(height: t.expanded(28))
-            .background(change.selected ? selection : .clear)
-        }
-    }
-
-    /// Sidebar.swift against HEAD: two hunks (9 → 11 and 8 → 11 lines, +6 −1) a line apart, a comment under line 19, one
-    /// being written on line 32.
-    static let diff: [DiffRow] = [
-        .hunk("@@ -12,9 +12,11 @@", "struct Sidebar: View {"),
-        .line(old: 12, new: 12, Code(pl("    @"), ty("Environment"), pl("(\\.colorScheme) "), kw("private"), pl(" "), kw("var"), pl(" scheme"))),
-        .line(old: 13, new: 13, Code(pl("    "), kw("let"), pl(" spaces: ["), ty("Space"), pl("]"))),
-        .line(old: 14, new: 14, Code(pl("    "), kw("let"), pl(" selection: "), ty("Space"), pl("."), ty("ID"), pl("?"))),
-        .line(old: nil, new: 15, Code(pl("    @"), ty("State"), pl(" "), kw("private"), pl(" "), kw("var"), pl(" contrast = "), ty("Contrast"), pl(".standard"))),
-        .line(old: 15, new: 16, Code(plain: "")),
-        .line(old: 16, new: 17, Code(pl("    "), kw("var"), pl(" body: some "), ty("View"), pl(" {"))),
-        .line(old: 17, new: nil, Code(pl("        "), ty("List"), pl("(spaces) { "), ty("SpaceRow"), pl("(space: $"), nu("0"), pl(") }"))),
-        .line(old: nil, new: 18, Code(pl("        "), ty("List"), pl("(spaces) { "), ty("SpaceRow"), pl("(space: $"), nu("0"), pl(", contrast: contrast) }"))),
-        .line(old: nil, new: 19, Code(pl("            ."), fn("background"), pl("("), ty("Palette"), pl("."), fn("sidebar"), pl("("), kw("for"), pl(": scheme))"))),
-        .comment(location: "Line 19", text: "Use Palette.sidebar only in dark mode; light already gets the system material."),
-        .line(old: 18, new: 20, Code(pl("    }"))),
-        .line(old: 19, new: 21, Code(pl("}"))),
-        .line(old: 20, new: 22, Code(plain: "")),
-        .gap(1),
-        .hunk("@@ -22,8 +24,11 @@", "struct Sidebar: View {"),
-        .line(old: 22, new: 24, Code(plain: "")),
-        .line(old: 23, new: 25, Code(kw("struct"), pl(" "), ty("SpaceRow"), pl(": "), ty("View"), pl(" {"))),
-        .line(old: 24, new: 26, Code(pl("    "), kw("let"), pl(" space: "), ty("Space"))),
-        .line(old: nil, new: 27, Code(pl("    "), kw("var"), pl(" contrast: "), ty("Contrast"), pl(" = .standard"))),
-        .line(old: 25, new: 28, Code(plain: "")),
-        .line(old: 26, new: 29, Code(pl("    "), kw("var"), pl(" body: some "), ty("View"), pl(" {"))),
-        .line(old: 27, new: 30, Code(pl("        "), ty("Text"), pl("(space.name)"))),
-        .line(old: nil, new: 31, Code(pl("            ."), fn("foregroundStyle"), pl("(contrast.text)")), hoverPlus: true),
-        .line(old: nil, new: 32, Code(pl("            ."), fn("fontWeight"), pl("(contrast == .high ? .semibold : .regular)")), draft: true),
-        .composer(location: "Comment on line 32", draft: "Raise the branch label too, not only the name."),
-        .line(old: 28, new: 33, Code(pl("    }"))),
-        .line(old: 29, new: 34, Code(pl("}"))),
-    ]
-}
-
-/// ReviewFinish in its popover: the overview of the comments, the overall comment, Copy review and Send to this tab's
-/// agent, the other agent tabs in a menu. 14 in, 520 wide.
-struct FinishReview: View {
-    static let width: CGFloat = 520
-    /// The arrow's x, under Create review's middle.
-    let arrow: CGFloat
-    /// macOS's popover arrow.
-    private let arrowSize = CGSize(width: 20, height: 9)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Finish your review").font(t.font(.content, weight: .semibold)).foregroundStyle(theme.ink)
-            Text("3 comments on 2 files").font(t.font(.body)).foregroundStyle(theme.muted)
-            // overview: every comment in the review's order (by file, then line), 22 tall.
-            VStack(alignment: .leading, spacing: 0) {
-                row("Palette.swift", "Line 9", "Take the contrast here too, so high contrast gets its own background.")
-                row("Palette.swift", "Line 21", "0.8 still reads faint over bright wallpapers; try 0.9.")
-                row("Sidebar.swift", "Line 19", "Use Palette.sidebar only in dark mode; light already gets the system material.")
-            }
-            .font(t.font(.body))
-            Editor(text: "Close. Fix these, then run the tests.", minimum: 54)
-            HStack(spacing: 8) {
-                Text("Then clears the comments").font(t.font(.caption)).foregroundStyle(theme.muted).lineLimit(1)
-                Spacer(minLength: 8)
-                previewButton("Cancel", prominent: false)
-                // Not prominent while this tab has an agent to send to.
-                previewButton("Copy Review", prominent: false)
-                previewButton("Send to Claude Code")
-                // Another tab's agent (Theme contrast): a borderless menu, as AppKit draws it.
-                Menu {
-                    Button("Claude Code · Theme contrast — app") {}
-                } label: {
-                    Text("Other agent…")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .font(t.font(.body))
-            }
-        }
-        .padding(14)
-        .frame(width: Self.width, alignment: .leading)
-        .padding(.top, arrowSize.height)
-        .background {
-            // An NSPopover on macOS 26: Liquid Glass, drawn as GlassTone's regular glass, with its window's shadow.
-            let shape = PopoverShape(arrow: arrow, arrowSize: arrowSize, corner: 16)
-            shape.fill(GlassTone.track)
-                .overlay(shape.stroke(GlassTone.trackEdge, lineWidth: 0.5))
-                .shadow(color: .black.opacity(p.isDark ? 0.5 : 0.18), radius: 18, y: 8)
-        }
-    }
-
-    private func row(_ file: String, _ location: String, _ text: String) -> some View {
-        HStack(spacing: 6) {
-            Text(file).foregroundStyle(theme.ink)
-            Text(location).foregroundStyle(theme.blue)
-            Text(text).foregroundStyle(theme.muted).truncationMode(.tail)
-            Spacer(minLength: 0)
-        }
-        .lineLimit(1).frame(height: 22)
-    }
-}
-
-/// A popover's outline: a rounded panel with its arrow up at `arrow`.
-nonisolated private struct PopoverShape: Shape {
-    let arrow: CGFloat
-    let arrowSize: CGSize
-    let corner: CGFloat
-    func path(in rect: CGRect) -> Path {
-        var path = Path(roundedRect: CGRect(x: rect.minX, y: rect.minY + arrowSize.height, width: rect.width,
-                                            height: rect.height - arrowSize.height), cornerRadius: corner, style: .continuous)
-        let x = min(max(arrow, corner + arrowSize.width / 2), rect.width - corner - arrowSize.width / 2)
-        var tip = Path()
-        tip.move(to: CGPoint(x: x - arrowSize.width / 2, y: rect.minY + arrowSize.height + 0.5))
-        tip.addQuadCurve(to: CGPoint(x: x, y: rect.minY), control: CGPoint(x: x - arrowSize.width / 6, y: rect.minY + arrowSize.height * 0.25))
-        tip.addQuadCurve(to: CGPoint(x: x + arrowSize.width / 2, y: rect.minY + arrowSize.height + 0.5),
-                         control: CGPoint(x: x + arrowSize.width / 6, y: rect.minY + arrowSize.height * 0.25))
-        tip.closeSubpath()
-        path.addPath(tip)
-        return path.normalized()
     }
 }
 
@@ -1198,6 +827,9 @@ struct CommitsTab: View {
         ]
     }()
 
+    /// J3b: the uncommitted row is selected (FilesSession.uncommitted) and the detail shows the working tree's changes.
+    var uncommitted = false
+
     var body: some View {
         FilesSplit {
             VStack(spacing: 0) {
@@ -1205,7 +837,7 @@ struct CommitsTab: View {
                 footer
             }
         } detail: {
-            CommitDetail()
+            if uncommitted { UncommittedDetail() } else { CommitDetail() }
         }
     }
 
@@ -1216,20 +848,23 @@ struct CommitsTab: View {
         let graphWidth = max(56, 42 + 14 * CGFloat(2 - 1)) * scale
         let author: AuthorStyle = width >= t.expanded(760) ? .name : width >= t.expanded(460) ? .initials : .hidden
         return VStack(spacing: 0) {
-            // GitUncommittedRow: the hollow dot, "Uncommitted changes" in `sidebarHostLabel`, the changed files.
+            // GitUncommittedRow: the hollow dot, "Uncommitted changes" in `sidebarHostLabel` (the ink while selected),
+            // the changed files; selected, the row's wash, as a commit's.
             HStack(spacing: 0) {
                 GraphCell(row: Self.graph[0], hollow: true, width: graphWidth, height: height)
                 HStack(spacing: 8) {
-                    Text("Uncommitted changes").font(t.font(.content)).foregroundStyle(p.sidebarHostLabel)
+                    Text("Uncommitted changes").font(t.font(.content))
+                        .foregroundStyle(uncommitted ? p.ink : p.sidebarHostLabel)
                     Spacer(minLength: 8)
-                    Text("3 files").font(t.font(.caption)).foregroundStyle(p.detail)
+                    Text("\(UncommittedDetail.changes.count) files").font(t.font(.caption)).foregroundStyle(p.detail)
                 }
                 .lineLimit(1).padding(.trailing, 12)
             }
             .frame(height: height)
+            .background(uncommitted ? selection : .clear)
             ForEach(Array(Self.commits.enumerated()), id: \.offset) { index, commit in
-                commitRow(commit, graph: Self.graph[index + 1], graphWidth: graphWidth, height: height,
-                          refsWidth: max(64, (width / 3).rounded()), author: author)
+                commitRow(commit, selected: commit.selected && !uncommitted, graph: Self.graph[index + 1],
+                          graphWidth: graphWidth, height: height, refsWidth: max(64, (width / 3).rounded()), author: author)
             }
             Spacer(minLength: 0)
         }
@@ -1239,36 +874,36 @@ struct CommitsTab: View {
 
     /// GitCommitRow: the subject at the content size, its refs (GitRefChips, a third of the list at most), the seal, then
     /// the author column and the age at the caption size.
-    private func commitRow(_ commit: Commit, graph: GraphRow, graphWidth: CGFloat, height: CGFloat, refsWidth: CGFloat,
+    private func commitRow(_ commit: Commit, selected: Bool, graph: GraphRow, graphWidth: CGFloat, height: CGFloat, refsWidth: CGFloat,
                            author: AuthorStyle) -> some View {
         // GitAuthorColumn.width and ageWidth: 0.6 em of the size 2 under content, 3 or 20 characters, and 4.
         let character = t.size(offset: -2) * 0.6
         return HStack(spacing: 0) {
             GraphCell(row: graph, hollow: false, width: graphWidth, height: height)
             HStack(spacing: 8) {
-                Text(commit.subject).font(t.font(.content)).foregroundStyle(commit.selected ? p.ink : p.secondary)
+                Text(commit.subject).font(t.font(.content)).foregroundStyle(selected ? p.ink : p.secondary)
                     .truncationMode(.tail)
                 if !commit.refs.isEmpty { RefChips(refs: commit.refs).frame(maxWidth: refsWidth, alignment: .leading).fixedSize().layoutPriority(1) }
                 if commit.signed {
                     // GitSignatureSeal: `seal` in `detail` until checked; selecting a commit checks it (a good,
                     // certified signature: `checkmark.seal.fill` in green).
-                    Image(systemName: commit.selected ? "checkmark.seal.fill" : "seal").font(t.symbol(.body))
-                        .foregroundStyle(commit.selected ? p.green : p.detail)
+                    Image(systemName: selected ? "checkmark.seal.fill" : "seal").font(t.symbol(.body))
+                        .foregroundStyle(selected ? p.green : p.detail)
                 }
                 Spacer(minLength: 8)
                 if author != .hidden {
                     Text(author == .name ? commit.author : initials(commit.author))
-                        .font(t.font(.caption)).foregroundStyle(commit.selected ? p.muted : p.detail)
+                        .font(t.font(.caption)).foregroundStyle(selected ? p.muted : p.detail)
                         .frame(width: (character * (author == .name ? 20 : 3)).rounded(.up), alignment: .leading)
                 }
-                Text(commit.age).font(t.font(.caption)).foregroundStyle(commit.selected ? p.muted : p.detail)
+                Text(commit.age).font(t.font(.caption)).foregroundStyle(selected ? p.muted : p.detail)
                     .fixedSize()
                     .frame(minWidth: author == .hidden ? nil : (character * 4).rounded(.up), alignment: .trailing)
             }
             .lineLimit(1).padding(.trailing, 12)
         }
         .frame(height: height)
-        .background(commit.selected ? selection : .clear)
+        .background(selected ? selection : .clear)
     }
 
     /// GitAuthorColumn.initials: the first letters of the first and last words.
@@ -1379,8 +1014,8 @@ struct CommitDetail: View {
             summary
             files
             p.controlBorder.frame(height: 1)
-            DiffHeader(path: "Sources/Theme/Palette.swift", added: 6, removed: 0, review: false)
-            DiffBody(rows: Self.diff, review: false)
+            DiffHeader(path: "Sources/Theme/Palette.swift", added: 6, removed: 0)
+            DiffBody(rows: Self.diff)
         }
     }
 
@@ -1439,36 +1074,14 @@ struct CommitDetail: View {
         .font(t.font(.body)).foregroundStyle(p.muted).lineLimit(1)
     }
 
-    /// GitCommitFiles: "CHANGED FILES" and its count, the totals; each file a GitCommitFileRow (the tinted letter, the
-    /// path at the content size, the counts; 10 apart, expanded(32) tall); 6 under them.
+    /// GitCommitFiles: "CHANGED FILES" and its count, the totals; each file a GitCommitFileRow; 6 under them.
     var files: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("CHANGED FILES").tracking(0.4)
-                Text(" 2").foregroundStyle(p.muted)
-                Spacer(minLength: 8)
-                Counts(added: 9, removed: 1).font(t.font(.body))
-            }
-            .font(t.font(.caption)).foregroundStyle(p.detail)
-            .padding(.horizontal, 16)
-            .frame(height: t.expanded(28))
-            file("M", "Sources/Theme/Palette.swift", 6, 0, selected: true)
-            file("M", "Sources/Theme/Typography.swift", 3, 1)
+            ChangedFilesHeader(count: 2, added: 9, removed: 1)
+            CommitFileRow(letter: "M", path: "Sources/Theme/Palette.swift", added: 6, removed: 0, selected: true)
+            CommitFileRow(letter: "M", path: "Sources/Theme/Typography.swift", added: 3, removed: 1)
         }
         .padding(.bottom, 6)
-    }
-
-    private func file(_ letter: String, _ path: String, _ added: Int, _ removed: Int, selected: Bool = false) -> some View {
-        HStack(spacing: 10) {
-            Badge(letter: letter)
-            Text(path).font(t.font(.content)).foregroundStyle(p.ink).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Counts(added: added, removed: removed).font(t.font(.body))
-        }
-        .lineLimit(1)
-        .padding(.leading, 16).padding(.trailing, 12)
-        .frame(height: t.expanded(32))
-        .background(selected ? selection : .clear)
     }
 
     /// Palette.swift in the commit: the high-contrast palette added (4 → 10 lines, +6).
@@ -1487,14 +1100,173 @@ struct CommitDetail: View {
     ]
 }
 
+/// GitCommitFiles' header: "CHANGED FILES" and its count, the totals (the uncommitted files show both signs); the
+/// caption size `detail`, 16 in, expanded(28) tall.
+struct ChangedFilesHeader: View {
+    let count: Int
+    let added: Int
+    let removed: Int
+    var totals = false
+    var body: some View {
+        HStack(spacing: 0) {
+            Text("CHANGED FILES").tracking(0.4)
+            Text(" \(count)").foregroundStyle(p.muted)
+            Spacer(minLength: 8)
+            Counts(added: added, removed: removed, totals: totals).font(t.font(.body))
+        }
+        .font(t.font(.caption)).foregroundStyle(p.detail)
+        .padding(.horizontal, 16)
+        .frame(height: t.expanded(28))
+    }
+}
+
+/// GitCommitFileRow: the tinted letter, the path at the content size, the counts; 10 apart, 16 · 12 in, expanded(32)
+/// tall, the selection's wash.
+struct CommitFileRow: View {
+    let letter: String
+    let path: String
+    let added: Int
+    var removed = 0
+    var selected = false
+    var body: some View {
+        HStack(spacing: 10) {
+            Badge(letter: letter)
+            Text(path).font(t.font(.content)).foregroundStyle(p.ink).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Counts(added: added, removed: removed).font(t.font(.body))
+        }
+        .lineLimit(1)
+        .padding(.leading, 16).padding(.trailing, 12)
+        .frame(height: t.expanded(32))
+        .background(selected ? selection : .clear)
+    }
+}
+
+/// The uncommitted row's detail (GitCommitDetailPane with GitUncommittedSummary, GitUncommittedFiles and
+/// GitUncommittedDiff): "Uncommitted changes", the branch in green and the files; "CHANGED FILES" with both totals;
+/// the working tree's files under Staged, Unstaged and Untracked (headers only while more than one area has files),
+/// each a commit's file row; then the picked file's diff, its status letter in the header.
+struct UncommittedDetail: View {
+    struct Change {
+        let area: String
+        let letter: String
+        let path: String
+        let added: Int
+        var removed = 0
+        var selected = false
+    }
+
+    static let changes = [
+        Change(area: "Staged", letter: "M", path: "Sources/Theme/Palette.swift", added: 4, removed: 2),
+        Change(area: "Unstaged", letter: "M", path: "Sources/Views/Sidebar.swift", added: 6, removed: 1, selected: true),
+        Change(area: "Unstaged", letter: "M", path: "README.md", added: 3),
+        Change(area: "Untracked", letter: "U", path: "Sources/Theme/Contrast.swift", added: 27),
+    ]
+    static let areas = ["Staged", "Unstaged", "Untracked"]
+
+    var body: some View {
+        let picked = Self.changes.first(where: \.selected)!
+        VStack(alignment: .leading, spacing: 0) {
+            summary
+            files
+            p.controlBorder.frame(height: 1)
+            DiffHeader(letter: picked.letter, path: picked.path, added: picked.added, removed: picked.removed)
+            DiffBody(rows: Self.diff)
+        }
+    }
+
+    /// GitUncommittedSummary: the title as a commit's subject, then the branch glyph and name in green, "·" `faint`,
+    /// the files; the body size `muted`, 10 apart; 14 · 16 · 12 · 16 in, a `separator` rule.
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Uncommitted changes")
+                .font(.system(size: t.size(offset: 1.5), weight: .semibold)).foregroundStyle(p.ink)
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.branch").font(t.symbol(.caption))
+                    Text("dark-mode")
+                }
+                .foregroundStyle(p.green)
+                Text("·").foregroundStyle(p.faint)
+                Text("\(Self.changes.count) files")
+                Spacer(minLength: 0)
+            }
+            .font(t.font(.body)).foregroundStyle(p.muted).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))
+        .overlay(alignment: .bottom) { p.separator.frame(height: 1) }
+    }
+
+    /// GitUncommittedFiles: the header with both totals, then each area's files under its name (semibold ink, the
+    /// count `detail`, 16 in, expanded(26) tall, 4 down); 6 under them.
+    private var files: some View {
+        let grouped = Self.areas.filter { area in Self.changes.contains { $0.area == area } }.count > 1
+        return VStack(spacing: 0) {
+            ChangedFilesHeader(count: Self.changes.count, added: Self.changes.reduce(0) { $0 + $1.added },
+                               removed: Self.changes.reduce(0) { $0 + $1.removed }, totals: true)
+            ForEach(Self.areas, id: \.self) { area in
+                let changes = Self.changes.filter { $0.area == area }
+                if !changes.isEmpty {
+                    if grouped {
+                        HStack {
+                            Text(area).fontWeight(.semibold).foregroundStyle(p.ink)
+                            Spacer(minLength: 8)
+                            Text("\(changes.count)").foregroundStyle(p.detail)
+                        }
+                        .font(t.font(.body))
+                        .padding(.horizontal, 16)
+                        .frame(height: t.expanded(26))
+                        .padding(.top, 4)
+                    }
+                    ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
+                        CommitFileRow(letter: change.letter, path: change.path, added: change.added,
+                                      removed: change.removed, selected: change.selected)
+                    }
+                }
+            }
+        }
+        .padding(.bottom, 6)
+    }
+
+    /// Sidebar.swift against the index: two hunks (9 → 11 and 8 → 11 lines, +6 −1) a line apart.
+    static let diff: [DiffRow] = [
+        .hunk("@@ -12,9 +12,11 @@", "struct Sidebar: View {"),
+        .line(old: 12, new: 12, Code(pl("    @"), ty("Environment"), pl("(\\.colorScheme) "), kw("private"), pl(" "), kw("var"), pl(" scheme"))),
+        .line(old: 13, new: 13, Code(pl("    "), kw("let"), pl(" spaces: ["), ty("Space"), pl("]"))),
+        .line(old: 14, new: 14, Code(pl("    "), kw("let"), pl(" selection: "), ty("Space"), pl("."), ty("ID"), pl("?"))),
+        .line(old: nil, new: 15, Code(pl("    @"), ty("State"), pl(" "), kw("private"), pl(" "), kw("var"), pl(" contrast = "), ty("Contrast"), pl(".standard"))),
+        .line(old: 15, new: 16, Code(plain: "")),
+        .line(old: 16, new: 17, Code(pl("    "), kw("var"), pl(" body: some "), ty("View"), pl(" {"))),
+        .line(old: 17, new: nil, Code(pl("        "), ty("List"), pl("(spaces) { "), ty("SpaceRow"), pl("(space: $"), nu("0"), pl(") }"))),
+        .line(old: nil, new: 18, Code(pl("        "), ty("List"), pl("(spaces) { "), ty("SpaceRow"), pl("(space: $"), nu("0"), pl(", contrast: contrast) }"))),
+        .line(old: nil, new: 19, Code(pl("            ."), fn("background"), pl("("), ty("Palette"), pl("."), fn("sidebar"), pl("("), kw("for"), pl(": scheme))"))),
+        .line(old: 18, new: 20, Code(pl("    }"))),
+        .line(old: 19, new: 21, Code(pl("}"))),
+        .line(old: 20, new: 22, Code(plain: "")),
+        .gap(1),
+        .hunk("@@ -22,8 +24,11 @@", "struct Sidebar: View {"),
+        .line(old: 22, new: 24, Code(plain: "")),
+        .line(old: 23, new: 25, Code(kw("struct"), pl(" "), ty("SpaceRow"), pl(": "), ty("View"), pl(" {"))),
+        .line(old: 24, new: 26, Code(pl("    "), kw("let"), pl(" space: "), ty("Space"))),
+        .line(old: nil, new: 27, Code(pl("    "), kw("var"), pl(" contrast: "), ty("Contrast"), pl(" = .standard"))),
+        .line(old: 25, new: 28, Code(plain: "")),
+        .line(old: 26, new: 29, Code(pl("    "), kw("var"), pl(" body: some "), ty("View"), pl(" {"))),
+        .line(old: 27, new: 30, Code(pl("        "), ty("Text"), pl("(space.name)"))),
+        .line(old: nil, new: 31, Code(pl("            ."), fn("foregroundStyle"), pl("(contrast.text)"))),
+        .line(old: nil, new: 32, Code(pl("            ."), fn("fontWeight"), pl("(contrast == .high ? .semibold : .regular)"))),
+        .line(old: 28, new: 33, Code(pl("    }"))),
+        .line(old: 29, new: 34, Code(pl("}"))),
+    ]
+}
+
 // MARK: Pieces
 
 extension FilesSegment {
-    /// ModeSwitchState.glyph: the folder, Review the phone's clipboard (the chat bubble is Chat's), Commits the clock.
+    /// ModeSwitchState.glyph: the folder, Commits the clock.
     var symbol: String {
         switch self {
         case .files: "folder"
-        case .review: "pencil.and.list.clipboard"
         case .commits: "clock.arrow.circlepath"
         }
     }
@@ -1503,7 +1275,6 @@ extension FilesSegment {
     var title: String {
         switch self {
         case .files: "Files"
-        case .review: "Review"
         case .commits: "Commits"
         }
     }

@@ -1,102 +1,8 @@
-// Kitty graphics media and decoders for the core (Ghostty's graphics_image.zig reads and
-// terminal/sys.zig decode_png): files, temporary files and shared memory with Ghostty's rules
-// (POSIX, builds on Linux too for the Term tool); PNG through ImageIO and zlib through Compression
-// on Apple platforms, giving the same bytes as Ghostty's wuffs/zlib (straight RGBA8, no color
-// management).
+// Kitty graphics decoders for the core (Ghostty's terminal/sys.zig decode_png): PNG through ImageIO
+// and zlib through Compression on Apple platforms, giving the same bytes as Ghostty's wuffs/zlib
+// (straight RGBA8, no color management).
 import Foundation
 import Term
-#if canImport(Darwin)
-import Darwin
-#else
-import Glibc
-#endif
-
-public final class KittyFiles: KittyMedia {
-    /// The temp dir Ghostty allows temporary files in (os/file.zig allocTmpDir: TMPDIR, TMP, /tmp).
-    let temp: String
-
-    public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        var t = environment["TMPDIR"] ?? environment["TMP"] ?? "/tmp"
-        while t.count > 1, t.hasSuffix("/") { t.removeLast() }
-        temp = t
-    }
-
-    static func inDir(_ dir: String, _ path: String) -> Bool {
-        guard !dir.isEmpty, path.hasPrefix(dir) else { return false }
-        return path.count == dir.count || dir.hasSuffix("/") || path.dropFirst(dir.count).first == "/"
-    }
-
-    public func file(_ path: [UInt8], temporary: Bool, offset: Int, size: Int, max: Int) throws(KittyError) -> [UInt8] {
-        let fd = open(String(decoding: path, as: UTF8.self), O_RDONLY)
-        guard fd >= 0 else { throw .invalidData }
-        defer { close(fd) }
-        guard let real = realPath(fd) else { throw .invalidData }
-        if real.hasPrefix("/proc/") || real.hasPrefix("/sys/") || real.hasPrefix("/dev/") && !real.hasPrefix("/dev/shm/") { throw .invalidData }
-        if temporary {
-            let realTemp = temp.withCString { p in realpath(p, nil).map { r in defer { free(r) }; return String(cString: r) } }
-            guard ["/tmp", "/dev/shm", temp, realTemp ?? ""].contains(where: { KittyFiles.inDir($0, real) }) else { throw .temporaryFileNotInTempDir }
-            guard real.contains("tty-graphics-protocol") else { throw .temporaryFileNotNamedCorrectly }
-        }
-        defer { if temporary { unlink(real) } }
-        var st = stat()
-        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { throw .invalidData }
-        if offset > 0, lseek(fd, off_t(offset), SEEK_SET) < 0 { throw .invalidData }
-        guard size <= max else { throw .invalidData }
-        var out: [UInt8] = [], buf = [UInt8](repeating: 0, count: 65536)
-        while size == 0 || out.count < size {
-            let n = read(fd, &buf, size == 0 ? buf.count : Swift.min(buf.count, size - out.count))
-            guard n >= 0 else { throw .invalidData }
-            if n == 0 { break }
-            out += buf[..<n]
-            guard out.count <= max else { throw .invalidData }
-        }
-        guard size == 0 || out.count == size else { throw .invalidData }
-        return out
-    }
-
-    /// The opened file's own path (symlinks resolved), like Zig's File.realPath.
-    func realPath(_ fd: Int32) -> String? {
-        #if canImport(Darwin)
-        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        return fcntl(fd, F_GETPATH, &buf) == 0 ? String(cString: buf) : nil
-        #else
-        return try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/\(fd)")
-        #endif
-    }
-
-    public func sharedMemory(_ name: [UInt8], _ range: (Int) throws(KittyError) -> Range<Int>) throws(KittyError) -> [UInt8] {
-        guard name.count >= 2, name.count <= 255, name[0] == 0x2F, !name.dropFirst().contains(where: { $0 == 0x2F || $0 == 0 }) else { throw .invalidData }
-        let path = String(decoding: name, as: UTF8.self)
-        let fd = path.withCString { KittyFiles.shmOpen($0, O_RDONLY) }
-        guard fd >= 0 else { throw .invalidData }
-        defer { close(fd); shm_unlink(path) }
-        var st = stat()
-        guard fstat(fd, &st) == 0, st.st_size > 0 else { throw .invalidData }
-        let size = Int(st.st_size), r = try range(size)
-        guard r.lowerBound >= 0, r.upperBound <= size, r.count <= KittyError.maxSize else { throw .invalidData }
-        if r.isEmpty { return [] }
-        // Darwin POSIX shared-memory descriptors are mmap-only (pread returns ESPIPE). Map only
-        // the bounded requested range rather than the producer-controlled full object. The file
-        // offset must be page aligned, so include the short prefix and copy only the requested
-        // bytes. Remote sessions never enable this host-media transport.
-        let page = Int(sysconf(_SC_PAGESIZE))
-        guard page > 0 else { throw .invalidData }
-        let offset = r.lowerBound - r.lowerBound % page
-        let delta = r.lowerBound - offset
-        let mapped = delta.addingReportingOverflow(r.count)
-        guard !mapped.overflow,
-              let map = mmap(nil, mapped.partialValue, PROT_READ, MAP_SHARED, fd, off_t(offset)), map != MAP_FAILED else { throw .invalidData }
-        defer { munmap(map, mapped.partialValue) }
-        return Array(UnsafeRawBufferPointer(start: map + delta, count: r.count))
-    }
-
-    #if canImport(Darwin)
-    /// Darwin's shm_open is variadic (not importable); without O_CREAT it never reads the mode.
-    static let shmOpen: @convention(c) (UnsafePointer<CChar>, Int32) -> Int32 = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "shm_open"), to: (@convention(c) (UnsafePointer<CChar>, Int32) -> Int32).self)
-    #else
-    static func shmOpen(_ name: UnsafePointer<CChar>, _ flags: Int32) -> Int32 { shm_open(name, flags, 0) }
-    #endif
-}
 
 #if canImport(ImageIO) && canImport(Compression)
 import Compression
@@ -104,10 +10,8 @@ import CoreGraphics
 import ImageIO
 
 extension KittySystem {
-    /// What the app gives its terminals: files, ImageIO PNG, Compression zlib.
-    public static let apple = KittySystem(decodePNG: decodePNG, inflate: inflate, media: KittyFiles())
-    /// Image decoders without transports that refer to resources on the host machine. Remote
-    /// sessions use this while retaining direct inline Kitty graphics.
+    /// Image decoders without host file/shared-memory transports; the helper owns media reads and
+    /// publishes immutable blobs that clients decode inline.
     public static let appleInline = KittySystem(decodePNG: decodePNG, inflate: inflate)
 
     /// PNG -> straight RGBA8 from the decoded samples as stored (no color matching, no

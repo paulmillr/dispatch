@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// Settings › Terminal › Font (G2): the Mac's terminal fonts in the Mac's order (the default and the system's, then
@@ -17,7 +18,7 @@ struct TerminalFontSettingsView: View {
                 Section {
                     rows(TerminalFont.bundled)
                 } footer: {
-                    Text("Fonts bundled with Dispatch, as on the Mac.")
+                    Text("Bundled with Dispatch.")
                 }
                 Section {
                     Toggle("Ligatures", isOn: $settings.ligatures)
@@ -70,27 +71,49 @@ struct TerminalFontSettingsView: View {
     }
 }
 
-/// Settings › Terminal › Color scheme: Ghostty's bundled themes and Dispatch's two, dark then light, each side by
-/// `SchemeGroup`, each with a swatch of its background, text and colours. Dispatch's lead Dark · OLED: Dispatch (true
-/// black), Dispatch Night (dimmed) and Dispatch Darkroom (dim red).
+/// Settings › Appearance › Color scheme: one scheme for the app's dark side and one for its light, as the Mac's Settings.
+/// Each side lists Dispatch's and Ghostty's bundled themes with that background by `SchemeGroup`, each with a swatch of
+/// its background, text and colours. Dispatch's lead Dark · OLED: Dispatch (true black), Dispatch Night (dimmed) and
+/// Dispatch Darkroom (dim red); the light side leads with Dispatch, whose terminal stays black.
 struct TerminalSchemeSettingsView: View {
     @Bindable var settings: MobileSettings
+    @Environment(\.colorScheme) private var colorScheme
+    /// The side listed; nil until one is picked: the one the app shows.
+    @State private var picked: Bool?
     @State private var schemes: [TerminalSchemes.Scheme] = []
     @State private var query = ""
 
+    private var dark: Bool { picked ?? (colorScheme == .dark) }
+
     var body: some View {
-        let listed = TerminalSchemes.listed(schemes, for: settings.colorVision)
-        let shown = query.isEmpty ? listed : listed.filter { $0.title.localizedStandardContains(query) }
-        let own = shown.filter { TerminalSchemes.dispatch[$0.file] != nil }
-        let others = shown.filter { TerminalSchemes.dispatch[$0.file] == nil }
+        let dark = dark, chosen = settings[schemeDark: dark]
+        let listed = Self.listed(schemes, dark: dark, chosen: chosen, vision: settings.colorVision)
+            .filter { query.isEmpty || $0.title.localizedStandardContains(query) }
         List {
             Group {
-                // Dispatch's are dark: each in its group's first rows.
-                sections(own + others.filter { $0.side != true || SchemeGroup.bothSides.contains($0.file) }, light: false)
-                sections(others.filter { $0.side != false || SchemeGroup.bothSides.contains($0.file) }, light: true)
+                Section {
+                    Picker("Side", selection: Binding(get: { dark }, set: { picked = $0 })) {
+                        Text("Dark").tag(true)
+                        Text("Light").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    if dark != (colorScheme == .dark) {
+                        // Chosen for later: say when it shows, and offer it now.
+                        Button("Use \(dark ? "Dark" : "Light") Now") { settings.appearance = dark ? .dark : .light }
+                            .accessibilityIdentifier("settings-scheme-use-now")
+                    }
+                } footer: {
+                    if dark != (colorScheme == .dark) {
+                        Text("Used when Dispatch is \(dark ? "dark" : "light"). It’s \(dark ? "light" : "dark") now.")
+                    }
+                }
+                let other = listed.filter { $0.darkBackground != dark }
+                if !other.isEmpty { Section { rows(other, chosen: chosen) } }
+                sections(listed.filter { $0.darkBackground == dark }, chosen: chosen)
                 if settings.colorVision != .typical {
                     Section {} footer: {
-                        Text("Colorblind-friendly lists only the schemes made for \(settings.colorVision.title.lowercased()) color blindness.")
+                        Text("Only schemes made for \(settings.colorVision.title.lowercased()) color blindness.")
                     }
                 }
             }
@@ -105,11 +128,21 @@ struct TerminalSchemeSettingsView: View {
         .task { if schemes.isEmpty { schemes = TerminalSchemes.all() } }
     }
 
-    /// One side's schemes, a section per group: "Dark · OLED", "Light · Cream".
-    private func sections(_ schemes: [TerminalSchemes.Scheme], light: Bool) -> some View {
-        ForEach(light ? SchemeGroup.light : SchemeGroup.dark, id: \.self) { group in
-            let shown = group.ordered(schemes.filter { Self.group($0, light: light) == group }, name: \.file)
-            if !shown.isEmpty { Section("\(light ? "Light" : "Dark") · \(group.title)") { rows(shown) } }
+    /// The schemes one side offers: those with its background and made for `vision`; on the light side Dispatch's too
+    /// (typical vision only); and the chosen one whatever its side, from when there was one scheme for both.
+    static func listed(_ schemes: [TerminalSchemes.Scheme], dark: Bool, chosen: String, vision: ColorVision) -> [TerminalSchemes.Scheme] {
+        let offered = Set(TerminalSchemes.listed(schemes, for: vision).map(\.file))
+        return schemes.filter { scheme in
+            scheme.file == chosen || offered.contains(scheme.file)
+                && (scheme.darkBackground == dark || scheme.file == TerminalConfiguration.defaultScheme)
+        }
+    }
+
+    /// The side's schemes, a section per group: "Dark · OLED", "Light · Cream".
+    private func sections(_ schemes: [TerminalSchemes.Scheme], chosen: String) -> some View {
+        ForEach(dark ? SchemeGroup.dark : SchemeGroup.light, id: \.self) { group in
+            let shown = group.ordered(schemes.filter { Self.group($0, light: !dark) == group }, name: \.file)
+            if !shown.isEmpty { Section("\(dark ? "Dark" : "Light") · \(group.title)") { rows(shown, chosen: chosen) } }
         }
     }
 
@@ -118,10 +151,10 @@ struct TerminalSchemeSettingsView: View {
         TerminalSchemes.dispatch[scheme.file] != nil ? .oled : scheme.group(light: light)
     }
 
-    private func rows(_ schemes: [TerminalSchemes.Scheme]) -> some View {
+    private func rows(_ schemes: [TerminalSchemes.Scheme], chosen: String) -> some View {
         ForEach(schemes) { scheme in
             Button {
-                settings.terminalScheme = scheme.file
+                settings[schemeDark: dark] = scheme.file
             } label: {
                 HStack(spacing: 12) {
                     TerminalSchemeSwatch(scheme: scheme)
@@ -133,7 +166,7 @@ struct TerminalSchemeSettingsView: View {
                         Image(systemName: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    if settings.terminalScheme == scheme.file {
+                    if chosen == scheme.file {
                         Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.dispatchPink)
                     }
                 }
@@ -144,7 +177,7 @@ struct TerminalSchemeSettingsView: View {
             .accessibilityLabel(scheme.title)
             .accessibilityValue(((SchemeGroup.classics[scheme.file] != nil ? ["classic"] : []) + scheme.problems)
                 .joined(separator: "; "))
-            .accessibilityAddTraits(settings.terminalScheme == scheme.file ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(chosen == scheme.file ? [.isButton, .isSelected] : .isButton)
         }
     }
 }
@@ -181,7 +214,7 @@ struct ChatFontSettingsView: View {
         List {
             Group {
                 Section {
-                    ForEach(MobileChatFont.allCases) { choice in
+                    ForEach(ChatFontChoice.allCases) { choice in
                         Button {
                             settings.chatFont = choice
                         } label: {
@@ -210,7 +243,7 @@ struct ChatFontSettingsView: View {
                         .accessibilityAddTraits(settings.chatFont == choice ? [.isButton, .isSelected] : .isButton)
                     }
                 } footer: {
-                    Text("Code blocks and paths always use the terminal font.")
+                    Text("Code and paths use the terminal font.")
                 }
                 Section {
                     Picker("Text size", selection: $settings.chatTextSize) {

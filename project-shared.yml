@@ -17,18 +17,23 @@ settings:
     CODE_SIGN_STYLE: Manual
     ENABLE_HARDENED_RUNTIME: YES
     OTHER_LDFLAGS: ["-lc++"]
-    OTHER_SWIFT_FLAGS: ["-Xcc", "-Wno-incomplete-umbrella"]
-    # CZstd: the app journal's capture files (target Zstd).
-    SWIFT_INCLUDE_PATHS: ["$(SRCROOT)/Vendor/Zstd"]
-    # `./build.sh --release` sets YES: the shipped app is stripped (its symbols stay in the dSYM). Off for
-    # other Release builds, whose app hosts the tests (BUNDLE_LOADER needs its symbols).
+    DISPATCH_SWIFT_DEBUG_FLAGS: ""
+    OTHER_SWIFT_FLAGS: ["-Xcc", "-Wno-incomplete-umbrella", "$(DISPATCH_SWIFT_DEBUG_FLAGS)"]
+    SWIFT_EMIT_LOC_STRINGS: NO
+    EAGER_COMPILATION: YES
+    # `./build.sh --release` sets YES for shipping builds: the shipped app is stripped (its symbols stay in the dSYM).
+    # Off for local Release builds and tests (BUNDLE_LOADER needs its symbols).
     DISPATCH_STRIP_APP: NO
+    # Local `./build.sh --prod` overrides to `singlefile` for parallel + incremental Release builds while Term/TermApple
+    # stay `wholemodule` (target-level override in settingGroups.term). Shipping releases keep `wholemodule`.
+    DISPATCH_RELEASE_COMPILATION_MODE: wholemodule
     # Every app's bundle id starts with this: the Pilot account's apps (docs/ios.md, Bundle ids).
     DISPATCH_BUNDLE_ID_PREFIX: yachts.dispatch.pilot
   configs:
     # Xcode otherwise injects get-task-allow, which notarization rejects.
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      SWIFT_COMPILATION_MODE: "$(DISPATCH_RELEASE_COMPILATION_MODE)"
 settingGroups:
   # The Swift terminal (Vendor/Term) is optimized with whole-module optimization in every
   # configuration: built like the app's Debug code (unoptimized, or file by file) it consumes
@@ -38,7 +43,16 @@ settingGroups:
     SWIFT_OPTIMIZATION_LEVEL: -O
     SWIFT_COMPILATION_MODE: wholemodule
     ENABLE_TESTABILITY: NO
+    # Emit Term/TermApple .swiftmodule before LLVM -O codegen so downstream targets compile in parallel.
+    OTHER_SWIFT_FLAGS: ["$(inherited)", "-emit-module-separately-wmo"]
 packages:
+  # Platform-neutral domain core (Packages/DispatchCore): pure Foundation + DispatchProtocol models,
+  # parsers and formatting shared by the Mac and iPhone apps, with strict Swift 6 concurrency.
+  DispatchCore:
+    path: Packages/DispatchCore
+  # The protocol's Swift side (helper/protocol/swift): the generated messages and the link to the helper.
+  DispatchProtocol:
+    path: helper/protocol/swift
   # Chat dictation (Packages/Dictation): the engine (Apple's recognizer and Whisper through Packages/WhisperEngine,
   # whisper.cpp in Swift with the ggml Metal kernels, which Dictation depends on by path), shared by the Mac and the
   # iPhone apps. The settings and buttons stay in the apps.
@@ -58,4 +72,4 @@ aggregateTargets:
         script: bash "$SRCROOT/scripts/build-ssh-helper.sh" --build-only
         basedOnDependencyAnalysis: false
         inputFiles: ["$(SRCROOT)/helper", "$(SRCROOT)/Vendor/Zstd", "$(SRCROOT)/scripts/build-ssh-helper.sh", "$(SRCROOT)/scripts/build-ssh-helper.py", "$(SRCROOT)/scripts/setup-ssh-rust.py"]
-        outputFiles: ["$(SRCROOT)/build/helper-rust/bin/darwin-arm64", "$(SRCROOT)/build/helper-rust/bin/linux-aarch64", "$(SRCROOT)/build/helper-rust/bin/linux-x86_64", "$(SRCROOT)/build/helper-rust/bin/version", "$(SRCROOT)/build/helper-rust/bin/protocol-version"]
+        outputFiles: ["$(SRCROOT)/build/helper-rust/bin/darwin-arm64", "$(SRCROOT)/build/helper-rust/bin/linux-aarch64", "$(SRCROOT)/build/helper-rust/bin/linux-x86_64", "$(SRCROOT)/build/helper-rust/bin/version"]

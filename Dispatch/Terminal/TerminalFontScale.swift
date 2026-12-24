@@ -1,10 +1,11 @@
+import DispatchCore
 import CoreText
 import Foundation
 import os
 
 /// Every font drawn at Source Code Pro's apparent size: the size Settings shows is multiplied by the ratio of Source
 /// Code Pro's lowercase height to the font's, so switching fonts keeps the text the same size (Inconsolata draws
-/// larger, Victor Mono smaller). Terminal fonts by family; on the Mac also chat's faces (`ChatFont.sizeScale`) and the
+/// larger, Victor Mono smaller). Terminal fonts by family; on the Mac also chat's faces (`ChatFontChoice.sizeScale`) and the
 /// interface's San Francisco (`AppFont.systemScale`). Lowercase height is the median outline height of
 /// "acemnorsuvwxz", read from the glyphs' bounds rather than rendered (`scripts/measure-fonts.swift` prints every
 /// role's). Shared with the iPhone app; both register the bundled fonts before a terminal opens.

@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Observation
 
 /// A multiplexer's prefix table: ⌃B, then a key. tmux control mode and herdr's input API deliver keys to
@@ -208,13 +209,7 @@ struct PrefixTable: Equatable {
 }
 
 extension PrefixTable {
-    /// Dispatch runs a server command only when its single reply is certain: no command lists,
-    /// blocks, prompts or menus, and only these commands, so the control connection stays in step.
-    private static let forwardable: Set<String> = [
-        "select-pane", "selectp", "last-pane", "lastp", "select-window", "selectw", "last-window", "last",
-        "select-layout", "selectl", "next-layout", "nextl", "previous-layout", "prevl", "resize-pane", "resizep",
-        "swap-pane", "swapp", "rotate-window", "rotatew", "swap-window", "swapw", "send-prefix",
-    ]
+    static func sendable(_ text: String) -> Bool { Api.tmuxForwardable(text) }
 
     /// A tmux command's words as tmux's parser reads them: blanks split, '…' is literal, "…" and bare text take
     /// backslash escapes. A lone `{` or `}`, and a `;` ending a word, are what mark blocks and command lists.
@@ -302,7 +297,7 @@ extension PrefixTable {
         case "copy-mode": return arguments.isEmpty ? .find : arguments == ["-u"] ? .scrollPageUp : nil
         case "paste-buffer", "pasteb": return arguments.isEmpty || arguments == ["-p"] ? .paste : nil
         case "list-keys", "lsk": return arguments.isEmpty || arguments == ["-N"] ? .shortcuts : nil
-        case "send-prefix": return arguments.isEmpty || arguments == ["-2"] ? .tmux(command) : nil
+        case "send-prefix": return (arguments.isEmpty || arguments == ["-2"]) && sendable(command) ? .tmux(command) : nil
         default: break
         }
         if (name == "next-layout" || name == "nextl"), arguments.isEmpty { return .nextLayout }
@@ -311,7 +306,7 @@ extension PrefixTable {
            arguments[1].hasPrefix(":="), let index = Int(arguments[1].dropFirst(2)) { return .selectWindow(index) }
         if name == "select-layout" || name == "selectl", arguments.count == 1,
            let preset = LayoutPreset(tmuxLayout: arguments[0]) { return .layout(preset) }
-        return forwardable.contains(name) ? .tmux(command) : nil
+        return sendable(command) ? .tmux(command) : nil
     }
 
     /// What follows a command's options, when every option before it is one of these (`values` take one word).
@@ -325,10 +320,10 @@ extension PrefixTable {
         return Array(rest)
     }
 
-    /// The server's table as the helper read it (`backends.prefix`): the node's session's prefix, prefix2 and
-    /// repeat time, and `list-keys -T prefix`; nil when the prefix is None or a key Dispatch cannot see.
-    static func tmux(server: HelperClient.Prefix) -> PrefixTable? {
-        tmux(prefix: server.key ?? "None", prefix2: server.prefix2, repeatTime: server.repeatMilliseconds.map(String.init) ?? "",
+    /// The server's table as the helper read it: the node's session's prefix, prefix2 and repeat time,
+    /// and `list-keys -T prefix`; nil when the prefix is None or a key Dispatch cannot see.
+    static func tmux(server: Api.MuxPrefixTable) -> PrefixTable? {
+        tmux(prefix: server.key ?? "None", prefix2: server.prefix2, repeatTime: server.repeatMs.map(String.init) ?? "",
              bindings: server.bindings.map { ($0.key, $0.command, $0.repeat) })
     }
 

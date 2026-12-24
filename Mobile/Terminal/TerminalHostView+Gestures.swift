@@ -84,33 +84,12 @@ extension TerminalHostView: @MainActor UIEditMenuInteractionDelegate, @MainActor
         }
     }
 
-    /// Finger travel in points (positive: down, toward older output) as lines for the emulator and the server.
+    /// Finger travel in points (positive: down, toward older output) as lines for the helper's history.
     func scrollBy(points: Double, at point: CGPoint) {
         let lines = scroll.lines(points: points, lineHeight: cellSize.height)
-        guard lines != 0 else { return }
-        let local = session.locked {
-            TerminalScrollModel.Local(above: session.surface.touchHistoryAbove, below: session.surface.touchHistoryBelow,
-                                      programTakesWheel: session.surface.touchWheelGoesToProgram)
-        }
-        let plan = scroll.route(lines, local: local)
-        if plan.local != 0 { scrollLocally(plan.local) }
-        if plan.server != 0, let feed {
-            let cell = cell(at: point)
-            let request = TerminalScrollRequest(lines: plan.server, column: cell.x, row: cell.y)
-            Task { [weak self] in
-                let result = await feed.scroll(request)
-                guard let self else { return }
-                let replay = self.scroll.answered(result, for: plan)
-                if replay != 0 { self.scrollLocally(replay) }
-            }
-        }
-    }
-
-    /// Lines through the emulator: its scrollback, or the program's wheel (arrow keys or mouse reports).
-    func scrollLocally(_ lines: Int) {
-        let height = Double(session.currentSize.cellHeight)
-        session.locked { session.surface.scroll(x: 0, y: Double(lines) * height, mods: 1) }
-        session.pump()
+        guard lines != 0, let feed else { return }
+        let cell = cell(at: point)
+        Task { _ = await feed.scroll(.init(lines: lines, column: cell.x, row: cell.y)) }
     }
 
     private func startMomentum(_ velocity: Double, at point: CGPoint) {
@@ -256,15 +235,11 @@ extension TerminalHostView: @MainActor UIEditMenuInteractionDelegate, @MainActor
             return
         }
         if !isFirstResponder { _ = becomeFirstResponder() }
-        guard session.locked({ session.surface.touchMouseReporting }) else { return }
-        let point = tap.location(in: self)
-        session.locked {
-            let surface = session.surface
-            surface.mousePos(x: point.x, y: point.y, mods: [])
-            _ = surface.mouseButton(.press, .left, mods: [])
-            _ = surface.mouseButton(.release, .left, mods: [])
+        if let feed = feed as? MobilePaneFeed {
+            let point = tap.location(in: self), origin = gridOrigin
+            let cell = cell(at: point)
+            feed.click(column: cell.x, row: cell.y, x: Int(Double(point.x - origin.x) * session.scale), y: Int(Double(point.y - origin.y) * session.scale))
         }
-        session.pump()
     }
 
     @objc private func longPressed(_ press: UILongPressGestureRecognizer) {

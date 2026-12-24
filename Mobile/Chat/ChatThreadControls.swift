@@ -17,12 +17,12 @@ struct ChatHeaderControls<Disc: View>: View {
 
     private var waveform: some View {
         Button { voice.stop() } label: {
-            ChatWaveform(level: voice.level, bars: 5, color: .onAccent)
+            ChatWaveform(level: voice.level, bars: 5, color: .onChatAccent)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.tint(.dispatchPink).interactive(), in: Circle())
+        .glassEffect(.regular.tint(.chatAccent).interactive(), in: Circle())
         .accessibilityLabel("End conversation mode")
         .accessibilityIdentifier("chat-conversation-disc")
     }
@@ -67,7 +67,7 @@ struct ChatThreadMenuItems: View {
         }
     }
 
-    /// Model's subtitle, as a fresh chat's intro names them: "opus-5.5 · high", or "Model and effort" before the agent
+    /// Model's subtitle, as a fresh chat's intro names them: "opus 5.5 · high", or "Model and effort" before the agent
     /// reports either.
     static func model(_ session: MobileChatSession) -> String {
         [session.modelLabel ?? session.model, session.effort].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
@@ -169,40 +169,44 @@ struct ChatGoalSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if let goal = session.goal {
-                    Section {
-                        // One line: Codex keeps an objective on a single line, so a pasted newline becomes a space.
-                        TextField("Objective", text: Binding(get: { objective }, set: { objective = Self.oneLine($0) }))
-                            .focused($editing)
-                            .submitLabel(.done)
-                            .onSubmit(save)
-                            .accessibilityLabel("Goal objective")
-                    } header: {
-                        Text("Goal")
-                    } footer: {
-                        Text("One line. Codex keeps the objective on a single line.")
-                    }
-                    Section("Status") {
-                        // The strip says working or paused; another state (usage or budget limited) is said here.
-                        if goal.status != "active" && goal.status != "paused" {
-                            row("Status", goal.statusLabel.capitalized)
+                Group {
+                    if let goal = session.goal {
+                        Section {
+                            // One line: Codex keeps an objective on a single line, so a pasted newline becomes a space.
+                            TextField("Objective", text: Binding(get: { objective }, set: { objective = Self.oneLine($0) }))
+                                .focused($editing)
+                                .submitLabel(.done)
+                                .onSubmit(save)
+                                .accessibilityLabel("Goal objective")
+                        } header: {
+                            Text("Goal")
+                        } footer: {
+                            Text("One line. Codex keeps the objective on a single line.")
                         }
-                        TimelineView(.periodic(from: Ticks.anchor, by: 1)) { context in
-                            row("Time", Self.time(goal, since: session.goalUpdatedAt, now: context.date))
+                        Section("Status") {
+                            // The strip says working or paused; another state (usage or budget limited) is said here.
+                            if goal.status != "active" && goal.status != "paused" {
+                                row("Status", goal.statusLabel.capitalized)
+                            }
+                            TimelineView(.periodic(from: Ticks.anchor, by: 1)) { context in
+                                row("Time", Self.time(goal, since: session.goalUpdatedAt, now: context.date))
+                            }
+                            row("Tokens", Self.tokens(goal))
                         }
-                        row("Tokens", Self.tokens(goal))
-                    }
-                    Section {
-                        if goal.status == "active" {
-                            Button("Pause") { session.goal("pause") }
-                        } else if goal.status == "paused" {
-                            Button("Resume") { session.goal("resume") }
+                        Section {
+                            if goal.status == "active" {
+                                Button("Pause") { session.goal("pause") }
+                            } else if goal.status == "paused" {
+                                Button("Resume") { session.goal("resume") }
+                            }
+                            Button("Stop Goal", role: .destructive) { session.goal("clear"); dismiss() }
                         }
-                        Button("Stop Goal", role: .destructive) { session.goal("clear"); dismiss() }
+                        .disabled(session.phase != .verified)
                     }
-                    .disabled(session.phase != .verified)
                 }
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle("Manage goal")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -265,7 +269,7 @@ struct ChatListeningBar: View {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
                     TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion || voice.phase != .listening)) { _ in
-                        ChatWaveform(level: voice.phase == .listening ? voice.level : 0, bars: 9, color: .dispatchPink)
+                        ChatWaveform(level: voice.phase == .listening ? voice.level : 0, bars: 9, color: .chatAccent)
                     }
                     .frame(width: 44, height: 22)
                     .accessibilityHidden(true)
@@ -282,7 +286,7 @@ struct ChatListeningBar: View {
                 .padding(.vertical, 6)
                 .frame(minHeight: 50)
                 .contentShape(Capsule())
-                .glassEffect(.regular.tint(Color.dispatchPink.opacity(0.35)), in: Capsule())
+                .glassEffect(.regular.tint(Color.chatAccent.opacity(0.35)), in: Capsule())
                 // Half-duplex: while it reads, the microphone is off, so a tap (not "quiet") stops the reading.
                 .onTapGesture { if voice.phase == .speaking { voice.quiet() } }
                 .accessibilityElement(children: .contain)
@@ -320,7 +324,7 @@ struct ChatListeningBar: View {
 struct ChatWaveform: View {
     let level: Float
     var bars = 9
-    var color: Color = .dispatchPink
+    var color: Color = .chatAccent
     private static let shape: [CGFloat] = [0.36, 0.64, 0.9, 0.54, 1, 0.45, 0.72, 0.36, 0.54]
 
     var body: some View {
@@ -706,7 +710,7 @@ struct ChatReadingFootnote: View {
         HStack(spacing: 6) {
             TimelineView(.periodic(from: Ticks.anchor, by: 1)) { context in
                 HStack(spacing: 6) {
-                    Image(systemName: "speaker.wave.2.fill").font(.caption).foregroundStyle(Color.dispatchPink)
+                    Image(systemName: "speaker.wave.2.fill").font(.caption).foregroundStyle(Color.chatAccent)
                     Text("Reading aloud · " + MobileVoiceConversation.clock(context.date.timeIntervalSince(since)))
                         .font(.footnote)
                         .foregroundStyle(Color(uiColor: .tertiaryLabel))
@@ -825,7 +829,9 @@ struct ChatShellsSheet: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("chat-shell-\(shell.id)")
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle("Running shells")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

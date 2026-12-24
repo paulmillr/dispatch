@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// The thinking line (the Mac's working indicator, ported for the phone): a pulsing ◆ with an orbiting satellite and a
@@ -6,9 +7,14 @@ import SwiftUI
 /// draws that instant's frame in SwiftUI, the frame the loops show then.
 struct ChatThinkingGlyph: View {
     var size: CGFloat = 16
+    /// Only a working thread has output to wait for. A new presentation restarts the quiet interval.
+    var revision: Int?
+    var quietAfter: Duration = .seconds(10)
     @ReduceMotion private var reduceMotion
     @Environment(\.animationDateOverride) private var fixedDate
+    @Environment(\.loopsCovered) private var covered
     @State private var onScreen = true
+    @State private var settled: Int?
 
     var body: some View {
         if reduceMotion {
@@ -19,21 +25,28 @@ struct ChatThinkingGlyph: View {
             let pulse = ChatThinkingMotion.pulse(time)
             ZStack {
                 diamond(scale: 0.92 + 0.16 * pulse, opacity: 0.55 + 0.45 * pulse)
-                Self.dotShape(color: .dispatchPink)
+                Self.dotShape(color: .chatAccent)
                     .offset(y: -size / 2)
                     .rotationEffect(.radians(ChatThinkingMotion.orbit(time)))
             }
             .frame(width: size, height: size)
         } else {
-            ChatOrbitLoop(size: size, moving: onScreen)
+            let waiting = onScreen && !covered && MotionRate.lowPower ? revision : nil
+            ChatOrbitLoop(size: size, moving: onScreen, quiet: waiting != nil && settled == waiting)
                 .frame(width: size, height: size)
                 .onScreen($onScreen)
+                .task(id: waiting) {
+                    settled = nil
+                    guard let waiting else { return }
+                    do { try await Task.sleep(for: quietAfter) } catch { return }
+                    settled = waiting
+                }
                 .accessibilityHidden(true)
         }
     }
 
     private func diamond(scale: Double, opacity: Double) -> some View {
-        Self.diamondText(size: size, color: .dispatchPink)
+        Self.diamondText(size: size, color: .chatAccent)
             .scaleEffect(scale)
             .opacity(opacity)
             .accessibilityHidden(true)
@@ -171,11 +184,11 @@ struct ChatAccentScan: View {
     @State private var onScreen = true
     var body: some View {
         if reduceMotion {
-            Rectangle().fill(Color.dispatchPink.opacity(0.35))
+            Rectangle().fill(Color.chatAccent.opacity(0.35))
         } else if let fixedDate {
             GeometryReader { geometry in
                 let glint = ChatSweepTrack.glint(lineWidth: geometry.size.width, progress: ChatThinkingSweep.progress(at: fixedDate))
-                LinearGradient(colors: [.clear, .dispatchPink, .clear], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.clear, .chatAccent, .clear], startPoint: .leading, endPoint: .trailing)
                     .frame(width: glint.half * 2)
                     .opacity(Self.opacity)
                     .offset(x: glint.center - glint.half)
@@ -241,24 +254,22 @@ struct ChatWorkingRow: View {
         return ChatStep.current(turn, directory: directory)
     }
 
-    /// What the agent waits for, when it waits for the user (the Mac's AgentWorkingIndicator); "stopping" once Stop
-    /// went, until the agent is idle.
-    private var waiting: String? {
-        if session.stopping { return "stopping" }
-        guard session.waitingForUser else { return nil }
-        let question = session.questions.contains { $0.blocking && !$0.submitted }
-            || session.approvals.contains { $0.pending.pending && $0.pending.questions != nil }
-        return question ? "waiting for your answer" : "waiting for your approval"
+    /// What the row says (`ChatActivity`, as the Mac's activity): "thinking" for a turn, "working" for subagents alone,
+    /// else what the agent waits for, or "stopping" once Stop went. In the moment the row rides out after the agent
+    /// stopped, before the turn's end arrives (`ChatThreadView.showsWorkingRow`), the turn is still "thinking".
+    private var activity: ChatActivity {
+        let activity = session.indicator
+        return activity.visible ? activity : ChatActivity(state: .thinking)
     }
 
     /// The clock: the prompt this phone sent, else the turn's start, else when the agent began working.
     private var started: Date? {
-        if let sent = session.submittedAt { return sent }
-        if let turn = session.transcript.openTurn, turn.started.timeIntervalSince1970 > 0 { return turn.started }
-        return session.workingSince
+        ChatActivity.started(submitted: session.submittedAt, turnStarted: session.transcript.openTurn?.started,
+                             workingSince: session.workingSince)
     }
 
-    private var canStop: Bool { session.working && session.phase == .verified }
+    /// Only a turn can be stopped: subagents running alone have none (the row says "working" then).
+    private var canStop: Bool { session.turnRunning && session.phase == .verified }
 
     /// The row's space: the hairline spans it from 0, and the label's light is placed on it.
     private static let space = "chat-working-row"
@@ -268,6 +279,7 @@ struct ChatWorkingRow: View {
     var body: some View {
         let steps = steps
         let tools = steps.filter { $0.kind != .think }
+        let activity = activity
         VStack(spacing: 0) {
             ChatAccentScan()
                 .frame(height: 1)
@@ -275,12 +287,12 @@ struct ChatWorkingRow: View {
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { lineWidth = $0 }
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    ChatThinkingGlyph(size: glyph)
-                    if let waiting {
-                        // Blocked on the user, as the Mac's indicator says, or stopping: no thinking shimmer, no clock.
-                        Text(waiting)
+                    ChatThinkingGlyph(size: glyph, revision: activity.running ? session.transcript.revision : nil)
+                    if !activity.running {
+                        // Blocked on the user, as the Mac's indicator says, or stopping: no shimmer, no clock.
+                        Text(activity.label)
                     } else {
-                        ChatShimmerText(text: "thinking",
+                        ChatShimmerText(text: activity.label,
                                         track: ChatSweepTrack(lineWidth: lineWidth, labelX: labelX))
                             .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.space)).minX }) { labelX = $0 }
                         Text("·").foregroundStyle(.tertiary)
@@ -297,7 +309,8 @@ struct ChatWorkingRow: View {
                 // reads it again as it changes (updates frequently), never every second.
                 .accessibilityElement(children: .ignore)
                 .modifier(ChatWorkingAccessibility(agent: session.agentName, since: started, steps: tools.count,
-                                                   current: tools.last?.kind.label, waiting: waiting))
+                                                   current: tools.last?.kind.label, word: activity.label,
+                                                   waiting: activity.running ? nil : activity.label))
                 .accessibilityHint(expanded ? "Hides the usage and steps" : "Shows the usage and steps")
                 .accessibilityAction { expanded.toggle() }
                 // The line has the first claim on the row: the room after it (and its tap) takes what is left, and the
@@ -615,11 +628,14 @@ struct ChatLimitsLine: View {
     var named = true
     var now = Date()
 
-    /// The week (the longest window still running) and the shorter one shown beside it, if any.
+    /// The week (the longest window still running) and the shorter one shown beside it, if any. Of an agent with
+    /// several groups' windows (Antigravity), the group nearest its limit.
     static func windows(_ all: [ChatLimitWindow], now: Date) -> (main: ChatLimitWindow, short: ChatLimitWindow?)? {
-        let running = all.filter { $0.resets > now }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
-        guard let main = running.first else { return nil }
-        return (main, running.dropFirst().last)
+        let running = all.filter { $0.resets > now }
+        let group = running.max { $0.used < $1.used }?.group
+        let shown = running.filter { $0.group == group }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
+        guard let main = shown.first else { return nil }
+        return (main, shown.dropFirst().last)
     }
 
     /// "resets 9:40am thu", "resets in 2h 18m": after the share, the time first, all lowercase (the Mac's popover says
@@ -890,7 +906,7 @@ struct ChatAgentsLogRow: View {
     var body: some View {
         let lines = Self.lines(agents, expanded: expanded)
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            ChatStepBadge(kind: .tool, custom: (symbol: "person.2", word: "\(agents.count)", tint: Color("StepTool")))
+            ChatStepBadge(kind: .tool, custom: (symbol: "person.2", word: "\(agents.count)", tint: Color(uiColor: .dispatch("StepTool"))))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(lines.shown) { agent in
@@ -956,6 +972,8 @@ struct ChatWorkingAccessibility: ViewModifier {
     let since: Date?
     let steps: Int
     let current: String?
+    /// "thinking", or "working" for subagents alone: said with the time.
+    var word = "thinking"
     /// "waiting for your approval": said instead of the time.
     var waiting: String? = nil
 
@@ -963,14 +981,14 @@ struct ChatWorkingAccessibility: ViewModifier {
         TimelineView(.periodic(from: since ?? .now, by: 10)) { context in
             content
                 .accessibilityLabel(waiting.map { "\(agent) is \($0)" }
-                    ?? Self.label(agent: agent, elapsed: since.map { context.date.timeIntervalSince($0) } ?? 0))
+                    ?? Self.label(agent: agent, word: word, elapsed: since.map { context.date.timeIntervalSince($0) } ?? 0))
                 .accessibilityValue(Self.value(steps: steps, current: current))
                 .accessibilityAddTraits(.updatesFrequently)
         }
     }
 
-    static func label(agent: String, elapsed: TimeInterval) -> String {
-        "\(agent) is thinking, " + spoken(elapsed)
+    static func label(agent: String, word: String = "thinking", elapsed: TimeInterval) -> String {
+        "\(agent) is \(word), " + spoken(elapsed)
     }
 
     static func value(steps: Int, current: String?) -> String {
@@ -1040,7 +1058,7 @@ struct ChatStepLogRow: View {
     private var detailText: Text? {
         guard let step else { return nil }
         switch step.kind {
-        case .patch where step.additions + step.deletions > 0:
+        case .patch where step.additions.adding(saturating: step.deletions) > 0:
             return Text("+\(step.additions)").foregroundStyle(palette.monochrome ?? ChatStep.added) + Text(" ")
                 + Text("−\(step.deletions)").foregroundStyle(palette.monochrome ?? ChatStep.removed)
         case .run where step.failed:

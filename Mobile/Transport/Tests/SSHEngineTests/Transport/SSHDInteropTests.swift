@@ -5,7 +5,7 @@ import XCTest
 @testable import SSHEngine
 
 /// The transport against the real OpenSSH server on this Mac (`/usr/sbin/sshd`, a private instance on a free loopback
-/// port): the independent check of every key exchange method (ML-KEM and X25519 included), cipher (the hand-assembled
+/// port): the independent check of each mutually supported key exchange method (ML-KEM and X25519 included), cipher (the hand-assembled
 /// ChaCha20-Poly1305 included), MAC and host key type. Each combination:
 ///
 /// 1. completes the first exchange with the host key sshd serves for the negotiated algorithm (its signature checked
@@ -192,7 +192,7 @@ final class SSHDInteropTests: XCTestCase {
   // MARK: The matrix
 
   func testEveryKeyExchangeMethodWithEveryAEADCipher() throws {
-    for kex in KeyExchangeAlgorithm.allCases {
+    for kex in try server().keyExchanges {
       for cipher in [CipherAlgorithm.aes256GCM, .aes128GCM, .chacha20Poly1305] {
         try run(kex: kex, cipher: cipher, mac: nil, hostKey: .ed25519)
       }
@@ -209,7 +209,7 @@ final class SSHDInteropTests: XCTestCase {
   }
 
   func testEveryHostKeyAlgorithm() throws {
-    for hostKey in SignatureAlgorithm.allCases {
+    for hostKey in try server().hostAlgorithms {
       try run(kex: .curve25519, cipher: .chacha20Poly1305, mac: nil, hostKey: hostKey)
       try run(kex: .mlkem768x25519, cipher: .aes256GCM, mac: nil, hostKey: hostKey)
       try run(kex: .ecdhP521, cipher: .aes128CTR, mac: .hmacSHA512ETM, hostKey: hostKey)
@@ -218,8 +218,8 @@ final class SSHDInteropTests: XCTestCase {
 
   func testTheFullCrossProduct() throws {
     guard Self.full else { throw XCTSkip("set SSHENGINE_SSHD_FULL=1 for every combination") }
-    for kex in KeyExchangeAlgorithm.allCases {
-      for hostKey in SignatureAlgorithm.allCases {
+    for kex in try server().keyExchanges {
+      for hostKey in try server().hostAlgorithms {
         for (cipher, mac) in PacketProtectionTests.families {
           try run(kex: kex, cipher: cipher, mac: mac, hostKey: hostKey)
         }

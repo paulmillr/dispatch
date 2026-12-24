@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 import XCTest
@@ -6,7 +7,7 @@ import XCTest
 /// F2 (docs/ios.md, Files): what a file is from its name and first bytes, text read whole or its head with Load all, a
 /// file changing between reads, folders, Find, Ask and Open in Terminal's words, and the screen's controls.
 @MainActor
-final class FilePreviewTests: XCTestCase {
+final class FilePreviewTests: RecordedCase {
     /// Files in memory, with the reads asked for.
     final class Files: MobileFilesSource, @unchecked Sendable {
         var files: [String: Data]
@@ -25,7 +26,11 @@ final class FilePreviewTests: XCTestCase {
             return FileListing(path: path, entries: [], truncated: false)
         }
 
-        func read(_ path: String, offset: UInt64, length: UInt64, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
+        var route: UInt64? { nil }
+        var hostLabel: String? { "mba2" }
+
+        func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
+            let length = length ?? .max
             reads.append((path, offset, length))
             if folders.contains(path) { throw FilesSourceError.isDirectory(path) }
             guard let data = files[path] else { throw FilesSourceError.notFound(path) }
@@ -33,16 +38,60 @@ final class FilePreviewTests: XCTestCase {
             let current = FileRevision(kind: .file, size: UInt64(data.count), device: 1, inode: 7,
                                        modifiedNs: "1800000000000000000", changedNs: String(generation))
             if let revision, revision != current { throw FilesSourceError.changed(path) }
-            let start = Int(min(offset, UInt64(data.count))), end = Int(min(UInt64(data.count), offset + length))
+            let start = Int(min(offset, UInt64(data.count))), end = start + Int(min(UInt64(data.count - start), length))
             return (data.subdata(in: start..<end), current)
-        }
-
-        func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-            GitOutput(status: 128, output: "", truncated: false)
         }
     }
 
-    private func preview(_ path: String, _ files: Files) -> FilePreview {
+
+    /// Real fixture files, with the reads asked for. Only setup and file replacement happen outside the helper.
+    final class Fixture: MobileFilesSource, @unchecked Sendable {
+        let source: HelperMobileFilesSource
+        let root: String
+        let files: [String: Data]
+        var changeAfter: [String: Int] = [:]
+        private(set) var reads: [(path: String, offset: UInt64, length: UInt64)] = []
+
+        @MainActor init(_ files: [String: Data], folders: Set<String> = []) async throws {
+            self.files = files
+            root = try await TestSupport.work() + "/preview-" + System.uuid().uuidString
+            source = HelperMobileFilesSource(route: try await TestSupport.open().route, host: "mba2")
+            let root = root
+            TestSupport.temporary(root)
+            _ = try await AppReplay.call("test.preview.files", root) {
+                for path in folders {
+                    try FileManager.default.createDirectory(atPath: root + path, withIntermediateDirectories: true)
+                }
+                for (path, data) in files {
+                    let url = URL(fileURLWithPath: root + path)
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: url)
+                }
+                return AppReplay.Nothing()
+            }
+        }
+
+        var route: UInt64? { source.route }
+        var hostLabel: String? { source.hostLabel }
+
+        func list(_ path: String, hidden: Bool) async throws -> FileListing {
+            try await source.list(root + path, hidden: hidden)
+        }
+
+        func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
+            reads.append((path, offset, length ?? .max))
+            if let after = changeAfter[path], reads.filter({ $0.path == path }).count == after + 1 {
+                let target = root + path, data = files[path]!
+                _ = try await AppReplay.call("test.preview.replace", target) {
+                    try data.write(to: URL(fileURLWithPath: target), options: .atomic)
+                    return AppReplay.Nothing()
+                }
+            }
+            return try await source.read(root + path, offset: offset, length: length, revision: revision)
+        }
+    }
+
+    private func preview(_ path: String, _ files: any MobileFilesSource) -> FilePreview {
         FilePreview(path: path, host: "mba2") { files }
     }
 
@@ -59,15 +108,15 @@ final class FilePreviewTests: XCTestCase {
         let cut = Data("café".utf8).dropLast()
         XCTAssertEqual(FilePreview.decide(name: "notes.txt", size: 100, head: Data(cut)), .text(language: "text"),
                        "A character cut at the window's end is still text")
-        XCTAssertEqual(FilePreview.decode(Data(cut), partial: true), "caf")
-        XCTAssertNil(FilePreview.decode(Data(cut), partial: false))
+        XCTAssertEqual(FilePreviewContent.text(Data(cut), allowingIncompleteSuffix: true), "caf")
+        XCTAssertNil(FilePreviewContent.text(Data(cut), allowingIncompleteSuffix: false))
     }
 
     // MARK: Reading
 
     /// A small text is read in one window and drawn in lines with the syntax palette; the final newline starts no line.
     func testSmallTextReadsWhole() async throws {
-        let files = Files(["/w/theme.ts": Data(FilesSample.themeSource.utf8)])
+        let files = try await Fixture(["/w/theme.ts": Data(FilesSample.themeSource.utf8)])
         let preview = preview("/w/theme.ts", files)
         await preview.load()
         guard case .text(_, let language, let truncated) = preview.content else { return XCTFail("\(preview.content)") }
@@ -87,7 +136,7 @@ final class FilePreviewTests: XCTestCase {
     func testLongTextShowsItsHeadThenLoadsAll() async throws {
         let line = String(repeating: "x", count: 99) + "\n"
         let text = String(repeating: line, count: 5_000) // 500 KB
-        let files = Files(["/w/big.log": Data(text.utf8)])
+        let files = try await Fixture(["/w/big.log": Data(text.utf8)])
         let preview = preview("/w/big.log", files)
         await preview.load()
         XCTAssertTrue(preview.truncated)
@@ -101,9 +150,9 @@ final class FilePreviewTests: XCTestCase {
 
     /// Past the whole limit there is no Load all.
     func testAHugeTextOffersNoLoadAll() async throws {
-        let files = Files(["/w/huge.log": Data(count: 1)])
-        files.files["/w/huge.log"] = Data(repeating: 0x61, count: Int(FilePreview.wholeLimit) + 1)
-        let preview = preview("/w/huge.log", files)
+        let source = HelperMobileFilesSource(route: try await TestSupport.open().route, host: "mba2")
+        let path = try await TestSupport.work() + "/files/preview/huge.log"
+        let preview = FilePreview(path: path, host: "mba2") { source }
         await preview.load()
         XCTAssertTrue(preview.truncated)
         XCTAssertFalse(preview.canLoadAll)
@@ -112,14 +161,15 @@ final class FilePreviewTests: XCTestCase {
     /// A file that changes between its head and Load all is read again from the start.
     func testAFileChangingBeforeLoadAllIsReadAgain() async throws {
         let text = String(repeating: String(repeating: "y", count: 99) + "\n", count: 3_000)
-        let files = Files(["/w/app.log": Data(text.utf8)])
+        let files = try await Fixture(["/w/app.log": Data(text.utf8)])
         files.changeAfter["/w/app.log"] = 1
         let preview = preview("/w/app.log", files)
         await preview.load()
         XCTAssertTrue(preview.truncated)
+        let revision = preview.revision
         await preview.loadAll()
         XCTAssertEqual(files.reads.count, 3, "The head, Load all refused as changed, the head again")
-        XCTAssertEqual(preview.revision?.changedNs, "2", "The new revision")
+        XCTAssertNotEqual(preview.revision, revision, "The new revision")
         XCTAssertTrue(preview.truncated, "The new version's head, with Load all")
     }
 
@@ -140,20 +190,19 @@ final class FilePreviewTests: XCTestCase {
     /// Markdown stays Markdown (rendered, with its source a toggle away); a binary has no text, and its first bytes
     /// may name its format.
     func testMarkdownAndBinary() async throws {
-        let wasm = Data([0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
-        let files = Files(["/w/README.md": Data(FilesSample.themingDoc.utf8), "/w/app.bin": Data([0, 1, 2, 3]),
-                           "/w/app.wasm": wasm])
-        let markdown = preview("/w/README.md", files)
+        let source = HelperMobileFilesSource(route: try await TestSupport.open().route, host: "mba2")
+        let root = try await TestSupport.work() + "/files/preview"
+        let markdown = FilePreview(path: root + "/README.md", host: "mba2") { source }
         await markdown.load()
         XCTAssertEqual(markdown.content, .markdown(FilesSample.themingDoc, truncated: false))
         XCTAssertFalse(markdown.lines.isEmpty, "The source's lines, for Show source")
-        let binary = preview("/w/app.bin", files)
+        let binary = FilePreview(path: root + "/app.bin", host: "mba2") { source }
         await binary.load()
         XCTAssertEqual(binary.content, .binary)
         let bytes = try await binary.bytes()
         XCTAssertEqual(bytes, Data([0, 1, 2, 3]), "Share reads the whole file")
         XCTAssertNil(binary.format, "Bytes no format starts with name nothing")
-        let module = preview("/w/app.wasm", files)
+        let module = FilePreview(path: root + "/app.wasm", host: "mba2") { source }
         await module.load()
         XCTAssertEqual(module.content, .binary)
         XCTAssertEqual(module.format, "WebAssembly module, version 1", "The first bytes name the format")
@@ -196,7 +245,7 @@ final class FilePreviewTests: XCTestCase {
         XCTAssertEqual(lines.map { String($0.characters) }, ["a    b", "longer line"])
         XCTAssertEqual(longest, 11)
         let doc = String(repeating: "- item\n", count: TextRendering.richLineLimit + 5)
-        let files = Files(["/w/long.md": Data(doc.utf8)])
+        let files = try await Fixture(["/w/long.md": Data(doc.utf8)])
         let markdown = preview("/w/long.md", files)
         await markdown.load()
         XCTAssertTrue(markdown.markdownCapped)
@@ -240,23 +289,40 @@ final class FilePreviewTests: XCTestCase {
     // MARK: Open in Terminal
 
     func testAskAndTerminalWords() {
-        XCTAssertEqual(FilesAsk.typing("/Users/sam/src/web", bracketed: false), Data("\u{15}cd '/Users/sam/src/web'\r".utf8),
+        XCTAssertEqual(FilesAsk.typing("/Users/sam/src/web", bracketed: false, shell: "fish"), Data("\u{15}cd '/Users/sam/src/web'\r".utf8),
                        "The line cleared, the cd, Return")
-        XCTAssertEqual(FilesAsk.typing("/tmp/it's here", bracketed: false), Data("\u{15}cd '/tmp/it'\\''s here'\r".utf8))
-        XCTAssertEqual(FilesAsk.typing("/w", bracketed: true), Data("\u{15}\u{1B}[200~cd '/w'\u{1B}[201~\r".utf8),
+        XCTAssertEqual(FilesAsk.typing("/tmp/it's here", bracketed: false, shell: "-zsh"), Data("\u{15}cd '/tmp/it'\\''s here'\r".utf8))
+        XCTAssertEqual(FilesAsk.typing("/w", bracketed: true, shell: nil), Data("\u{15}\u{1B}[200~cd '/w'\u{1B}[201~\r".utf8),
                        "A bracketed paste when the shell asked for one")
+    }
+
+    /// POSIX quoting is typed only into a POSIX shell. In fish a backslash escapes inside single quotes, so a folder
+    /// named `x\'; echo INJECTED; '` closes its quotes where the app did not mean to and the rest runs: a name with `'` or
+    /// `\` is typed into sh, bash, zsh, dash and ksh only, never into fish, nu, pwsh or a shell not known.
+    func testOpenInTerminalQuotesOnlyForPOSIXShells() {
+        let crafted = "/tmp/x\\'; echo INJECTED; '"
+        for shell in ["sh", "bash", "-zsh", "dash", "ksh"] {
+            XCTAssertTrue(FilesAsk.typable(crafted, shell: shell), shell)
+            XCTAssertNotNil(FilesAsk.typing(crafted, bracketed: false, shell: shell), shell)
+        }
+        for shell in ["fish", "-fish", "nu", "pwsh", "elvish", "xonsh", "tcsh", "csh", nil] as [String?] {
+            XCTAssertFalse(FilesAsk.typable(crafted, shell: shell), shell ?? "unknown")
+            XCTAssertNil(FilesAsk.typing(crafted, bracketed: true, shell: shell), shell ?? "unknown")
+            XCTAssertFalse(FilesAsk.typable("/tmp/it's", shell: shell), shell ?? "unknown")
+            XCTAssertTrue(FilesAsk.typable("/tmp/plain folder/ünïcode ✓", shell: shell), shell ?? "unknown")
+        }
     }
 
     /// A folder name with control characters is never typed: a ^C and a Return in it would run a command through the
     /// shell's line editor, quotes or not.
     func testOpenInTerminalRefusesControlCharacters() {
         let injected = "/tmp/x\u{03}echo INJECTED\rz"
-        XCTAssertFalse(FilesAsk.typable(injected))
-        XCTAssertNil(FilesAsk.typing(injected, bracketed: true), "Not even bracketed")
+        XCTAssertFalse(FilesAsk.typable(injected, shell: "zsh"))
+        XCTAssertNil(FilesAsk.typing(injected, bracketed: true, shell: "zsh"), "Not even bracketed")
         for name in ["/tmp/a\nb", "/tmp/\u{1B}[201~", "/tmp/\u{9B}x", "/tmp/del\u{7F}", "/tmp/tab\tb", "/tmp/\u{2028}"] {
-            XCTAssertFalse(FilesAsk.typable(name), name.debugDescription)
+            XCTAssertFalse(FilesAsk.typable(name, shell: "zsh"), name.debugDescription)
         }
-        XCTAssertTrue(FilesAsk.typable("/tmp/plain folder/it's ünïcode ✓"))
+        XCTAssertTrue(FilesAsk.typable("/tmp/plain folder/it's ünïcode ✓", shell: "zsh"))
     }
 
     /// Typing goes only into a shell at its prompt: not into an agent's pane, another program, or a full-screen one.
@@ -271,7 +337,7 @@ final class FilePreviewTests: XCTestCase {
 
     /// A switch to Chat (Files' way back to the conversation) takes the Files screens off the stack, back to the tab.
     func testAskReturnsToTheTabsChat() async throws {
-        let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: UserDefaults(suiteName: "files-ask-tests")!)
+        let model = MobileTabs(activity: TabActivityStore(), defaults: UserDefaults(suiteName: "files-ask-tests")!)
         let navigator = SpacesNavigator(model: model)
         let ref = FilesListingTests.ref
         navigator.path = [.tab(ref), .files(ref, .preview("/w", directory: true)), .files(ref, .preview("/w/theme.ts"))]
@@ -279,7 +345,7 @@ final class FilePreviewTests: XCTestCase {
         let observer = NotificationCenter.default.addObserver(forName: TabSegment.switchRequested, object: nil, queue: nil) { note in
             if TabSegment.switchRequest(note) == ref { switched = TabSegment.switchTarget(note) }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { AppReplay.retire { NotificationCenter.default.removeObserver(observer) } }
         TabSegment.requestSwitch(ref, to: .chat)
         FilesAsk.popToTab(ref, navigator: navigator)
         XCTAssertEqual(switched, .chat)
@@ -294,14 +360,14 @@ final class FilePreviewTests: XCTestCase {
     /// Find counts the matches.
     func testTheScreensControls() async throws {
         AccessibilityLabelTests.enableAccessibility()
-        let files = Files(["/Users/sam/src/web/src/theme.ts": Data(FilesSample.themeSource.utf8)])
+        let files = try await Fixture(["/Users/sam/src/web/src/theme.ts": Data(FilesSample.themeSource.utf8)])
         let host = TabsHost(id: FilesListingTests.ref.host, name: "mba2", tint: .blue, system: nil, home: "/Users/sam", order: 0)
         let screen = NavigationStack {
             FilePreviewScreen(preview: preview("/Users/sam/src/web/src/theme.ts", files), host: host, root: "/Users/sam/src/web",
                               actions: FilesPreviewActions(), fonts: .memory())
         }
         let (window, view) = try show(screen)
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         try await TestSupport.eventually { labels(view.view).contains("Find in file") }
         let all = labels(view.view)
         XCTAssertFalse(all.contains { $0.hasPrefix("Ask") }, "No Ask button: \(all)")
@@ -324,7 +390,7 @@ final class FilePreviewTests: XCTestCase {
                               actions: FilesPreviewActions(), fonts: .memory())
         }
         let (other, otherView) = try show(bare)
-        defer { other.isHidden = true }
+        defer { AppReplay.retire { other.isHidden = true } }
         try await TestSupport.eventually { labels(otherView.view).contains("Find in file") }
     }
 
@@ -333,7 +399,7 @@ final class FilePreviewTests: XCTestCase {
         AccessibilityLabelTests.enableAccessibility()
         let png = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }())
             .pngData { context in UIColor.systemTeal.setFill(); context.fill(CGRect(x: 0, y: 0, width: 300, height: 200)) }
-        let files = Files(["/Users/sam/src/web/logo.png": png])
+        let files = try await Fixture(["/Users/sam/src/web/logo.png": png])
         let host = TabsHost(id: FilesListingTests.ref.host, name: "mba2", tint: .blue, system: nil, home: "/Users/sam", order: 0)
         let screen = NavigationStack {
             FilePreviewScreen(preview: preview("/Users/sam/src/web/logo.png", files), host: host, root: "/Users/sam/src/web",

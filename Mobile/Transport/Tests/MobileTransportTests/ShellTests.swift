@@ -2,6 +2,7 @@
 // The loopback sshd fixture spawns processes: macOS only (SimulatorTests covers the iPhone build).
 import Foundation
 @testable import MobileTransport
+@testable import MobileTransportSupport
 import XCTest
 
 /// Interactive shells on a PTY (plain SSH mode): the login shell (the account's, with the fixture's private HOME)

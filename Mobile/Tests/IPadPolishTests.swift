@@ -3,11 +3,11 @@ import UIKit
 import XCTest
 @testable import DispatchMobile
 
-/// The iPad visual pass (docs/ios.md, iPad windows): what read as an iPhone app stretched or as written for an
+/// The iPad visual pass (docs/ios.md, iPad): what read as an iPhone app stretched or as written for an
 /// iPhone, fixed for an iPad while the phone's rendering stays as it was. Rendered cases run on an iPad and skip on
 /// an iPhone; the rules run on both.
 @MainActor
-final class IPadPolishTests: XCTestCase {
+final class IPadPolishTests: RecordedCase {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     /// The text names the device it runs on: "this iPad" on an iPad, "this iPhone" on the phone, never the other.

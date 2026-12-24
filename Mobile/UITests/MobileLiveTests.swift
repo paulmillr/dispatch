@@ -302,9 +302,9 @@ final class MobileLiveTests: XCTestCase {
         addHost(app, name: linux.name, host: linux.host, port: linux.port, user: linux.user) {
             app.buttons["Import key…"].tap()
             wait(app.navigationBars["Import key"], 5, "Import key")
-            let editor = app.textViews.firstMatch
-            editor.tap()
-            editor.typeText(file)
+            UIPasteboard.general.string = file
+            app.buttons["Paste"].tap()
+            wait(app.staticTexts["Pasted key"], 5, "the pasted key")
             app.navigationBars["Import key"].buttons["Import"].tap()
             waitGone(app.navigationBars["Import key"])
         }

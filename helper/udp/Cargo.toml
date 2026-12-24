@@ -1,0 +1,23 @@
+[package]
+name = "dispatch-helper-udp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+build = "build.rs"
+
+[lib]
+name = "udp"
+path = "src/lib.rs"
+
+[dependencies]
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp" }
+zstd = { package = "dispatch-protocol-zstd", path = "../protocol/zstd" }
+
+[build-dependencies]
+codegen = { package = "dispatch-protocol-codegen", path = "../protocol/codegen" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

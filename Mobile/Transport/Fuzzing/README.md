@@ -37,21 +37,5 @@ swift test --scratch-path ../../../build/spm-ssh-fuzz-tests \
   -Xswiftc -DSSHENGINE_FUZZING
 ```
 
-## Verification run
-
-On 2026-11-17, a fresh generated corpus completed 10,000 executions per target under the toolchain above with no
-crash, hang, AddressSanitizer report, limit assertion, or untyped/duplicate end. `cov` is libFuzzer's raw covered-edge
-counter and `ft` is its feature count; neither is a source-line percentage.
-
-| Target | Executions | `cov` | `ft` |
-| --- | ---: | ---: | ---: |
-| `fuzz-client-initial` | 10,000 | 935 | 1,469 |
-| `fuzz-client-post-kex` | 10,000 | 1,891 | 3,226 |
-| `fuzz-messages` | 10,000 | 500 | 940 |
-| `fuzz-key-blobs` | 10,000 | 197 | 282 |
-| `fuzz-signatures` | 10,000 | 198 | 427 |
-| `fuzz-key-files` | 10,000 | 1,286 | 2,240 |
-
-The first post-key-exchange smoke run found a checked integer narrowing in the harness's UInt32 encoder. The encoder
-now truncates each shifted byte deliberately, and `SSHEngineFuzzingTests` retains selectors 4 and 5 as the regression.
-It was a harness defect, not an engine or protocol defect.
+The tests hold what fuzzing found: a checked integer narrowing in the harness's own UInt32 encoder, not in the engine
+(`SSHEngineFuzzingTests`, selectors 4 and 5).

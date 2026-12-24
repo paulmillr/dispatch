@@ -5,7 +5,7 @@ import XCTest
 /// Claude transcripts as the app shows them: each case writes transcript lines and opens them as an archived
 /// conversation through the helper (chat.page reads the file).
 @MainActor
-final class ClaudeTranscriptTests: XCTestCase {
+final class ClaudeTranscriptTests: RecordedCase {
 
     private let session = "00000000-0000-4000-8000-000000000102"
     private func line(_ type: String, _ id: String, _ message: [String: Any], extra: [String: Any] = [:]) throws -> Data {
@@ -20,18 +20,24 @@ final class ClaudeTranscriptTests: XCTestCase {
 
     private var chat: ChatCoordinator!
     private var root: URL!
-    override func setUp() async throws {
-        root = System.temporary.appendingPathComponent("dispatch-claude-transcript-" + System.uuid().uuidString)
+    override func setUpCase() async throws {
+        root = System.temporary.appendingPathComponent("dispatch-claude-transcript-" + System.uuid(#fileID, "setUp()").uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
     }
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         chat.stop(); chat = nil
         try? FileManager.default.removeItem(at: root)
-    }
+    } }
+    private var opened = 0
     private func open(_ transcript: Data, opens: Bool = true) async throws -> ChatSession {
         let lines = String(decoding: transcript, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        return try await chat.archived(lines.last == "" ? Array(lines.dropLast()) : lines, agent: "claude", session: session, in: root, opens: opens)
+        // Each open reads its own file: a replay tells the helper's reads of one path apart only by their order,
+        // and two opens of one path with different content got each other's transcript.
+        opened += 1
+        let folder = root.appendingPathComponent(String(opened))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try await chat.archived(lines.last == "" ? Array(lines.dropLast()) : lines, agent: "claude", session: session, in: folder, opens: opens)
     }
     private func items(_ session: ChatSession) -> [ChatItem] { session.turns.flatMap(\.items) }
 

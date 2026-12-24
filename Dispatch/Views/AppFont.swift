@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import CoreText
@@ -9,14 +10,12 @@ enum AppFont {
     @MainActor static func register() {
         guard !registered else { return }
         registered = true
-        var urls: [URL] = []
-        for ext in ["ttf", "otf"] {
-            urls += ((try? FileManager.default.contentsOfDirectory(at: System.resources, includingPropertiesForKeys: nil)) ?? [])
-                .filter { $0.pathExtension == ext }
-        }
-        // JetBrains Mono is the terminal engine's own variable face (its Resources folder): registered, Settings offers
-        // it, and its wght axis gives the terminal real bold faces.
-        urls += ["JetBrainsMono-Variable", "JetBrainsMono-Italic-Variable"].map { System.resources.appendingPathComponent("Resources/\($0).ttf") }
+        // Every font of the bundle but the terminal engine's symbols, which only its FontCollection reads. JetBrains Mono,
+        // the engine's own variable face, is one of them: registered, Settings offers it, and its wght axis gives the
+        // terminal real bold faces.
+        let folder = System.resources.appendingPathComponent("Fonts", isDirectory: true)
+        let urls = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["ttf", "otf"].contains($0.pathExtension) && !$0.lastPathComponent.hasPrefix("SymbolsNerdFont") }
         for url in urls {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] ?? []
@@ -60,7 +59,7 @@ enum AppFont {
         .custom("SourceCodePro-Regular", size: size).weight(weight)
     }
     /// The code font's faces of `family`, the terminal font: its regular face by name, a bold kept in another family
-    /// (Latin Modern Mono's, `ChatFont.boldPostScriptName`), and the scale to Source Code Pro's lowercase height the
+    /// (Latin Modern Mono's, `ChatFontChoice.boldPostScriptName`), and the scale to Source Code Pro's lowercase height the
     /// terminal draws it at. A family this Mac no longer has draws Source Code Pro.
     @MainActor private static func codeFace(_ family: String) -> CodeFace {
         if let face = codeFaces[family] { return face }
@@ -68,7 +67,7 @@ enum AppFont {
         guard let regular = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: 14) else {
             return CodeFace(family: TerminalFontScale.reference, regular: "SourceCodePro-Regular", bold: nil, scale: 1)
         }
-        let face = CodeFace(family: family, regular: regular.fontName, bold: ChatFont.boldPostScriptName(regular.fontName),
+        let face = CodeFace(family: family, regular: regular.fontName, bold: ChatFontChoice.boldPostScriptName(regular.fontName),
                             scale: CGFloat(TerminalFontScale.factor(family)))
         codeFaces[family] = face
         return face

@@ -97,11 +97,13 @@ public struct ServerExtensions: Sendable, Hashable {
 /// trust callback decides).
 public enum CoreTimer: Sendable, Hashable {
   /// Silence before the next keepalive (`ConnectOptions.keepaliveInterval`); the transport reschedules it whenever a
-  /// packet arrives (which also clears the unanswered count). When it fires with `keepaliveCountMax` keepalives already
+  /// packet arrives, except IGNORE and DEBUG during re-exchange. When it fires with `keepaliveCountMax` keepalives already
   /// unanswered the connection ends (`timedOut(.keepalive)`); otherwise one more is sent and it is scheduled again.
   case keepalive
   /// Time-based re-exchange (`Limits.rekeyInterval`).
   case rekey
+  /// From our re-exchange KEXINIT through receipt of the peer’s NEWKEYS, independent of traffic.
+  case rekeyDeadline
   /// A direct public key request's answer (`ConnectOptions.directAnswer`), from when it was sent.
   case directAnswer
 }
@@ -136,7 +138,7 @@ public protocol TransportCore: TransportLink {
   /// is sent only once this said yes; no ends the connection with `SSHError.hostKeyRejected`.
   func answerHostKey(trusted: Bool)
 
-  /// A timer this core scheduled fired (`.keepalive`, `.rekey`).
+  /// A timer this core scheduled fired (`.keepalive`, `.rekey`, `.rekeyDeadline`).
   func timerFired(_ timer: CoreTimer)
 
   /// Everything queued for the stream, sealed, in order; empty when nothing is. The driver writes it as one chunk.

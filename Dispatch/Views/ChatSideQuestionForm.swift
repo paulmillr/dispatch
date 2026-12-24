@@ -78,9 +78,7 @@ struct ChatSideQuestionForm: View {
     private var skipsOnEscape: Bool {
         !request.questions.contains { request.answer($0) != nil || !(request.custom[$0.id] ?? "").isEmpty }
     }
-    private func advance() {
-        if request.actions.canGoNext { request.next() } else if request.canSubmit(skip: false) { submit(false) }
-    }
+    private func advance() { request.advance(submit: submit) }
     private var fields: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(request.question.question).font(theme.typography.body).textSelection(.enabled)

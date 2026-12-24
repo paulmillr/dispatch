@@ -4,8 +4,7 @@
 bridge does not ask them, so installing one does nothing. `node --test extras/pi/limits.test.mjs` runs their tests.
 
 Dispatch themes for other applications. Edit the Ghostty palettes here: the app build copies them into its
-resources. The bat and Vim ports are maintained separately in their native formats and match the Ghostty palette and
-the syntax palette in `design/Syntax highlight.dc.html`.
+resources. The bat and Vim ports are maintained separately in their native formats and match the Ghostty palette.
 
 ## Ghostty
 

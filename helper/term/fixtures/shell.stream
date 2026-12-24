@@ -1,0 +1,1309 @@
+size 80 24 0 0
+size 146 44 15 31
+out 170
+[1m[7m%[27m[1m[0m                                                                                                                                                  
+out 61
+]7;kitty-shell-cwd://test.local/private/tmp/dt-journal/home
+out 61
+]7;kitty-shell-cwd://test.local/private/tmp/dt-journal/home
+out 28
+]2;…/tmp/dt-journal/home
+out 62
+[0m[27m[24m[J]133;A;cl=lineuser@test home % ]133;B[K
+out 5
+[5 q
+out 8
+[?2004h
+in 235
+ssh '-F' '/dev/null' '-o' 'BatchMode=yes' '-o' 'StrictHostKeyChecking=yes' '-o' 'UserKnownHostsFile=/tmp/hs-4DD89E4E/known_hosts' '-o' 'LogLevel=ERROR' '-o' 'IdentitiesOnly=yes' '-i' '/tmp/hs-4DD89E4E/key' '-p' '55024' 'user@127.0.0.1'
+out 4
+sss
+out 2
+h 
+out 5
+'-F' 
+out 4
+'/de
+out 6
+v/null
+out 44
+' '-o' 'BatchMode=yes' '-o' 'StrictHostKeyCh
+out 3
+eck
+out 1
+i
+in 1
+
+out 6
+ng=yes
+out 5
+' '-o
+out 1
+'
+out 5
+ 'Use
+out 3
+rKn
+out 2
+ow
+out 3
+nHo
+out 3
+sts
+out 2
+Fi
+out 3
+le=
+out 4
+/tmp
+out 1
+/
+out 1
+h
+out 1
+s
+out 4
+-4DD
+out 2
+89
+out 1
+E
+out 1
+4
+out 2
+E/
+out 1
+k
+out 4
+nown
+out 3
+_ho
+out 2
+st
+out 8
+s' [K 
+out 6
+ '-o'
+out 1
+ 
+out 3
+'Lo
+out 6
+gLevel
+out 1
+=
+out 1
+E
+out 2
+RR
+out 2
+OR
+out 1
+'
+out 1
+ 
+out 4
+'-o'
+out 1
+ 
+out 3
+'Id
+out 2
+en
+out 1
+t
+out 1
+i
+out 2
+ti
+out 2
+es
+out 2
+On
+out 3
+ly=
+out 1
+y
+out 1
+e
+out 5
+s' '-
+out 4
+i' '
+out 1
+/
+out 1
+t
+out 1
+m
+out 7
+p/hs-4D
+out 2
+D8
+out 1
+9
+out 1
+E
+out 2
+4E
+out 1
+/
+out 1
+k
+out 1
+e
+out 3
+y' 
+out 1
+'
+out 2
+-p
+out 2
+' 
+out 1
+'
+out 2
+55
+out 1
+0
+out 10
+24' 'user@
+out 5
+127.0
+out 2
+.0
+out 3
+.1'
+out 5
+[5 q
+out 11
+[?2004l
+
+out 8
+]133;C
+out 240
+]2;ssh '-F' '/dev/null' '-o' 'BatchMode=yes' '-o' 'StrictHostKeyChecking=yes' '-o' 'UserKnownHostsFile=/tmp/hs-4DD89E4E/known_hosts' '-o' 'LogLevel=ERROR' '-o' 'IdentitiesOnly=yes' '-i' '/tmp/hs-4DD89E4E/key' '-p' '55024' 'user@127.0.0.1'
+out 5
+[0 q
+in 115
+printf 'REMOTE_%s_%s_%s\n' READY "${SSH_CONNECTION:+ssh}" "$([ -n "$DISPATCH_SSH_HELPER" ] && echo yes || echo no)"
+in 1
+
+out 115
+printf 'REMOTE_%s_%s_%s\n' READY "${SSH_CONNECTION:+ssh}" "$([ -n "$DISPATCH_SSH_HELPER" ] && echo yes || echo no)"
+out 2
+
+
+out 170
+[1m[7m%[27m[1m[0m                                                                                                                                                  
+out 63
+[0m[27m[24m[J[94m~[39m[1m [32m❯[39m[0m [K[?2004h
+out 1
+p
+out 3
+pr
+out 1
+i
+out 1
+n
+out 1
+t
+out 1
+f
+out 1
+ 
+out 1
+'
+out 1
+R
+out 1
+E
+out 1
+M
+out 1
+O
+out 1
+T
+out 1
+E
+out 1
+_
+out 1
+%
+out 1
+s
+out 1
+_
+out 1
+%
+out 1
+s
+out 1
+_
+out 1
+%
+out 1
+s
+out 1
+\
+out 1
+n
+out 1
+'
+out 1
+ 
+out 1
+R
+out 1
+E
+out 1
+A
+out 1
+D
+out 1
+Y
+out 1
+ 
+out 1
+"
+out 1
+$
+out 1
+{
+out 1
+S
+out 1
+S
+out 1
+H
+out 1
+_
+out 1
+C
+out 1
+O
+out 1
+N
+out 1
+N
+out 1
+E
+out 1
+C
+out 1
+T
+out 1
+I
+out 1
+O
+out 1
+N
+out 1
+:
+out 1
++
+out 1
+s
+out 1
+s
+out 1
+h
+out 1
+}
+out 1
+"
+out 1
+ 
+out 1
+"
+out 1
+$
+out 1
+(
+out 1
+[
+out 1
+ 
+out 1
+-
+out 1
+n
+out 1
+ 
+out 1
+"
+out 1
+$
+out 1
+D
+out 1
+I
+out 1
+S
+out 1
+P
+out 1
+A
+out 1
+T
+out 1
+C
+out 1
+H
+out 1
+_
+out 1
+S
+out 1
+S
+out 1
+H
+out 1
+_
+out 1
+H
+out 1
+E
+out 1
+L
+out 1
+P
+out 1
+E
+out 1
+R
+out 1
+"
+out 1
+ 
+out 1
+]
+out 1
+ 
+out 1
+&
+out 1
+&
+out 1
+ 
+out 1
+e
+out 1
+c
+out 1
+h
+out 1
+o
+out 1
+ 
+out 1
+y
+out 1
+e
+out 1
+s
+out 1
+ 
+out 1
+|
+out 1
+|
+out 1
+ 
+out 1
+e
+out 1
+c
+out 1
+h
+out 1
+o
+out 1
+ 
+out 1
+n
+out 1
+o
+out 1
+)
+out 1
+"
+out 610
+[115D[32mp[32mr[32mi[32mn[32mt[32mf[39m [33m'[33mR[33mE[33mM[33mO[33mT[33mE[33m_[33m%[33ms[33m_[33m%[33ms[33m_[33m%[33ms[33m\[33mn[33m'[39m[7C[33m"[33m$[33m{[33mS[33mS[33mH[33m_[33mC[33mO[33mN[33mN[33mE[33mC[33mT[33mI[33mO[33mN[33m:[33m+[33ms[33ms[33mh[33m}[33m"[39m [33m"[39m[35m$[35m([39m[32m[[39m[4C[33m"[36m$[36mD[36mI[36mS[36mP[36mA[36mT[36mC[36mH[36m_[36mS[36mS[36mH[36m_[36mH[36mE[36mL[36mP[36mE[36mR[39m[33m"[39m [32m][39m[4C[32me[32mc[32mh[32mo[39m[8C[32me[32mc[32mh[32mo[39m[3C[35m)[39m[33m"[39m
+out 11
+[?2004l
+
+out 22
+REMOTE_READY_ssh_yes
+
+out 170
+[1m[7m%[27m[1m[0m                                                                                                                                                  
+out 63
+[0m[27m[24m[J[94m~[39m[1m [32m❯[39m[0m [K[?2004h
+in 70
+printf '\033]52;c;%s\007%s_%s\n' aGVscGVyLW9mZg== COPIED_C4C22B75 DONE
+in 1
+
+out 1
+p
+out 3
+pr
+out 1
+i
+out 1
+n
+out 1
+t
+out 1
+f
+out 1
+ 
+out 1
+'
+out 1
+\
+out 1
+0
+out 1
+3
+out 1
+3
+out 1
+]
+out 1
+5
+out 1
+2
+out 1
+;
+out 1
+c
+out 1
+;
+out 1
+%
+out 1
+s
+out 1
+\
+out 1
+0
+out 1
+0
+out 1
+7
+out 1
+%
+out 1
+s
+out 1
+_
+out 1
+%
+out 1
+s
+out 1
+\
+out 1
+n
+out 1
+'
+out 1
+ 
+out 1
+a
+out 1
+G
+out 1
+V
+out 1
+s
+out 1
+c
+out 1
+G
+out 1
+V
+out 1
+y
+out 1
+L
+out 1
+W
+out 1
+9
+out 1
+m
+out 1
+Z
+out 1
+g
+out 1
+=
+out 1
+=
+out 1
+ 
+out 1
+C
+out 1
+O
+out 1
+P
+out 1
+I
+out 1
+E
+out 1
+D
+out 1
+_
+out 1
+C
+out 1
+4
+out 1
+C
+out 1
+2
+out 1
+2
+out 1
+B
+out 1
+7
+out 1
+5
+out 1
+ 
+out 1
+D
+out 1
+O
+out 1
+N
+out 1
+E
+out 207
+[70D[32mp[32mr[32mi[32mn[32mt[32mf[39m [33m'[33m\[33m0[33m3[33m3[33m][33m5[33m2[33m;[33mc[33m;[33m%[33ms[33m\[33m0[33m0[33m7[33m%[33ms[33m_[33m%[33ms[33m\[33mn[33m'[39m[38C
+out 11
+[?2004l
+
+out 216
+]52;c;aGVscGVyLW9mZg==COPIED_C4C22B75_DONE
+[1m[7m%[27m[1m[0m                                                                                                                                                  
+out 63
+[0m[27m[24m[J[94m~[39m[1m [32m❯[39m[0m [K[?2004h
+in 66
+printf '\033]52;c;%s\007%s_%s\n' aGVscGVyLW9u COPIED_F9352D8A DONE
+in 1
+
+out 1
+p
+out 3
+pr
+out 1
+i
+out 1
+n
+out 1
+t
+out 1
+f
+out 1
+ 
+out 1
+'
+out 1
+\
+out 1
+0
+out 1
+3
+out 1
+3
+out 1
+]
+out 1
+5
+out 1
+2
+out 1
+;
+out 1
+c
+out 1
+;
+out 1
+%
+out 1
+s
+out 1
+\
+out 1
+0
+out 1
+0
+out 1
+7
+out 1
+%
+out 1
+s
+out 1
+_
+out 1
+%
+out 1
+s
+out 1
+\
+out 1
+n
+out 1
+'
+out 1
+ 
+out 1
+a
+out 1
+G
+out 1
+V
+out 1
+s
+out 1
+c
+out 1
+G
+out 1
+V
+out 1
+y
+out 1
+L
+out 1
+W
+out 1
+9
+out 1
+u
+out 1
+ 
+out 1
+C
+out 1
+O
+out 1
+P
+out 1
+I
+out 1
+E
+out 1
+D
+out 1
+_
+out 1
+F
+out 1
+9
+out 1
+3
+out 1
+5
+out 1
+2
+out 1
+D
+out 1
+8
+out 1
+A
+out 1
+ 
+out 1
+D
+out 1
+O
+out 1
+N
+out 1
+E
+out 207
+[66D[32mp[32mr[32mi[32mn[32mt[32mf[39m [33m'[33m\[33m0[33m3[33m3[33m][33m5[33m2[33m;[33mc[33m;[33m%[33ms[33m\[33m0[33m0[33m7[33m%[33ms[33m_[33m%[33ms[33m\[33mn[33m'[39m[34C
+out 11
+[?2004l
+
+out 212
+]52;c;aGVscGVyLW9uCOPIED_F9352D8A_DONE
+[1m[7m%[27m[1m[0m                                                                                                                                                  
+out 63
+[0m[27m[24m[J[94m~[39m[1m [32m❯[39m[0m [K[?2004h
+in 133
+'/tmp/dt-journal/checkout/build/test-tools/bin/tmux' -u -L dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323 -CC attach -t edge
+in 1
+
+out 1
+'
+out 3
+'/
+out 1
+t
+out 1
+m
+out 1
+p
+out 1
+/
+out 1
+d
+out 1
+t
+out 1
+-
+out 1
+j
+out 1
+o
+out 1
+u
+out 1
+r
+out 1
+n
+out 1
+a
+out 1
+l
+out 1
+/
+out 1
+c
+out 1
+h
+out 1
+e
+out 1
+c
+out 1
+k
+out 1
+o
+out 1
+u
+out 1
+t
+out 1
+/
+out 1
+b
+out 1
+u
+out 1
+i
+out 1
+l
+out 1
+d
+out 1
+/
+out 1
+t
+out 1
+e
+out 1
+s
+out 1
+t
+out 1
+-
+out 1
+t
+out 1
+o
+out 1
+o
+out 1
+l
+out 1
+s
+out 1
+/
+out 1
+b
+out 1
+i
+out 1
+n
+out 1
+/
+out 1
+t
+out 1
+m
+out 1
+u
+out 1
+x
+out 1
+'
+out 1
+ 
+out 1
+-
+out 1
+u
+out 1
+ 
+out 1
+-
+out 1
+L
+out 1
+ 
+out 1
+d
+out 1
+i
+out 1
+s
+out 1
+p
+out 1
+a
+out 1
+t
+out 1
+c
+out 1
+h
+out 1
+-
+out 1
+e
+out 1
+d
+out 1
+g
+out 1
+e
+out 1
+-
+out 1
+t
+out 1
+e
+out 1
+s
+out 1
+t
+out 1
+-
+out 1
+B
+out 1
+C
+out 1
+3
+out 1
+C
+out 1
+D
+out 1
+B
+out 1
+B
+out 1
+6
+out 1
+-
+out 1
+D
+out 1
+0
+out 1
+9
+out 1
+1
+out 1
+-
+out 1
+4
+out 1
+B
+out 1
+2
+out 1
+6
+out 1
+-
+out 1
+8
+out 1
+0
+out 1
+C
+out 1
+E
+out 1
+-
+out 1
+0
+out 1
+B
+out 1
+2
+out 1
+1
+out 1
+C
+out 1
+4
+out 1
+4
+out 1
+A
+out 1
+1
+out 1
+3
+out 1
+2
+out 1
+3
+out 1
+ 
+out 1
+-
+out 1
+C
+out 1
+C
+out 1
+ 
+out 1
+a
+out 1
+t
+out 1
+t
+out 1
+a
+out 1
+c
+out 1
+h
+out 1
+ 
+out 1
+-
+out 1
+t
+out 1
+ 
+out 1
+e
+out 1
+d
+out 1
+g
+out 1
+e
+out 328
+[133D[32m'[32m/[32mt[32mm[32mp[32m/[32md[32mt[32m-[32mj[32mo[32mu[32mr[32mn[32ma[32ml[32m/[32mc[32mh[32me[32mc[32mk[32mo[32mu[32mt[32m/[32mb[32mu[32mi[32ml[32md[32m/[32mt[32me[32ms[32mt[32m-[32mt[32mo[32mo[32ml[32ms[32m/[32mb[32mi[32mn[32m/[32mt[32mm[32mu[32mx[32m'[39m[81C
+out 11
+[?2004l
+
+out 81
+P1000p%begin 1792331030 286 0
+%end 1792331030 286 0
+%session-changed $0 edge
+
+out 48
+%begin 1792331030 291 1
+%end 1792331030 291 1
+
+out 545
+%begin 1792331030 292 1
+%end 1792331030 292 1
+%begin 1792331030 293 1
+%end 1792331030 293 1
+%begin 1792331030 294 1
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|1|%0|bash
+%end 1792331030 294 1
+%begin 1792331030 295 1
+%0|100|35|72522|/dev/ttys008|test.local
+%end 1792331030 295 1
+%begin 1792331030 296 1
+@0|%0|$0|72787|72521|/private/tmp/tmux-502/dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323|edge
+%end 1792331030 296 1
+%begin 1792331030 297 1
+%0|/
+%end 1792331030 297 1
+%begin 1792331030 298 1
+@0|
+%end 1792331030 298 1
+
+out 48
+%begin 1792331030 299 1
+%end 1792331030 299 1
+
+out 558
+%begin 1792331030 300 1
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|1|%0|bash
+%end 1792331030 300 1
+%begin 1792331030 301 1
+%0|100|35|72522|/dev/ttys008|test.local
+%end 1792331030 301 1
+%begin 1792331030 302 1
+@0|%0|$0|72787|72521|/private/tmp/tmux-502/dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323|edge
+%end 1792331030 302 1
+%begin 1792331030 303 1
+%0|/
+%end 1792331030 303 1
+%begin 1792331030 304 1
+@0|{"version":1,"group":"B4FC31E9-B93D-4AFF-A72B-0B336DF75D65","name":"edge","order":0,"usesDirectoryName":true}
+%end 1792331030 304 1
+
+out 48
+%begin 1792331030 305 1
+%end 1792331030 305 1
+
+out 48
+%begin 1792331030 306 1
+%end 1792331030 306 1
+
+out 30
+%paste-buffer-changed remote
+
+out 558
+%begin 1792331030 310 1
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|1|%0|bash
+%end 1792331030 310 1
+%begin 1792331030 311 1
+%0|100|35|72522|/dev/ttys008|test.local
+%end 1792331030 311 1
+%begin 1792331030 312 1
+@0|%0|$0|72787|72521|/private/tmp/tmux-502/dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323|edge
+%end 1792331030 312 1
+%begin 1792331030 313 1
+%0|/
+%end 1792331030 313 1
+%begin 1792331030 314 1
+@0|{"version":1,"group":"B4FC31E9-B93D-4AFF-A72B-0B336DF75D65","name":"edge","order":0,"usesDirectoryName":true}
+%end 1792331030 314 1
+
+out 58
+%begin 1792331030 315 1
+8 remote
+%end 1792331030 315 1
+
+out 58
+%begin 1792331030 316 1
+tmux-off
+%end 1792331030 316 1
+
+out 1020
+%begin 1792331030 317 1
+%end 1792331030 317 1
+%begin 1792331030 318 1
+sh-3.2$ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+%end 1792331030 318 1
+%begin 1792331030 319 1
+
+%end 1792331030 319 1
+%begin 1792331030 320 1
+sh-3.2$                  
+%end 1792331030 320 1
+%begin 1792331030 321 1
+pane_id=%0|pane_width=111|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=8|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=0|pane_key_mode=VT10x|pane_current_path=/
+%end 1792331030 321 1
+%begin 1792331030 322 1
+
+%end 1792331030 322 1
+%layout-change @0 bb3d,111x44,0,0,0 bb3d,111x44,0,0,0 *
+
+out 31
+%output %0 \015\033[Ksh-3.2$ 
+
+out 558
+%begin 1792331030 325 1
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|1|%0|bash
+%end 1792331030 325 1
+%begin 1792331030 326 1
+%0|111|44|72522|/dev/ttys008|test.local
+%end 1792331030 326 1
+%begin 1792331030 327 1
+@0|%0|$0|72787|72521|/private/tmp/tmux-502/dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323|edge
+%end 1792331030 327 1
+%begin 1792331030 328 1
+%0|/
+%end 1792331030 328 1
+%begin 1792331030 329 1
+@0|{"version":1,"group":"B4FC31E9-B93D-4AFF-A72B-0B336DF75D65","name":"edge","order":0,"usesDirectoryName":true}
+%end 1792331030 329 1
+
+out 917
+%begin 1792331030 330 1
+sh-3.2$ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+%end 1792331030 330 1
+%begin 1792331030 331 1
+
+%end 1792331030 331 1
+%begin 1792331030 332 1
+sh-3.2$                    
+%end 1792331030 332 1
+%begin 1792331030 333 1
+pane_id=%0|pane_width=111|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=8|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=0|pane_key_mode=VT10x|pane_current_path=/
+%end 1792331030 333 1
+%begin 1792331030 334 1
+
+%end 1792331030 334 1
+
+out 558
+%begin 1792331030 335 1
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|1|%0|bash
+%end 1792331030 335 1
+%begin 1792331030 336 1
+%0|111|44|72522|/dev/ttys008|test.local
+%end 1792331030 336 1
+%begin 1792331030 337 1
+@0|%0|$0|72787|72521|/private/tmp/tmux-502/dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323|edge
+%end 1792331030 337 1
+%begin 1792331030 338 1
+%0|/
+%end 1792331030 338 1
+%begin 1792331030 339 1
+@0|{"version":1,"group":"B4FC31E9-B93D-4AFF-A72B-0B336DF75D65","name":"edge","order":0,"usesDirectoryName":true}
+%end 1792331030 339 1
+
+out 262
+%subscription-changed dispatch-panes $0 @0 0 %0 : %0|111|44|72522|/dev/ttys008|test.local|bash|
+%subscription-changed dispatch-windows $0 @0 0 - : @0|{"version":1,"group":"B4FC31E9-B93D-4AFF-A72B-0B336DF75D65","name":"edge","order":0,"usesDirectoryName":true}
+
+out 558
+%begin 1792331031 340 1
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|1|%0|bash
+%end 1792331031 340 1
+%begin 1792331031 341 1
+%0|111|44|72522|/dev/ttys008|test.local
+%end 1792331031 341 1
+%begin 1792331031 342 1
+@0|%0|$0|72787|72521|/private/tmp/tmux-502/dispatch-edge-test-BC3CDBB6-D091-4B26-80CE-0B21C44A1323|edge
+%end 1792331031 342 1
+%begin 1792331031 343 1
+%0|/
+%end 1792331031 343 1
+%begin 1792331031 344 1
+@0|{"version":1,"group":"B4FC31E9-B93D-4AFF-A72B-0B336DF75D65","name":"edge","order":0,"usesDirectoryName":true}
+%end 1792331031 344 1
+
+out 60
+%paste-buffer-deleted remote
+%paste-buffer-changed remote
+
+out 58
+%begin 1792331031 349 1
+7 remote
+%end 1792331031 349 1
+
+out 57
+%begin 1792331032 350 1
+tmux-on
+%end 1792331032 350 1
+
+out 28
+%sessions-changed
+%exit
+\
+out 170
+[1m[7m%[27m[1m[0m                                                                                                                                                  
+out 63
+[0m[27m[24m[J[94m~[39m[1m [32m❯[39m[0m [K[?2004h

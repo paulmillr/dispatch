@@ -215,12 +215,12 @@ final class PadPanesTests: XCTestCase {
 
     /// The host closing a tab (another client, its shell's exit) hands its pane on as a close from here does.
     func testAPaneWhoseTabTheHostClosesHandsOn() {
-        let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: UserDefaults(suiteName: "pad-panes-host-close")!)
+        let model = MobileTabs(activity: TabActivityStore(), defaults: UserDefaults(suiteName: "pad-panes-host-close")!)
         func sync(_ keys: [String]) {
             let sketch = TopologySketch(spaces: [.init(key: "herdr:app", name: "app", tabs: keys.map { key in
                 .init(key: key, name: "zsh", panes: [.init(key: "p:" + key, cwd: "/Users/alex/src/app")])
             })])
-            model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+            model.sync([TabsHostInput(host: TabsFixtures.host, route: nil, topology: sketch.topology)])
         }
         sync(["herdr:app:1", "herdr:app:2", "herdr:app:3", "herdr:app:4"])
         let navigator = navigator(model)

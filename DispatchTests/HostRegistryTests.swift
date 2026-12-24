@@ -1,9 +1,10 @@
+import DispatchCore
 import XCTest
 import SwiftUI
 @testable import DispatchApp
 
 @MainActor
-final class HostRegistryTests: XCTestCase {
+final class HostRegistryTests: RecordedCase {
     private func greeting(_ host: String, uid: UInt32 = 501) -> SSHGreeting {
         SSHGreeting(version: 1, host: host, boot: "boot", uid: uid, home: "/tmp", capabilities: [])
     }
@@ -36,15 +37,18 @@ final class HostRegistryTests: XCTestCase {
         let id = HostID.authenticated("one", uid: 501)
         XCTAssertEqual(hosts.terminals[first]?.host, id)
         XCTAssertEqual(hosts.terminals[second]?.host, id)
-        XCTAssertEqual(hosts.record(id).name, "build", "The earliest destination remains the display name, regardless of reply order")
-        XCTAssertEqual(Set(hosts.record(id).destinations), ["alice@build", "alice@build-alias"])
+        // An identity is the host's own claim, so a second login authenticated while another of a different (or no)
+        // login scope is live joins the host but changes nothing of its record (e976ca45): the first to authenticate
+        // names it and gives its destination; the alias is neither added nor renames it.
+        XCTAssertEqual(hosts.record(id).name, "build-alias", "The first login to authenticate keeps naming the host")
+        XCTAssertEqual(hosts.record(id).destinations, ["alice@build-alias"])
 
         hosts.begin(third, generation: c, destination: "root@build")
         hosts.update(third, generation: c, destination: "root@build", greeting: greeting("one", uid: 0), state: .connected)
         let root = HostID.authenticated("one", uid: 0)
         XCTAssertEqual(hosts.terminals[third]?.host, root, "Another account on the machine is another host")
         XCTAssertEqual(hosts.record(root).destinations, ["root@build"])
-        XCTAssertEqual(hosts.record(id).name, "alice@build", "Logins on one machine say their account")
+        XCTAssertEqual(hosts.record(id).name, "alice@build-alias", "Logins on one machine say their account")
         XCTAssertEqual(hosts.record(root).name, "root@build")
         XCTAssertNotNil(hosts.record(id).color)
         XCTAssertEqual(hosts.record(root).color, hosts.record(id).color, "Logins on one machine share its color")
@@ -66,13 +70,12 @@ final class HostRegistryTests: XCTestCase {
         XCTAssertEqual(login.machine, login, "Only verified ids carry a uid")
     }
 
-    func testTheFirstLoginTakesOverAMachinesSavedRecordAndEveryLoginKeepsItsReviewKey() throws {
+    func testTheFirstLoginTakesOverAMachinesSavedRecord() throws {
         let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let machine = HostID.authenticated("machine"), key = System.uuid(), color = try XCTUnwrap(HostColor.allCases.first)
+        let machine = HostID.authenticated("machine"), color = try XCTUnwrap(HostColor.allCases.first)
         let saved = HostRecord(id: machine, name: "build", destinations: ["alice@build", "root@build"], order: 0, colorName: color.rawValue)
         defaults.set(try JSONEncoder().encode([saved]), forKey: "HostRegistry.v1")
-        defaults.set([machine.rawValue: key.uuidString], forKey: "HostRegistry.keys.v1")
 
         let hosts = HostRegistry(defaults: defaults), first = System.uuid(), second = System.uuid(), a = System.uuid(), b = System.uuid()
         hosts.begin(first, generation: a, destination: "alice@build")
@@ -82,13 +85,11 @@ final class HostRegistryTests: XCTestCase {
         XCTAssertEqual(hosts.record(alice).name, "build")
         XCTAssertEqual(hosts.record(alice).destinations, ["alice@build"], "The other account's destination is not this login's")
         XCTAssertEqual(hosts.record(alice).color, color)
-        XCTAssertEqual(hosts.key(for: alice), key)
 
         hosts.begin(second, generation: b, destination: "root@build")
         hosts.update(second, generation: b, destination: "root@build", greeting: greeting("machine", uid: 0), state: .connected)
         let root = HostID.authenticated("machine", uid: 0)
         XCTAssertEqual(hosts.record(root).color, color)
-        XCTAssertEqual(hosts.key(for: root), key, "Reviews made while the logins were one host stay with both")
         XCTAssertEqual(hosts.record(alice).name, "alice@build")
     }
 
@@ -112,7 +113,7 @@ final class HostRegistryTests: XCTestCase {
     func testGlassStripLeadsWithTheActiveTabsHost() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace, workspace = Workspace()
         runtime.workspace = workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let local = TerminalTab(directory: "/tmp"), remote = TerminalTab(directory: "/tmp")
         XCTAssertNil(runtime.ssh.stripHost(active: local, among: [local, remote]), "An all-local strip has no host mark")
         let generation = System.uuid()
@@ -138,36 +139,11 @@ final class HostRegistryTests: XCTestCase {
         XCTAssertNil(runtime.ssh.stripHost(active: local, among: [local, remote]), "The slot goes with the last remote tab")
     }
 
-    /// The host mark's space picker lists spaces in the sidebar's order, under their hosts while the sidebar groups
-    /// them.
-    func testHostMarkSpacePickerListsSpacesByHost() throws {
-        let workspace = Workspace()
-        let remote = HostID.authenticated("menu-fixture", uid: 501)
-        var local = Space(name: "notes", directory: "/tmp"), first = Space(name: "api", directory: "/srv")
-        var second = Space(name: "web", directory: "/srv")
-        first.hostID = remote; second.hostID = remote
-        local.hostID = .local
-        workspace.spaces = [first, local, second]
-        workspace.selectSpace(first.id)
-        func entries() -> [String] {
-            StripSpaceMenu.sections(workspace).flatMap { section in
-                (section.host.map { ["[\($0.id == .local ? "local" : $0.name)]"] } ?? []) + section.spaces.map(\.name)
-            }
-        }
-        workspace.spaceOrder = .tree
-        let name = workspace.hosts.record(remote).name
-        XCTAssertEqual(entries(), workspace.liveHosts.first?.id == .local
-            ? ["[local]", "notes", "[\(name)]", "api", "web"]
-            : ["[\(name)]", "api", "web", "[local]", "notes"])
-        workspace.spaceOrder = .flat
-        XCTAssertEqual(entries(), ["api", "notes", "web"], "A flat sidebar lists spaces without host headings")
-    }
-
     /// With every color remembered, a new host still avoids the colors connected hosts show. A connection not yet
     /// identified previews such a color, keeps it while another connects, and the new host it turns out to be keeps it.
     func testNewHostsAvoidColorsConnectedHostsShow() throws {
         let store = HostColorStore.shared, previous = (store.choices, store.automatic)
-        defer { store.choices = previous.0; store.automatic = previous.1 }
+        defer { AppReplay.retire { store.choices = previous.0; store.automatic = previous.1 } }
         store.choices = [:]
         let hosts = HostRegistry(defaults: nil)
         func remember(_ name: String) -> HostID {
@@ -224,10 +200,7 @@ final class HostRegistryTests: XCTestCase {
         for contentSize: CGFloat in [12.5, 16, 20] {
             let size = AppTypography(contentSize: contentSize).hostIconSize
             XCTAssertEqual(size, 15 * max(1, contentSize / 12.5), accuracy: 0.01)
-            for metrics in [SidebarMetrics.compact(contentSize: contentSize), .large(contentSize: contentSize),
-                            .icons(contentSize: contentSize)] {
-                XCTAssertEqual(metrics.hostIconSize, size, "The sidebar uses the app's host icon size")
-            }
+            XCTAssertEqual(SidebarMetrics.icons(contentSize: contentSize).hostIconSize, size, "The sidebar uses the app's host icon size")
             for (name, system) in systems {
                 let host = HostRecord(id: HostID(rawValue: "ssh:" + name), name: name, system: system, destinations: [], order: 0)
                 let extent = try Self.inkExtent(HostGlyph(host: host, size: size).foregroundStyle(.black), side: size)
@@ -267,7 +240,7 @@ final class HostRegistryTests: XCTestCase {
 
     func testHostsGetFreeColorsUntilAllAreTakenAndForgettingFreesOne() throws {
         let store = HostColorStore.shared, previous = (store.choices, store.automatic)
-        defer { store.choices = previous.0; store.automatic = previous.1 }
+        defer { AppReplay.retire { store.choices = previous.0; store.automatic = previous.1 } }
         store.choices = [:]
         let hosts = HostRegistry(defaults: nil)
         func connect(_ name: String) -> HostID {
@@ -302,7 +275,7 @@ final class HostRegistryTests: XCTestCase {
     func testTreeOrderMovesHostsIncludingLocalAndPersists() throws {
         let suite = "HostRegistryTests.order.\(System.uuid().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let hosts = HostRegistry(defaults: defaults)
         for name in ["one", "two"] {
             let terminal = System.uuid(), generation = System.uuid()
@@ -341,7 +314,7 @@ final class HostRegistryTests: XCTestCase {
         let old = try JSONDecoder().decode(SSHGreeting.self, from: Data(#"{"version":1,"host":"old","boot":"b","uid":501,"home":"/tmp","capabilities":[]}"#.utf8))
         XCTAssertNil(old.hostname); XCTAssertNil(old.os)
         let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let hosts = HostRegistry(defaults: defaults), terminal = System.uuid(), generation = System.uuid()
         hosts.begin(terminal, generation: generation, destination: "user@server")
         var known = greeting("identity")
@@ -368,7 +341,7 @@ final class HostRegistryTests: XCTestCase {
 
     func testPersistedExtremeOrderCannotOverflowWhenAnotherHostArrives() throws {
         let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { defaults.removePersistentDomain(forName: suite) } }
         let saved = HostRecord(id: .authenticated("saved", uid: 501), name: "saved", destinations: [], order: Int.max)
         defaults.set(try JSONEncoder().encode([saved]), forKey: "HostRegistry.v1")
         let hosts = HostRegistry(defaults: defaults), generation = System.uuid()
@@ -378,14 +351,11 @@ final class HostRegistryTests: XCTestCase {
 
     func testSameLoginSharesPresentationWithoutSharingAuthenticationOrGeneration() throws {
         let hosts = HostRegistry(defaults: nil)
-        let scope = try XCTUnwrap(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "alice@build",
-            configuration: "hostname build\nuser alice\nport 22\nrequesttty auto\nclearallforwardings no\n"))
-        let clone = try XCTUnwrap(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "alice@build",
-            configuration: "hostname build\nuser alice\nport 22\nrequesttty force\nclearallforwardings yes\ncontrolpath /tmp/unique\n"))
-        XCTAssertEqual(scope, clone)
+        let scope = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "alice@build",
+            configuration: "hostname build\nuser alice\nport 22\n"))
         let first = System.uuid(), second = System.uuid(), a = System.uuid(), b = System.uuid()
         hosts.begin(first, generation: a, destination: scope.destination, state: .unverified, scope: scope)
-        hosts.begin(second, generation: b, destination: scope.destination, state: .unverified, scope: clone)
+        hosts.begin(second, generation: b, destination: scope.destination, state: .unverified, scope: scope)
         XCTAssertEqual(hosts.terminals[first]?.host, hosts.terminals[second]?.host)
         XCTAssertNotEqual(hosts.terminals[first]?.generation, hosts.terminals[second]?.generation)
         hosts.update(first, generation: a, destination: scope.destination, greeting: greeting("one"), state: .connected)
@@ -403,15 +373,14 @@ final class HostRegistryTests: XCTestCase {
 
     func testLoginGroupingSeparatesRoutesAccountsAndExecutables() throws {
         let configuration = "hostname build\nuser alice\nport 22\nproxyjump none\n"
-        let base = try XCTUnwrap(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "build", configuration: configuration))
+        let base = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "build", configuration: configuration))
         for changed in [configuration.replacingOccurrences(of: "alice", with: "bob"),
                         configuration.replacingOccurrences(of: "22", with: "2222"),
                         configuration.replacingOccurrences(of: "none", with: "bastion"),
                         configuration.replacingOccurrences(of: "hostname build", with: "hostname other")] {
-            XCTAssertNotEqual(base, HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "build", configuration: changed))
+            XCTAssertNotEqual(base, HostIntegrationScope(executable: "/usr/bin/ssh", destination: "build", configuration: changed))
         }
-        XCTAssertNotEqual(base, HostRegistry.loginScope(executable: "/opt/bin/ssh", destination: "build", configuration: configuration))
-        XCTAssertNil(HostRegistry.loginScope(executable: "/usr/bin/ssh", destination: "build", configuration: "user alice\n"))
+        XCTAssertNotEqual(base, HostIntegrationScope(executable: "/opt/bin/ssh", destination: "build", configuration: configuration))
         let hosts = HostRegistry(defaults: nil), first = System.uuid()
         hosts.begin(first, generation: System.uuid(), destination: "build", scope: base)
         let original = hosts.terminals[first]?.host
@@ -420,5 +389,6 @@ final class HostRegistryTests: XCTestCase {
         hosts.begin(second, generation: System.uuid(), destination: "build", scope: base)
         XCTAssertEqual(hosts.terminals[second]?.host, original, "Reconnect reuses the stable login group")
     }
+
 
 }

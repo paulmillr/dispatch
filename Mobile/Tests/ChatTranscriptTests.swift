@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchMobile
 
 /// The phone's transcript: the Mac's merge, the thread's rows and the step caption ("5 steps · 1m 26s").
-final class ChatTranscriptTests: XCTestCase {
+final class ChatTranscriptTests: RecordedCase {
     private func records(_ objects: [[String: Any]]) throws -> [HelperChat.Record] {
         try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(withJSONObject: objects))
     }
@@ -35,6 +35,25 @@ final class ChatTranscriptTests: XCTestCase {
         XCTAssertTrue(transcript.rows[0].id.contains("notice-a"), "The row keeps the first report's place")
     }
 
+    /// An answered request's receipt follows the message its step came after, not the whole turn (the Mac's
+    /// `ChatRowCacheTests`); a pending one waits at the end.
+    @MainActor func testAnAnsweredRequestFollowsItsStepNotItsTurn() throws {
+        var transcript = MobileTranscript()
+        transcript.apply(try records([ChatFixture.record("t1:started", "turn_started", turn: "t1"),
+                                      ChatFixture.record("ask", "user", turn: "t1", text: "Fix it"),
+                                      ChatFixture.record("plan", "assistant", turn: "t1", text: "I'll run the audit."),
+                                      ChatFixture.record("call", "tool", turn: "t1"),
+                                      ChatFixture.record("done", "assistant", turn: "t1", text: "Done.")]), historical: true)
+        let turn = try XCTUnwrap(transcript.turns.first), rows = transcript.rows
+        XCTAssertEqual(rows.map(\.item.id), ["ask", "plan", "done"])
+        for (call, anchor, row) in [("call", nil, 1), (nil, "plan", 1), (nil, "call", 1), (nil, "gone", 1), (nil, nil, nil)] as [(String?, String?, Int?)] {
+            let approval = PendingApproval(key: "request", operation: "Run it?", toolItemID: call, anchorTurnID: "t1", anchorItemID: anchor) { _ in }
+            XCTAssertNil(ChatThreadView.receiptRow(approval, in: turn, rows: rows), "pending")
+            approval.resolve(.allow)
+            XCTAssertEqual(ChatThreadView.receiptRow(approval, in: turn, rows: rows), row, "\(call ?? "no call"), \(anchor ?? "no anchor")")
+        }
+    }
+
     /// Claude's shell mode records `!cmd` and its output as user messages in markup: the command reads as typed, and
     /// the output is the command's result (never a row), as a native command's printed output is.
     func testShellModeMarkupReadsAsTyped() throws {
@@ -47,6 +66,36 @@ final class ChatTranscriptTests: XCTestCase {
         XCTAssertEqual(transcript.rows.map(\.item.text), ["!ls -a"])
         XCTAssertTrue(applied.contains { if case .output("a\nb\nwarn") = $0 { true } else { false } })
         XCTAssertNil(HelperChat.Record.shellInput("<bash-input>ls"), "Not markup: shown as written")
+    }
+
+    /// A host's patch line counts at Int's end (an earlier decode clamped them to Int.max) never trap a step, a
+    /// turn's summary or the Watch's card: sums hold at the end, and the counts a helper sends are clamped to what a file
+    /// can have.
+    @MainActor func testPatchCountsPastAnyFileNeverTrap() throws {
+        func patch(_ id: String, additions: Int, deletions: Int) -> [String: Any] {
+            var value = ChatFixture.record(id, "tool", turn: "t1")
+            value["tool"] = ["kind": "patch", "title": "Edit", "symbol": "pencil", "summary": "", "input": "", "language": "",
+                             "directory": NSNull(), "failed": false, "read": NSNull(), "search": NSNull(), "shell": NSNull(),
+                             "orchestration": false, "patch": true, "confirmed_result": NSNull(), "additions": additions,
+                             "deletions": deletions, "children": []] as [String: Any]
+            return value
+        }
+        var transcript = MobileTranscript()
+        transcript.apply(try records([ChatFixture.record("t1:started", "turn_started", turn: "t1"),
+                                      patch("p1", additions: .max, deletions: 1), patch("p2", additions: 5, deletions: .max)]), historical: true)
+        let turn = try XCTUnwrap(transcript.turns.first)
+        let summary = ChatTurnSummary(turn)
+        let steps = summary.steps.map { ChatStep($0, directory: nil) }
+        XCTAssertEqual(steps.map(\.kind), [.patch, .patch])
+        XCTAssertEqual(steps.first?.detail, "+\(Int.max) −1")
+        XCTAssertEqual(summary.additions, .max)
+        XCTAssertEqual(summary.deletions, .max)
+        let card = WatchThreadBuilder.summary(summary, directory: nil)
+        XCTAssertEqual(card.additions, .max)
+        XCTAssertEqual(ChatLink.lines(.max), Int(Int32.max), "a helper's count is clamped where it is decoded")
+        XCTAssertEqual(ChatLink.lines(7), 7)
+        XCTAssertEqual(Int.max.adding(saturating: 1), .max)
+        XCTAssertEqual(Int.min.adding(saturating: -1), .min)
     }
 
     func testElapsedTextMatchesTheMac() {

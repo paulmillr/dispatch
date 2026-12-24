@@ -1,13 +1,14 @@
+import DispatchCore
 import AppKit
 import Term
 import TermApple
 
-/// The Swift terminal (Vendor/Term): each terminal is a Session (its PTY, IO queue and Metal
-/// renderer) behind Dispatch's TerminalView, configured by the same text Ghostty reads.
+/// The Swift terminal (Vendor/Term): each terminal is a Session (its surface and Metal renderer) behind Dispatch's
+/// TerminalView, configured by the same text Ghostty reads; helper panes draw through PaneBackend, restored history here.
 @MainActor
 final class SwiftEngine: TerminalEngine {
     private var config: Config
-    private let backends = NSHashTable<SwiftBackend>.weakObjects()
+    private let backends = NSHashTable<AnyObject>.weakObjects()
 
     init(_ text: String, dark: Bool) throws {
         // Like ghostty_init: a Finder-launched app has no LANG; its terminals get the system's.
@@ -17,26 +18,14 @@ final class SwiftEngine: TerminalEngine {
 
     func configure(_ text: String, dark: Bool) throws {
         config = try Self.checked(text, dark: dark)
-        for backend in backends.allObjects { backend.session.configure(config) }
+        for case let backend as any TerminalBackend in backends.allObjects { backend.configure(config) }
     }
 
-    /// Ghostty's app focus only serves global keybinds, which Dispatch has none of.
-    func setActive(_ active: Bool) {}
+    func register(_ backend: any TerminalBackend) { backends.add(backend) }
 
-    func surface(view: TerminalView, renderer: NSView, scale: Double, command: String?, environment: [String], directory: String,
-                 allowHostMedia: Bool, history: [UInt8]?, preview: (any TerminalBackend)?) -> (any TerminalBackend)? {
-        guard let backend = preview as? SwiftBackend ?? backend(view: view, renderer: renderer, scale: scale, allowHostMedia: allowHostMedia, history: history),
-              backend.start(config: config, command: command, environment: environment, directory: directory) else { return nil }
-        return backend
-    }
-
-    func preview(view: TerminalView, renderer: NSView, scale: Double, allowHostMedia: Bool, history: [UInt8]) -> (any TerminalBackend)? {
-        backend(view: view, renderer: renderer, scale: scale, allowHostMedia: allowHostMedia, history: history)
-    }
-
-    private func backend(view: TerminalView, renderer: NSView, scale: Double, allowHostMedia: Bool, history: [UInt8]?) -> SwiftBackend? {
-        guard let backend = SwiftBackend(config: config, view: view, renderer: renderer, scale: scale, allowHostMedia: allowHostMedia, history: history) else { return nil }
-        backends.add(backend)
+    func preview(view: TerminalView, renderer: NSView, scale: Double, history: [UInt8]) -> (any TerminalBackend)? {
+        guard let backend = SwiftBackend(config: config, view: view, renderer: renderer, scale: scale, history: history) else { return nil }
+        register(backend)
         return backend
     }
 
@@ -64,45 +53,28 @@ final class SwiftEngine: TerminalEngine {
     }
 }
 
-/// One Session drawing into the renderer view's layer.
+/// One read-only Session drawing restored history into the renderer view's layer.
 @MainActor
 final class SwiftBackend: TerminalBackend {
     let session: Session
-    private let host: SwiftHost
+    /// The view's copy, find, scrollbar and link events (the surface holds its host weakly).
+    private let host: PreviewHost
     private let renderer: NSView
-    /// The process started, then ended (Ghostty's child_exited: no quit confirmation after it).
-    private var started = false, exited = false
     /// The display the view was last on (setDisplayID).
     private var display: UInt32?
     /// Follows `MotionRate.terminalOutput` (its `changed`).
     private var paceObserver: NSObjectProtocol?
 
-    /// A terminal showing `history` until `start` runs its process.
-    init?(config: Config, view: TerminalView, renderer: NSView, scale: Double, allowHostMedia: Bool, history: [UInt8]? = nil) {
-        guard let session = try? Session(config: config, scale: scale, machine: System.machine.launch, allowHostMedia: allowHostMedia) else { return nil }
-        (self.session, self.renderer, host) = (session, renderer, SwiftHost(view: view, surface: session.surface))
+    /// A read-only preview terminal showing `history`; `view` (nil in tests) hears its surface's events.
+    init?(config: Config, view: TerminalView? = nil, renderer: NSView, scale: Double, history: [UInt8]? = nil) {
+        guard let session = try? Session(config: config, scale: scale, machine: System.machine.launch) else { return nil }
+        (self.session, self.renderer, self.host) = (session, renderer, PreviewHost(view: view))
         // Layer-hosting, like Ghostty's renderer view.
         session.host(in: renderer)
-        session.surface.host = host
-        session.onExit = { [weak self, weak view] _ in
-            if let self {
-                self.exited = true
-                // Its working and blocked program status records end with the process.
-                self.session.locked { self.session.surface.processExited() }
-                self.session.pump()
-            }
-            view?.handle(.childExited)
-        }
-        session.onUpdate = { [weak view] in view?.screenChanged() }
-        session.surface.control = { [weak view] event, id in
-            switch event {
-            case .start: view?.handle(.control(.start, nil, session: id))
-            case .data(let bytes): view?.handle(.control(.data, Data(bytes), session: id))
-            case .end: view?.handle(.control(.end, nil, session: id))
-            }
-        }
-        // Before the process: its first output follows the history, which reflows with the grid.
         if let history { session.locked { history.withUnsafeBufferPointer { session.surface.feed($0) } } }
+        // Attach the host after replaying saved history so replayed control sequences do not trigger side effects,
+        // while interactive copy, search, scrollbar updates and link hover/open continue to work.
+        session.locked { session.surface.host = host }
         // Output alone draws at the motion policy's terminal pace; input at the display's.
         session.outputFramesPerSecond = MotionRate.terminalOutput
         paceObserver = NotificationCenter.default.addObserver(forName: MotionRate.changed, object: nil, queue: .main) { [weak self] _ in
@@ -114,22 +86,7 @@ final class SwiftBackend: TerminalBackend {
         if let paceObserver { NotificationCenter.default.removeObserver(paceObserver) }
     }
 
-    /// Starts the process, once; false: it could not start.
-    func start(config: Config, command: String?, environment: [String], directory: String) -> Bool {
-        guard !started else { return false }
-        started = true
-        let process = System.inherited
-        let overrides = stride(from: 0, to: environment.count, by: 2).map { (environment[$0], environment[$0 + 1]) }
-        do {
-            try session.start(Launch(command: command, directory: directory, overrides: overrides, config: config, environment: process,
-                                     machine: System.machine.launch, resources: process["GHOSTTY_RESOURCES_DIR"].flatMap { $0.isEmpty ? nil : $0 }, id: UInt64.random(in: 1 ... .max)))
-        } catch { return false }
-        return true
-    }
-
-    func plain(_ bytes: Data, session id: Int) {
-        call { surface in bytes.withUnsafeBytes { surface.plain($0.bindMemory(to: UInt8.self), session: id) } }
-    }
+    func configure(_ config: Config) { session.configure(config) }
 
     /// A surface call from the main queue, then the surface's queued work.
     private func call<T>(_ body: (Surface) -> T) -> T {
@@ -137,9 +94,9 @@ final class SwiftBackend: TerminalBackend {
         return session.locked { body(session.surface) }
     }
 
-    var foregroundPID: UInt64 { UInt64(session.foregroundPID) }
-    var passwordInput: Bool { session.passwordInput }
-    var needsConfirmQuit: Bool { started && !exited && session.locked { session.surface.needsConfirmQuit } }
+    var foregroundPID: UInt64 { 0 }
+    var passwordInput: Bool { false }
+    var needsConfirmQuit: Bool { false }
     var hasSelection: Bool { session.locked { session.surface.hasSelection } }
     var mouseCaptured: Bool { session.locked { session.surface.mouseCaptured } }
     var alternateScreen: Bool { session.locked { session.surface.alternateScreen } }
@@ -183,8 +140,6 @@ final class SwiftBackend: TerminalBackend {
     func bindingAction(_ action: String) -> Bool { call { $0.bindingAction(Array(action.utf8)) } }
 
     func readText(_ region: PointTag) -> String { session.locked { String(decoding: session.surface.readText(region), as: UTF8.self) } }
-    func markRows() { session.locked { session.surface.markRows() } }
-    func readUnmarkedText() -> String { session.locked { String(decoding: session.surface.readUnmarkedText(), as: UTF8.self) } }
     func readHistory() -> String { session.locked { String(decoding: session.surface.readPrimaryText(), as: UTF8.self) } }
     func readSelection() -> String? { session.locked { session.surface.readSelection().map { String(decoding: $0, as: UTF8.self) } } }
     func cursorFaintTail() -> (column: UInt32, row: UInt32, faint: Bool) {
@@ -198,13 +153,15 @@ final class SwiftBackend: TerminalBackend {
 /// TerminalEvents, the clipboard follows TerminalClipboard. Called on the main queue.
 enum TerminalLinkPolicy {
     static func confirmationScheme(for value: String) -> String? {
-        guard let scheme = URLComponents(string: value)?.scheme?.lowercased() else { return nil }
-        return ["http", "https"].contains(scheme) ? nil : scheme
+        if opensHyperlink(value) { return nil }
+        if let scheme = URLComponents(string: value)?.scheme?.lowercased(), !scheme.isEmpty { return scheme }
+        return "local"
     }
 
     /// Whether an OSC 8 hyperlink's target may open: a web address with a host. Its text can say anything, so it is
     /// never opened without asking (`openHyperlink`).
     static func opensHyperlink(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return false }
         guard let url = URLComponents(string: value), let scheme = url.scheme?.lowercased() else { return false }
         return ["http", "https"].contains(scheme) && !(url.host ?? "").isEmpty
     }
@@ -226,13 +183,11 @@ enum TerminalLinkPolicy {
     }
 }
 
-private final class SwiftHost: SurfaceHost {
+/// Host callbacks for read-only restored/gone preview surfaces: copy, search, scrollbar and link hover/open.
+private final class PreviewHost: SurfaceHost {
     weak var view: TerminalView?
-    weak var surface: Surface?
-    /// While a kitty clipboard write completes: its contents are a program's.
-    private var kittyWriting = false
 
-    init(view: TerminalView, surface: Surface) { (self.view, self.surface) = (view, surface) }
+    init(view: TerminalView?) { self.view = view }
 
     func perform(_ action: SurfaceAction) -> Bool {
         let text = { (bytes: [UInt8]) in String(decoding: bytes, as: UTF8.self) }
@@ -242,16 +197,9 @@ private final class SwiftHost: SurfaceHost {
         case .endSearch: event = .endSearch
         case .searchTotal(let n): event = .searchTotal(n)
         case .searchSelected(let n): event = .searchSelected(n)
-        case .setTitle(let title): event = .title(text(title))
-        case .pwd(let path): event = .pwd(text(path))
         case .scrollbar(let s): event = .scrollbar(TerminalScrollState(total: UInt64(s.total), offset: UInt64(s.offset), visible: UInt64(s.len)))
-        case .colorChange(.background, let c): event = .background(r: c.r, g: c.g, b: c.b)
-        case .programStatus(let records): event = .programStatus(records)
-        case .commandFinished(let code, _): event = .commandFinished(exitCode: code.map(Int.init))
-        case .ringBell: event = .bell
         case .mouseShape(let shape): event = .mouseShape(shape.name)
         case .mouseOverLink(let url): event = .linkHover(url.isEmpty ? nil : text(url))
-        // An OSC 8 hyperlink names its target apart from its text: it opens only once you have seen where it goes.
         case .openURL(let kind, let url) where kind == .osc8:
             let target = text(url), view = view
             DispatchQueue.main.async { MainActor.assumeIsolated { TerminalLinkPolicy.openHyperlink(target, from: view) } }
@@ -262,77 +210,16 @@ private final class SwiftHost: SurfaceHost {
         return true
     }
 
-    /// The first text/plain content to the pasteboard; a program's write (OSC 52, which
-    /// clipboard-write = ask marks for confirming) follows Settings › General › Security › Programs can copy instead.
-    /// A kitty write completes through here unconfirmed, as a copy does; `kittyWriting` tells them apart.
     func setClipboard(_ location: SurfaceMessage.Clipboard, _ contents: [ClipboardContent], confirm: Bool) {
-        guard let content = contents.first(where: { $0.mime == Array("text/plain".utf8) }) else { return }
-        let text = String(decoding: content.data, as: UTF8.self)
-        if !confirm && !kittyWriting { TerminalClipboard.write(text) } else if view != nil { TerminalClipboard.programWrite(text) }
+        guard !confirm, let content = contents.first(where: { $0.mime == Array("text/plain".utf8) }) else { return }
+        TerminalClipboard.write(String(decoding: content.data, as: UTF8.self))
     }
 
-    /// The standard clipboard's text and/or its listing, completed at once (kitty writes read
-    /// nothing); unsafe pastes follow the app's approval setting, program reads remain denied.
     func clipboardRequest(_ location: SurfaceMessage.Clipboard, _ request: ClipboardRequest, mimes: [[UInt8]], list: Bool) -> ClipboardReadResult {
-        let plain = Array("text/plain".utf8), wantsText = mimes.contains(plain)
-        let write = if case .kittyWrite = request { true } else { false }
-        guard let surface, location == .standard, wantsText || list || write else { return .unsupported }
-        var completion = ClipboardCompletion(contents: wantsText ? [ClipboardContent(mime: plain, data: Array(TerminalClipboard.read().utf8))] : [],
-                                             available: list ? [plain] : [])
-        // A kitty write is a program's write: allowed by policy, it needs no prompt.
-        if write, view != nil { completion.confirmed = MainActor.assumeIsolated { TerminalRuntime.shared.allowsClipboardWrites } }
-        kittyWriting = write
-        defer { kittyWriting = false }
-        do { try surface.completeClipboard(request, completion) } catch {
-            guard case .paste = request, case ClipboardError.unsafePaste = error else { surface.denyClipboard(request); return .started }
-            if MainActor.assumeIsolated({ TerminalRuntime.shared.autoApprovesUnsafePastes }) {
-                completion.confirmed = true
-                try? surface.completeClipboard(request, completion)
-                return .started
-            }
-            let targetView = view, surfaceID = ObjectIdentifier(surface), bytes = completion.contents.first?.data ?? []
-            MainActor.assumeIsolated {
-                guard let view = targetView, let window = view.window, window.attachedSheet == nil else { return }
-                let alert = NSAlert()
-                alert.messageText = "Paste text that could run commands?"
-                alert.informativeText = "This paste contains line breaks or terminal control sequences that could execute commands immediately."
-                alert.addButton(withTitle: "Cancel")
-                alert.addButton(withTitle: "Paste")
-                // Return to the session immediately: a prompt must not hold its parser/render lock.
-                alert.beginSheetModal(for: window) { [weak view, weak window] response in
-                    guard response == .alertSecondButtonReturn, let view, let window, view.window === window,
-                          let backend = view.surface as? SwiftBackend,
-                          ObjectIdentifier(backend.session.surface) == surfaceID else { return }
-                    let approved = ClipboardCompletion(contents: [ClipboardContent(mime: Array("text/plain".utf8), data: bytes)], confirmed: true)
-                    try? backend.session.locked { try backend.session.surface.completeClipboard(.paste(.standard), approved) }
-                    backend.session.pump()
-                }
-            }
-        }
-        return .started
+        .unsupported
     }
 
-    /// Ghostty's fallback opener (os/open.zig on macOS): `open`, `open -t` for text; OSC 8 links
-    /// fail closed (the host declined them).
-    func open(_ kind: SurfaceAction.OpenKind, _ url: [UInt8]) throws {
-        guard kind != .osc8 else { throw CocoaError(.featureUnsupported) }
-        let value = String(decoding: url, as: UTF8.self)
-        if let scheme = TerminalLinkPolicy.confirmationScheme(for: value) {
-            let allowed = MainActor.assumeIsolated {
-                let alert = NSAlert()
-                alert.messageText = "Open \(scheme) link?"
-                alert.informativeText = String(value.prefix(512))
-                alert.addButton(withTitle: "Cancel")
-                alert.addButton(withTitle: "Open")
-                return alert.runModal() == .alertSecondButtonReturn
-            }
-            guard allowed else { throw CocoaError(.userCancelled) }
-        }
-        let opener = Process()
-        opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        opener.arguments = (kind == .text ? ["-t"] : []) + [value]
-        try opener.run()
-    }
+    func open(_ kind: SurfaceAction.OpenKind, _ url: [UInt8]) throws { throw CocoaError(.featureUnsupported) }
 
-    func exists(_ path: [UInt8]) -> Bool { FileManager.default.fileExists(atPath: String(decoding: path, as: UTF8.self)) }
+    func exists(_ path: [UInt8]) -> Bool { false }
 }

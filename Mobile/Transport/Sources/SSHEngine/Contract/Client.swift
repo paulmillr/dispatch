@@ -30,6 +30,9 @@ public protocol SSHSession: Sendable {
   /// The trusted host key (the first exchange's; every re-exchange matched it).
   var hostKey: HostKey { get }
 
+  /// The address reached (default nil): see the extension below.
+  var peerAddress: String? { get }
+
   /// One login attempt as `user` (UTF-8). Attempts run one at a time (`usage(.authenticationInProgress)`); after a
   /// success `usage(.alreadyAuthenticated)`. Returns how the server answered; throws when it did not: `cancelled` (a
   /// signer declined, a prompt was cancelled), `timedOut(.directAnswer)`, `closed`, `protocolViolation`. Cancelling
@@ -57,11 +60,18 @@ public protocol SSHSession: Sendable {
   func ended() async -> SSHError
 }
 
+public extension SSHSession {
+  /// The address the connection reached (an IP address as text; for a name, the one that connected); nil when the
+  /// session's stream has none. Local change: the linked helper's UDP needs it.
+  var peerAddress: String? { nil }
+}
+
 /// How to connect (`dms_connect_options`).
 public struct ConnectOptions: Sendable, Hashable {
   public var host: String
   public var port: UInt16
   /// TCP, version exchange and key exchange, excluding the time the trust callback takes (`timeout_ms`).
+  /// Also the completion deadline for each subsequent key exchange.
   public var handshakeTimeout: Duration
   /// A keepalive after this much silence from the server; nil for none (`keepalive_interval_ms` 0). The timer starts
   /// once logged in (no keepalive before: RFC 4252 §6), as russh and OpenSSH's client do.
@@ -70,8 +80,8 @@ public struct ConnectOptions: Sendable, Hashable {
   /// each `keepaliveInterval` of silence; when one falls due while `keepaliveCountMax` are already unanswered, the
   /// connection ends (`SSHError.timedOut(.keepalive)`) instead. So a silent server is given up after
   /// (`keepaliveCountMax` + 1) × `keepaliveInterval` (15 s × 3: 60 s), as the russh engine did and as OpenSSH's
-  /// `ServerAliveCountMax` works; MobileTransport's tests rely on that timing. Any packet from the server resets the
-  /// count.
+  /// `ServerAliveCountMax` works; MobileTransport's tests rely on that timing. Server packets reset the count
+  /// except IGNORE and DEBUG during a re-exchange.
   public var keepaliveCountMax: Int
   /// How long a direct public key request waits for its answer (tests shorten it).
   public var directAnswer: Duration

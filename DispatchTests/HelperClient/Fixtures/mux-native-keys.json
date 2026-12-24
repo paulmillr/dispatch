@@ -1,0 +1,773 @@
+[
+  {
+    "record": 162,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "11": "native/3",
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrIntegrationTests.testLaunchFailuresAliasesServerRestartAndEmptySession",
+    "source": "HerdrIntegrationTests/testLaunchFailuresAliasesServerRestartAndEmptySession/link-33764-0.rpl.zst",
+    "sha256": "ffd8d27c321a5cba75fd1a6f648b37ee5e30b48853d6f44eb88f0469f8d381bf",
+    "tree": "AAFdBAAAAAInBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAJwwAAAAAAAAAARkLAAAAAAAAAAAAAAEIbmF0aXZlLzMAAAAAAAAAAAEGbmF0aXZlAA=="
+  },
+  {
+    "record": 161,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e8795413dcd1",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrIntegrationTests.testLaunchFailuresAliasesServerRestartAndEmptySession",
+    "source": "HerdrIntegrationTests/testLaunchFailuresAliasesServerRestartAndEmptySession/link-33764-0.rpl.zst",
+    "sha256": "ffd8d27c321a5cba75fd1a6f648b37ee5e30b48853d6f44eb88f0469f8d381bf",
+    "tree": "AAFCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OTU0MTNkY2QxAAAAAAEFdzE6dDEAAAABAncxAA=="
+  },
+  {
+    "record": 111,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrIntegrationTests.testRealHerdrHandoffNativeControlsAndPersistentTerminals",
+    "source": "HerdrIntegrationTests/testRealHerdrHandoffNativeControlsAndPersistentTerminals/link-33885-0.rpl.zst",
+    "sha256": "3322c1d4686bac18912b488d53d8fb6871c89f682e1dc5bfac65740543f20d16",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 112,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e87954efc131",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrIntegrationTests.testRealHerdrHandoffNativeControlsAndPersistentTerminals",
+    "source": "HerdrIntegrationTests/testRealHerdrHandoffNativeControlsAndPersistentTerminals/link-33885-0.rpl.zst",
+    "sha256": "3322c1d4686bac18912b488d53d8fb6871c89f682e1dc5bfac65740543f20d16",
+    "tree": "AAFCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OTU0ZWZjMTMxAAAAAAEFdzE6dDEAAAABAncxAA=="
+  },
+  {
+    "record": 70,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrTests.testFailedHerdrFocusDoesNotSuppressLaterExternalSelection",
+    "source": "HerdrTests/testFailedHerdrFocusDoesNotSuppressLaterExternalSelection/link-36845-0.rpl.zst",
+    "sha256": "8aa101f6ba02d9678806e9764af4b03b1e413e1a367a0a5ecd375585dbd3cb6f",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 142,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e87978ab2061",
+      "11": "w2",
+      "12": "w2:t1",
+      "13": "term_65e87978ccd1b2",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testFailedHerdrFocusDoesNotSuppressLaterExternalSelection",
+    "source": "HerdrTests/testFailedHerdrFocusDoesNotSuppressLaterExternalSelection/link-36845-0.rpl.zst",
+    "sha256": "8aa101f6ba02d9678806e9764af4b03b1e413e1a367a0a5ecd375585dbd3cb6f",
+    "tree": "AAJCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OTc4YWIyMDYxAAAAAAEFdzE6dDEAAAABAncxQgsAAAABOAwAAAAAAAAAASQNAAAAAAAAAAAAAAETdGVybV82NWU4Nzk3OGNjZDFiMgAAAAABBXcyOnQxAAAAAQJ3MgA="
+  },
+  {
+    "record": 68,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrTests.testMovedSplitWindowKeepsItsServerSplitInNewAndExistingSpaces",
+    "source": "HerdrTests/testMovedSplitWindowKeepsItsServerSplitInNewAndExistingSpaces/link-43349-0.rpl.zst",
+    "sha256": "a51baa9e673dc69bad4f1035e0a3a79d1d1668ed22fb09d66b1aa0620750b7ef",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 78,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e879a09deb81",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testMovedSplitWindowKeepsItsServerSplitInNewAndExistingSpaces",
+    "source": "HerdrTests/testMovedSplitWindowKeepsItsServerSplitInNewAndExistingSpaces/link-43349-0.rpl.zst",
+    "sha256": "a51baa9e673dc69bad4f1035e0a3a79d1d1668ed22fb09d66b1aa0620750b7ef",
+    "tree": "AAFCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWEwOWRlYjgxAAAAAAEFdzE6dDEAAAABAncxAA=="
+  },
+  {
+    "record": 113,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrTests.testNewerSelectionSupersedesPendingTabFocus",
+    "source": "HerdrTests/testNewerSelectionSupersedesPendingTabFocus/link-43407-0.rpl.zst",
+    "sha256": "55195d1ee5a766b9e436ad113af322ec649b4242ae76884c6f95607f993c7500",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 127,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e879a114cef1",
+      "11": "w2",
+      "14": "w2:t2",
+      "15": "term_65e879a1329a63",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testNewerSelectionSupersedesPendingTabFocus",
+    "source": "HerdrTests/testNewerSelectionSupersedesPendingTabFocus/link-43407-0.rpl.zst",
+    "sha256": "55195d1ee5a766b9e436ad113af322ec649b4242ae76884c6f95607f993c7500",
+    "tree": "AAJCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWExMTRjZWYxAAAAAAEFdzE6dDEAAAABAncxQgsAAAABOA4AAAAAAAAAASQPAAAAAAAAAAAAAAETdGVybV82NWU4NzlhMTMyOWE2MwAAAAABBXcyOnQyAAAAAQJ3MgA="
+  },
+  {
+    "record": 141,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrTests.testNormalTerminalExitDoesNotDisableTakeoverAndRestartRecovery",
+    "source": "HerdrTests/testNormalTerminalExitDoesNotDisableTakeoverAndRestartRecovery/link-44087-0.rpl.zst",
+    "sha256": "ecf08f08ae3fa5504ec4367aad770cc4200b568c3bccdd97769962ea1f1a67a4",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 158,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "11": "term_65e879a8422f42",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testNormalTerminalExitDoesNotDisableTakeoverAndRestartRecovery",
+    "source": "HerdrTests/testNormalTerminalExitDoesNotDisableTakeoverAndRestartRecovery/link-44087-0.rpl.zst",
+    "sha256": "ecf08f08ae3fa5504ec4367aad770cc4200b568c3bccdd97769962ea1f1a67a4",
+    "tree": "AAFCCAAAAAE4CQAAAAAAAAABJAsAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWE4NDIyZjQyAAAAAAEFdzE6dDEAAAABAncxAA=="
+  },
+  {
+    "record": 139,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HerdrTests.testQueuedLayoutPreservesOptimisticCreationIdentityAcrossConfirmation",
+    "source": "HerdrTests/testQueuedLayoutPreservesOptimisticCreationIdentityAcrossConfirmation/link-47467-0.rpl.zst",
+    "sha256": "67306e2766b42825a8fa1a55e884b84266abd0deea1130374ce0b4bc1663379e",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 143,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e879c42cfe91",
+      "11": "w2",
+      "14": "w2:t2",
+      "15": "term_65e879c43c7a23",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testQueuedLayoutPreservesOptimisticCreationIdentityAcrossConfirmation",
+    "source": "HerdrTests/testQueuedLayoutPreservesOptimisticCreationIdentityAcrossConfirmation/link-47467-0.rpl.zst",
+    "sha256": "67306e2766b42825a8fa1a55e884b84266abd0deea1130374ce0b4bc1663379e",
+    "tree": "AAJCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWM0MmNmZTkxAAAAAAEFdzE6dDEAAAABAncxQgsAAAABOA4AAAAAAAAAASQPAAAAAAAAAAAAAAETdGVybV82NWU4NzljNDNjN2EyMwAAAAABBXcyOnQyAAAAAQJ3MgA="
+  },
+  {
+    "record": 211,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e879c4e40dd1",
+      "11": "w1:t2",
+      "12": "term_65e879c4ec6682",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testReattachUsesServerSelectionEvenAfterBackgroundUpdates",
+    "source": "HerdrTests/testReattachUsesServerSelectionEvenAfterBackgroundUpdates/link-47545-0.rpl.zst",
+    "sha256": "7c23c4e16918323f9b4bfb7714e1c888110acd5a96bd8eb5df611470827b440b",
+    "tree": "AAF7CAAAAAI4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWM0ZTQwZGQxAAAAAAEFdzE6dDEAAAA4CwAAAAAAAAABJAwAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWM0ZWM2NjgyAAAAAAEFdzE6dDIAAAABAncxAA=="
+  },
+  {
+    "record": 216,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "13": "native/3",
+      "4": "native"
+    },
+    "name": "HerdrTests.testReattachUsesServerSelectionEvenAfterBackgroundUpdates",
+    "source": "HerdrTests/testReattachUsesServerSelectionEvenAfterBackgroundUpdates/link-47545-0.rpl.zst",
+    "sha256": "7c23c4e16918323f9b4bfb7714e1c888110acd5a96bd8eb5df611470827b440b",
+    "tree": "AAE1BAAAAAEnDgAAAAAAAAABGQ0AAAAAAAAAAAAAAQhuYXRpdmUvMwAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 136,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e879c4e40dd1",
+      "11": "w1:t2",
+      "12": "term_65e879c4ec6682",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HerdrTests.testReattachUsesServerSelectionEvenAfterBackgroundUpdates",
+    "source": "HerdrTests/testReattachUsesServerSelectionEvenAfterBackgroundUpdates/link-47545-0.rpl.zst",
+    "sha256": "7c23c4e16918323f9b4bfb7714e1c888110acd5a96bd8eb5df611470827b440b",
+    "tree": "AAF7CAAAAAI4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWM0ZTQwZGQxAAAAAAEFdzE6dDEAAAA4CwAAAAAAAAABJAwAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3OWM0ZWM2NjgyAAAAAAEFdzE6dDIAAAABAncxAA=="
+  },
+  {
+    "record": 67,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HostDisconnectTests.testDisconnectInsideLocalTmuxRestoresTheSameShellAndBackend",
+    "source": "HostDisconnectTests/testDisconnectInsideLocalTmuxRestoresTheSameShellAndBackend/link-50871-0.rpl.zst",
+    "sha256": "148db33ff83bdd673cdee728009492541c29f914024c8437bef40da1269ae9e3",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 103,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:50868:[1792786435, 901861]:[16777233, 58758230]:$0:%0",
+      "8": "tmux:server:502:50868:[1792786435, 901861]:[16777233, 58758230]:$0",
+      "9": "tmux:server:502:50868:[1792786435, 901861]:[16777233, 58758230]:$0:@0"
+    },
+    "name": "HostDisconnectTests.testDisconnectInsideLocalTmuxRestoresTheSameShellAndBackend",
+    "source": "HostDisconnectTests/testDisconnectInsideLocalTmuxRestoresTheSameShellAndBackend/link-50871-0.rpl.zst",
+    "sha256": "148db33ff83bdd673cdee728009492541c29f914024c8437bef40da1269ae9e3",
+    "tree": "AAGA9QgAAAABgKoJAAAAAAAAAAFWCgAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo1MDg2ODpbMTc5Mjc4NjQzNSwgOTAxODYxXTpbMTY3NzcyMzMsIDU4NzU4MjMwXTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjo1MDg2ODpbMTc5Mjc4NjQzNSwgOTAxODYxXTpbMTY3NzcyMzMsIDU4NzU4MjMwXTokMDpAMAAAAAFCdG11eDpzZXJ2ZXI6NTAyOjUwODY4OlsxNzkyNzg2NDM1LCA5MDE4NjFdOlsxNjc3NzIzMywgNTg3NTgyMzBdOiQwAA=="
+  },
+  {
+    "record": 68,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HostNativeIntegrationTests.testChangedAndMissingTmuxOriginsKeepTheLivePaneSeparate",
+    "source": "HostNativeIntegrationTests/testChangedAndMissingTmuxOriginsKeepTheLivePaneSeparate/link-64747-0.rpl.zst",
+    "sha256": "7151bee59ef5b605189ae69e5c34c00f7f06e1798d4f3d7382db5f7ed8585b46",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 97,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:64739:[1792786576, 888825]:[16777233, 58761791]:$0:@1",
+      "11": "tmux:server:502:64739:[1792786576, 888825]:[16777233, 58761791]:$0:%0",
+      "12": "tmux:server:502:64739:[1792786576, 888825]:[16777233, 58761791]:$0:%1",
+      "8": "tmux:server:502:64739:[1792786576, 888825]:[16777233, 58761791]:$0",
+      "9": "tmux:server:502:64739:[1792786576, 888825]:[16777233, 58761791]:$0:@0"
+    },
+    "name": "HostNativeIntegrationTests.testChangedAndMissingTmuxOriginsKeepTheLivePaneSeparate",
+    "source": "HostNativeIntegrationTests/testChangedAndMissingTmuxOriginsKeepTheLivePaneSeparate/link-64747-0.rpl.zst",
+    "sha256": "7151bee59ef5b605189ae69e5c34c00f7f06e1798d4f3d7382db5f7ed8585b46",
+    "tree": "AAGBoQgAAAACgKoJAAAAAAAAAAFWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo2NDczOTpbMTc5Mjc4NjU3NiwgODg4ODI1XTpbMTY3NzcyMzMsIDU4NzYxNzkxXTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjo2NDczOTpbMTc5Mjc4NjU3NiwgODg4ODI1XTpbMTY3NzcyMzMsIDU4NzYxNzkxXTokMDpAMAAAAICqCgAAAAAAAAABVgwAAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NjQ3Mzk6WzE3OTI3ODY1NzYsIDg4ODgyNV06WzE2Nzc3MjMzLCA1ODc2MTc5MV06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NjQ3Mzk6WzE3OTI3ODY1NzYsIDg4ODgyNV06WzE2Nzc3MjMzLCA1ODc2MTc5MV06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjo2NDczOTpbMTc5Mjc4NjU3NiwgODg4ODI1XTpbMTY3NzcyMzMsIDU4NzYxNzkxXTokMAA="
+  },
+  {
+    "record": 70,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HostNativeIntegrationTests.testNewTmuxShellWrapsSSHAndCommandNOffersTheOwningBackend",
+    "source": "HostNativeIntegrationTests/testNewTmuxShellWrapsSSHAndCommandNOffersTheOwningBackend/link-69822-0.rpl.zst",
+    "sha256": "307d4b413454f911ff3ea817ce2bf96fba02207b5bbc231a4f2d223255e6f5c4",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 129,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:69817:[1792786628, 710012]:[16777233, 58763422]:$0:%0",
+      "11": "tmux:server:502:69817:[1792786628, 710012]:[16777233, 58763422]:$0:@1",
+      "12": "tmux:server:502:69817:[1792786628, 710012]:[16777233, 58763422]:$0:%1",
+      "8": "tmux:server:502:69817:[1792786628, 710012]:[16777233, 58763422]:$0",
+      "9": "tmux:server:502:69817:[1792786628, 710012]:[16777233, 58763422]:$0:@0"
+    },
+    "name": "HostNativeIntegrationTests.testNewTmuxShellWrapsSSHAndCommandNOffersTheOwningBackend",
+    "source": "HostNativeIntegrationTests/testNewTmuxShellWrapsSSHAndCommandNOffersTheOwningBackend/link-69822-0.rpl.zst",
+    "sha256": "307d4b413454f911ff3ea817ce2bf96fba02207b5bbc231a4f2d223255e6f5c4",
+    "tree": "AAGBoQgAAAACgKoJAAAAAAAAAAFWCgAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo2OTgxNzpbMTc5Mjc4NjYyOCwgNzEwMDEyXTpbMTY3NzcyMzMsIDU4NzYzNDIyXTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjo2OTgxNzpbMTc5Mjc4NjYyOCwgNzEwMDEyXTpbMTY3NzcyMzMsIDU4NzYzNDIyXTokMDpAMAAAAICqCwAAAAAAAAABVgwAAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6Njk4MTc6WzE3OTI3ODY2MjgsIDcxMDAxMl06WzE2Nzc3MjMzLCA1ODc2MzQyMl06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6Njk4MTc6WzE3OTI3ODY2MjgsIDcxMDAxMl06WzE2Nzc3MjMzLCA1ODc2MzQyMl06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjo2OTgxNzpbMTc5Mjc4NjYyOCwgNzEwMDEyXTpbMTY3NzcyMzMsIDU4NzYzNDIyXTokMAA="
+  },
+  {
+    "record": 67,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "HostNativeIntegrationTests.testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry",
+    "source": "HostNativeIntegrationTests/testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry/link-69937-0.rpl.zst",
+    "sha256": "c109f82e6696d3f4166675e1315034192b40756b0cdb6199f8f34d0cd42249cd",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 77,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e87aa3a36201",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "HostNativeIntegrationTests.testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry",
+    "source": "HostNativeIntegrationTests/testSSHInsideHerdrSplitPreservesStableTerminalAndRestoresGeometry/link-69937-0.rpl.zst",
+    "sha256": "c109f82e6696d3f4166675e1315034192b40756b0cdb6199f8f34d0cd42249cd",
+    "tree": "AAFCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3YWEzYTM2MjAxAAAAAAEFdzE6dDEAAAABAncxAA=="
+  },
+  {
+    "record": 68,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "NativeTabCloseTests.testClosingIdlePanePreservesHiddenSiblingWork",
+    "source": "NativeTabCloseTests/testClosingIdlePanePreservesHiddenSiblingWork/link-75146-0.rpl.zst",
+    "sha256": "66ae8d570451ca085a8324192f42938c000746cfd8b90af1740fdd5692face2e",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 123,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0:@1",
+      "11": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0:%0",
+      "12": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0:%3",
+      "13": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0:%2",
+      "14": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0:%1",
+      "8": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0",
+      "9": "tmux:server:502:75125:[1792786678, 663981]:[16777233, 58765649]:$0:@0"
+    },
+    "name": "NativeTabCloseTests.testClosingIdlePanePreservesHiddenSiblingWork",
+    "source": "NativeTabCloseTests/testClosingIdlePanePreservesHiddenSiblingWork/link-75146-0.rpl.zst",
+    "sha256": "66ae8d570451ca085a8324192f42938c000746cfd8b90af1740fdd5692face2e",
+    "tree": "AAGCTwgAAAACgVgJAAAAAAAAAANWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTEyNTpbMTc5Mjc4NjY3OCwgNjYzOTgxXTpbMTY3NzcyMzMsIDU4NzY1NjQ5XTokMDolMAAAAABWDAAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTEyNTpbMTc5Mjc4NjY3OCwgNjYzOTgxXTpbMTY3NzcyMzMsIDU4NzY1NjQ5XTokMDolMwAAAABWDQAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTEyNTpbMTc5Mjc4NjY3OCwgNjYzOTgxXTpbMTY3NzcyMzMsIDU4NzY1NjQ5XTokMDolMgAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTEyNTpbMTc5Mjc4NjY3OCwgNjYzOTgxXTpbMTY3NzcyMzMsIDU4NzY1NjQ5XTokMDpAMAAAAICqCgAAAAAAAAABVg4AAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NzUxMjU6WzE3OTI3ODY2NzgsIDY2Mzk4MV06WzE2Nzc3MjMzLCA1ODc2NTY0OV06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NzUxMjU6WzE3OTI3ODY2NzgsIDY2Mzk4MV06WzE2Nzc3MjMzLCA1ODc2NTY0OV06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjo3NTEyNTpbMTc5Mjc4NjY3OCwgNjYzOTgxXTpbMTY3NzcyMzMsIDU4NzY1NjQ5XTokMAA="
+  },
+  {
+    "record": 143,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "NativeTabCloseTests.testCommandWPreservesForegroundBackgroundAndStoppedTmuxJobs",
+    "source": "NativeTabCloseTests/testCommandWPreservesForegroundBackgroundAndStoppedTmuxJobs/link-75211-0.rpl.zst",
+    "sha256": "36c30abcf4c5889548245a31fb1da11df44227f8c07ed17a79ec23a7b24f6d54",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 167,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:@1",
+      "11": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:%0",
+      "12": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:%1",
+      "13": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:@2",
+      "14": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:%2",
+      "15": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:%3",
+      "8": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0",
+      "9": "tmux:server:502:75206:[1792786679, 228182]:[16777233, 58765708]:$0:@0"
+    },
+    "name": "NativeTabCloseTests.testCommandWPreservesForegroundBackgroundAndStoppedTmuxJobs",
+    "source": "NativeTabCloseTests/testCommandWPreservesForegroundBackgroundAndStoppedTmuxJobs/link-75211-0.rpl.zst",
+    "sha256": "36c30abcf4c5889548245a31fb1da11df44227f8c07ed17a79ec23a7b24f6d54",
+    "tree": "AAGCpAgAAAADgKoJAAAAAAAAAAFWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTIwNjpbMTc5Mjc4NjY3OSwgMjI4MTgyXTpbMTY3NzcyMzMsIDU4NzY1NzA4XTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTIwNjpbMTc5Mjc4NjY3OSwgMjI4MTgyXTpbMTY3NzcyMzMsIDU4NzY1NzA4XTokMDpAMAAAAICqCgAAAAAAAAABVgwAAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NzUyMDY6WzE3OTI3ODY2NzksIDIyODE4Ml06WzE2Nzc3MjMzLCA1ODc2NTcwOF06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NzUyMDY6WzE3OTI3ODY2NzksIDIyODE4Ml06WzE2Nzc3MjMzLCA1ODc2NTcwOF06JDA6QDEAAACBAQ0AAAAAAAAAAlYOAAAAAAAAAAAAAAFFdG11eDpzZXJ2ZXI6NTAyOjc1MjA2OlsxNzkyNzg2Njc5LCAyMjgxODJdOlsxNjc3NzIzMywgNTg3NjU3MDhdOiQwOiUyAAAAAFYPAAAAAAAAAAAAAAFFdG11eDpzZXJ2ZXI6NTAyOjc1MjA2OlsxNzkyNzg2Njc5LCAyMjgxODJdOlsxNjc3NzIzMywgNTg3NjU3MDhdOiQwOiUzAAAAAAFFdG11eDpzZXJ2ZXI6NTAyOjc1MjA2OlsxNzkyNzg2Njc5LCAyMjgxODJdOlsxNjc3NzIzMywgNTg3NjU3MDhdOiQwOkAyAAAAAUJ0bXV4OnNlcnZlcjo1MDI6NzUyMDY6WzE3OTI3ODY2NzksIDIyODE4Ml06WzE2Nzc3MjMzLCA1ODc2NTcwOF06JDAA"
+  },
+  {
+    "record": 68,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "NativeTabCloseTests.testCommandWTerminatesIdleTmuxWindowAndAllItsPanes",
+    "source": "NativeTabCloseTests/testCommandWTerminatesIdleTmuxWindowAndAllItsPanes/link-75675-0.rpl.zst",
+    "sha256": "02d7f11236b9c6050d3e1be1e0e464a9c5c89aa253a596aa19b8d026c5289af1",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 111,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:75661:[1792786684, 760710]:[16777233, 58765785]:$0:@1",
+      "11": "tmux:server:502:75661:[1792786684, 760710]:[16777233, 58765785]:$0:%0",
+      "12": "tmux:server:502:75661:[1792786684, 760710]:[16777233, 58765785]:$0:%2",
+      "13": "tmux:server:502:75661:[1792786684, 760710]:[16777233, 58765785]:$0:%1",
+      "8": "tmux:server:502:75661:[1792786684, 760710]:[16777233, 58765785]:$0",
+      "9": "tmux:server:502:75661:[1792786684, 760710]:[16777233, 58765785]:$0:@0"
+    },
+    "name": "NativeTabCloseTests.testCommandWTerminatesIdleTmuxWindowAndAllItsPanes",
+    "source": "NativeTabCloseTests/testCommandWTerminatesIdleTmuxWindowAndAllItsPanes/link-75675-0.rpl.zst",
+    "sha256": "02d7f11236b9c6050d3e1be1e0e464a9c5c89aa253a596aa19b8d026c5289af1",
+    "tree": "AAGB+AgAAAACgQEJAAAAAAAAAAJWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTY2MTpbMTc5Mjc4NjY4NCwgNzYwNzEwXTpbMTY3NzcyMzMsIDU4NzY1Nzg1XTokMDolMAAAAABWDAAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTY2MTpbMTc5Mjc4NjY4NCwgNzYwNzEwXTpbMTY3NzcyMzMsIDU4NzY1Nzg1XTokMDolMgAAAAABRXRtdXg6c2VydmVyOjUwMjo3NTY2MTpbMTc5Mjc4NjY4NCwgNzYwNzEwXTpbMTY3NzcyMzMsIDU4NzY1Nzg1XTokMDpAMAAAAICqCgAAAAAAAAABVg0AAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NzU2NjE6WzE3OTI3ODY2ODQsIDc2MDcxMF06WzE2Nzc3MjMzLCA1ODc2NTc4NV06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6NzU2NjE6WzE3OTI3ODY2ODQsIDc2MDcxMF06WzE2Nzc3MjMzLCA1ODc2NTc4NV06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjo3NTY2MTpbMTc5Mjc4NjY4NCwgNzYwNzEwXTpbMTY3NzcyMzMsIDU4NzY1Nzg1XTokMAA="
+  },
+  {
+    "record": 67,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "NativeTabCloseTests.testLocalHerdrCloseTerminatesIdleButDetachesBackgroundJob",
+    "source": "NativeTabCloseTests/testLocalHerdrCloseTerminatesIdleButDetachesBackgroundJob/link-75734-0.rpl.zst",
+    "sha256": "cbf3f6c53d860187aee61966031643e8cdd0b6511132893e590d33f3c41e012f",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 77,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "term_65e87ad8d6ee21",
+      "8": "w1",
+      "9": "w1:t1"
+    },
+    "name": "NativeTabCloseTests.testLocalHerdrCloseTerminatesIdleButDetachesBackgroundJob",
+    "source": "NativeTabCloseTests/testLocalHerdrCloseTerminatesIdleButDetachesBackgroundJob/link-75734-0.rpl.zst",
+    "sha256": "cbf3f6c53d860187aee61966031643e8cdd0b6511132893e590d33f3c41e012f",
+    "tree": "AAFCCAAAAAE4CQAAAAAAAAABJAoAAAAAAAAAAAAAARN0ZXJtXzY1ZTg3YWQ4ZDZlZTIxAAAAAAEFdzE6dDEAAAABAncxAA=="
+  },
+  {
+    "record": 120,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TabCloseSelectionTests.testDetachPendingTmuxTabKeepsItDetachedAfterCreationAndRestoresSameProcess",
+    "source": "TabCloseSelectionTests/testDetachPendingTmuxTabKeepsItDetachedAfterCreationAndRestoresSameProcess/link-518-0.rpl.zst",
+    "sha256": "78f3bd0d1d5e2a3388e4f9ba83f9b6690f1d089b3e2eb9fb3689b5bb25f2def5",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 123,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:516:[1792787948, 79433]:[16777233, 58798919]:$0:%0",
+      "11": "tmux:server:502:516:[1792787948, 79433]:[16777233, 58798919]:$0:@1",
+      "12": "tmux:server:502:516:[1792787948, 79433]:[16777233, 58798919]:$0:%1",
+      "8": "tmux:server:502:516:[1792787948, 79433]:[16777233, 58798919]:$0",
+      "9": "tmux:server:502:516:[1792787948, 79433]:[16777233, 58798919]:$0:@0"
+    },
+    "name": "TabCloseSelectionTests.testDetachPendingTmuxTabKeepsItDetachedAfterCreationAndRestoresSameProcess",
+    "source": "TabCloseSelectionTests/testDetachPendingTmuxTabKeepsItDetachedAfterCreationAndRestoresSameProcess/link-518-0.rpl.zst",
+    "sha256": "78f3bd0d1d5e2a3388e4f9ba83f9b6690f1d089b3e2eb9fb3689b5bb25f2def5",
+    "tree": "AAGBkggAAAACgKQJAAAAAAAAAAFTCgAAAAAAAAAAAAABQnRtdXg6c2VydmVyOjUwMjo1MTY6WzE3OTI3ODc5NDgsIDc5NDMzXTpbMTY3NzcyMzMsIDU4Nzk4OTE5XTokMDolMAAAAAABQnRtdXg6c2VydmVyOjUwMjo1MTY6WzE3OTI3ODc5NDgsIDc5NDMzXTpbMTY3NzcyMzMsIDU4Nzk4OTE5XTokMDpAMAAAAICkCwAAAAAAAAABUwwAAAAAAAAAAAAAAUJ0bXV4OnNlcnZlcjo1MDI6NTE2OlsxNzkyNzg3OTQ4LCA3OTQzM106WzE2Nzc3MjMzLCA1ODc5ODkxOV06JDA6JTEAAAAAAUJ0bXV4OnNlcnZlcjo1MDI6NTE2OlsxNzkyNzg3OTQ4LCA3OTQzM106WzE2Nzc3MjMzLCA1ODc5ODkxOV06JDA6QDEAAAABP3RtdXg6c2VydmVyOjUwMjo1MTY6WzE3OTI3ODc5NDgsIDc5NDMzXTpbMTY3NzcyMzMsIDU4Nzk4OTE5XTokMAA="
+  },
+  {
+    "record": 154,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testDeletedDetachedRestoreAfterDisconnectKeepsOtherWorkHidden",
+    "source": "TmuxEdgeCaseTests/testDeletedDetachedRestoreAfterDisconnectKeepsOtherWorkHidden/link-14731-0.rpl.zst",
+    "sha256": "81b0a5625a83ab017c7154eebbda6901160d33be490bcd1012db762cb6d62464",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 147,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:14726:[1792788092, 490103]:[16777233, 58803160]:$0:@1",
+      "11": "tmux:server:502:14726:[1792788092, 490103]:[16777233, 58803160]:$0:%0",
+      "12": "tmux:server:502:14726:[1792788092, 490103]:[16777233, 58803160]:$0:%1",
+      "8": "tmux:server:502:14726:[1792788092, 490103]:[16777233, 58803160]:$0",
+      "9": "tmux:server:502:14726:[1792788092, 490103]:[16777233, 58803160]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testDeletedDetachedRestoreAfterDisconnectKeepsOtherWorkHidden",
+    "source": "TmuxEdgeCaseTests/testDeletedDetachedRestoreAfterDisconnectKeepsOtherWorkHidden/link-14731-0.rpl.zst",
+    "sha256": "81b0a5625a83ab017c7154eebbda6901160d33be490bcd1012db762cb6d62464",
+    "tree": "AAGBoQgAAAACgKoJAAAAAAAAAAFWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoxNDcyNjpbMTc5Mjc4ODA5MiwgNDkwMTAzXTpbMTY3NzcyMzMsIDU4ODAzMTYwXTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjoxNDcyNjpbMTc5Mjc4ODA5MiwgNDkwMTAzXTpbMTY3NzcyMzMsIDU4ODAzMTYwXTokMDpAMAAAAICqCgAAAAAAAAABVgwAAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MTQ3MjY6WzE3OTI3ODgwOTIsIDQ5MDEwM106WzE2Nzc3MjMzLCA1ODgwMzE2MF06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MTQ3MjY6WzE3OTI3ODgwOTIsIDQ5MDEwM106WzE2Nzc3MjMzLCA1ODgwMzE2MF06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjoxNDcyNjpbMTc5Mjc4ODA5MiwgNDkwMTAzXTpbMTY3NzcyMzMsIDU4ODAzMTYwXTokMAA="
+  },
+  {
+    "record": 72,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testDetachedRestoreRacingServerDeletionRemovesStalePane",
+    "source": "TmuxEdgeCaseTests/testDetachedRestoreRacingServerDeletionRemovesStalePane/link-15159-0.rpl.zst",
+    "sha256": "1a161685e7db819ac8c92e27d221d6b0ec6850b65da5488ba82dffe506ca6ded",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 133,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:15152:[1792788097, 741441]:[16777233, 58803226]:$0:@1",
+      "11": "tmux:server:502:15152:[1792788097, 741441]:[16777233, 58803226]:$0:%0",
+      "12": "tmux:server:502:15152:[1792788097, 741441]:[16777233, 58803226]:$0:%1",
+      "8": "tmux:server:502:15152:[1792788097, 741441]:[16777233, 58803226]:$0",
+      "9": "tmux:server:502:15152:[1792788097, 741441]:[16777233, 58803226]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testDetachedRestoreRacingServerDeletionRemovesStalePane",
+    "source": "TmuxEdgeCaseTests/testDetachedRestoreRacingServerDeletionRemovesStalePane/link-15159-0.rpl.zst",
+    "sha256": "1a161685e7db819ac8c92e27d221d6b0ec6850b65da5488ba82dffe506ca6ded",
+    "tree": "AAGBoQgAAAACgKoJAAAAAAAAAAFWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoxNTE1MjpbMTc5Mjc4ODA5NywgNzQxNDQxXTpbMTY3NzcyMzMsIDU4ODAzMjI2XTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjoxNTE1MjpbMTc5Mjc4ODA5NywgNzQxNDQxXTpbMTY3NzcyMzMsIDU4ODAzMjI2XTokMDpAMAAAAICqCgAAAAAAAAABVgwAAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MTUxNTI6WzE3OTI3ODgwOTcsIDc0MTQ0MV06WzE2Nzc3MjMzLCA1ODgwMzIyNl06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MTUxNTI6WzE3OTI3ODgwOTcsIDc0MTQ0MV06WzE2Nzc3MjMzLCA1ODgwMzIyNl06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjoxNTE1MjpbMTc5Mjc4ODA5NywgNzQxNDQxXTpbMTY3NzcyMzMsIDU4ODAzMjI2XTokMAA="
+  },
+  {
+    "record": 121,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testNewerSelectionSupersedesPendingWindowPlacementAndMove",
+    "source": "TmuxEdgeCaseTests/testNewerSelectionSupersedesPendingWindowPlacementAndMove/link-20079-0.rpl.zst",
+    "sha256": "86f260e114a4f10b0b33c65339a6ebd00c34cd68c2016a27b09682c557d6ecb8",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 140,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:%0",
+      "11": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:group:85F56A1A-8E9C-4F0A-8538-A907BF0D2B81",
+      "12": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:@1",
+      "13": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:%1",
+      "14": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:group:A14E6E80-5255-4B97-95F7-51833EBA5A8E",
+      "15": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:@2",
+      "16": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:%2",
+      "8": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0",
+      "9": "tmux:server:502:20076:[1792788144, 62953]:[16777233, 58806369]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testNewerSelectionSupersedesPendingWindowPlacementAndMove",
+    "source": "TmuxEdgeCaseTests/testNewerSelectionSupersedesPendingWindowPlacementAndMove/link-20079-0.rpl.zst",
+    "sha256": "86f260e114a4f10b0b33c65339a6ebd00c34cd68c2016a27b09682c557d6ecb8",
+    "tree": "AAOA8ggAAAABgKgJAAAAAAAAAAFVCgAAAAAAAAAAAAABRHRtdXg6c2VydmVyOjUwMjoyMDA3NjpbMTc5Mjc4ODE0NCwgNjI5NTNdOlsxNjc3NzIzMywgNTg4MDYzNjldOiQwOiUwAAAAAAFEdG11eDpzZXJ2ZXI6NTAyOjIwMDc2OlsxNzkyNzg4MTQ0LCA2Mjk1M106WzE2Nzc3MjMzLCA1ODgwNjM2OV06JDA6QDAAAAABQXRtdXg6c2VydmVyOjUwMjoyMDA3NjpbMTc5Mjc4ODE0NCwgNjI5NTNdOlsxNjc3NzIzMywgNTg4MDYzNjldOiQwgR0LAAAAAYCoDAAAAAAAAAABVQ0AAAAAAAAAAAAAAUR0bXV4OnNlcnZlcjo1MDI6MjAwNzY6WzE3OTI3ODgxNDQsIDYyOTUzXTpbMTY3NzcyMzMsIDU4ODA2MzY5XTokMDolMQAAAAABRHRtdXg6c2VydmVyOjUwMjoyMDA3NjpbMTc5Mjc4ODE0NCwgNjI5NTNdOlsxNjc3NzIzMywgNTg4MDYzNjldOiQwOkAxAAAAAWx0bXV4OnNlcnZlcjo1MDI6MjAwNzY6WzE3OTI3ODgxNDQsIDYyOTUzXTpbMTY3NzcyMzMsIDU4ODA2MzY5XTokMDpncm91cDo4NUY1NkExQS04RTlDLTRGMEEtODUzOC1BOTA3QkYwRDJCODGBHQ4AAAABgKgPAAAAAAAAAAFVEAAAAAAAAAAAAAABRHRtdXg6c2VydmVyOjUwMjoyMDA3NjpbMTc5Mjc4ODE0NCwgNjI5NTNdOlsxNjc3NzIzMywgNTg4MDYzNjldOiQwOiUyAAAAAAFEdG11eDpzZXJ2ZXI6NTAyOjIwMDc2OlsxNzkyNzg4MTQ0LCA2Mjk1M106WzE2Nzc3MjMzLCA1ODgwNjM2OV06JDA6QDIAAAABbHRtdXg6c2VydmVyOjUwMjoyMDA3NjpbMTc5Mjc4ODE0NCwgNjI5NTNdOlsxNjc3NzIzMywgNTg4MDYzNjldOiQwOmdyb3VwOkExNEU2RTgwLTUyNTUtNEI5Ny05NUY3LTUxODMzRUJBNUE4RQA="
+  },
+  {
+    "record": 110,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testPaneBorderRowsAndRestoredTitles",
+    "source": "TmuxEdgeCaseTests/testPaneBorderRowsAndRestoredTitles/link-20579-0.rpl.zst",
+    "sha256": "f068d13091e24ce92b82fd96660f84869ad87e719f3c4e30487853c383735f56",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 120,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:20570:[1792788148, 829668]:[16777233, 58807094]:$0:%0",
+      "11": "tmux:server:502:20570:[1792788148, 829668]:[16777233, 58807094]:$0:%1",
+      "8": "tmux:server:502:20570:[1792788148, 829668]:[16777233, 58807094]:$0",
+      "9": "tmux:server:502:20570:[1792788148, 829668]:[16777233, 58807094]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testPaneBorderRowsAndRestoredTitles",
+    "source": "TmuxEdgeCaseTests/testPaneBorderRowsAndRestoredTitles/link-20579-0.rpl.zst",
+    "sha256": "f068d13091e24ce92b82fd96660f84869ad87e719f3c4e30487853c383735f56",
+    "tree": "AAGBTAgAAAABgQEJAAAAAAAAAAJWCgAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDU3MDpbMTc5Mjc4ODE0OCwgODI5NjY4XTpbMTY3NzcyMzMsIDU4ODA3MDk0XTokMDolMAAAAABWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDU3MDpbMTc5Mjc4ODE0OCwgODI5NjY4XTpbMTY3NzcyMzMsIDU4ODA3MDk0XTokMDolMQAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDU3MDpbMTc5Mjc4ODE0OCwgODI5NjY4XTpbMTY3NzcyMzMsIDU4ODA3MDk0XTokMDpAMAAAAAFCdG11eDpzZXJ2ZXI6NTAyOjIwNTcwOlsxNzkyNzg4MTQ4LCA4Mjk2NjhdOlsxNjc3NzIzMywgNTg4MDcwOTRdOiQwAA=="
+  },
+  {
+    "record": 199,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testPartialDetachedRestoreAfterDisconnectKeepsOtherWorkHidden",
+    "source": "TmuxEdgeCaseTests/testPartialDetachedRestoreAfterDisconnectKeepsOtherWorkHidden/link-20719-0.rpl.zst",
+    "sha256": "7b68bf5b092a635d3437c456274ed9fb5e5b5f455e0b77ba760fb42d952ba179",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 196,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:20711:[1792788149, 991658]:[16777233, 58807770]:$0:@1",
+      "11": "tmux:server:502:20711:[1792788149, 991658]:[16777233, 58807770]:$0:%0",
+      "12": "tmux:server:502:20711:[1792788149, 991658]:[16777233, 58807770]:$0:%1",
+      "13": "tmux:server:502:20711:[1792788149, 991658]:[16777233, 58807770]:$0:%2",
+      "8": "tmux:server:502:20711:[1792788149, 991658]:[16777233, 58807770]:$0",
+      "9": "tmux:server:502:20711:[1792788149, 991658]:[16777233, 58807770]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testPartialDetachedRestoreAfterDisconnectKeepsOtherWorkHidden",
+    "source": "TmuxEdgeCaseTests/testPartialDetachedRestoreAfterDisconnectKeepsOtherWorkHidden/link-20719-0.rpl.zst",
+    "sha256": "7b68bf5b092a635d3437c456274ed9fb5e5b5f455e0b77ba760fb42d952ba179",
+    "tree": "AAGB+AgAAAACgQEJAAAAAAAAAAJWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDcxMTpbMTc5Mjc4ODE0OSwgOTkxNjU4XTpbMTY3NzcyMzMsIDU4ODA3NzcwXTokMDolMAAAAABWDAAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDcxMTpbMTc5Mjc4ODE0OSwgOTkxNjU4XTpbMTY3NzcyMzMsIDU4ODA3NzcwXTokMDolMQAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDcxMTpbMTc5Mjc4ODE0OSwgOTkxNjU4XTpbMTY3NzcyMzMsIDU4ODA3NzcwXTokMDpAMAAAAICqCgAAAAAAAAABVg0AAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjA3MTE6WzE3OTI3ODgxNDksIDk5MTY1OF06WzE2Nzc3MjMzLCA1ODgwNzc3MF06JDA6JTIAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjA3MTE6WzE3OTI3ODgxNDksIDk5MTY1OF06WzE2Nzc3MjMzLCA1ODgwNzc3MF06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjoyMDcxMTpbMTc5Mjc4ODE0OSwgOTkxNjU4XTpbMTY3NzcyMzMsIDU4ODA3NzcwXTokMAA="
+  },
+  {
+    "record": 71,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testPartialDetachedRestoreKeepsOnlyMissingPanesListed",
+    "source": "TmuxEdgeCaseTests/testPartialDetachedRestoreKeepsOnlyMissingPanesListed/link-20830-0.rpl.zst",
+    "sha256": "fec867b8799a7238f1e1326931b258fb94e38da5647d6600b06bb1c314767bd4",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 176,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:20823:[1792788150, 823365]:[16777233, 58807834]:$0:@1",
+      "11": "tmux:server:502:20823:[1792788150, 823365]:[16777233, 58807834]:$0:%0",
+      "12": "tmux:server:502:20823:[1792788150, 823365]:[16777233, 58807834]:$0:%1",
+      "13": "tmux:server:502:20823:[1792788150, 823365]:[16777233, 58807834]:$0:%2",
+      "8": "tmux:server:502:20823:[1792788150, 823365]:[16777233, 58807834]:$0",
+      "9": "tmux:server:502:20823:[1792788150, 823365]:[16777233, 58807834]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testPartialDetachedRestoreKeepsOnlyMissingPanesListed",
+    "source": "TmuxEdgeCaseTests/testPartialDetachedRestoreKeepsOnlyMissingPanesListed/link-20830-0.rpl.zst",
+    "sha256": "fec867b8799a7238f1e1326931b258fb94e38da5647d6600b06bb1c314767bd4",
+    "tree": "AAGB+AgAAAACgQEJAAAAAAAAAAJWCwAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDgyMzpbMTc5Mjc4ODE1MCwgODIzMzY1XTpbMTY3NzcyMzMsIDU4ODA3ODM0XTokMDolMAAAAABWDAAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDgyMzpbMTc5Mjc4ODE1MCwgODIzMzY1XTpbMTY3NzcyMzMsIDU4ODA3ODM0XTokMDolMQAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDgyMzpbMTc5Mjc4ODE1MCwgODIzMzY1XTpbMTY3NzcyMzMsIDU4ODA3ODM0XTokMDpAMAAAAICqCgAAAAAAAAABVg0AAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjA4MjM6WzE3OTI3ODgxNTAsIDgyMzM2NV06WzE2Nzc3MjMzLCA1ODgwNzgzNF06JDA6JTIAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjA4MjM6WzE3OTI3ODgxNTAsIDgyMzM2NV06WzE2Nzc3MjMzLCA1ODgwNzgzNF06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjoyMDgyMzpbMTc5Mjc4ODE1MCwgODIzMzY1XTpbMTY3NzcyMzMsIDU4ODA3ODM0XTokMAA="
+  },
+  {
+    "record": 120,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testPendingLocalTabRenameUsesLatestTitleWhenCreationCompletes",
+    "source": "TmuxEdgeCaseTests/testPendingLocalTabRenameUsesLatestTitleWhenCreationCompletes/link-20872-0.rpl.zst",
+    "sha256": "f90f32ab85000c47a7c291ce348c3d7df032d1231861d2e1028c4720da6a4f3e",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 130,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:20869:[1792788151, 421970]:[16777233, 58807896]:$0:%0",
+      "11": "tmux:server:502:20869:[1792788151, 421970]:[16777233, 58807896]:$0:@1",
+      "12": "tmux:server:502:20869:[1792788151, 421970]:[16777233, 58807896]:$0:%1",
+      "8": "tmux:server:502:20869:[1792788151, 421970]:[16777233, 58807896]:$0",
+      "9": "tmux:server:502:20869:[1792788151, 421970]:[16777233, 58807896]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testPendingLocalTabRenameUsesLatestTitleWhenCreationCompletes",
+    "source": "TmuxEdgeCaseTests/testPendingLocalTabRenameUsesLatestTitleWhenCreationCompletes/link-20872-0.rpl.zst",
+    "sha256": "f90f32ab85000c47a7c291ce348c3d7df032d1231861d2e1028c4720da6a4f3e",
+    "tree": "AAGBoQgAAAACgKoJAAAAAAAAAAFWCgAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDg2OTpbMTc5Mjc4ODE1MSwgNDIxOTcwXTpbMTY3NzcyMzMsIDU4ODA3ODk2XTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMDg2OTpbMTc5Mjc4ODE1MSwgNDIxOTcwXTpbMTY3NzcyMzMsIDU4ODA3ODk2XTokMDpAMAAAAICqCwAAAAAAAAABVgwAAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjA4Njk6WzE3OTI3ODgxNTEsIDQyMTk3MF06WzE2Nzc3MjMzLCA1ODgwNzg5Nl06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjA4Njk6WzE3OTI3ODgxNTEsIDQyMTk3MF06WzE2Nzc3MjMzLCA1ODgwNzg5Nl06JDA6QDEAAAABQnRtdXg6c2VydmVyOjUwMjoyMDg2OTpbMTc5Mjc4ODE1MSwgNDIxOTcwXTpbMTY3NzcyMzMsIDU4ODA3ODk2XTokMAA="
+  },
+  {
+    "record": 72,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testSuccessivePendingWindowPlacementsKeepTheLatestSpaceIdentity",
+    "source": "TmuxEdgeCaseTests/testSuccessivePendingWindowPlacementsKeepTheLatestSpaceIdentity/link-23048-0.rpl.zst",
+    "sha256": "d32cea6aa5c78e7ed24f22a545ea26b945f35f0a787c224047560130c5dee151",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 108,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:23046:[1792788177, 173684]:[16777233, 58808232]:$0:%0",
+      "8": "tmux:server:502:23046:[1792788177, 173684]:[16777233, 58808232]:$0",
+      "9": "tmux:server:502:23046:[1792788177, 173684]:[16777233, 58808232]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testSuccessivePendingWindowPlacementsKeepTheLatestSpaceIdentity",
+    "source": "TmuxEdgeCaseTests/testSuccessivePendingWindowPlacementsKeepTheLatestSpaceIdentity/link-23048-0.rpl.zst",
+    "sha256": "d32cea6aa5c78e7ed24f22a545ea26b945f35f0a787c224047560130c5dee151",
+    "tree": "AAGA9QgAAAABgKoJAAAAAAAAAAFWCgAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMzA0NjpbMTc5Mjc4ODE3NywgMTczNjg0XTpbMTY3NzcyMzMsIDU4ODA4MjMyXTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMzA0NjpbMTc5Mjc4ODE3NywgMTczNjg0XTpbMTY3NzcyMzMsIDU4ODA4MjMyXTokMDpAMAAAAAFCdG11eDpzZXJ2ZXI6NTAyOjIzMDQ2OlsxNzkyNzg4MTc3LCAxNzM2ODRdOlsxNjc3NzIzMywgNTg4MDgyMzJdOiQwAA=="
+  },
+  {
+    "record": 143,
+    "backend": 2,
+    "native": true,
+    "keys": {
+      "4": "native",
+      "5": "native/2"
+    },
+    "name": "TmuxEdgeCaseTests.testWindowTabGroupingReordersMovesAndRestoresOnReconnect",
+    "source": "TmuxEdgeCaseTests/testWindowTabGroupingReordersMovesAndRestoresOnReconnect/link-23091-0.rpl.zst",
+    "sha256": "875780e0b9e69a18211ab5119ca4af42982a0e1e0787e34c504ee8fb2fa20fbb",
+    "tree": "AAE1BAAAAAEnBgAAAAAAAAABGQUAAAAAAAAAAAAAAQhuYXRpdmUvMgAAAAAAAAAAAQZuYXRpdmUA"
+  },
+  {
+    "record": 147,
+    "backend": 7,
+    "native": false,
+    "keys": {
+      "10": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0:@1",
+      "11": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0:@2",
+      "12": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0:%0",
+      "13": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0:%1",
+      "14": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0:%2",
+      "8": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0",
+      "9": "tmux:server:502:23085:[1792788177, 727787]:[16777233, 58808290]:$0:@0"
+    },
+    "name": "TmuxEdgeCaseTests.testWindowTabGroupingReordersMovesAndRestoresOnReconnect",
+    "source": "TmuxEdgeCaseTests/testWindowTabGroupingReordersMovesAndRestoresOnReconnect/link-23091-0.rpl.zst",
+    "sha256": "875780e0b9e69a18211ab5119ca4af42982a0e1e0787e34c504ee8fb2fa20fbb",
+    "tree": "AAGCTQgAAAADgKoJAAAAAAAAAAFWDAAAAAAAAAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMzA4NTpbMTc5Mjc4ODE3NywgNzI3Nzg3XTpbMTY3NzcyMzMsIDU4ODA4MjkwXTokMDolMAAAAAABRXRtdXg6c2VydmVyOjUwMjoyMzA4NTpbMTc5Mjc4ODE3NywgNzI3Nzg3XTpbMTY3NzcyMzMsIDU4ODA4MjkwXTokMDpAMAAAAICqCgAAAAAAAAABVg0AAAAAAAAAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjMwODU6WzE3OTI3ODgxNzcsIDcyNzc4N106WzE2Nzc3MjMzLCA1ODgwODI5MF06JDA6JTEAAAAAAUV0bXV4OnNlcnZlcjo1MDI6MjMwODU6WzE3OTI3ODgxNzcsIDcyNzc4N106WzE2Nzc3MjMzLCA1ODgwODI5MF06JDA6QDEAAACAqgsAAAAAAAAAAVYOAAAAAAAAAAAAAAFFdG11eDpzZXJ2ZXI6NTAyOjIzMDg1OlsxNzkyNzg4MTc3LCA3Mjc3ODddOlsxNjc3NzIzMywgNTg4MDgyOTBdOiQwOiUyAAAAAAFFdG11eDpzZXJ2ZXI6NTAyOjIzMDg1OlsxNzkyNzg4MTc3LCA3Mjc3ODddOlsxNjc3NzIzMywgNTg4MDgyOTBdOiQwOkAyAAAAAUJ0bXV4OnNlcnZlcjo1MDI6MjMwODU6WzE3OTI3ODgxNzcsIDcyNzc4N106WzE2Nzc3MjMzLCA1ODgwODI5MF06JDAA"
+  }
+]

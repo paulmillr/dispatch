@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -93,12 +94,23 @@ final class ChatSideQuestion: Identifiable {
     var complete: Bool {
         answers != nil
     }
+    /// Wire answers for submitting or skipping this question form.
+    func wireAnswers(skip: Bool) -> [String: HelperChat.Answer] {
+        skip ? Dictionary(questions.map { ($0.id, .skip) }, uniquingKeysWith: { first, _ in first }) : answers ?? [:]
+    }
     var actions: ChatQuestionPolicy.Actions {
         .init(index: index, count: questions.count, answered: answer(question) != nil, complete: complete,
               submitted: submitted, uncertain: submissionUncertain)
     }
     func back() { if actions.canGoBack { index -= 1 } }
     func next() { if actions.canGoNext { index += 1 } }
+    /// Return's (and ⌘⏎'s) default: the next question, then the answers (`submit(false)`) on the last one. False when
+    /// neither can go.
+    @discardableResult func advance(submit: (_ skip: Bool) -> Void) -> Bool {
+        if actions.canGoNext { next(); return true }
+        guard canSubmit(skip: false) else { return false }
+        submit(false); return true
+    }
     func isSelected(_ label: String, in question: Question) -> Bool {
         let labels = selections[question.id] ?? selected[question.id].map { Set([$0]) } ?? []
         return ChatQuestionPolicy.isSelected(label, selected: labels, usingCustom: usingCustom.contains(question.id))

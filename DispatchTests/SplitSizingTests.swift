@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SplitSizingTests: XCTestCase {
+final class SplitSizingTests: RecordedCase {
     func testTypographyUpdatesAcrossNativeSplitsAndMotionHosts() async throws {
         let space = System.uuid(), pane = System.uuid()
         func tree(size: CGFloat) -> some View {
@@ -20,7 +20,7 @@ final class SplitSizingTests: XCTestCase {
         let host = NSHostingView(rootView: tree(size: 12.5))
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         for size: CGFloat in [12.5, 22, 8] {
             host.rootView = tree(size: size)
             let expected = AppFont.native(size: size)
@@ -139,6 +139,53 @@ final class SplitSizingTests: XCTestCase {
         sidebar.frame.size.width = 1200
         resize(sidebar)
         XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 300, accuracy: 0.01, "the chosen width comes back")
+    }
+
+    /// A drag under halfway between the rail and the column's minimum snaps to the rail, one past it to the column at
+    /// its minimum or more; the rail hides and shows as the column does, and the column comes back at its own width,
+    /// even one chosen while the rail showed. Beside the rail the strip leading the window starts the rail sooner.
+    func testSidebarSnapsToItsRailAndKeepsTheColumnsWidth() {
+        let sidebar = TerminalSplitView()
+        sidebar.sidebar = true
+        sidebar.isVertical = true
+        sidebar.dividerStyle = .thin
+        sidebar.delegate = sidebar
+        sidebar.railWidth = 52
+        sidebar.firstMinimumSize.width = 224
+        sidebar.addArrangedSubview(NSView())
+        sidebar.addArrangedSubview(NSView())
+        sidebar.frame.size = CGSize(width: 1200, height: 400)
+        resize(sidebar)
+        XCTAssertEqual(TerminalSplitView.railSnap(rail: 52, column: 224), 138)
+        XCTAssertEqual(sidebar.splitView(sidebar, constrainSplitPosition: 137, ofSubviewAt: 0), 52)
+        XCTAssertEqual(sidebar.splitView(sidebar, constrainSplitPosition: 10, ofSubviewAt: 0), 52)
+        XCTAssertEqual(sidebar.splitView(sidebar, constrainSplitPosition: 139, ofSubviewAt: 0), 224)
+        XCTAssertEqual(sidebar.splitView(sidebar, constrainSplitPosition: 300, ofSubviewAt: 0), 300)
+        sidebar.applyRail(true)
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 52, accuracy: 0.01)
+        sidebar.frame.size.width = 700
+        resize(sidebar)
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 52, accuracy: 0.01, "A narrow window keeps the rail")
+        sidebar.frame.size.width = 1200
+        resize(sidebar)
+        sidebar.setSidebarHidden(true)
+        XCTAssertEqual(sidebar.arrangedSubviews[1].frame.width, 1200, accuracy: 0.01)
+        sidebar.setSidebarHidden(false)
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 52, accuracy: 0.01, "Shown again, the rail")
+        sidebar.applySidebarWidth(300)
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 52, accuracy: 0.01)
+        sidebar.applyRail(false)
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 300, accuracy: 0.01, "The column at its own width")
+
+        let window = WindowState()
+        window.controlsInset = 85
+        window.railWidth = 52
+        window.sidebarRail = true
+        let leading = TabBarPlacement(titlebar: TitlebarPlacement(leading: true))
+        XCTAssertEqual(leading.leading(window, sidebarVisible: true), 85 - 53)
+        XCTAssertEqual(leading.leading(window, sidebarVisible: false), 85, "Hidden, the strip leads after the lights")
+        window.sidebarRail = false
+        XCTAssertEqual(leading.leading(window, sidebarVisible: false), 85)
     }
 
     private func nested(_ axis: SplitAxis, count: Int) -> PaneLayout {

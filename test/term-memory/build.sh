@@ -4,8 +4,9 @@
 # build.sh <dir> <out>. Run <out>/bench (main.swift's header lists the scenarios). Never launches the app.
 set -e
 src=$1; out=$2; shift 2; here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$out/Resources"
-cp "$src"/Vendor/Term/Sources/TermApple/Resources/*.ttf "$out/Resources/"
+mkdir -p "$out/Fonts" "$out/Resources"
+cp "$src"/Vendor/Term/Sources/TermApple/Resources/*.ttf "$out/Fonts/"
+cp "$out"/Fonts/*.ttf "$out/Resources/"  # where a baseline before Fonts/ looks
 cd "$out"
 xcrun swiftc -O -wmo -parse-as-library -emit-library -static -emit-module -module-name Term -module-cache-path mc "$src"/Vendor/Term/Sources/Term/*.swift -o libTerm.a
 xcrun swiftc -O -wmo -parse-as-library -emit-library -static -emit-module -module-name TermApple -module-cache-path mc -I . "$src"/Vendor/Term/Sources/TermApple/*.swift -o libTermApple.a

@@ -1,0 +1,136 @@
+stream limits.stream
+case upstream geometry query boundaries
+size 20 8
+piece 1 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 2 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 3 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 4 "\u{1b}_Gi=7;EINVAL: dimensions too large\u{1b}\\"
+piece 5 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 6 "\u{1b}_Gi=7;EINVAL: dimensions too large\u{1b}\\"
+piece 7 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 8 "\u{1b}_Gi=7;EINVAL: dimensions required\u{1b}\\"
+piece 9 "\u{1b}_Gi=7;EINVAL: dimensions required\u{1b}\\"
+piece 10 "\u{1b}_Gi=7;EINVAL: dimensions too large\u{1b}\\"
+piece 11 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 12 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 13 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 14 "\u{1b}_Gi=7;EINVAL: dimensions too large\u{1b}\\"
+piece 15 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 16 "\u{1b}_Gi=7;EINVAL: dimensions too large\u{1b}\\"
+piece 17 "\u{1b}_Gi=7;OK\u{1b}\\"
+piece 18 "\u{1b}_Gi=7;EINVAL: dimensions required\u{1b}\\"
+piece 19 "\u{1b}_Gi=7;EINVAL: dimensions required\u{1b}\\"
+piece 20 "\u{1b}_Gi=7;EINVAL: dimensions too large\u{1b}\\"
+case format24 storage quota899
+size 20 8
+piece 21 "\u{1b}_Gi=1;ENOMEM: out of memory\u{1b}\\"
+piece 22 "\u{1b}_Gi=2;ENOMEM: out of memory\u{1b}\\"
+piece 23 "\u{1b}_Gi=3;ENOMEM: out of memory\u{1b}\\"
+piece 24 "\u{1b}_Gi=1;ENOENT: image not found\u{1b}\\"
+piece 25 "\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\"
+piece 26 "\u{1b}_Gi=3;ENOENT: image not found\u{1b}\\"
+case format24 storage quota900
+size 20 8
+piece 27 "\u{1b}_Gi=1;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 28 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 29 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 30 "\u{1b}_Gi=1;ENOENT: image not found\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 31 "\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 32 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 3 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+case format24 storage quota1800
+size 20 8
+piece 33 "\u{1b}_Gi=1;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 34 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 35 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 36 "\u{1b}_Gi=1;ENOENT: image not found\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 37 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 3 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 38 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 3 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 4 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+case format32 storage quota1199
+size 20 8
+piece 39 "\u{1b}_Gi=1;ENOMEM: out of memory\u{1b}\\"
+piece 40 "\u{1b}_Gi=2;ENOMEM: out of memory\u{1b}\\"
+piece 41 "\u{1b}_Gi=3;ENOMEM: out of memory\u{1b}\\"
+piece 42 "\u{1b}_Gi=1;ENOENT: image not found\u{1b}\\"
+piece 43 "\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\"
+piece 44 "\u{1b}_Gi=3;ENOENT: image not found\u{1b}\\"
+case format32 storage quota1200
+size 20 8
+piece 45 "\u{1b}_Gi=1;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 46 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 47 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 48 "\u{1b}_Gi=1;ENOENT: image not found\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 49 "\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 50 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 3 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+case format32 storage quota2400
+size 20 8
+piece 51 "\u{1b}_Gi=1;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 52 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 53 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 54 "\u{1b}_Gi=1;ENOENT: image not found\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 55 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 3 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 56 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 3 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 4 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+case runtime quota applies to both buffers
+size 20 8
+piece 57 "\u{1b}_Gi=1;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 58 "\u{1b}_Gi=2;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 59 ""
+piece 60 "\u{1b}_Gi=4;OK\u{1b}\\"
+placement 4 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 61 "\u{1b}_Gi=5;OK\u{1b}\\"
+placement 4 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 5 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+images 900
+placement 5 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 62 ""
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+piece 63 "\u{1b}_Gi=3;OK\u{1b}\\"
+placement 2 1 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+placement 3 2 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15
+images 899
+piece 66 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 20 15 20 15

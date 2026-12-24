@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// One file's unified diff as the diff view draws it (F3a, F4a): its hunks, each line with its old and new numbers,
@@ -91,9 +92,9 @@ struct GitDiffPresentation: Equatable, Sendable {
     /// diff of a merge (`@@@`) reads its first parent as the old side.
     static func parse(_ text: String) -> GitDiffPresentation {
         var result = GitDiffPresentation()
-        var raw = text.contains("\r\n") ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
-        if raw.hasSuffix("\n") { raw.removeLast() }
-        guard !raw.isEmpty else { return result }
+        var rawLines = text.utf8.split(separator: 0x0a, omittingEmptySubsequences: false)
+        if rawLines.last?.isEmpty == true { rawLines.removeLast() }
+        guard !rawLines.isEmpty else { return result }
 
         // The hunk being read: the next numbers and how many lines of each side it still holds.
         var inHunk = false
@@ -108,8 +109,9 @@ struct GitDiffPresentation: Equatable, Sendable {
             inHunk = false
         }
 
-        for piece in raw.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(piece)
+        for piece in rawLines {
+            let trimmed = piece.last == 0x0d ? piece.dropLast() : piece[...]
+            let line = String(decoding: trimmed, as: UTF8.self)
             if line.hasPrefix("@@"), let header = Self.hunkHeader(line) {
                 closeHunk()
                 result.hunks.append(Hunk(oldStart: header.oldStart, oldCount: header.oldCount, newStart: header.newStart,
@@ -196,11 +198,14 @@ struct GitDiffPresentation: Equatable, Sendable {
                           range: String(line[..<close.upperBound]),
                           section: section.trimmingCharacters(in: .whitespaces), markers: ats - 1)
 
+        // A line number or count no file has (a hostile or broken diff's) makes the line text, not a hunk: the
+        // numbers are counted on per line and summed.
         func side(_ value: Substring) -> (start: Int, count: Int)? {
             let parts = value.split(separator: ",", omittingEmptySubsequences: false)
-            guard let start = parts.first.flatMap({ Int($0) }) else { return nil }
+            let sane = { (text: Substring) in Int(text).flatMap { (0...Int(Int32.max)).contains($0) ? $0 : nil } }
+            guard let start = parts.first.flatMap(sane) else { return nil }
             guard parts.count > 1 else { return (start, 1) }
-            guard parts.count == 2, let count = Int(parts[1]) else { return nil }
+            guard parts.count == 2, let count = sane(parts[1]) else { return nil }
             return (start, count)
         }
     }
@@ -245,13 +250,20 @@ struct GitDiffPresentation: Equatable, Sendable {
         func after(start: Int, count: Int) -> Int { count == 0 ? start + 1 : start + count }
         func first(start: Int, count: Int) -> Int { count == 0 ? start + 1 : start }
         var result: [Gap] = []
+        var maxNew = after(start: hunks[0].newStart, count: hunks[0].newCount)
+        var maxOld = after(start: hunks[0].oldStart, count: hunks[0].oldCount)
         for index in 1..<hunks.count {
             let previous = hunks[index - 1], next = hunks[index]
             let new = after(start: previous.newStart, count: previous.newCount)
-            let count = first(start: next.newStart, count: next.newCount) - new
-            guard count > 0 else { continue }
-            result.append(Gap(hunk: index, old: after(start: previous.oldStart, count: previous.oldCount), new: new,
-                              count: count))
+            let old = after(start: previous.oldStart, count: previous.oldCount)
+            let nextFirst = first(start: next.newStart, count: next.newCount)
+            let nextOldFirst = first(start: next.oldStart, count: next.oldCount)
+            let count = nextFirst - new
+            if new >= maxNew, old >= maxOld, nextFirst >= maxNew, nextOldFirst >= maxOld, count > 0 {
+                result.append(Gap(hunk: index, old: old, new: new, count: count))
+            }
+            maxNew = max(maxNew, after(start: next.newStart, count: next.newCount))
+            maxOld = max(maxOld, after(start: next.oldStart, count: next.oldCount))
         }
         return result
     }
@@ -269,9 +281,12 @@ struct GitDiffPresentation: Equatable, Sendable {
         if !allOpen { for fold in folds where !opened.contains(fold.start) { closed[fold.start] = fold.count } }
         var gapBefore: [Int: Gap] = [:]
         for gap in gaps { gapBefore[gap.hunk] = gap }
+        var emittedGapLines = 0
         for (number, hunk) in hunks.enumerated() {
             if let gap = gapBefore[number] {
-                if allOpen || openedGaps.contains(number), let sourceLines, gap.new + gap.count - 1 <= sourceLines {
+                if allOpen || openedGaps.contains(number), let sourceLines,
+                   gap.new + gap.count - 1 <= sourceLines, emittedGapLines + gap.count <= sourceLines {
+                    emittedGapLines += gap.count
                     for offset in 0..<gap.count { result.append(.gapLine(old: gap.old + offset, new: gap.new + offset)) }
                 } else {
                     result.append(.gap(hunk: number, count: gap.count))
@@ -313,63 +328,7 @@ struct GitDiffPresentation: Equatable, Sendable {
     }
 }
 
-/// The words of the Review tab and the diff header (F3a), kept apart from the views so they are tested as text.
-enum GitChangesText {
-    /// "main", or "detached at 3f2c1a0" on a detached HEAD: the Changes and Commits headers and the Files footer all
-    /// name the checkout this way.
-    static func branch(_ status: GitStatus) -> String {
-        if let branch = status.branch { return branch }
-        return status.head.map { "detached at \(String($0.prefix(7)))" } ?? "detached HEAD"
-    }
-
-    /// "showing the first 2,000" after the counts of a status cut at the helper's bound.
-    static func truncated(_ status: GitStatus) -> String {
-        "showing the first \(FilesFormatting.count(status.changes.count))"
-    }
-
-
-    /// "Staged", "Unstaged", "Untracked".
-    static func title(_ area: GitChangeArea) -> String {
-        switch area {
-        case .staged: "Staged"
-        case .unstaged: "Unstaged"
-        case .untracked: "Untracked"
-        }
-    }
-
-    /// The folder line under a change's name: its folder, or for a rename or copy "src/old.ts → src/new.ts".
-    static func folder(_ change: GitChange) -> String {
-        if let oldPath = change.oldPath, change.kind == .renamed || change.kind == .copied {
-            return "\(oldPath) → \(change.path)"
-        }
-        return change.folder
-    }
-
-    /// A fold's or a gap's "1 unmodified line", "6 unmodified lines".
-    static func unmodified(_ count: Int) -> String {
-        "\(FilesFormatting.count(count)) unmodified \(count == 1 ? "line" : "lines")"
-    }
-
-    /// "+8 −5", "+3", "−2", "0": what the row and the totals show. Nil before the counts load.
-    static func counts(additions: Int?, deletions: Int?) -> (plus: String?, minus: String?)? {
-        guard additions != nil || deletions != nil else { return nil }
-        let plus = additions.flatMap { $0 > 0 ? "+\(FilesFormatting.count($0))" : nil }
-        let minus = deletions.flatMap { $0 > 0 ? "−\(FilesFormatting.count($0))" : nil }
-        return (plus, minus)
-    }
-
-    /// "binary · 48 KB → 51 KB", "binary · 51 KB" (added), "binary · 48 KB → deleted", or "binary" without sizes.
-    static func binary(old: UInt64?, new: UInt64?, kind: GitChangeKind? = nil) -> String {
-        switch (old, new) {
-        case let (old?, new?) where kind == .added && old == 0: return "binary · \(FilesFormatting.size(new))"
-        case let (old?, new?) where kind == .deleted && new == 0: return "binary · \(FilesFormatting.size(old)) → deleted"
-        case let (old?, new?): return "binary · \(FilesFormatting.size(old)) → \(FilesFormatting.size(new))"
-        case let (nil, new?): return "binary · \(FilesFormatting.size(new))"
-        case let (old?, nil): return "binary · \(FilesFormatting.size(old)) → deleted"
-        case (nil, nil): return "binary"
-        }
-    }
-
+extension GitChangesText {
     /// What Source says when it has no lines: a deletion has no current file; a read file can be empty; without the
     /// file (`read` false) a diff of no hunks (a rename, a mode change) says what changed through its header lines, and
     /// one whose hunks only remove lines left the file empty.
@@ -381,32 +340,5 @@ enum GitChangesText {
             return presentation.notes.isEmpty ? "No lines in the diff" : presentation.notes.joined(separator: "\n")
         }
         return "The file is empty"
-    }
-
-    /// The changes in list order: staged, unstaged, untracked, each as the status lists them.
-    static func ordered(_ status: GitStatus) -> [GitChange] {
-        GitChangeArea.allCases.flatMap { status.changes(in: $0) }
-    }
-
-    /// The selection after ↑ (-1) or ↓ (+1), clamped at the ends; the first change when nothing is selected.
-    static func moved(_ selection: String?, by delta: Int, in changes: [GitChange]) -> String? {
-        guard !changes.isEmpty else { return nil }
-        guard let selection, let index = changes.firstIndex(where: { $0.id == selection }) else {
-            return delta < 0 ? changes.last?.id : changes.first?.id
-        }
-        return changes[min(max(index + delta, 0), changes.count - 1)].id
-    }
-
-    /// What stays selected when the status changes under the list: the same change; else the same path in another
-    /// area (`git add` moved it from Unstaged to Staged); else the change now where it was; else the first.
-    static func reconciled(_ selection: String?, previous: [GitChange], current: [GitChange]) -> String? {
-        guard !current.isEmpty else { return nil }
-        guard let selection else { return current.first?.id }
-        if current.contains(where: { $0.id == selection }) { return selection }
-        if let old = previous.first(where: { $0.id == selection }) {
-            if let moved = current.first(where: { $0.path == old.path }) { return moved.id }
-            if let index = previous.firstIndex(of: old) { return current[min(index, current.count - 1)].id }
-        }
-        return current.first?.id
     }
 }

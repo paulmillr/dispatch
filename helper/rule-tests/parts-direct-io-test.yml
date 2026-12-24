@@ -1,0 +1,15 @@
+id: parts-direct-io
+valid:
+  - let shell = std::env::var_os("SHELL");
+  - let status = term.status();
+  - let opened = io.open(&path)?;
+invalid:
+  - let exe = std::env::current_exe()?;
+  - std::fs::create_dir_all(&directory)?;
+  - if path.is_file() { found = true; }
+  - let found = directory.join("ssh.sock").exists();
+  - let child = std::process::Command::new("ssh").spawn()?;
+  - let stream = UnixStream::connect(address)?;
+  - let file = File::open(seed)?;
+  - let facts = core::system::native("host.identity", &input)?;
+  - let wall = std::time::SystemTime::now();

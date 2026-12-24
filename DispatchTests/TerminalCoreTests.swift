@@ -205,10 +205,9 @@ final class TerminalCoreTests: XCTestCase {
 final class TermRegexTests: XCTestCase {
     private func cps(_ s: String) -> [UInt32] { s.unicodeScalars.map(\.value) }
 
-    func testWrappedURLOnRenderThread() {
-        let done = DispatchSemaphore(value: 0)
+    @MainActor
+    func testWrappedURLOnRenderThread() async throws {
         let thread = Thread {
-            defer { done.signal() }
             let s = Surface(terminal: Terminal(TerminalOptions(cols: 100, rows: 45)), options: HandlerOptions(),
                             size: RenderSize(screen: (1000, 900), cell: (10, 20)),
                             now: { 0 }, entropy: { [UInt8](repeating: 1, count: $0) })
@@ -219,7 +218,7 @@ final class TermRegexTests: XCTestCase {
         }
         thread.stackSize = 512 * 1024
         thread.start()
-        XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+        try await TestSupport.eventually { thread.isFinished }
     }
 
     func testLongSequencesAndBacktracking() throws {
@@ -243,6 +242,7 @@ final class TermRegexTests: XCTestCase {
         }
         let huge = String(repeating: "(?:", count: 5) + "a" + String(repeating: "){100000}", count: 5)
         XCTAssertNotNil(Regex.validate("(?<=" + huge + ")b"))
+        XCTAssertNotNil(Regex.validate("(?<=" + huge + "a)b"))
         let limit = try XCTUnwrap(Regex("(?<=a{65535})b"))
         XCTAssertEqual(limit.search(cps(String(repeating: "a", count: 65535) + "b"), from: 65535), 65535..<65536)
         // 6.9.9 splits top-level alternatives when the later arms are fixed.
@@ -258,6 +258,39 @@ final class TermRegexTests: XCTestCase {
         XCTAssertNotNil(Regex.validate("(?<=(?:a{1,65536}|b)|c)d"))
         XCTAssertNotNil(Regex.validate("(?<=(?:xa{65535,}|b)|c)d"))
         XCTAssertNil(Regex.validate("(?<=xa{65535,}|(?:a{1,65536}|b))d"))
+    }
+
+    func testLookbehindPreservesLongDistancesInUnboundedAlternatives() throws {
+        // The unbounded second arm allows a longer fixed arm. Search still needs its exact width.
+        for (body, length) in [("^a{65537}|y+b", 65_537), ("^aa{65536}|y+b", 65_537),
+                               ("^(?:aaaaaaaa){8193}|y+b", 65_544)] {
+            let text = cps(String(repeating: "a", count: length) + "x")
+            for (sign, expected) in [("=", length..<text.count), ("!", nil)] {
+                let regex = try XCTUnwrap(Regex("(?<" + sign + body + ")x"))
+                let result = regex.searchForTest(text, from: length, retryLimit: 100_000)
+                XCTAssertFalse(result.exhausted, body)
+                XCTAssertEqual(result.match, expected, body)
+            }
+        }
+    }
+
+    func testLookbehindReducesNestedRepeatsBeforeMeasuringWidths() throws {
+        for prefix in ["(?:a?)*", "(?:a*)+", "(?:a??)*?", "(?:a{0,1}){0,}"] {
+            let pattern = "(?<=" + prefix + "(?:a|b){1,65536})z"
+            XCTAssertNotNil(Regex.validate(pattern), pattern)
+            XCTAssertNil(Regex(pattern), pattern)
+        }
+        for body in ["(?:a?)?b{1,65535}", "(?:a?)?b{1,65536}", "(?:a*)*?(?:a|b){1,65536}",
+                     "(?:a?)+?(?:a|b){1,65536}", "(a?)*(?:a|b){1,65536}"] {
+            let pattern = "(?<=" + body + ")z"
+            XCTAssertNil(Regex.validate(pattern), pattern)
+            XCTAssertEqual(try XCTUnwrap(Regex(pattern)).search(cps("bz")), 1..<2, pattern)
+        }
+        // (?:a+)+ reduces to a+, so this negative assertion now finishes within the budget.
+        let reduced = try XCTUnwrap(Regex("(?<!(?:a+)+b)c"))
+        let result = reduced.searchForTest(cps(String(repeating: "a", count: 30) + "c"), retryLimit: 500)
+        XCTAssertFalse(result.exhausted)
+        XCTAssertEqual(result.match, 30..<31)
     }
 
     func testLookbehindOnlyTriesPlausibleStarts() throws {
@@ -495,7 +528,7 @@ private enum TermRegexCases {
     static let pathological: [(String, String, Int)] = [
         ("(a+)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
         ("a(?!(a+)+b)", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
-        ("(?<!(?:a+)+b)c", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
+        ("(?<!(?:a|aa)+b)c", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
         ("((a|a)+b)*", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
         ("(a+)+b|a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac", 500),
     ]

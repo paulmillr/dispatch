@@ -196,7 +196,7 @@ struct ChatSearchMarker {
                 switch block {
                 case .text(_, let text): [String(text.characters)]
                 case .code(let lines, _): lines.map { String($0.characters) }
-                case .table(let rows): rows.flatMap { $0.map { String($0.characters) } }
+                case .table(let rows, _): rows.flatMap { $0.map { String($0.characters) } }
                 case .rule: []
                 }
             }

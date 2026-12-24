@@ -2,7 +2,7 @@
 """Custom tmux configuration audit. Every server uses an owned temporary socket.
 
 python3 test/tmux-config-audit.py -v
-AUDIT_TMUX=/path/to/tmux selects a version. The T1-T5 findings of the 2026-10-31 audit are ordinary
+AUDIT_TMUX=/path/to/tmux selects a version. The T1-T5 findings of the audit are ordinary
 regressions now; AUDIT_STRICT=1 is kept for any case marked known_bug later.
 Needs macOS, swiftc, cargo, Unix sockets and permission to run Swift compiler macros.
 """
@@ -21,8 +21,8 @@ TMUX = os.environ.get('AUDIT_TMUX') or shutil.which('tmux')
 known_bug = (lambda test: test) if os.environ.get('AUDIT_STRICT') else unittest.expectedFailure
 
 
-def run(args, **kwargs):
-    return subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=60, **kwargs)
+def run(args, timeout=60, **kwargs):
+    return subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=timeout, **kwargs)
 
 
 class TmuxConfigAudit(unittest.TestCase):
@@ -38,20 +38,25 @@ class TmuxConfigAudit(unittest.TestCase):
         source = (ROOT / 'Dispatch/AppDelegate+PrefixKeys.swift').read_text()
         method = source[source.index('    func prefixTable('):source.index('    /// Runs a binding')]
         selection = source.split('        case .selectWindow(let index):\n', 1)[1].split('        case .selectTab', 1)[0]
-        client = (ROOT / 'Dispatch/Helper/HelperClient.swift').read_text()
-        start = client.index('  /// backends.prefix:')
-        reply = client[start:client.index('\n  }\n', start) + 4]
         extracted = cls.build / 'prefix-method.swift'
-        extracted.write_text('import AppKit\nenum HelperClient {\n' + reply + '}\nextension AppDelegate {\n' + method
+        extracted.write_text('import AppKit\nextension AppDelegate {\n' + method
                              + 'func auditSelectWindow(_ index: Int, surface: UUID) {\n' + selection + '}\n}\n')
+        wire = cls.build / 'DispatchWire.o'
+        sources = sorted((ROOT / 'helper/protocol/swift/Sources/DispatchWire').glob('*.swift'))
         commands = [
-            ['cargo', 'build', '--offline', '--manifest-path', ROOT / 'helper/Cargo.toml',
-             '-p', 'dispatch-helper-tmux', '--example', 'config-audit', '--target-dir', cls.build],
-            ['swiftc', '-module-cache-path', cls.build / 'swift-cache', ROOT / 'Dispatch/PrefixKeys.swift',
+            ['cargo', 'build', '--offline', '-j1', '--manifest-path', ROOT / 'helper/Cargo.toml',
+             '-p', 'dispatch-helper', '--features', 'local', '--example', 'config-audit',
+             '--bin', 'dispatch-helper', '--target-dir', cls.build],
+            ['swiftc', '-parse-as-library', '-emit-module', '-emit-object', '-whole-module-optimization',
+             '-module-name', 'DispatchWire', '-module-cache-path', cls.build / 'swift-cache', *sources,
+             '-emit-module-path', cls.build / 'DispatchWire.swiftmodule', '-o', wire],
+            ['swiftc', '-I', cls.build, '-module-cache-path', cls.build / 'swift-cache', wire, ROOT / 'Dispatch/PrefixKeys.swift',
              ROOT / 'test/fixtures/tmux-prefix-audit.swift', extracted, '-o', cls.prefix],
         ]
         for command in commands:
-            result = run(command)
+            # The current driver's actual helper is larger than the removed standalone tmux crate.
+            result = run(command, timeout=900 if command[0] == 'cargo' else 60,
+                         cwd=ROOT / 'helper' if command[0] == 'cargo' else ROOT)
             if result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
 
@@ -108,15 +113,15 @@ class TmuxConfigAudit(unittest.TestCase):
                     self.assertEqual(len(panes), 2)
                     self.assertTrue(panes[1].split('|')[1], panes)
 
-    def test_a_session_started_later_shows_on_a_server_opened_by_its_socket(self):
-        # docs/integrations.md (Sessions and space names): on %sessions-changed the helper attaches sessions made
-        # since the open; a relayed stream shows its own session only.
+    def test_a_chosen_session_name_names_its_own_space_and_a_number_leaves_the_folder(self):
+        # docs/integrations.md (Sessions and space names): read live (rename-session); another space of the session
+        # follows its folder, as the session's own does under a numeric name.
         for relay in [False, True]:
-            with self.subTest(relay=relay), self.server() as (native, driver):
-                result = driver('later', relay=relay)
-                self.assertIn('LATER=true', result)
-                later = native('display-message', '-p', '-t', 'later:', '#{session_id}').strip()
-                self.assertEqual(f'LATER_NODE=Workspace|{later}' in result.splitlines(), not relay, result)
+            with self.subTest(relay=relay), self.server() as (_, driver):
+                result = driver('names', relay=relay).splitlines()
+                for line in ['NAME_OPEN=Some("audit")', 'NAME_RENAMED=Some("renamed")', 'NAME_EXTRA=Some("home")',
+                             'NAME_NUMBERED=Some("home")']:
+                    self.assertIn(line, result, result)
 
     def test_a_chosen_session_name_names_its_own_space_and_a_number_leaves_the_folder(self):
         # docs/integrations.md (Sessions and space names): read live (rename-session); another space of the session

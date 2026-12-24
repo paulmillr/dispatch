@@ -1,6 +1,13 @@
+import DispatchCore
 import Foundation
 import ImageIO
+import Observation
 import UniformTypeIdentifiers
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 /// A file sent with a chat message (docs/integrations.md, Attachments). The app reads it once, in its own process, and
 /// `attachments.put` stores a copy in the helper's attachment folder on the agent's host; the message names that copy,
@@ -27,8 +34,6 @@ struct ChatAttachment: Codable, Equatable, Hashable, Identifiable, Sendable {
     static let limit = 8 << 20
     /// Attachments one message may carry (the helper's `chat.send` limit).
     static let maximumCount = 10
-    /// The hello feature that offers `attachments.put`/`attachments.read` and `attachments` on `chat.send`/`queue.add`.
-    static let feature = "chat.attachments"
 
     /// `attachments` keep their thumbnails from `earlier` (the same message as the app sent it), matched by path, else
     /// by position among the earlier ones of the same kind not matched yet (a transcript names images without the
@@ -80,6 +85,14 @@ struct ChatAttachment: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     /// "412 KB" for a chip.
     var sizeText: String { size > 0 ? ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) : "" }
+}
+
+extension [ChatAttachment] {
+    /// The host paths a message names; nil (absent on the wire) without attachments.
+    var attachmentPaths: [String]? {
+        let paths = compactMap(\.path)
+        return paths.isEmpty ? nil : paths
+    }
 }
 
 enum ChatAttachmentError: LocalizedError, Equatable {
@@ -254,29 +267,16 @@ enum ChatAttachmentImage {
 }
 
 extension HelperChat {
-    /// `attachments.put` (helper/PROTOCOL.md): one file into the helper's attachment folder.
-    struct AttachmentUpload: Encodable, Sendable {
-        let name: String
-        let bytes: Data
-    }
-
-    /// `attachments.put`'s reply.
-    struct StoredAttachment: Decodable, Equatable, Sendable {
+    /// A file stored in the host helper's attachment folder (chat.attachment.put).
+    struct StoredAttachment: Equatable, Sendable {
         let path: String
         let name: String
         let kind: String
         let size: UInt64
 
         func attachment(id: String, thumbnail: Data?) -> ChatAttachment {
-            ChatAttachment(id: id, name: name, kind: kind == "image" ? .image : .file, size: Int(size), path: path, thumbnail: thumbnail)
+            ChatAttachment(id: id, name: name, kind: kind == "image" ? .image : .file, size: Int(clamping: size), path: path, thumbnail: thumbnail)
         }
-    }
-
-    /// `attachments.read` (helper/PROTOCOL.md): a stored attachment's bytes, for a thumbnail the app no longer has.
-    struct AttachmentRead: Encodable, Sendable { let path: String }
-    struct AttachmentBytes: Decodable, Sendable {
-        let bytes: Data
-        let size: UInt64
     }
 }
 
@@ -292,3 +292,124 @@ extension HelperChat.Record {
         }
     }
 }
+
+#if canImport(AppKit) || canImport(UIKit)
+/// Thumbnails for attachments a transcript names without one (another device sent them, or the app restarted): read
+/// from the host with `attachments.read` while it keeps the copy, a few at a time, and kept in memory only.
+@MainActor @Observable final class ChatAttachmentThumbnails {
+    #if canImport(AppKit)
+    typealias PlatformImage = NSImage
+    static let capacity = 200
+    #elseif canImport(UIKit)
+    typealias PlatformImage = UIImage
+    static let capacity = 120
+    #endif
+
+    static let shared = ChatAttachmentThumbnails()
+    static let concurrency = 2
+    /// Helper answers that will not change for the same path.
+    static let permanent: Set<String> = ["not_found", "invalid_request", "too_large"]
+
+    private(set) var images: [String: PlatformImage] = [:]
+    @ObservationIgnored private var order: [String] = []
+    @ObservationIgnored private var unavailable: Set<String> = []
+    @ObservationIgnored private var retries: [String: (after: Date, failures: Int)] = [:]
+    @ObservationIgnored private var waiting: [(key: String, path: String, read: @MainActor () async throws -> Data?)] = []
+    @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private let decoded = NSCache<NSString, PlatformImage>()
+    @ObservationIgnored private var generation = 0
+
+    /// The wait before asking again after `failures` transient failures in a row: 5 s, doubling, at most 5 minutes.
+    static func backoff(_ failures: Int) -> TimeInterval { min(300, 5 * pow(2, Double(max(0, failures - 1)))) }
+    static func key(host: UUID, path: String) -> String { host.uuidString + "|" + path }
+
+    /// The attachment's own thumbnail (decoded once), else a host copy already cached under `key`.
+    func image(_ attachment: ChatAttachment, key: String?) -> PlatformImage? {
+        if let data = attachment.thumbnail {
+            let cacheKey = (attachment.id + ":" + String(data.count)) as NSString
+            if let image = decoded.object(forKey: cacheKey) { return image }
+            guard let image = PlatformImage(data: data) else { return nil }
+            decoded.setObject(image, forKey: cacheKey)
+            return image
+        }
+        return key.flatMap { images[$0] }
+    }
+
+    /// Queues a host read for `attachment` under `key`, unless cached, queued, loading, gone, or backing off.
+    func request(_ attachment: ChatAttachment, key: String, path: String, now: Date = Date(), deferPump: Bool = false,
+                 read: @escaping @MainActor () async throws -> Data?) {
+        guard attachment.kind == .image, attachment.thumbnail == nil, asks(key, now: now) else { return }
+        waiting.append((key, path, read))
+        if deferPump { Task { [weak self] in self?.pump() } } else { pump() }
+    }
+
+    /// The attachment's image: its own thumbnail, else one fetched from `host` (requested when `read` is supplied).
+    func image(_ attachment: ChatAttachment, host: UUID?, read: (@MainActor (String) async throws -> Data?)?,
+               now: Date = Date()) -> PlatformImage? {
+        let key = attachment.kind == .image ? host.flatMap { h in attachment.path.map { Self.key(host: h, path: $0) } } : nil
+        if let image = image(attachment, key: key) { return image }
+        if let key, let path = attachment.path, let read {
+            request(attachment, key: key, path: path, now: now, deferPump: true) { try await read(path) }
+        }
+        return nil
+    }
+
+    /// How one read ended (internal for tests): an image, or a failure that is permanent or not.
+    func finish(_ key: String, _ result: Result<PlatformImage, any Error>, now: Date = Date()) {
+        loading.remove(key)
+        switch result {
+        case .success(let image):
+            retries[key] = nil; store(image, for: key)
+        case .failure(let error as HelperFailure) where Self.permanent.contains(error.code):
+            retries[key] = nil; unavailable.insert(key)
+        case .failure(is ChatAttachmentError):
+            retries[key] = nil; unavailable.insert(key)
+        case .failure:
+            let failures = (retries[key]?.failures ?? 0) + 1
+            retries[key] = (now.addingTimeInterval(Self.backoff(failures)), failures)
+        }
+    }
+
+    func store(_ image: PlatformImage, for key: String) {
+        if images[key] == nil { order.append(key) }
+        images[key] = image
+        while order.count > Self.capacity { images.removeValue(forKey: order.removeFirst()) }
+    }
+
+    /// Whether `key` would be read now (tests).
+    func asks(_ key: String, now: Date = Date()) -> Bool {
+        images[key] == nil && !unavailable.contains(key) && !loading.contains(key)
+            && !waiting.contains(where: { $0.key == key })
+            && (retries[key].map { $0.after <= now } ?? true)
+    }
+
+    /// Settings' Remove all data, and tests.
+    func removeAll() {
+        generation &+= 1
+        images = [:]; order = []; unavailable = []; waiting = []; loading = []; retries = [:]
+        decoded.removeAllObjects()
+    }
+
+    private func pump() {
+        while loading.count < Self.concurrency, !waiting.isEmpty {
+            let next = waiting.removeFirst()
+            loading.insert(next.key)
+            let gen = generation
+            Task { [weak self] in
+                let result: Result<PlatformImage, any Error>
+                do {
+                    guard let data = try await next.read() else { throw CancellationError() }
+                    let thumbnail = await Task.detached(priority: .utility) { ChatAttachmentImage.thumbnail(data) }.value
+                    guard let thumbnail, let image = PlatformImage(data: thumbnail) else {
+                        throw ChatAttachmentError.unreadable((next.path as NSString).lastPathComponent)
+                    }
+                    result = .success(image)
+                } catch { result = .failure(error) }
+                guard let self, self.generation == gen else { return }
+                self.finish(next.key, result)
+                self.pump()
+            }
+        }
+    }
+}
+#endif

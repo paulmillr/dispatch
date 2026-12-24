@@ -1,0 +1,19 @@
+{
+ "id": "E2",
+ "title": "server role: application output with joined emoji, a flag, VS16 and a skin-tone modifier",
+ "setup": "server runs `sh -c` printing the bytes below; stock mosh-client 1.4.0 in tmux 3.5a, 40x6, LANG=C.UTF-8",
+ "input": {
+  "application_output_hex": "1b5b481b5b324af09f91a9e2808df09f92bb20f09f87baf09f87b820e29da4efb88f20e298baefb88e20f09f918df09f8fbd2065cc8120656e64",
+  "text": "ESC[H ESC[2J 👩‍💻 🇺🇸 ❤️ ☺︎ 👍🏽 é end"
+ },
+ "observed_stock": {
+  "stock_server_host_bytes_for_the_row_hex": "f09f91a9e2808df09f92bb20f09f87baf09f87b820e29da4efb88f20e298baefb88e20f09f918df09f8fbd2065cc8120656e64",
+  "text": "👩‍💻 🇺🇸 ❤️ ☺︎ 👍🏽 é end",
+  "note": "every code point the application printed is sent, in order, the regional indicator pair adjacent"
+ },
+ "observed_ours": {
+  "host_bytes_hex": "1b5b4bf09f91a920f09f87ba20efbc9f20e298baefb88e20f09f918d2065cc8120656e64",
+  "text": "ESC[K 👩 🇺 ？ ☺︎ 👍 é end"
+ },
+ "behavior": "A stock server keeps every character the application printed (zero-width ones attached to the cell before them, each regional indicator and each skin-tone modifier in a cell of its own) and sends them all, so the stock client shows the row as the application wrote it; ours dropped the joined U+1F4BB, the second regional indicator and the modifier and turned U+2764 U+FE0F into U+FF1F, which changes the row and leaves a lone regional indicator that triggers E1 (the stale ？ after `less` redraws the row)."
+}

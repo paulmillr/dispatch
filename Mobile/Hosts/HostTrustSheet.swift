@@ -14,36 +14,40 @@ struct HostTrustSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    VStack(spacing: 12) {
-                        Image(systemName: mismatch ? "exclamationmark.shield" : "checkmark.shield")
-                            .font(.system(size: 40, weight: .regular))
-                            .foregroundStyle(mismatch ? Color.red : Color.dispatchPink)
-                        Text(mismatch ? "Host key changed" : "Trust this host?")
-                            .font(.title2.bold())
-                        Text(message)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                Group {
+                    Section {
+                        VStack(spacing: 12) {
+                            Image(systemName: mismatch ? "exclamationmark.shield" : "checkmark.shield")
+                                .font(.system(size: 40, weight: .regular))
+                                .foregroundStyle(mismatch ? Color.red : Color.dispatchPink)
+                            Text(mismatch ? "Host key changed" : "Trust this host?")
+                                .font(.title2.bold())
+                            Text(message)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                }
-                .listRowBackground(Color.clear)
+                    .listRowBackground(Color.clear)
 
-                Section {
-                    LabeledContent("Host") { Text(address).monospaced() }
-                    LabeledContent("Algorithm") { Text(request.offer.algorithm).monospaced() }
-                    fingerprint(mismatch ? "Offered" : "Fingerprint", request.offer.fingerprint)
-                    if case .mismatch(let trusted) = request.kind {
-                        fingerprint("Trusted on \(trusted.firstSeen.formatted(date: .abbreviated, time: .omitted))", trusted.fingerprint)
-                    }
-                } footer: {
-                    if !mismatch {
-                        Text("On the host, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints its fingerprint.")
+                    Section {
+                        LabeledContent("Host") { Text(address).monospaced() }
+                        LabeledContent("Algorithm") { Text(request.offer.algorithm).monospaced() }
+                        fingerprint(mismatch ? "Offered" : "Fingerprint", request.offer.fingerprint)
+                        if case .mismatch(let trusted) = request.kind {
+                            fingerprint("Trusted on \(trusted.firstSeen.formatted(date: .abbreviated, time: .omitted))", trusted.fingerprint)
+                        }
+                    } footer: {
+                        if !mismatch {
+                            Text("On the host, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints its fingerprint.")
+                        }
                     }
                 }
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle(request.hostName)
             .navigationBarTitleDisplayMode(.inline)
             .modifier(TrustActionsBar(actions: actions))

@@ -26,7 +26,8 @@ final class IPadLayoutUITests: XCTestCase {
         // The window's size and place outlive the app: every case starts full screen and leaves it so, upright.
         arrange("Fill")
         addTeardownBlock { @MainActor [self] in
-            XCUIDevice.shared.orientation = .portrait
+            // Waits for the turn: mid-turn the window's size is not the screen's, and a full window reads as a small one.
+            if XCUIDevice.shared.orientation != .portrait { rotate(.portrait) }
             if app.state == .runningForeground { arrange("Fill") }
         }
         // A launch that opens a tab waits for it (the strip's mode button, or the stack's).
@@ -42,16 +43,25 @@ final class IPadLayoutUITests: XCTestCase {
     /// The strip's pills (`PadTabPills`: a scroll view when they do not fit).
     private var tabs: XCUIElement { app.descendants(matching: .any)["pad-tabs"] }
 
+    /// The window fills the screen, either way up.
+    private var full: Bool {
+        let screen = springboard.windows.firstMatch.frame.size
+        return window.size == screen || window.size == CGSize(width: screen.height, height: screen.width)
+    }
+
+    /// Turns the iPad; a full window stays full: iPadOS now and then brought back a half an earlier case had left that
+    /// way up.
     private func rotate(_ orientation: UIDeviceOrientation) {
+        let filled = app.state == .runningForeground && full
         XCUIDevice.shared.orientation = orientation
         sleep(2)
+        if filled, !full { arrange("Fill") }
     }
 
     /// iPadOS's window controls: hold Zoom, then a Move & Resize or Fill & Arrange entry ("Fill", "Left", "Top",
     /// "Enter Slide Over"). A full-screen window shows its controls only once it is a window, so it shrinks first.
     private func arrange(_ entry: String) {
-        let screen = springboard.windows.firstMatch.frame.size
-        let full = window.size == screen || window.size == CGSize(width: screen.height, height: screen.width)
+        let full = full
         if entry == "Fill", full { return }
         if full { drag(by: CGVector(dx: -150, dy: -150)) }
         let controls = springboard.descendants(matching: .any)["window-controls:\(MobileUITests.targetBundleIdentifier)"].firstMatch
@@ -64,6 +74,15 @@ final class IPadLayoutUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 5), entry)
         item.tap()
         sleep(2)
+        // A half offers the Home screen for a second app, the window peeking in from its side (iPadOS 27.2): a tap on
+        // it leaves it alone in its half.
+        let peek = window
+        if peek.minX < -10 {
+            springboard.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: peek.maxX / 2, dy: peek.midY)).tap()
+            sleep(2)
+            XCTAssertGreaterThan(window.minX, -10, "\(entry): the window back from the side")
+        }
     }
 
     /// Drags the window's resize grabber (its bottom right corner) by `offset`, in the app's coordinates: SpringBoard
@@ -171,7 +190,8 @@ final class IPadLayoutUITests: XCTestCase {
             XCTAssertTrue(new.waitForExistence(timeout: 5), name)
             XCTAssertTrue(new.isHittable, name)
             XCTAssertLessThanOrEqual(new.frame.maxX - window.minX, Self.sidebar(window.width) + 1, "\(name): in the sidebar")
-            for control in ["Hide sidebar", "Filter", "Edit"] {
+            shot("bar-\(name)")
+            for control in ["Compact sidebar", "Filter", "Edit"] {
                 XCTAssertTrue(app.buttons[control].firstMatch.isHittable, "\(name): \(control) in the bar")
             }
             XCTAssertTrue(app.buttons["New tab"].firstMatch.isHittable, "\(name): the strip's New tab")
@@ -191,13 +211,84 @@ final class IPadLayoutUITests: XCTestCase {
         check("narrowest-\(Int(Self.sidebar(window.width)))")
     }
 
-    /// The tab header's sidebar button hides the sidebar, so the tab spans the window either way up, and brings it
-    /// back where it was.
-    func testTheSidebarHidesAndComesBack() {
+    /// The sidebar's button folds it to the rail, whose discs switch the space and whose button and Agents unfold it; a
+    /// drag of its edge does both ways.
+    func testTheSidebarFoldsToTheRail() {
         launch()
+        let compact = app.buttons["Compact sidebar"], expand = app.buttons["Expand sidebar"]
+        XCTAssertTrue(compact.waitForExistence(timeout: 5))
+        compact.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        let strip = app.otherElements["pad-strip"]
+        XCTAssertEqual(strip.frame.minX - window.minX, 100.5, accuracy: 2, "the tab beside the rail, in the strip's inset")
+        XCTAssertFalse(app.buttons["Space switcher"].exists, "the rail names the space")
+        shot("rail-portrait")
+        rotate(.landscapeLeft)
+        shot("rail-landscape")
+        let spaces = app.buttons.matching(identifier: "rail-space")
+        XCTAssertGreaterThan(spaces.count, 1)
+        let other = spaces.matching(NSPredicate(format: "isSelected == NO")).firstMatch, name = other.label
+        other.tap()
+        let selected = spaces.matching(NSPredicate(format: "isSelected == YES")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertEqual(selected.label, name)
+
+        app.buttons["Agents"].firstMatch.tap()
+        XCTAssertTrue(compact.waitForExistence(timeout: 5), "Agents unfolds it")
+        XCTAssertEqual(app.buttons["pad-section"].label, "Agents")
+        sleep(1)
+        func edge(_ x: CGFloat) -> XCUICoordinate {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: window.height * 0.6))
+        }
+        edge(Self.sidebar(window.width)).press(forDuration: 0.1, thenDragTo: edge(110))
+        XCTAssertTrue(expand.waitForExistence(timeout: 5), "dragged in")
+        sleep(1)
+        edge(84).press(forDuration: 0.1, thenDragTo: edge(300))
+        XCTAssertTrue(compact.waitForExistence(timeout: 5), "dragged out")
+        app.buttons["pad-section"].tap()
+        app.buttons["Spaces"].firstMatch.tap()
+        assertSplit(sidebar: Self.sidebar(window.width))
+
+        compact.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        rotate(.portrait)
+        XCTAssertEqual(expand.frame.midY, strip.frame.midY, accuracy: 1.5, "on the strip's row")
+        let full = expand.frame.minY - window.minY
+        arrange("Top")
+        XCTAssertTrue(expand.isHittable)
+        XCTAssertGreaterThan(expand.frame.minY - window.minY, full + 10, "under the window controls")
+        shot("rail-windowed")
+    }
+
+    /// Held, a space on the rail shows its card: its tabs and its menu. (A case of its own: XCTest waits a minute for an
+    /// open menu's animations.)
+    func testARailSpaceHeldShowsItsCard() {
+        launch()
+        let compact = app.buttons["Compact sidebar"]
+        XCTAssertTrue(compact.waitForExistence(timeout: 5))
+        compact.tap()
+        let space = app.buttons.matching(identifier: "rail-space").firstMatch
+        XCTAssertTrue(space.waitForExistence(timeout: 5))
+        space.press(forDuration: 1.2)
+        for item in ["New tab", "Rename"] { XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 5), item) }
+        shot("rail-card")
+    }
+
+    /// Hide sidebar, held from the sidebar's button.
+    private func hideSidebar() {
+        let button = app.buttons["Compact sidebar"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.press(forDuration: 1)
         let hide = app.buttons["Hide sidebar"]
         XCTAssertTrue(hide.waitForExistence(timeout: 5))
         hide.tap()
+    }
+
+    /// The sidebar's button, held, hides the sidebar, so the tab spans the window either way up, and the strip's brings
+    /// it back where it was.
+    func testTheSidebarHidesAndComesBack() {
+        launch()
+        hideSidebar()
         let show = app.buttons["Show sidebar"]
         XCTAssertTrue(show.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["New space"].firstMatch.isHittable, "the sidebar is out of the window")
@@ -208,7 +299,7 @@ final class IPadLayoutUITests: XCTestCase {
         XCTAssertTrue(show.exists)
         shot("sidebar-hidden-landscape")
         show.tap()
-        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Compact sidebar"].waitForExistence(timeout: 5))
         assertSplit(sidebar: Self.sidebar(window.width))
     }
 
@@ -216,7 +307,7 @@ final class IPadLayoutUITests: XCTestCase {
     /// launch argument naming the tab (`-DispatchSplitMemory YES` lets the sample keep it, as the app does).
     func testALaunchRestoresTheTabAndTheHiddenSidebar() {
         launch(["-DispatchSplitMemory", "YES", "-DispatchTabsShow", "tab:herdr:app:2"])
-        app.buttons["Hide sidebar"].tap()
+        hideSidebar()
         XCTAssertTrue(app.buttons["Show sidebar"].waitForExistence(timeout: 5))
         app.terminate()
         launch(["-DispatchSplitMemory", "YES"])
@@ -224,7 +315,7 @@ final class IPadLayoutUITests: XCTestCase {
         XCTAssertFalse(app.buttons["New space"].firstMatch.isHittable)
         shot("restored-hidden-sidebar")
         app.buttons["Show sidebar"].tap()
-        XCTAssertTrue(app.buttons["Hide sidebar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Compact sidebar"].waitForExistence(timeout: 5))
         app.terminate()
         launch(["-DispatchSplitMemory", "YES"])
         XCTAssertTrue(app.otherElements["pad-strip"].waitForExistence(timeout: 10), "the tab beside the sidebar")
@@ -406,7 +497,7 @@ final class IPadLayoutUITests: XCTestCase {
         arrange("Fill")
         sleep(pause)
         assertSplit(sidebar: Self.sidebar(window.width))
-        app.buttons["Hide sidebar"].tap()
+        hideSidebar()
         sleep(pause)
         app.buttons["Show sidebar"].tap()
         sleep(pause)
@@ -418,11 +509,12 @@ final class IPadLayoutUITests: XCTestCase {
         }
     }
 
-    /// A sheet's bar narrower than the window and away from its leading edge: the system's form sheet.
+    /// A sheet's bar narrower than the window, in its middle and clear of its edges: the system's form sheet.
     private func assertFormSheet(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let frame = element.frame
         XCTAssertLessThan(frame.width, window.width * 0.8, "\(frame) in \(window)", file: file, line: line)
-        XCTAssertGreaterThan(frame.minX - window.minX, 100, "\(frame) in \(window)", file: file, line: line)
+        XCTAssertGreaterThan(frame.minX - window.minX, 60, "\(frame) in \(window)", file: file, line: line)
+        XCTAssertEqual(frame.midX, window.midX, accuracy: 2, "\(frame) in \(window)", file: file, line: line)
     }
 
     /// `MobileSplit`'s iPad rules, restated (the UI tests do not link the app): the sidebar for a window `width` wide,

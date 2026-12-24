@@ -1,10 +1,11 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ClaudeChatIntegrationTests: XCTestCase {
+final class ClaudeChatIntegrationTests: RecordedCase {
     func testLocalDiscoveryComposerThinkingToolsAndExit() async throws { try await walkthrough(exitOnly: false) }
     func testQuitReturnsKeyboardFocusToShell() async throws { try await walkthrough(exitOnly: true, exitCommand: "/quit") }
     func testTypingBeforeChatOpensMovesToTheChatDraft() async throws { try await walkthrough(exitOnly: true, typeahead: true) }
@@ -26,12 +27,12 @@ final class ClaudeChatIntegrationTests: XCTestCase {
         fixture.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/claude_fixture.py").path,
                              "serve", "--state", state.path, "--delay", "0.08"]
         fixture.standardOutput = FileHandle.nullDevice; fixture.standardError = FileHandle.nullDevice
-        let child = try System.Child(fixture)
+        let child = try await System.Child(fixture)
         defer {
-            child.stop()
+            await child.stop()
             print("Claude Chat fixture: " + state.path)
         }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         phaseTimings.begin("runtime_setup")
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -49,7 +50,7 @@ final class ClaudeChatIntegrationTests: XCTestCase {
         func finish() async {
             phaseTimings.begin("teardown")
             window.close(); window.contentView = nil
-            await runtime.stop().value
+            await AppReplay.retire { await runtime.stop().value }
         }
         do {
             let id = workspace.activeTab!.id
@@ -74,7 +75,7 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             func exitToShell() async throws {
                 // Transcript completion can precede the terminal's next idle frame.
                 try await TestSupport.eventually(diagnostic: "Native idle: \(screen())") {
-                    !session.busy && session.activityCheck == nil && ClaudeModelMenu.isEmptyComposer(screen())
+                    !session.busy && ClaudeModelMenu.composerText(screen()) == ""
                 }
                 // Dispatch returns focus only to its key window (TerminalRuntime.focusActive);
                 // another app may have become active during the walkthrough.
@@ -113,9 +114,9 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             runtime.chat.chooseChat(true, session: session)
             // Ready for input: the helper's binding of this agent is live and it reports idle (the agent runs on
             // the helper's pty, not the app view's, so the view's foreground process does not name it).
-            try await TestSupport.eventually(diagnostic: "Claude input readiness: active=\(session.active), process=\(process.alive), busy=\(session.busy), activity=\(String(describing: session.activityCheck))\n\(screen())") {
-                session.active && process.alive && !session.busy && session.activityCheck == nil &&
-                    ClaudeModelMenu.isEmptyComposer(screen())
+            try await TestSupport.eventually(diagnostic: "Claude input readiness: active=\(session.active), process=\(process.alive), busy=\(session.busy)\n\(screen())") {
+                session.active && process.alive && !session.busy &&
+                    ClaudeModelMenu.composerText(screen()) == ""
             }
             if !typeahead { session.draft = "thinking hello from chat" }
             XCTAssertEqual(session.draft, "thinking hello from chat")
@@ -130,7 +131,7 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             XCTAssertEqual(session.model, "dispatch-fixture")
             if exitOnly { try await exitToShell(); await finish(); passed = testRun?.failureCount == 0; return }
             let settingsPath = state.appendingPathComponent("claude-home/settings.json")
-            let savedSettings = try? System.read(settingsPath)
+            let savedSettings = try? await System.read(settingsPath)
             runtime.chat.openModelPicker(session, column: .model)
             try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Claude picker: \(session.modelPicker?.error ?? "none") busy=\(session.busy)\n\(screen())") {
                 session.modelPicker.map { !$0.loading && !$0.models.isEmpty } == true
@@ -157,20 +158,21 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             XCTAssertTrue(capturedConfirmation, "The model-switch confirmation must be visible in the actual popover")
             NSApp.sendEvent(TerminalTestSupport.keyEvent(36, "\r", in: NSApp.keyWindow))
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Claude apply: \(picker.error ?? "none")\n\(screen())") { session.modelPicker == nil }
-            XCTAssertEqual(session.model, ClaudeModelMenu.modelID(detail: model.detail) ?? model.name); XCTAssertEqual(session.effort, "low")
-            XCTAssertEqual(try? System.read(settingsPath), savedSettings, "Chat selection must not change Claude's saved defaults")
+            XCTAssertEqual(session.model, AgentModelMenu.claudeModelID(model.detail) ?? model.name); XCTAssertEqual(session.effort, "low")
+            let got = try? await System.read(settingsPath)
+            XCTAssertEqual(got, savedSettings, "Chat selection must not change Claude's saved defaults")
             try await TestSupport.eventually { runtime.chat.canPickModel(session) }
             runtime.chat.openModelPicker(session, column: .effort)
             let cached = try XCTUnwrap(session.modelPicker)
             XCTAssertFalse(cached.loading); XCTAssertFalse(cached.efforts.isEmpty)
-            XCTAssertNil(ClaudeModelMenu(screen()), "Browsing cached choices must not open the native menu")
+            XCTAssertFalse(screen().contains("Select model"), "Browsing cached choices must not open the native menu")
             cached.close()
             XCTAssertNil(session.modelPicker)
             runtime.chat.openModelPicker(session, column: .effort)
             let effortOnly = try XCTUnwrap(session.modelPicker)
             effortOnly.selectEffort(try XCTUnwrap(effortOnly.efforts.first { $0.effort == "high" }))
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "Effort-only: \(effortOnly.error ?? "none")\n\(screen())") { session.modelPicker == nil }
-            XCTAssertEqual(session.model, ClaudeModelMenu.modelID(detail: model.detail) ?? model.name); XCTAssertEqual(session.effort, "high")
+            XCTAssertEqual(session.model, AgentModelMenu.claudeModelID(model.detail) ?? model.name); XCTAssertEqual(session.effort, "high")
             try await TestSupport.eventually { runtime.chat.canPickModel(session) }
             session.draft = "tool check\nsecond line"
             runtime.chat.submit(session)
@@ -189,9 +191,9 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             XCTAssertEqual(shell.title, "Wait for the Dispatch fixture release")
             XCTAssertEqual(shell.detail?.hasPrefix("while [ ! -e dispatch-shell-release ]"), true)
             XCTAssertFalse(AgentWorkingState.isWorking(session), "A running shell is not the agent's work")
-            try System.write(Data(), to: state.appendingPathComponent("work/dispatch-shell-release"))
+            try await System.write(Data(), to: state.appendingPathComponent("work/dispatch-shell-release"))
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "shells=\(session.shells.map(\.id)) \(screen())") {
-                session.shells.isEmpty && !session.busy && session.activityCheck == nil && session.turns.flatMap(\.items).contains {
+                session.shells.isEmpty && !session.busy && session.turns.flatMap(\.items).contains {
                     $0.kind == .notice && $0.text.contains("Wait for the Dispatch fixture release")
                 }
             }
@@ -207,7 +209,8 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             declined.selectScope(try XCTUnwrap(declined.scope.first { $0.number == 2 }))
             try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Decline: \(declined.error ?? "none")\n\(screen())") { session.modelPicker == nil }
             XCTAssertEqual(session.model, beforeDecline); XCTAssertEqual(session.effort, "high")
-            XCTAssertEqual(try? System.read(settingsPath), savedSettings)
+            let got2 = try? await System.read(settingsPath)
+            XCTAssertEqual(got2, savedSettings)
             try await TestSupport.eventually { !session.busy }
             _ = try await PresentationTestSupport.capture(window, named: "claude-chat", in: "claude-chat-audit")
             session.draft = "thinking first queued turn"
@@ -257,8 +260,8 @@ final class ClaudeChatIntegrationTests: XCTestCase {
                     && session.commandResult?.text.contains(" cost: $") == true
             }
             XCTAssertTrue(session.showChat); XCTAssertNil(session.terminalAttention)
-            XCTAssertFalse(screen().contains("Esc to cancel") || screen().contains("Esc to close"), screen())
-            try await TestSupport.eventually(diagnostic: screen()) { !session.busy && ClaudeModelMenu.isEmptyComposer(screen()) }
+            XCTAssertFalse(screen().lowercased().contains("esc to cancel") || screen().lowercased().contains("esc to close"), screen())
+            try await TestSupport.eventually(diagnostic: screen()) { !session.busy && ClaudeModelMenu.composerText(screen()) == "" }
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             // Compaction waits on the model; its command and summary are not prompts.
             // The title shows at once; Claude's output and the compaction notice follow.
@@ -270,9 +273,10 @@ final class ClaudeChatIntegrationTests: XCTestCase {
             XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .notice && $0.text == "Conversation compacted" })
             XCTAssertEqual(userTexts(), ["new conversation", "/init"])
             try await command("/help") { session.terminalAttention != nil }
-            XCTAssertTrue(screen().contains("Esc to "), screen())
+            // Claude 2.1.352 lowercases its key hints.
+            XCTAssertTrue(screen().lowercased().contains("esc to "), screen())
             TerminalTestSupport.key(53, "\u{1b}", terminal)
-            try await TestSupport.eventually(diagnostic: screen()) { ClaudeModelMenu.isEmptyComposer(screen()) }
+            try await TestSupport.eventually(diagnostic: screen()) { ClaudeModelMenu.composerText(screen()) == "" }
             runtime.chat.chooseChat(true, session: session)
             session.draft = "/resume " + originalID
             runtime.chat.submit(session)

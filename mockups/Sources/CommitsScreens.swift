@@ -72,13 +72,53 @@ struct CommitDetailBody: View {
                     }
                     VStack(spacing: 0) {
                         ForEach(Array(MockGit.commitFiles.enumerated()), id: \.element.id) { index, change in
-                            ChangeRow(change: change, showComments: false, last: index == MockGit.commitFiles.count - 1)
+                            ChangeRow(change: change, last: index == MockGit.commitFiles.count - 1)
                         }
                     }
                     .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 12)
                 }
             }
+    }
+}
+
+/// C2b: the uncommitted changes, opened from the log's first row as a commit is: "Uncommitted changes" with the
+/// branch beside it and the files and counts under it, then CHANGED FILES with the count and totals and the files under
+/// their areas (headings only when more than one area has changes), each opening its diff.
+struct UncommittedDetailScreen: View {
+    var body: some View {
+        PushedShell(back: "Commits", title: "Uncommitted changes") {
+            Text("8 files · +\(MockGit.additions) −\(MockGit.deletions)")
+        } trailing: {
+            Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: Circle())
+        } content: { UncommittedDetailBody() }
+    }
+}
+
+/// The uncommitted changes' body: pushed on the phone, a pane beside the log on an iPad.
+struct UncommittedDetailBody: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    SectionHeader(title: "Changed files", count: MockGit.changes.count)
+                    Counts(add: MockGit.additions, del: MockGit.deletions, font: .system(.footnote, design: .monospaced)).padding(.top, 12)
+                }
+                ForEach([MockChange.Area.staged, .unstaged, .untracked], id: \.rawValue) { area in
+                    let rows = MockGit.changes.filter { $0.area == area }
+                    SectionHeader(title: area.rawValue, count: rows.count)
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, change in
+                            ChangeRow(change: change, last: index == rows.count - 1)
+                        }
+                    }
+                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 12)
+                }
+                Color.clear.frame(height: 24)
+            }
+        }
     }
 }
 

@@ -27,16 +27,16 @@ public enum AlgorithmPolicy {
       self.mac = mac
     }
 
-    /// Every supported algorithm, in the engine's order. SSH negotiates the client's first choice the server also
-    /// has, so the order alone makes a server without strict key exchange land on a mode `check` allows whenever it
-    /// has one, without waiting for its KEXINIT: AES-GCM first (hardware AES, never truncatable), then AES-CTR with
-    /// the encrypt-and-MAC MACs before the encrypt-then-MAC ones, and ChaCha20-Poly1305 last, negotiated only with a
-    /// server that has neither AES mode (and refused then unless strict).
+    /// Prefer authenticated encryption, then AES-CTR with encrypt-then-MAC. Negotiated modes
+    /// that require strict key exchange are still checked before the first method message.
     public static let standard = Preferences(
-      keyExchange: [.mlkem768x25519, .curve25519, .curve25519LibSSH, .ecdhP256, .ecdhP384, .ecdhP521],
-      hostKey: [.ed25519, .ecdsaP256, .ecdsaP384, .ecdsaP521, .rsaSHA512, .rsaSHA256],
-      cipher: [.aes256GCM, .aes128GCM, .aes256CTR, .aes192CTR, .aes128CTR, .chacha20Poly1305],
-      mac: [.hmacSHA256, .hmacSHA512, .hmacSHA256ETM, .hmacSHA512ETM])
+      keyExchange: [.mlkem768x25519, .mlkem1024P384, .mlkem768P256,
+                    .curve25519, .curve25519LibSSH, .ecdhP256, .ecdhP384, .ecdhP521],
+      // Keep established host pins stable when a server adds an ML-DSA host key.
+      hostKey: [.ed25519, .ecdsaP256, .ecdsaP384, .ecdsaP521, .rsaSHA512, .rsaSHA256,
+                .mldsa87P384, .mldsa87, .mldsa65],
+      cipher: [.aes256GCM, .aes128GCM, .chacha20Poly1305, .aes256CTR, .aes192CTR, .aes128CTR],
+      mac: [.hmacSHA256ETM, .hmacSHA512ETM, .hmacSHA256, .hmacSHA512])
 
     /// The KEXINIT key exchange name-list: the methods, then `ext-info-c` and the strict signal.
     public var keyExchangeNames: [String] {

@@ -39,10 +39,12 @@ struct ChatMessageInfo {
         let local = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current)
         let utc = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         let recorded = item.source?.time_ms
+        // A date from a host's activity time near Int64's end rounds past it in milliseconds: never a trap.
+        let milliseconds = (date.timeIntervalSince1970 * 1000).rounded()
         var fields = [
             Field(label: "Local", value: date.formatted(local) + " " + TimeZone.current.identifier),
             Field(label: "UTC", value: date.formatted(utc)),
-            Field(label: "Epoch ms", value: String(recorded ?? Int64((date.timeIntervalSince1970 * 1000).rounded()))),
+            Field(label: "Epoch ms", value: String(recorded ?? Int64(exactly: milliseconds) ?? (milliseconds < 0 ? .min : .max))),
             Field(label: "Time from", value: recorded != nil ? "record time_ms" : "transcript index"),
             Field(label: "Kind", value: item.source?.kind ?? item.kind.rawValue),
             Field(label: "Item", value: item.id),
@@ -106,7 +108,9 @@ extension View {
 }
 
 /// What right-clicking a message's text offers above the text's own menu, as the iPhone's long press does: Copy
-/// Message (its Markdown), Reply on an agent's message, and Info (`ChatMessageInfo`), which opens where the click was.
+/// Message (its Markdown), Reply on an agent's message, Info (`ChatMessageInfo`), which opens where the click was, and
+/// Extend Message: the message at the chat's whole width instead of the 80-character reading column, which Collapse
+/// Message undoes.
 /// Set by the transcript's row (`ChatTranscriptRowView`) for messages; read by the text views (`ChatSelectableText`).
 /// Built and read on the main actor only (the environment's values must be Sendable).
 struct ChatMessageMenu: Equatable, @unchecked Sendable {
@@ -114,11 +118,16 @@ struct ChatMessageMenu: Equatable, @unchecked Sendable {
     let text: String
     var reply: (() -> Void)? = nil
     var info: ChatMessageInfo? = nil
+    /// Extend/Collapse Message: whether the message is at full width, and what changes it; nil where it is not offered.
+    var fullWidth: (on: Bool, set: (Bool) -> Void)? = nil
+    /// The item's title: what choosing it does.
+    static func fullWidthTitle(_ on: Bool) -> String { on ? "Collapse Message" : "Extend Message" }
 
     /// The row and its text: what the items act on. The closures and the info only reach the conversation through
     /// references that stay the same.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.text == rhs.text && (lhs.reply == nil) == (rhs.reply == nil) && (lhs.info == nil) == (rhs.info == nil)
+            && lhs.fullWidth?.on == rhs.fullWidth?.on
     }
 
     func copy() {
@@ -249,7 +258,7 @@ struct ChatMessageDetailsView: View {
     @ViewBuilder private func facts(_ summary: ChatTurnSummary?) -> some View {
         let usage = info.session?.usage
         let model = info.session.map { session in
-            [session.model, session.effort].compactMap { $0 }.joined(separator: " · ")
+            [ChatModelControls.label(for: session.model), session.effort].compactMap { $0 }.joined(separator: " · ")
         }
         if summary?.files.isEmpty == false || usage != nil || model?.isEmpty == false {
             card {
@@ -321,7 +330,7 @@ struct ChatMessageDetailsView: View {
                 .help(step.detail.map { step.title + "\n" + $0 } ?? step.title)
             if step.running {
                 ProgressView().controlSize(.mini)
-            } else if step.kind == .patch, step.additions + step.deletions > 0 {
+            } else if step.kind == .patch, step.additions.adding(saturating: step.deletions) > 0 {
                 Text("+\(step.additions)").foregroundStyle(theme.green)
                 Text("−\(step.deletions)").foregroundStyle(theme.red)
             } else if step.failed {

@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 
 /// Terminal's profiles as Dispatch can take them, one profile at a time, from its preferences (com.apple.Terminal:

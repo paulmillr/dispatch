@@ -67,20 +67,20 @@ public enum SSHTransportError: Error, Sendable, Equatable, LocalizedError {
 
   /// A server without strict key exchange whose only modes Terrapin can truncate (`mode`: "chacha20-poly1305@openssh.com",
   /// "aes256-ctr with hmac-sha2-256-etm@openssh.com").
-  static func tooOld(_ mode: String) -> SSHTransportError {
+  package static func tooOld(_ mode: String) -> SSHTransportError {
     .incompatibleServer("The server's SSH is too old for a safe connection (it offers \(mode) without strict key "
       + "exchange); update the SSH server.")
   }
 
   /// No algorithm of `category` ("key exchange", "host key", "cipher", "MAC", "compression") on both sides.
-  static func noCommonAlgorithm(_ category: String) -> SSHTransportError {
+  package static func noCommonAlgorithm(_ category: String) -> SSHTransportError {
     .incompatibleServer("The server offers no \(category) algorithm this app accepts; update the SSH server or enable "
       + "a current \(category) algorithm on it.")
   }
 
   /// What failed, and what usually fixes it: Tailscale for its names and addresses, Local Network access for a host
   /// on the LAN (iOS answers "no route" when it is denied).
-  static func describe(_ failure: SSHConnectFailure, host: String, port: Int) -> String {
+  package static func describe(_ failure: SSHConnectFailure, host: String, port: Int) -> String {
     let tailscale = host.hasSuffix(".ts.net") || !host.contains(".") && !host.contains(":") || Self.tailscaleAddress(host)
     switch failure {
     case .hostNotFound:
@@ -99,13 +99,13 @@ public enum SSHTransportError: Error, Sendable, Equatable, LocalizedError {
   }
 
   /// 100.64.0.0/10, the range Tailscale gives its devices.
-  static func tailscaleAddress(_ host: String) -> Bool {
+  package static func tailscaleAddress(_ host: String) -> Bool {
     let parts = host.split(separator: ".").compactMap { Int($0) }
     return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
   }
 
   /// A private, link-local or `.local` address: a host on the same network.
-  static func localAddress(_ host: String) -> Bool {
+  package static func localAddress(_ host: String) -> Bool {
     let lower = host.lowercased()
     if lower.hasSuffix(".local") || lower.hasPrefix("fe80:") || lower.hasPrefix("fd") && lower.contains(":") { return true }
     let parts = host.split(separator: ".").compactMap { Int($0) }

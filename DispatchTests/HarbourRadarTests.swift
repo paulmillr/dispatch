@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 /// Nautical's radar layout (HarbourChart): range by how much a tab needs you, bearing by host and space.
-final class HarbourRadarTests: XCTestCase {
+final class HarbourRadarTests: RecordedCase {
     private static let mini = HostID(rawValue: "ssh:mini")
 
     private func vessel(_ status: HarbourVessel.Status, host: HostID = .local, convoy: UUID, inRange: Bool = true) -> HarbourVessel {

@@ -1,0 +1,11 @@
+[package]
+name = "dispatch-protocol-sha256"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+name = "sha256"
+path = "src/lib.rs"

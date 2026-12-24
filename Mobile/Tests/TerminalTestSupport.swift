@@ -11,6 +11,11 @@ struct TerminalCell {
     var wide: Cell.Wide
 }
 
+extension TerminalPresence {
+    /// The active screen's text, as the emulator holds it.
+    var activeText: String { session.locked { String(decoding: session.surface.readText(.active), as: UTF8.self) } }
+}
+
 extension TerminalSession {
     /// A session at a known grid: `columns` x `rows` cells of the default font at scale 3, no padding beyond the
     /// configuration's.
@@ -62,24 +67,6 @@ extension TerminalSession {
     var isAlternate: Bool { locked { surface.terminal.isAlternate } }
 }
 
-extension ScriptedHelper {
-    /// A helper for terminal feeds: answers every request at once except the methods in `open`, which the test answers
-    /// later (`reply`). `attached`: an open attach confirms itself at once (`terminal.attached`), as the helper does, so
-    /// the input, sizes and screens the feed holds until then go out.
-    static func terminal(open: Set<String> = ["terminals.attach"], attached: Bool = true) -> ScriptedHelper {
-        ScriptedHelper { request in
-            if request.method == "terminals.attach", attached, open.contains(request.method) { return .attachedNow }
-            return open.contains(request.method) ? .open : .empty
-        }
-    }
-
-    /// A terminal update on the attach subscription `id`.
-    func notify(_ id: UInt64, _ update: HelperClient.Update, method: String) {
-        notify(id, method, value: try! update.encode())
-    }
-}
-
-/// Collects what a session or a host view sends to the program.
 final class SentBytes: @unchecked Sendable {
     private let lock = NSLock()
     private var bytes = Data()
@@ -108,7 +95,18 @@ enum TerminalTestWindow {
     }
 }
 
-extension ScriptedHelper.Reply {
-    /// An attach the helper confirms at once: `terminal.attached` on the open subscription.
-    static var attachedNow: Self { .notify([("terminal.attached", try! HelperClient.Update.attached.encode())]) }
+@MainActor
+extension TerminalController {
+    /// A fixture owns its keyboard; a previous window must not decide whether this one takes focus.
+    static func testing(feed: any TerminalFeed, configuration: TerminalConfiguration = TerminalConfiguration()) -> TerminalController {
+        let controller = TerminalController(feed: feed, configuration: configuration)
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
+        return controller
+    }
+
+    static func testing(presence: TerminalPresence) -> TerminalController {
+        let controller = TerminalController(presence: presence)
+        controller.hardwareKeyboard = HardwareKeyboard(attached: false)
+        return controller
+    }
 }

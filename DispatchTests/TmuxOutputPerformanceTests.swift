@@ -3,10 +3,10 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class TmuxOutputPerformanceTests: XCTestCase {
+final class TmuxOutputPerformanceTests: RecordedCase {
     func testFindAndLargeOutputKeepNativePaneResponsive() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let tab = try XCTUnwrap(app.workspace.activeTab)
         let terminal = try XCTUnwrap(app.runtime.views[tab.id])
@@ -18,7 +18,7 @@ final class TmuxOutputPerformanceTests: XCTestCase {
         let row = "./build/Build/Intermediates.noindex/Dispatch.build/Debug/Dispatch.build/Objects-normal/arm64/" + String(repeating: "x", count: 40) + ".swift\n"
         let bytes = Data(String(repeating: row, count: 164_549).utf8)
         try bytes.write(to: fixture)
-        defer { try? FileManager.default.removeItem(at: fixture) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: fixture) } }
         // A find over a generated tree as large as the checkout (~30k paths), not the checkout: a recording keeps
         // every path it lists.
         let tree = artifacts.appendingPathComponent("tree")
@@ -30,7 +30,7 @@ final class TmuxOutputPerformanceTests: XCTestCase {
                 FileManager.default.createFile(atPath: folder.appendingPathComponent(String(format: "f%03d.txt", file)).path, contents: nil)
             }
         }
-        defer { try? FileManager.default.removeItem(at: tree) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: tree) } }
 
         var report: [String] = []
         for (name, command) in [
@@ -79,7 +79,7 @@ final class TmuxOutputPerformanceTests: XCTestCase {
         sampler.arguments = [String(ProcessInfo.processInfo.processIdentifier), "5", "1", "-file", artifacts.appendingPathComponent("sample.txt").path]
         sampler.standardOutput = FileHandle.nullDevice; sampler.standardError = FileHandle.nullDevice
         if profiling { try TestSupport.start(sampler) }
-        defer { if profiling, sampler.isRunning { sampler.terminate() } }
+        defer { AppReplay.retire { if profiling, sampler.isRunning { sampler.terminate() } } }
         TerminalTestSupport.send("/bin/cat \(HerdrLaunch.quote(fixture.path)); printf '\\nTMUX_PROFILE_%s\\n' DONE", to: terminal)
         try await TestSupport.eventually(timeout: .seconds(60), interval: .milliseconds(100)) {
             TerminalTestSupport.viewport(terminal: terminal).contains("TMUX_PROFILE_DONE")
@@ -90,8 +90,8 @@ final class TmuxOutputPerformanceTests: XCTestCase {
     }
 
     func testContinuousOutputCanBeInterrupted() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let terminal = try XCTUnwrap(app.runtime.views[try XCTUnwrap(app.workspace.activeTab).id])
         TerminalTestSupport.send("/usr/bin/yes DISPATCH_CONTINUOUS_OUTPUT", to: terminal)

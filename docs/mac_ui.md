@@ -1,0 +1,159 @@
+# Mac interface
+
+What the Mac app shows and how it behaves. The rules behind it that must not break are in
+[architecture](architecture.md); exact sizes, delays and colours are constants in the code, and most behaviour is
+pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](../mockups/README.md).
+
+## Windows, panes and tabs
+
+- **Layouts.** Single, Side by Side, Stacked, Two Above One, Grid, Grid of Six and Grid of Eight (`LayoutPreset`), from
+  the View menu, the layout picker, and ⌃1…4, ⌃6 and ⌃8. A preset moves existing tabs into panes.
+  - Each pane goes into the new pane it overlaps most, the focused one first; panes without a place join their tabs to
+    the one they overlap most; an empty pane takes a hidden tab of the pane that covered its place
+    (`LayoutPreset.arrange`).
+  - A space remembers what each preset held when it was last left (`LayoutMemory`), so rows → grid → rows changes
+    nothing. A tab the user moved in between stays where it was put.
+  - Choosing the layout already shown evens its dividers. A layout that cannot apply beeps and says why
+    (`Workspace.layoutRefusal`).
+  - Six and eight panes need at least 60 × 24 cells each (`LayoutPreset.fits`). The menus hide a layout that would not
+    fit a window filling the screen and disable one that does not fit the window. A layout already applied never
+    changes when its room shrinks: its panes get smaller. Nothing listens for displays.
+- **Splits.** ⌘D and ⇧⌘D make a new tab in the focused tab's folder, in a new pane beside the focused one, up to four
+  panes (`Workspace.splitPane`); in a tmux or herdr space the new tab is a server window. View › Merge Panes joins the
+  innermost split around the focused pane.
+- **Number keys.** With split panes ⌘1…9 focus the panes in reading order. Without, ⌘1…8 select the first eight tabs
+  and ⌘9 the last (`Space.tabShortcutNumber`).
+- **Closing.** What a close selects is the closed item's neighbor in the order shown: the next one or, for the last,
+  the one before (`TabSelection.replacement`). It holds for tabs, server windows, panes and spaces. A tmux or herdr
+  server's own choice does not move the selection (`TabCloseSelectionTests`).
+- **Automatic tab names** (`TerminalTab.displayLabel`, `ContainerTab.displayLabel`, the phone's `MobileTab.label`) take
+  the first of: what Files shows while the tab shows it (`FilesTab.tabName`: the open file with its folder, the folder,
+  the open commit's subject, or "Commits" and the branch); the agent's conversation title; the program's title or the
+  multiplexer's name; the folder at a prompt. Antigravity's own terminal title shows as the conversation it names. A
+  launcher's name (`dispatch-helper launch claude`) shows as the agent, with Chat off too.
+- **Where a tab is.** The host by its name in its colour, then the folder's name (`build-box · app`). The folder is the
+  tab's live one (`Workspace.liveTab`), never a space's launch folder, and none for a plain SSH tab, whose folder this
+  Mac does not know. A folder whose name is the title beside it goes unsaid (`SpaceHoverDetails.distinct`).
+- **Attention banner.** Under the strip, the first agent waiting outside the active terminal. A click shows it, ⌘J
+  steps through the waiting ones, and × hides it until that terminal waits for something new (`AttentionCoordinator`);
+  the sidebar's marks stay.
+- **Terminal menu.** Right-click opens Copy, Paste, Select All, Open Link and Copy Link, Clear Screen, Split Right and
+  Split Down, unless the program reads the mouse, which then gets the click. It has no AutoFill or Services
+  (`TerminalView.showContextMenu`). Clear Screen (⌘K) is disabled in the alternate screen and in a tmux or herdr tab,
+  whose history is the server's.
+- **One window.** Its close button, Close Window and Quit (⌥⌘W) detach every space and quit, after the close
+  confirmation.
+
+## Sidebar
+
+- **Colour.** `SidebarFill` paints the sidebar in the background the terminal and chat share, only while the scheme is
+  as dark or light as the app: the sidebar's text keeps the app's palette, which would otherwise be unreadable. The
+  column stays opaque under a translucent terminal.
+- **Vertical tabs** (Settings › General › Tabs & spaces, `Preferences.verticalTabs`) is presentation only: spaces,
+  panes, tabs, layouts and every command work as with strips. No pane has a strip; each pane's mode switch floats at
+  its top-right corner.
+  - The sidebar goes into the shown space (`SpaceTabsList`): a bar with the sidebar toggle and New Tab, the space's
+    name (its menu), host and folder, then a row per tab, under a heading per pane or window group while split. A
+    server window's panes are lines under its row.
+  - Back and a search list the spaces, with "+ space" under the list; in tree order a host's heading has a + under the
+    pointer. Which list shows (`sidebarListsSpaces`) is view state, never saved.
+  - An offline host's heading has one ✕, after its name, that removes the host and its cached spaces from the sidebar
+    (`HostInformationButton`); the host's mark at the end only opens its widget.
+  - Hover on headings comes from an AppKit tracking area (`PointerTracker`): the heading's AppKit controls hide it from
+    SwiftUI's `onHover`.
+- **Sidebar rail.** Dragged under halfway between its rail and its minimum, the sidebar snaps to a rail of discs, one
+  per space (`SpaceSidebar.railBody`); dragged out past that point it returns to the column. The column's width is kept
+  meanwhile (`WindowState.sidebarRail`). ⌘\ hides and shows either.
+  - A disc keeps a column row's ways: click, drag, drop, the space menu. Its activity is a badge, at the same place
+    whether the space is selected or not (`SpaceRailDisc`).
+  - With Vertical tabs the selected space's tabs are chips in a tray under its disc (`RailTabsTray`), which then carry
+    the badges.
+  - Under the pointer a card names the space or tab (`SpaceHoverDetails.rail`), with a ✕ that closes it or detaches a
+    server's session. A card's panel never becomes key, and stays while the pointer crosses the gap to it.
+  - At the foot one disc stands for the hosts (`RailHostsButton`), with a dot while one is disconnected. Hovering or a
+    click shows every host's CPU, memory and disk in a non-activating panel, sampled only while it shows.
+  - Beside the rail the content lays out as with the sidebar hidden, with the title row across both. In full screen the
+    rail leads with the sidebar toggle, and full screen's edge-reveal button stays hidden, or a second toggle would
+    draw over it.
+- **Hover.** Under the pointer a control shows a faint fill in its own shape (`HoverFill`), nothing while disabled. The
+  cursor stays the arrow on every control: only links, text and resize handles change it. An action is a button, never
+  link-coloured text.
+
+## Chat
+
+- **Composer footer.** One row in words, or one row with every optional item folded at once
+  (`ChatView.FooterDensity`). Only a pane too narrow for that takes two rows. A folded item keeps its help and
+  shortcut.
+- **Model and effort picker.** Two lists, in the agent's order (Pi's by name), with a search field past 15 models.
+- **Permission cards.** One waits at the end of the transcript. Answered, it is history: it follows the step it was
+  about, or what the agent had last written when it asked, and never the whole turn (`PendingApproval.receiptIndex`,
+  the iPhone's too).
+- **Reply placeholder.** Half a second after a prompt, once the agent acknowledged it, an empty bubble shows the
+  activity where the reply will be, while the footer's dims; one light moves at a time. Scrolled out of view, it hands
+  the activity back to the footer. Not for a steered message, with Reduce Motion or in the radio log. In Low Power Mode
+  nothing laps (`MotionRate.decorates`).
+- **Thinking fold.** The group's header counts thoughts apart ("4 steps, 1 thought"). It folds 1.2 s after the turn
+  ends; Reduce Motion, Low Power Mode and turns out of view fold without animation.
+- **Typed reveal.** Codex's and Pi's streamed replies, and Pi's thinking, type about 0.3 s behind what has arrived,
+  faster as more waits, pausing at punctuation, with an accent caret. A Claude Code or Antigravity message that would
+  type within 2 s does so too; a longer one shows at once. Code shows by line and tables by row. Everything else shows
+  at once: history, other turns, messages shown again, and everything with Reduce Motion.
+- **Message actions.** Right-clicking a message has Copy Message (its Markdown), Reply, Info, and for an agent's message
+  Extend Message, which shows it at the chat's whole width; the content never re-wraps while the border moves.
+  - A drag selects across a message's blocks as through one text, never into another message (`ChatMessageSelection`).
+  - Info (also a click on the message's time) shows who and when, the raw message, the turn's outcome, changes, tokens
+    and steps (`ChatMessageDetailsView`). Before macOS 26 the menu has Copy Message and Reply only.
+- **Attachments.** While files are dragged over the pane the composer grows to its top (`ChatComposerDropWell`) and
+  shows them as chips, the host they go to, or that they pass a message's limit.
+
+### Composer keys
+
+| Key | Does |
+| --- | --- |
+| ⏎ | Sends in compact mode; a new line in editor mode, except that a one-line agent command is sent |
+| ⌥⏎, ⇧⏎ | New line, without changing mode |
+| ⌘⏎, ⌃⏎ | Sends from either mode |
+| ⌥⌘⏎ | The other send: steer by default, queue when Settings makes ordinary send steer. Holding ⌥⌘ shows it on the button |
+| ⏎ or Tab with the command list open | Takes the highlighted command, unless the draft already is it |
+| ↑ in an empty compact draft | Selects a queued message: then ⌥⌘⏎ sends it, E edits it, ⌘⌫ deletes it |
+| ⌘E, or a multiline paste | Editor mode |
+| Esc | Leaves a queue selection or edit first. While the agent works, two presses within a second stop it; while idle it leaves editor mode |
+| ⇧⌘⏎, ⇧⌘⌫ | Allow Once and Deny the newest pending permission card, from anywhere in the pane |
+| ⏎, Esc in a question form | Next, then Send Answers; Skip while nothing is answered |
+| ⌃D twice in an empty compact draft | Quits an idle agent and closes the tab ([integrations](integrations.md#tmux-and-herdr)); shows Terminal while it works |
+| Tab, ⇧Tab | Indent and outdent the selected lines |
+
+A row under the pointer shows its buttons but takes no keys. The tab and space steps (⌘[ ] and ⇧⌘[ ] by default) and
+⌘/ always reach the app; in editor mode only ⌘D and ⌘P stay the editor's
+(`ChatEditorTextView.reservesMultilineShortcut`).
+
+## Files and Commits
+
+- **Switching.** The strip's mode button names the mode shown and opens the menu of the four: Terminal, Chat, Files,
+  Commits (⌃⌘1…4). ⇧⌘C, ⇧⌘F and ⇧⌘L switch at once; on its own mode each goes back to where Files was entered from
+  (`FilesCoordinator.leaveFiles`).
+- **Focus.** A click anywhere in an unfocused pane's Files or Commits focuses the pane and still does what it does
+  there (`PaneClickFocus`): these are AppKit views whose clicks SwiftUI's taps never see.
+- **One view or two** (`FilesView.shape`). In a space of four panes or more, one view at a time. Otherwise side by side
+  from 900 pt wide, the list over its detail when narrower and at least 560 pt tall, else one view. The header's toggle
+  and ⌥⌘P override it for the tab wherever both fit (`FilesView.fitsBoth`).
+  - Side by side the list takes 35% (320–520 pt) until its divider is dragged; a double-click resets it.
+  - With one view, a chosen row shows its detail in the list's place; Back (the header's name) and esc return, and ↑ ↓
+    step through the commits. A commit's file opens its diff one level deeper.
+  - Under 900 pt, diffs wrap and number their lines in one gutter.
+- **Commit detail.** A summary (three lines, then More) and the files stand over the picked file's diff. The line
+  between them drags, and its height holds for the tab and for tabs without one.
+- **Preview.** Wrap and line numbers are the preview's buttons, hidden files the list header's eye (⇧⌘.); each holds
+  for the tab. Text whose encoding can be told shows as text with the encoding named; other bytes show as hex.
+- **Markdown preview.** A Markdown file opens rendered, in a column at most 36 em wide; the eye button switches the tab
+  to source. A heading's chevron folds its section, and the outline button lists the headings. Find shows every
+  section while it has a query.
+- **Diffs.** The header copies the whole diff, a hunk's right click the hunk. ⌘F finds in a diff while it has the
+  keyboard, else filters the list. A signature reads "Verified", "Signed · key not certified" or "Checking…".
+- **Copying out.** Copy (⌘C), Copy Path (⌥⌘C), Copy scp Command (a host's rows, `FilesScpCommand`), Download…, and
+  Reveal in Finder for this Mac's rows. A drag within a list copies only with ⌥; a plain one is refused and says so.
+- **Commits' filter** (`GitLogFilterMenu`). The current branch, all branches, another branch, or Only tagged commits.
+  It is kept with the tab.
+- **Uncommitted changes.** Commits' first row while the working tree has changes and the log shows the checked-out
+  branch or all branches. Its files are grouped Staged, Unstaged and Untracked; a path changed in two areas is listed
+  in each.

@@ -13,7 +13,7 @@ struct WatchNoticeContent: Equatable {
 
 extension WatchNotice {
     /// The banner's words at `now` (docs/watch.md, Behaviour, States): a title short enough for one or two lines on a
-    /// 42 mm screen, then the reason (`WatchFailure.phoneLocked`'s wording, split).
+    /// 42 mm screen, then the reason.
     func content(now: Date) -> WatchNoticeContent {
         switch self {
         case .waiting:
@@ -22,9 +22,6 @@ extension WatchNotice {
         case .unreachable(let since):
             WatchNoticeContent(symbol: "iphone.slash", title: "iPhone out of reach",
                                detail: "Updated \(WatchTime.ago(since, now: now))", short: "Updated \(WatchTime.ago(since, now: now))")
-        case .phoneLocked:
-            WatchNoticeContent(symbol: "lock.fill", title: "Unlock your iPhone",
-                               detail: "Dispatch can't reach your hosts while it's locked.")
         case .openPhone:
             WatchNoticeContent(symbol: "iphone", title: "Open Dispatch on your iPhone",
                                detail: "It can't read its trusted host keys.", short: "Open Dispatch on iPhone")

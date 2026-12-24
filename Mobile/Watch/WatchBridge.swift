@@ -75,8 +75,6 @@ final class WatchBridge: NSObject {
     /// The hosts' statistics the snapshot carries (`WatchStatsSource`): `WatchHostStatsFeed` over the hosts' own stores
     /// (`MobileComposition.app()`); nil, none.
     var stats: (any WatchStatsSource)?
-    /// Reviews just sent with an open Undo (the Review tab posts them, docs/watch.md, Review sent).
-    let reviews: WatchReviewEvents
     /// The last snapshot handed to the session, `generated` cleared: an equal one is not sent again.
     private(set) var pushed: WatchSnapshot?
     /// The last snapshot built, before fitting (requests answer with a fresh one).
@@ -118,8 +116,6 @@ final class WatchBridge: NSObject {
         self.backgroundTask = backgroundTask
         self.backgroundRemaining = backgroundRemaining
         let hosts = composition.hosts
-        let reviews = WatchReviewEvents(clock: clock)
-        self.reviews = reviews
         server = WatchRequestServer(composition: composition, hold: { [weak hosts] id in
             guard let hosts else { return }
             let before = hosts.session(id).map { "\($0.link)" } ?? "none", started = ContinuousClock.now
@@ -129,7 +125,7 @@ final class WatchBridge: NSObject {
         }, show: { [weak composition] key in
             guard let composition else { return .unavailable }
             return await WatchBridge.show(key, in: composition)
-        }, reviews: reviews)
+        })
         super.init()
         // Synchronously, before anything else: a request that launched the app is delivered once this returns.
         session.activate(delegate: self)
@@ -157,8 +153,8 @@ final class WatchBridge: NSObject {
     /// The snapshot as the phone shows it now.
     func buildSnapshot() -> WatchSnapshot {
         guard let composition else { return WatchSnapshot(generated: clock(), phone: WatchPhone(), hosts: []) }
-        let snapshot = WatchSnapshotBuilder(composition: composition, protectedDataAvailable: protectedDataAvailable, stats: stats,
-                                            reviews: reviews).build(at: clock())
+        let snapshot = WatchSnapshotBuilder(composition: composition, protectedDataAvailable: protectedDataAvailable, stats: stats)
+            .build(at: clock())
         built = snapshot
         return snapshot
     }

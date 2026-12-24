@@ -1,16 +1,18 @@
+import DispatchCore
 import Foundation
+import DispatchLink
 import XCTest
 @testable import DispatchApp
 
 /// The transfer engine against two in-memory hosts: what it plans, what reaches the target, what a cancel or a
 /// failure leaves behind (nothing), and what the rows say. No helper, no window, no wall-clock sleeps.
 @MainActor
-final class FileTransferEngineTests: XCTestCase {
+final class FileTransferEngineTests: RecordedCase {
     private var coordinator = FilesCoordinator { nil }
     /// The dismissal sleeps the engine asked for, by name.
     private var sleeps: [(duration: Duration, name: String)] = []
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         coordinator = FilesCoordinator { nil }
         sleeps = []
     }
@@ -524,7 +526,7 @@ final class FileTransferEngineTests: XCTestCase {
     func testABrokenHelperStreamMidWindowCanBeRetried() async throws {
         let (source, target) = hosts()
         source.file("/src/tree/a.txt", "a")
-        source.thrown["read"] = HelperWire.Failure.truncated
+        source.thrown["read"] = LinkError.malformed
         let engine = engine()
         let transfer = engine.copy(items: ["/src/tree"], from: source, to: target, directory: "/dst",
                                    in: session(target), kind: .copyIn)
@@ -646,6 +648,24 @@ final class FileTransferEngineTests: XCTestCase {
         coordinator.forget(failing.id)
         try await TestSupport.eventually { engine.runCount == 0 }
         XCTAssertEqual(target.text("/dst/a.txt"), "old")
+    }
+
+    /// Files copied from a host to this Mac land without execute permission; copies the other way, between hosts and
+    /// within this Mac keep it.
+    func testOnlyCopiesFromAHostToThisMacLoseExecutePermission() async throws {
+        let first = FilesEndpoint.remote(SSHConnectionID()), second = FilesEndpoint.remote(SSHConnectionID())
+        for (from, to, mode) in [(first, .local, 0o644), (.local, first, 0o755), (first, second, 0o755), (.local, .local, 0o755)]
+            as [(FilesEndpoint, FilesEndpoint, UInt32)] {
+            let source = FakeFilesSource(endpoint: from, hostLabel: from.isLocal ? nil : "homelab")
+            let target = FakeFilesSource(endpoint: to, hostLabel: to.isLocal ? nil : "archive")
+            target.directory("/dst")
+            source.file("/src/tree/run.sh", "#!/bin/sh\n", mode: 0o755)
+            let transfer = engine().copy(items: ["/src/tree"], from: source, to: target, directory: "/dst", in: session(target),
+                                         kind: .copyIn)
+            try await settle(transfer)
+            XCTAssertEqual(transfer.stage, .done)
+            XCTAssertEqual(target.node("/dst/tree/run.sh")?.mode, mode, "\(from) to \(to)")
+        }
     }
 
     // MARK: Rows
@@ -903,16 +923,12 @@ final class GatedFilesSource: FilesSource, @unchecked Sendable {
         try await inner.dropArchive(transfer: transfer)
     }
 
-    func openUnpack(transfer: String, target: String, policy: ConflictPolicy, names: [String], parent: FileIdentity,
-                    replacements: [String: FileIdentity]) async throws -> UnpackTransfer {
+    func openUnpack(transfer: String, target: String, policy: ConflictPolicy, names: [String], packed: PackedArchive, parent: FileIdentity,
+                    replacements: [String: FileIdentity], stripExecutable: Bool) async throws -> UnpackTransfer {
         await gate("unpack.open")
-        return try await inner.openUnpack(transfer: transfer, target: target, policy: policy, names: names,
-                                          parent: parent, replacements: replacements)
+        return try await inner.openUnpack(transfer: transfer, target: target, policy: policy, names: names, packed: packed,
+                                          parent: parent, replacements: replacements, stripExecutable: stripExecutable)
     }
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-        try await inner.git(path, args: args, limit: limit)
-    }
-
     func writeUnpack(transfer: String, data: Data) async throws -> UInt64 {
         await gate("unpack.write")
         return try await inner.writeUnpack(transfer: transfer, data: data)
@@ -921,6 +937,21 @@ final class GatedFilesSource: FilesSource, @unchecked Sendable {
     func closeUnpack(transfer: String, commit: Bool) async throws -> UnpackResult {
         await gate("unpack.close")
         return try await inner.closeUnpack(transfer: transfer, commit: commit)
+    }
+
+    func createDirectory(_ path: String) async throws {
+        await gate("mkdir")
+        try await inner.createDirectory(path)
+    }
+
+    func moveItem(_ path: String, to target: String) async throws {
+        await gate("move")
+        try await inner.moveItem(path, to: target)
+    }
+
+    func removeItem(_ path: String) async throws {
+        await gate("remove")
+        try await inner.removeItem(path)
     }
 }
 

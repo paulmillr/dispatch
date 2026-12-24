@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// A folder's summary (F2d): its items, size, when it changed and its path, with Open folder (pins it as the

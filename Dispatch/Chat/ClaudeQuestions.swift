@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -14,7 +15,9 @@ struct ClaudeQuestions: Equatable {
         let header: String
         let options: [Option]
         let multiple: Bool
-        var id: String { text }
+        /// The helper's id for the question: a form may ask the same text twice, and each keeps its own answer.
+        var key: String? = nil
+        var id: String { key ?? text }
     }
     let questions: [Question]
 
@@ -22,7 +25,7 @@ struct ClaudeQuestions: Equatable {
     init(_ questions: [Question]) { self.questions = questions }
 
     func accepts(_ answers: [String: String]) -> Bool {
-        Set(answers.keys) == Set(questions.map(\.text))
+        answers.count == questions.count && Set(answers.keys) == Set(questions.map(\.id))
             && answers.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 $0.utf8.count <= 8192 && !$0.unicodeScalars.contains(where: { $0.value == 0 }) }
     }
@@ -63,7 +66,8 @@ final class ClaudeQuestionDraft {
         let labels = question.options.filter { selected[question.id, default: []].contains($0.label) }.map(\.label)
         return labels.isEmpty ? nil : labels.joined(separator: ", ")
     }
+    /// One display answer per question ID, including prompts with identical text.
     var answers: [String: String] {
-        Dictionary(uniqueKeysWithValues: questionnaire.questions.compactMap { question in answer(question).map { (question.text, $0) } })
+        Dictionary(questionnaire.questions.compactMap { question in answer(question).map { (question.id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 }

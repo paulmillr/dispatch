@@ -7,13 +7,13 @@ import XCTest
 /// composer (M5e) and the terminal (M6a), drawn in an iPhone 17 sized window and attached to the result bundle
 /// (`<screen>-<scheme>`). The terminal keeps its own dark theme in light; its capsule follows the terminal.
 @MainActor
-final class AppearanceScreenshotTests: XCTestCase {
+final class AppearanceScreenshotTests: RecordedCase {
     private var window: UIWindow?
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         window?.isHidden = true
         window = nil
-    }
+    } }
 
     private func shoot(_ name: String, _ view: some View, settle: Duration = .milliseconds(600)) async throws {
         for (scheme, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
@@ -53,6 +53,8 @@ final class AppearanceScreenshotTests: XCTestCase {
 
     func testTerminal() async throws {
         let output = Data(String(repeating: "\r\n", count: 60).utf8) + TerminalFixtures.viteDev
-        try await shoot("M6a", TerminalSegmentView(feed: ScriptedTerminalFeed(output: output)), settle: .seconds(1))
+        let terminal = try await TestSupport.fixtureTerminal()
+        try await terminal.output(output)
+        try await shoot("M6a", TerminalSegmentView(feed: terminal.feed), settle: .seconds(1))
     }
 }

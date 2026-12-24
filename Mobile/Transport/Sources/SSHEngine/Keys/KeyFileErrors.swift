@@ -26,7 +26,7 @@ public enum KeyFileRefusal: String, Sendable, CaseIterable {
   case publicKey = "this is a public key: choose the private key file"
   /// Another vendor's private key format (`SSH2 ENCRYPTED PRIVATE KEY`, ssh.com).
   case foreignFormat = "this key file format is not supported"
-  /// A key type other than Ed25519, ECDSA P-256/384/521 and RSA (secp256k1, X25519, Ed448, RSA-PSS, ...).
+  /// An unsupported key type (secp256k1, X25519, Ed448, RSA-PSS, ...).
   case keyType = "this key type is not supported"
   /// An `openssh-key-v1` cipher ssh-keygen no longer writes (3des-cbc) or no implementation knows.
   case cipher = "the key file's cipher is not supported"

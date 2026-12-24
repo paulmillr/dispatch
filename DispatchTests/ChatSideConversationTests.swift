@@ -4,11 +4,11 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatSideConversationTests: XCTestCase {
+final class ChatSideConversationTests: RecordedCase {
 
     func testBlockingQuestionsPreserveChoiceAndCustomAnswers() throws {
         let chat = ChatCoordinator(enabled: true)
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = chat.session(for: System.uuid())
         session.sessionID = "parent"
         session.helper = HelperChat(terminal: 0)
@@ -40,7 +40,7 @@ final class ChatSideConversationTests: XCTestCase {
                 options: [.init(id: "allow", label: "Allow", detail: nil), .init(id: "deny", label: "Deny", detail: nil)],
                 multiple: false, custom: false, blocks: [.init(kind: "code", language: "json", text: operation, path: nil)])
             side.receive(.interaction(.init(id: id, key: nil, approval: true, blocking: true, questions: [question], turn: nil, record: nil)))
-            XCTAssertEqual(side.permission, .init(title: title, operation: operation, language: "json"))
+            XCTAssertEqual(side.permission, .init(id: id, title: title, operation: operation, language: "json"))
             side.receive(.interaction(.init(id: id, key: nil, approval: true, blocking: true, questions: [], turn: nil, record: nil)))
             XCTAssertNil(side.permission)
         }
@@ -51,9 +51,29 @@ final class ChatSideConversationTests: XCTestCase {
         side.close()
     }
 
+    /// An answer names the request the user saw; one that replaced it under the tap is not answered by it.
+    func testAnAnswerGoesOnlyToTheRequestThatWasShown() throws {
+        let side = ChatSideConversation(mode: .side, parentID: "parent", agentID: "fixture", model: "fixture")
+        func request(_ id: String, _ text: String) -> HelperChat.Interaction {
+            .init(id: id, key: nil, approval: true, blocking: true,
+                  questions: [.init(id: "q-" + id, header: "Bash", text: text, secret: false,
+                                    options: [.init(id: "allow", label: "Allow", detail: nil), .init(id: "deny", label: "Deny", detail: nil)],
+                                    multiple: false, custom: false, blocks: nil)], turn: nil, record: nil)
+        }
+        side.receive(.interaction(request("first", "ls")))
+        let shown = try XCTUnwrap(side.permission)
+        XCTAssertEqual(shown.id, "first")
+        side.receive(.interaction(request("second", "rm -rf ~/fixture")))
+        side.resolvePermission(true, shown: shown.id)
+        XCTAssertEqual(side.permission?.id, "second", "the tap on the first request answered the second")
+        XCTAssertEqual(side.permission?.operation, "rm -rf ~/fixture")
+        side.resolvePermission(false, shown: "second")
+        XCTAssertNil(side.permission)
+    }
+
     func testLateRepliesCannotReopenClosedSheetOrEnterParent() {
         let chat = ChatCoordinator(enabled: true)
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let parent = chat.session(for: System.uuid())
         let side = ChatSideConversation(mode: .btw, parentID: "parent", agentID: "fixture", model: "fixture")
         parent.sideConversation = side
@@ -120,14 +140,12 @@ final class ChatSideConversationTests: XCTestCase {
         side.effort = "xhigh"
         // The main footer's label for the model (no vendor prefix), and no agent name: the main footer shows none.
         XCTAssertEqual(ChatSideSheet.readout(side), ChatModelControls.label(for: "claude-fable-5-2") + " · xhigh")
-        XCTAssertEqual(ChatSideSheet.readout(side), "fable-5.2 · xhigh")
-        side.steps = 3
-        XCTAssertEqual(ChatSideSheet.readout(side), "fable-5.2 · xhigh · 3 steps")
+        XCTAssertEqual(ChatSideSheet.readout(side), "fable 5.2 · xhigh")
         // A known model without a reported effort is on its default, as the main footer says.
-        side.effort = nil; side.steps = 0
-        XCTAssertEqual(ChatSideSheet.readout(side), "fable-5.2 · default")
+        side.effort = nil
+        XCTAssertEqual(ChatSideSheet.readout(side), "fable 5.2 · default")
         let pi = ChatSideConversation(mode: .side, parentID: "parent", agentID: "pi", model: "fixture-model")
-        XCTAssertEqual(ChatSideSheet.readout(pi), "fixture-model")
+        XCTAssertEqual(ChatSideSheet.readout(pi), "fixture model")
     }
 
     func testModesHaveSeparatePermissionBoundaries() throws {
@@ -137,14 +155,14 @@ final class ChatSideConversationTests: XCTestCase {
     }
 
     func testRealCodexForkKeepsSideReplyOutOfMainThread() async throws {
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-side-", delay: 0.01, hooks: false,
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-side-", delay: 0.01, hooks: false,
             state: URL(fileURLWithPath: "/tmp/dispatch-q-" + System.uuid().uuidString.prefix(8)))
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let configURL = fixture.state.appendingPathComponent("codex-home/config.toml")
-        let config = try String(decoding: try System.read(configURL), as: UTF8.self)
-        try System.write(Data(config.replacingOccurrences(of: "[features]\n", with: "[features]\ndefault_mode_request_user_input = true\n").utf8),
+        let config = try String(decoding: try await System.read(configURL), as: UTF8.self)
+        try await System.write(Data(config.replacingOccurrences(of: "[features]\n", with: "[features]\ndefault_mode_request_user_input = true\n").utf8),
                          to: configURL)
         let socket = fixture.state.appendingPathComponent("codex.sock")
         // The parent (its app-server and its terminal) runs in a zone of its own: its sides must run in it too, not in
@@ -156,14 +174,14 @@ final class ChatSideConversationTests: XCTestCase {
         server.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/codex_fixture.py").path,
             "app-server", "--state", fixture.state.path, "--codex", fixture.binary, "--remote", "unix://" + socket.path]
         server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
-        let child = try System.Child(server)
-        defer { child.stop() }
-        try await TestSupport.eventually(timeout: .seconds(10)) { System.exists(socket) }
+        let child = try await System.Child(server)
+        defer { await AppReplay.retire { await child.stop() } }
+        try await TestSupport.eventually(timeout: .seconds(10)) { await System.exists(socket) }
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true, liquidGlass: false)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
         try await app.attach(); try await app.ready()
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         let terminal = try XCTUnwrap(runtime.views[id])
@@ -194,7 +212,8 @@ final class ChatSideConversationTests: XCTestCase {
             XCTAssertNil(side.failure)
             XCTAssertTrue(side.messages.contains { !$0.user && $0.text.contains("side-only question") })
             if mode == .btw {
-                let body = try XCTUnwrap(CodexTestSupport.conversationRequests(in: fixture.state).last?["body"] as? [String: Any])
+                let got = try await CodexTestSupport.conversationRequests(in: fixture.state)
+                let body = try XCTUnwrap(got.last?["body"] as? [String: Any])
                 func names(_ value: Any) -> [String] {
                     if let values = value as? [Any] { return values.flatMap(names) }
                     if let object = value as? [String: Any] {
@@ -241,7 +260,8 @@ final class ChatSideConversationTests: XCTestCase {
             try await TestSupport.eventually(timeout: .seconds(15)) { !side.busy && side.questions.isEmpty }
             XCTAssertEqual(side.draft, "preserved side draft")
             XCTAssertEqual(side.messages.filter { $0.user && $0.text.contains("Custom side answer λ") }.count, 1)
-            let answered = try XCTUnwrap(CodexTestSupport.conversationRequests(in: fixture.state).last?["body"] as? [String: Any])
+            let got2 = try await CodexTestSupport.conversationRequests(in: fixture.state)
+            let answered = try XCTUnwrap(got2.last?["body"] as? [String: Any])
             let input = String(decoding: try JSONSerialization.data(withJSONObject: answered["input"] ?? []), as: UTF8.self)
             XCTAssertTrue(input.contains("Custom side answer λ"))
             XCTAssertFalse(session.turns.flatMap(\.items).contains { $0.text.contains("DISPATCH_SIDE_QUESTION") || $0.text.contains("Custom side answer") })
@@ -266,7 +286,8 @@ final class ChatSideConversationTests: XCTestCase {
             guard let text = value as? String else { return [] }
             return text.components(separatedBy: "<timezone>").dropFirst().compactMap { $0.components(separatedBy: "</timezone>").first }
         }
-        XCTAssertEqual(Set(try CodexTestSupport.conversationRequests(in: fixture.state).flatMap { zones($0["body"] ?? []) }), [zone])
+        let got3 = try await CodexTestSupport.conversationRequests(in: fixture.state)
+        XCTAssertEqual(Set(try got3.flatMap { zones($0["body"] ?? []) }), [zone])
         try await TestSupport.eventually(timeout: .seconds(15)) { session.helper != nil && !session.busy }
         session.draft = "DISPATCH_SIDE_QUESTION main"
         runtime.chat.sendFromComposer(session)
@@ -279,7 +300,7 @@ final class ChatSideConversationTests: XCTestCase {
         let capture = try await PresentationTestSupport.capture(app.window, named: "main-question", in: "btw-queue-validation")
         XCTAssertTrue(try capture.text().contains("Codex has a question"))
         NSApp.sendEvent(TerminalTestSupport.keyEvent(36, "\r", in: app.window, modifiers: .command))
-        try await TestSupport.eventually(timeout: .seconds(3)) { mainQuestion.submitted }
+        try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "⌘⏎ sent nothing: index \(mainQuestion.index), canSubmit \(mainQuestion.actions.canSubmit), answers \(mainQuestion.answers?.count ?? -1), first responder \(String(describing: app.window.firstResponder)), key \(app.window.isKeyWindow), draft \(session.draft)") { mainQuestion.submitted }
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.isEmpty && !session.busy }
         XCTAssertEqual(session.draft, "unfinished main draft")
         try await TestSupport.eventually(timeout: .seconds(15)) {
@@ -289,8 +310,12 @@ final class ChatSideConversationTests: XCTestCase {
         runtime.chat.sendFromComposer(session)
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.contains { $0.questions.count == 1 } }
         let terminalQuestion = try XCTUnwrap(session.questions.first)
-        // Answered in Codex's own menu: option 2.
+        // Answered in Codex's own menu: option 2, once it is drawn (Codex 0.178 reports the question first).
         runtime.chat.chooseChat(false, session: session)
+        try await TestSupport.eventually(timeout: .seconds(15)) {
+            let screen = TerminalTestSupport.screen(terminal: terminal)
+            return screen.contains("Which approach should the fixture use?") && screen.contains("enter to submit answer")
+        }
         TerminalTestSupport.key(19, "2", terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) { session.questions.isEmpty && !session.busy }
         runtime.chat.answerQuestion(terminalQuestion, skip: false, session: session)
@@ -298,17 +323,10 @@ final class ChatSideConversationTests: XCTestCase {
         passed = true
     }
 
-    func testReviewAndCoordinatorStopCloseSideOwnership() {
+    func testCoordinatorStopClosesSideOwnership() {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
         session.active = true; session.sessionID = "parent"
-        chat.apply([.init(key: "review-start", turnID: "review", date: Date(), action: .started, reviewing: true)],
-                   to: session, earlier: false, historical: false)
-        XCTAssertTrue(session.reviewing)
-        XCTAssertFalse(chat.openSideConversation(.btw, question: "question", session: session))
-        chat.apply([.init(key: "review-end", turnID: "review", date: Date(), action: .ended, reviewing: false)],
-                   to: session, earlier: false, historical: false)
-        XCTAssertFalse(session.reviewing)
         let side = ChatSideConversation(mode: .btw, parentID: "parent", agentID: "codex", model: "fixture")
         side.ready = true; session.sideConversation = side
         chat.stop()

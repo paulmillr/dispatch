@@ -1,6 +1,7 @@
+import DispatchCore
 import Foundation
 
-/// What importing another terminal's settings would change, shown in Settings › Extra before anything is applied.
+/// What importing another terminal's settings would change, shown in Settings › General › Import & export before anything is applied.
 /// The importers only read and describe; the Extra tab saves the themes, then applies the chosen changes.
 struct ImportPlan {
     /// One setting the import would set, e.g. "Terminal font" → "JetBrains Mono".

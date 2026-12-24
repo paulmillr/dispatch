@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// The iPhone build of the engine, in the simulator, against the Mac's loopback sshd (the simulator shares

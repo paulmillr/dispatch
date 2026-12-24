@@ -1,3 +1,4 @@
+import DispatchCore
 import XCTest
 #if canImport(AppKit)
 @testable import DispatchApp
@@ -702,6 +703,12 @@ import XCTest
         let path = "/Users/sam/Developer/project/Sources/Module/VeryLongFileName.swift"
         let layout = ChatTypingLayout("See \(path) here", ended: true)
         XCTAssertEqual(layout.hiddenTail(block: 0, shown: 5), path.count - 1)
+    }
+
+    func testUnclosedDelimitersStayLinearWhenStreaming() {
+        let unclosed = String(repeating: "[<a*_", count: 20_000)
+        let layout = ChatTypingLayout(unclosed, ended: false)
+        XCTAssertGreaterThan(layout.total, 0)
     }
 
     // MARK: Helpers

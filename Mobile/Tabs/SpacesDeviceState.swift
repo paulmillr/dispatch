@@ -53,7 +53,7 @@ final class SpacesDeviceState {
     var spaceOrder: [UUID: [String]] {
         get { Dictionary(document.spaceOrder.compactMap { key, value in UUID(uuidString: key).map { ($0, value) } },
                          uniquingKeysWith: { first, _ in first }) }
-        set { update { $0.spaceOrder = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.uuidString, $0.value) }) } }
+        set { update { $0.spaceOrder = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.uuidString, $0.value) }) } } // unique-keys: a dictionary keyed by UUID, its uuidString
     }
 
     /// Settings' Remove all data: the file goes.

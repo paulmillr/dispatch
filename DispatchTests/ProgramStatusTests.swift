@@ -9,7 +9,7 @@ import XCTest
 /// OSC 7501 program status: the engine keeps each terminal's records as the protocol defines them,
 /// and Dispatch shows what they ask of the user.
 @MainActor
-final class ProgramStatusTests: XCTestCase {
+final class ProgramStatusTests: RecordedCase {
     private func surface() -> Surface {
         Surface(terminal: Terminal(TerminalOptions(cols: 20, rows: 6)), options: HandlerOptions(),
                 size: RenderSize(screen: (200, 120), cell: (10, 20)), now: { 0 }, entropy: { [UInt8](repeating: 0, count: $0) })
@@ -227,7 +227,34 @@ final class ProgramStatusTests: XCTestCase {
         XCTAssertEqual(store.visible(tab), [])
         XCTAssertEqual(PaneUrgency(session: nil, programs: store.visible(tab)), .idle)
     }
-    #endif
+
+    /// An agent Chat follows reports itself to its terminal too (Codex 0.178: `state=done:app=codex` when a turn ends).
+    /// Chat marks that turn unread until it is seen; the record would stay until someone typed in the terminal, which
+    /// nobody does while the tab shows Chat. So the agent's own finished records are not shown; the rest are.
+    func testTheFollowedAgentsOwnFinishedRecordsAreNotShown() {
+        let store = ProgramStatusStore(), tab = System.uuid()
+        var followed: String? = "codex"
+        store.agent = { _ in followed }
+        store.update(tab, [ProgramStatus(state: .working, app: "codex", serial: 1)])
+        XCTAssertEqual(PaneUrgency(session: nil, programs: store.visible(tab)), .running)
+        store.update(tab, [ProgramStatus(state: .done, app: "codex", serial: 2)])
+        XCTAssertEqual(store.visible(tab), [])
+        XCTAssertEqual(PaneUrgency(session: nil, programs: store.visible(tab)), .idle)
+        store.update(tab, [ProgramStatus(state: .error, app: "Codex", serial: 3)])
+        XCTAssertEqual(store.visible(tab), [])
+        // What the agent itself replaces still shows.
+        store.update(tab, [ProgramStatus(state: .blocked, kind: .permission, app: "codex", serial: 4)])
+        XCTAssertEqual(PaneUrgency(session: nil, programs: store.visible(tab)), .waiting)
+        // Another program's finished record in that terminal shows until someone types there, as before.
+        store.update(tab, [ProgramStatus(state: .done, app: "codex", serial: 5), ProgramStatus(id: "build", state: .done, app: "make", serial: 6)])
+        XCTAssertEqual(store.visible(tab).map(\.app), ["make"])
+        // No Chat following the agent (its integration off, or it left): its record is all there is to go by.
+        followed = nil
+        XCTAssertEqual(store.visible(tab).map(\.app), ["codex", "make"])
+        XCTAssertEqual(PaneUrgency(session: nil, programs: store.visible(tab)), .unread)
+        store.acknowledge(tab)
+        XCTAssertEqual(store.visible(tab), [])
+    }
 
     func testShownTextIsDisarmed() {
         // Bidirectional overrides, isolates and zero-width characters go; the program is named.
@@ -238,7 +265,6 @@ final class ProgramStatusTests: XCTestCase {
                        "US East · Done: ".count + 120)
     }
 
-    #if canImport(AppKit)
     /// The harness's own attention (a prompt only Terminal can answer) needs the user, as on the iPhone; it ends with
     /// the state that clears it.
     func testAgentAttentionNeedsTheUser() {

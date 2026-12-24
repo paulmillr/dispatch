@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// iMessage's bubble (M4a, L2a): the user on the right in pink (the app tint with dark text in dark, a deeper pink with
@@ -109,9 +110,18 @@ struct ChatApprovalView: View {
 
     var body: some View {
         let presentation = approval.interaction.approvalPresentation
+        let header = approval.interaction.questions.first?.header ?? ""
+        let toolTitle = approval.interaction.permission?.title
+            ?? (header.isEmpty ? "" : header.hasSuffix("?") ? header : "Allow \(header)?")
+        let visibleTitle = TextRendering.visible(toolTitle)
         VStack(spacing: 5) {
             ChatBubble(side: .agent) {
                 VStack(alignment: .leading, spacing: 8) {
+                    if !visibleTitle.isEmpty, visibleTitle != presentation.text {
+                        Text(visibleTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                     Text(presentation.text)
                     if let code = presentation.code {
                         Text(code)
@@ -197,13 +207,13 @@ struct ChatChip: View {
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .multilineTextAlignment(.center)
                 .chatAnswerMorph(id: morph?.id ?? AnyHashable(title), in: morph?.namespace)
-                .foregroundStyle(prominent || selected ? Color.onAccent : Color.primary)
+                .foregroundStyle(prominent || selected ? Color.onChatAccent : Color.primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .frame(minHeight: 36)
                 .background {
                     if prominent || selected {
-                        Capsule().fill(Color.dispatchPink)
+                        Capsule().fill(Color.chatAccent)
                     } else {
                         Capsule().fill(Color.chipFill)
                             .overlay(Capsule().strokeBorder(Color.chipBorder, lineWidth: 0.5))
@@ -286,7 +296,7 @@ struct ChatQuestionFormView: View {
                     }
                 } else if let answers = approval.pending.answers {
                     ChatBubble(side: .user) {
-                        Text(answers.values.sorted().joined(separator: "\n"))
+                        Text(approval.interaction.questions.compactMap { answers[$0.id] }.joined(separator: "\n"))
                             .chatAnswerMorph(id: AnyHashable(Self.reply), in: reduceMotion ? nil : replies)
                     }
                 } else {

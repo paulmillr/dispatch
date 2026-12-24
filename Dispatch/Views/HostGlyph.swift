@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 #if canImport(AppKit)
@@ -463,26 +464,16 @@ struct HostInformationButton<Label: View>: View {
     let workspace: Workspace
     let label: Label
     var rowAlignment: VerticalAlignment = .center
+    /// Shows the ✕ that removes an offline host. Off where another button for the same host beside it has one.
+    var removable = true
     /// Drag the header onto another host header to reorder (tree sidebar only).
     var reorder: ((HostID, Bool) -> Void)?
     @State private var presented = false
 
-    private var reconnectAction: (() -> Void)? {
-        guard workspace.hosts.state(host.id) == .disconnected else { return nil }
-        let controller = TerminalRuntime.shared.hosts.reconnect
-        let surfaces = workspace.hosts.terminals.filter { $0.value.host == host.id }.keys
-        guard !surfaces.contains(where: { controller.state(for: $0)?.reconnecting == true }),
-              let surface = surfaces.first(where: { controller.state(for: $0) != nil }) else { return nil }
-        return {
-            presented = false
-            controller.reconnect(hostID: host.id, sourceSurfaceID: surface)
-        }
-    }
-
     var body: some View {
         HStack(alignment: rowAlignment, spacing: 0) {
             informationButton
-            if TerminalRuntime.shared.hosts.canForget(host.id) {
+            if removable, TerminalRuntime.shared.hosts.canForget(host.id) {
                 Button {
                     presented = false
                     TerminalRuntime.shared.hosts.forget(host.id)
@@ -516,27 +507,51 @@ struct HostInformationButton<Label: View>: View {
             // A bottom attachment keeps the card's top fixed as processes expand,
             // while AppKit can still place it above when screen space is limited.
             .popover(isPresented: $presented, arrowEdge: .bottom) {
-                if host.id == .local {
-                    LocalHostStatsPopover()
-                } else {
-                    HostInformationView(host: workspace.hosts.record(host.id), state: workspace.hosts.state(host.id),
-                        disconnect: TerminalRuntime.shared.hosts.canDisconnect(host.id) ? {
-                            presented = false
-                            TerminalRuntime.shared.hosts.disconnect(host.id)
-                        } : nil,
-                        reconnect: reconnectAction,
-                        forget: TerminalRuntime.shared.hosts.canForget(host.id) ? {
-                            presented = false
-                            TerminalRuntime.shared.hosts.forget(host.id)
-                        } : nil,
-                        preferred: TerminalRuntime.shared.ssh.statisticsConnection(for: workspace.activeSurfaceID),
-                        machine: workspace.newSpaceMachine(on: host.id),
-                        attachedBackends: Set(workspace.spaces.filter { $0.hostID == host.id && $0.structured }.compactMap { space in
-                            space.backend.flatMap { workspace.helper(space)?.multiplexer(of: $0) }.flatMap(SpaceBackend.init(rawValue:))
-                        }))
-                        .fittedPopoverPresentation()
-                }
+                HostWidget(host: host.id, workspace: workspace) { presented = false }
             }
+    }
+}
+
+/// A host's widget, as its popover shows it: This Mac's stats, or a remote host's information (its stats, connection,
+/// and Disconnect, Reconnect or Remove). `dismiss` closes the popover before an action that changes the sidebar.
+struct HostWidget: View {
+    let host: HostID
+    let workspace: Workspace
+    let dismiss: () -> Void
+
+    private var reconnectAction: (() -> Void)? {
+        guard workspace.hosts.state(host) == .disconnected else { return nil }
+        let controller = TerminalRuntime.shared.hosts.reconnect
+        let surfaces = workspace.hosts.terminals.filter { $0.value.host == host }.keys
+        guard !surfaces.contains(where: { controller.state(for: $0)?.reconnecting == true }),
+              let surface = surfaces.first(where: { controller.state(for: $0) != nil }) else { return nil }
+        return {
+            dismiss()
+            controller.reconnect(hostID: host, sourceSurfaceID: surface)
+        }
+    }
+
+    var body: some View {
+        if host == .local {
+            LocalHostStatsPopover()
+        } else {
+            HostInformationView(host: workspace.hosts.record(host), state: workspace.hosts.state(host),
+                disconnect: TerminalRuntime.shared.hosts.canDisconnect(host) ? {
+                    dismiss()
+                    TerminalRuntime.shared.hosts.disconnect(host)
+                } : nil,
+                reconnect: reconnectAction,
+                forget: TerminalRuntime.shared.hosts.canForget(host) ? {
+                    dismiss()
+                    TerminalRuntime.shared.hosts.forget(host)
+                } : nil,
+                preferred: TerminalRuntime.shared.ssh.statisticsConnection(for: workspace.activeSurfaceID),
+                machine: workspace.newSpaceMachine(on: host),
+                attachedBackends: Set(workspace.spaces.filter { $0.hostID == host && $0.structured }.compactMap { space in
+                    space.backend.flatMap { workspace.helper(space)?.multiplexer(of: $0) }.flatMap(SpaceBackend.init(rawValue:))
+                }))
+                .fittedPopoverPresentation()
+        }
     }
 }
 

@@ -5,14 +5,14 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class MainMockupPresentationTests: XCTestCase {
+final class MainMockupPresentationTests: RecordedCase {
     func testSidebarPalettesPreserveTerminalSurface() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let runtime = TerminalRuntime.shared, workspace = controller.workspace
         let previousSidebar = SidebarThemeStore.shared.current
@@ -26,10 +26,10 @@ final class MainMockupPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer {
+        defer { AppReplay.retire {
             window.orderOut(nil); window.contentView = nil; window.close()
             runtime.stop(); HostStats.shared.stop(); SidebarThemeStore.shared.current = previousSidebar
-        }
+        } }
         try await TestSupport.eventually { runtime.views[tab.id]?.surface != nil }
         let surface = runtime.views[tab.id]?.surface
         let terminal = try XCTUnwrap(runtime.views[tab.id])
@@ -54,8 +54,8 @@ final class MainMockupPresentationTests: XCTestCase {
         }
     }
 
-    /// Settings › Theme › Appearance › Match sidebar to terminal (mockups/Mac X1): with a coloured scheme the sidebar's
-    /// empty area is the terminal's background; off, it is the sidebar's own (glass, or flat the palette's).
+    /// The sidebar matches the terminal (mockups/Mac X1): with a coloured scheme of the app's side the sidebar's empty
+    /// area is the terminal's background.
     func testSidebarMatchesTerminalBackground() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
         defer { restoreRuntime() }
@@ -94,17 +94,13 @@ final class MainMockupPresentationTests: XCTestCase {
         func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
             max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
         }
-        let off = try colors(try await capture(window, "main-sidebar-own-nord"))
-        XCTAssertGreaterThan(distance(off.sidebar, off.terminal), 0.03, "Off, the sidebar keeps its own fill: \(off)")
-        controller.settings.values.sidebarFollowsTerminal = true
-        try runtime.apply(controller.settings.values)
         let on = try colors(try await capture(window, "main-sidebar-follows-nord"))
-        XCTAssertLessThan(distance(on.sidebar, on.terminal), 0.02, "On, the sidebar is the terminal's background: \(on)")
+        XCTAssertLessThan(distance(on.sidebar, on.terminal), 0.02, "The sidebar is the terminal's background: \(on)")
     }
 
     func testMainEmptyReducedFlatTreeAndCustomSplitStates() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
@@ -117,7 +113,7 @@ final class MainMockupPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() } }
         let empty = try await capture(window, "main-empty").text()
         // Vision may split a centered heading into observations interleaved with
         // the buttons below it. Check the visible words without assuming OCR order.
@@ -169,8 +165,8 @@ final class MainMockupPresentationTests: XCTestCase {
     /// A split pane's strip narrower than 320 pt still offers the overflow menu once its tabs overflow: it is the
     /// only way to the tabs scrolled out of so narrow a strip.
     func testANarrowSplitPanesStripOffersTheOverflowMenu() async throws {
-        let app = try TmuxWalkthrough(server: false, liquidGlass: false)
-        defer { app.close() }
+        let app = try await TmuxWalkthrough(server: false, liquidGlass: false)
+        defer { await AppReplay.retire { await app.close() } }
         app.window.setContentSize(NSSize(width: 620, height: 500))
         // A split moves a tab beside its pane: two tabs, then the split, then more tabs in the focused (narrow) pane.
         app.workspace.newTab()
@@ -189,7 +185,7 @@ final class MainMockupPresentationTests: XCTestCase {
 
     func testOverflowAttentionJumpSwitcherAndLastSpaceShortcut() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
@@ -215,9 +211,12 @@ final class MainMockupPresentationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; runtime.stop(); HostStats.shared.stop() } }
         let beforeSnapshot = try await capture(window, "main-overflow")
-        let before = try beforeSnapshot.text()
+        // Vision can omit the selected label when it segments the shell prompt and strip as one column.
+        // Read the top of the pane separately as well, from the same unaltered WindowServer pixels.
+        let tabStrip = CGRect(x: 0.22, y: 0.90, width: 0.78, height: 0.10)
+        let before = try beforeSnapshot.text() + " " + beforeSnapshot.text(in: tabStrip)
         XCTAssertTrue(before.contains("more"), before)
         let sidebar = try sidebarText(beforeSnapshot, window: window)
         XCTAssertTrue(sidebar.contains("needs you"), sidebar)
@@ -262,6 +261,81 @@ final class MainMockupPresentationTests: XCTestCase {
         let shortcut = NSMenuItem(); shortcut.tag = 0; controller.selectSpace(shortcut)
         shortcut.tag = 8; controller.selectSpace(shortcut)
         XCTAssertEqual(workspace.selectedSpace, workspace.spaces.last?.id, "Control-9 always selects the last space")
+    }
+
+    /// The sidebar at its rail (mockups/Mac R1): a disc per space under the title row, which leads after the traffic
+    /// lights with the sidebar toggle and the strip; a click on a disc shows its space, and its card names it beside
+    /// the rail. Out of the rail, the column comes back at its own width.
+    func testSidebarRailListsSpacesUnderTheTitleRow() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
+        let runtime = TerminalRuntime.shared, workspace = controller.workspace
+        runtime.workspace = workspace; runtime.start(preferences: Preferences())
+        workspace.onCloseTabs = { runtime.close($0) }
+        controller.settings.values.hideSingleSpace = false
+        for name in ["api-refactor", "docs", "billing"] {
+            workspace.newSpace(); workspace.renameSpace(workspace.selectedSpace!, to: name)
+        }
+        let first = workspace.spaces[0], docs = workspace.spaces[1]
+        workspace.selectSpace(first.id)
+        workspace.newTab()
+        controller.windowState.sidebarRail = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close(); runtime.stop(); HostStats.shared.stop() } }
+        let tab = try XCTUnwrap(workspace.activeTab)
+        try await TestSupport.eventually { runtime.views[tab.id]?.surface != nil }
+        let root = try XCTUnwrap(window.contentView)
+        let split = try XCTUnwrap(PresentationTestSupport.views(of: TerminalSplitView.self, in: root).first { $0.sidebar })
+        let rail = SpaceSidebar.railWidth(AppTypography(contentSize: controller.settings.values.fontSize))
+        try await TestSupport.eventually { abs(split.arrangedSubviews[0].frame.width - rail) < 0.5 }
+        XCTAssertTrue(controller.sidebarRail)
+        XCTAssertFalse(controller.sidebarExpanded)
+        _ = try await capture(window, "main-sidebar-rail")
+        // Each space's row on the rail: its reorder view carries the rail's card.
+        var rows: [ReorderTrackingView] = []
+        try await TestSupport.eventually {
+            rows = PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).filter { $0.configuration.spaceHover?.rail != nil }
+            return rows.count == 3
+        }
+        XCTAssertEqual(rows.compactMap { $0.configuration.spaceHover?.rail?.name }, ["api-refactor", "docs", "billing"])
+        let docsRow = try XCTUnwrap(rows.first { $0.configuration.spaceHover?.rail?.name == "docs" })
+        XCTAssertLessThanOrEqual(docsRow.convert(docsRow.bounds, to: nil).maxX, rail + 0.5)
+        let centre = docsRow.convert(NSPoint(x: docsRow.bounds.midX, y: docsRow.bounds.midY), to: nil)
+        try PresentationTestSupport.click(window, at: centre)
+        try await TestSupport.eventually { workspace.selectedSpace == docs.id }
+        docsRow.hover.present(from: docsRow)
+        let panel = try XCTUnwrap(docsRow.hover.panel)
+        XCTAssertGreaterThanOrEqual(panel.frame.minX, window.convertToScreen(docsRow.convert(docsRow.bounds, to: nil)).maxX)
+        _ = try await capture(window, "main-sidebar-rail-card")
+        docsRow.hover.dismiss()
+        // A split space (the first, with two tabs): the title row's corner under the traffic lights stays clear of the
+        // focused pane's edge.
+        workspace.selectSpace(first.id)
+        workspace.split(.columns)
+        try await TestSupport.eventually { workspace.current?.panes.count == 2 && workspace.activeTab.map { runtime.views[$0.id]?.surface != nil } == true }
+        workspace.selectPane(at: 0)
+        _ = try await capture(window, "main-sidebar-rail-split")
+        // In full screen the rail leads with the sidebar toggle, a plain control rather than a disc, and the edge
+        // reveal's button stays hidden rather than drawing a second toggle over it.
+        controller.windowState.isFullScreen = true
+        var reveal: [Bool] = []
+        try await TestSupport.eventually(diagnostic: "the edge reveal's button hidden: \(reveal)") {
+            reveal = PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).map(\.button.isHidden)
+            return abs(split.arrangedSubviews[0].frame.width - rail) < 0.5 && reveal == [true]
+        }
+        _ = try await capture(window, "main-sidebar-rail-full-screen")
+        controller.windowState.isFullScreen = false
+        controller.windowState.sidebarRail = false
+        try await TestSupport.eventually { abs(split.arrangedSubviews[0].frame.width - controller.windowState.sidebarWidth) < 0.5 }
+        XCTAssertTrue(controller.sidebarExpanded)
     }
 
     private func sidebarText(_ snapshot: PresentationTestSupport.Snapshot, window: NSWindow) throws -> String {

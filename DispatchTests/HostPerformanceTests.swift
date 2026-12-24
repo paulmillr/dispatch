@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class HostPerformanceTests: XCTestCase {
+final class HostPerformanceTests: RecordedCase {
     func testHostSidebarPresentationAndScaling() async throws {
         try DesktopTestSupport.requireUnlocked()
         let controller = AppDelegate(), workspace = controller.workspace
@@ -34,7 +34,7 @@ final class HostPerformanceTests: XCTestCase {
         window.appearance = NSAppearance(named: .darkAqua)
         let view = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = view; window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         try await Task.sleep(for: .milliseconds(350))
         _ = try await PresentationTestSupport.capture(window, named: "host-cards-six-hosts", in: "host-detection-validation")
         try PresentationTestSupport.click(window, at: NSPoint(x: 96, y: 50))
@@ -85,13 +85,5 @@ final class HostPerformanceTests: XCTestCase {
             view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
         }
         print("HOST PROFILE sidebar 250 spaces / six order changes:", rendering.duration(to: .now))
-    }
-
-    func testBackgroundWatcherBatchCost() async {
-        let watcher = HostProcessWatcher()
-        let targets = (0..<16).map { _ in HostProcessTarget(terminal: System.uuid(), source: .terminal(UInt64(System.process("pgrp", "self") { getpgrp() }))) }
-        let start = ContinuousClock.now
-        for _ in 0..<100 { _ = await watcher.probe(targets) }
-        print("HOST PROFILE 100 batches of 16 foreground groups:", start.duration(to: .now))
     }
 }

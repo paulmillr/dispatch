@@ -6,6 +6,9 @@ XDG_DATA_HOME = { value = "target/test-home/data", relative = true, force = true
 CODEX_HOME = { value = "target/test-home/codex", relative = true, force = true }
 CLAUDE_CONFIG_DIR = { value = "target/test-home/claude", relative = true, force = true }
 TMPDIR = { value = "target", relative = true, force = true }
+# The shell a test's helper starts for a pane with nothing of its own to run (native startup: SHELL), never the
+# developer's own (its prompt and startup files differ from one Mac to the next).
+SHELL = { value = "/bin/sh", force = true }
 # Unix sockets under a deep checkout overrun macOS's 104-byte sun_path: a short root, as the app's test runner
 # uses /tmp/dt-journal. Shared by every checkout: tests make their own child directories there.
 DISPATCH_TEST_ROOT = "/tmp/dt-cargo"

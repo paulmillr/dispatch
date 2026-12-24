@@ -1,18 +1,30 @@
+import DispatchCore
 import Dictation
 import Foundation
-import MobileTransport
 import Observation
 
 /// The app's own preferences (Settings), in `UserDefaults`. Per-host choices (Chat, the multiplexer) live in the host's
 /// record instead (`HostRecord.chat`, `HostRecord.multiplexer`).
 @MainActor @Observable
 final class MobileSettings {
+    static let programClipboardKey = "allowProgramClipboard"
+    var allowProgramClipboard: Bool {
+        didSet {
+            guard allowProgramClipboard != oldValue else { return }
+            defaults.set(allowProgramClipboard, forKey: Self.programClipboardKey)
+            SafetyHistory.shared.changed(.clipboard, from: oldValue, to: allowProgramClipboard)
+        }
+    }
     static let autoApproveUnsafePastesKey = "autoApproveUnsafePastes"
     var autoApproveUnsafePastes: Bool {
-        didSet { defaults.set(autoApproveUnsafePastes, forKey: Self.autoApproveUnsafePastesKey) }
+        didSet {
+            guard autoApproveUnsafePastes != oldValue else { return }
+            defaults.set(autoApproveUnsafePastes, forKey: Self.autoApproveUnsafePastesKey)
+            SafetyHistory.shared.changed(.unsafePaste, from: oldValue, to: autoApproveUnsafePastes)
+        }
     }
     static func autoApprovesUnsafePastes(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: autoApproveUnsafePastesKey) as? Bool ?? true
+        defaults.object(forKey: autoApproveUnsafePastesKey) as? Bool ?? false
     }
     /// Light, dark or the system's (L1a, L2a). The app is dark by default.
     enum Appearance: String, CaseIterable, Identifiable, Sendable {
@@ -31,7 +43,9 @@ final class MobileSettings {
     /// The voice that reads aloud (`SpeechVoice`): an `AVSpeechSynthesisVoice` identifier, or empty for Spoken Content's.
     nonisolated static let speechVoiceKey = "speech.voice"
     nonisolated static let terminalFontKey = "terminal.font"
+    /// The scheme of the app's dark side, the only one before the light side had its own.
     nonisolated static let terminalSchemeKey = "terminal.scheme"
+    nonisolated static let terminalSchemeLightKey = "terminal.scheme.light"
     nonisolated static let textContrastKey = "terminal.textContrast"
     nonisolated static let boldIsBrightKey = "terminal.boldIsBright"
     nonisolated static let cursorKey = "terminal.cursor"
@@ -62,9 +76,6 @@ final class MobileSettings {
     /// Agents' rows: 2 lines (the name, then one line of what it is doing) or 3 (two lines of it). Read where shown
     /// (`@AppStorage`), as Show git branches is.
     nonisolated static let agentRowLinesKey = "agents.rowLines"
-    /// Settings › Hosts › SSH engine (`SSHTransportEngine`'s raw value), the Swift engine by default. Only a build with
-    /// more than one engine (russh built in, `DISPATCH_RUSSH=1`) offers the choice; another ignores what is saved.
-    nonisolated static let sshEngineKey = "ssh.engine"
 
     @ObservationIgnored let defaults: UserDefaults
 
@@ -89,7 +100,11 @@ final class MobileSettings {
     /// Background refresh with notifications for agents that need you (off until the user turns it on, which asks
     /// for permission to notify).
     var backgroundRefresh: Bool {
-        didSet { if backgroundRefresh != oldValue { defaults.set(backgroundRefresh, forKey: Self.backgroundRefreshKey) } }
+        didSet {
+            guard backgroundRefresh != oldValue else { return }
+            defaults.set(backgroundRefresh, forKey: Self.backgroundRefreshKey)
+            SafetyHistory.shared.changed(.refresh, from: oldValue, to: backgroundRefresh)
+        }
     }
 
     /// Chat dictation's engine (Apple's by default), and the Whisper model it uses when Whisper is chosen.
@@ -114,9 +129,28 @@ final class MobileSettings {
         didSet { if terminalFont != oldValue { save(terminalFont, Self.terminalFontKey) } }
     }
 
-    /// The terminal's color scheme: a bundled Ghostty theme's file name (`TerminalSchemes`), `dispatch-black` by default.
+    /// The color scheme while the app is dark: a bundled Ghostty theme's file name (`TerminalSchemes`), `dispatch-black`
+    /// by default.
     var terminalScheme: String {
-        didSet { if terminalScheme != oldValue { save(terminalScheme, Self.terminalSchemeKey) } }
+        didSet {
+            guard terminalScheme != oldValue else { return }
+            // The light side showed this one until it is chosen: it keeps what it shows.
+            if defaults.object(forKey: Self.terminalSchemeLightKey) == nil {
+                defaults.set(terminalSchemeLight, forKey: Self.terminalSchemeLightKey)
+            }
+            save(terminalScheme, Self.terminalSchemeKey)
+        }
+    }
+
+    /// The color scheme while the app is light, Dispatch's by default as well (its terminal stays black).
+    var terminalSchemeLight: String {
+        didSet { if terminalSchemeLight != oldValue { save(terminalSchemeLight, Self.terminalSchemeLightKey) } }
+    }
+
+    /// The scheme of one side, by which Settings lists and chooses them.
+    subscript(schemeDark dark: Bool) -> String {
+        get { dark ? terminalScheme : terminalSchemeLight }
+        set { if dark { terminalScheme = newValue } else { terminalSchemeLight = newValue } }
     }
 
     /// The Mac's "Improve text contrast": the contrast shader raises text to 4.5:1 against its background, by default on
@@ -152,7 +186,7 @@ final class MobileSettings {
 
     /// Chat's text (G3): the Mac's three fonts, and the size relative to Dynamic Type. The root reads the same keys
     /// (`mobileAppearance()`, `ChatTypography`).
-    var chatFont: MobileChatFont {
+    var chatFont: ChatFontChoice {
         didSet { if chatFont != oldValue { defaults.set(chatFont.rawValue, forKey: Self.chatFontKey) } }
     }
 
@@ -177,7 +211,11 @@ final class MobileSettings {
 
     /// What chats showed is saved on this iPhone, so a chat reads while its host is offline (`ChatHistoryArchive`).
     var chatKeepHistory: Bool {
-        didSet { if chatKeepHistory != oldValue { defaults.set(chatKeepHistory, forKey: Self.chatKeepHistoryKey) } }
+        didSet {
+            guard chatKeepHistory != oldValue else { return }
+            defaults.set(chatKeepHistory, forKey: Self.chatKeepHistoryKey)
+            SafetyHistory.shared.changed(.chatHistory, from: oldValue, to: chatKeepHistory)
+        }
     }
 
     /// What the notifications say (G5, `AgentAlerts`): an agent that needs you (approvals and questions notify
@@ -198,14 +236,18 @@ final class MobileSettings {
         didSet { if notificationSound != oldValue { defaults.set(notificationSound.rawValue, forKey: Self.notificationSoundKey) } }
     }
 
-    /// Banners carry the agent's last line; off, only which conversation and what happened.
+    /// Opt in to reveal the tab, host and agent text in notification banners.
     var notificationText: Bool {
-        didSet { if notificationText != oldValue { defaults.set(notificationText, forKey: Self.notificationTextKey) } }
+        didSet {
+            guard notificationText != oldValue else { return }
+            defaults.set(notificationText, forKey: Self.notificationTextKey)
+            SafetyHistory.shared.changed(.previews, from: oldValue, to: notificationText)
+        }
     }
 
     /// Colorblind-friendly (the Mac's `colorVision`): hosts take that vision's colours (`HostColor.look`), diffs its
     /// schemes' (`CodePalette.added`), and Color scheme lists only its schemes (`TerminalSchemes.listed`). Turning it on,
-    /// off or to the other vision gives the terminal that vision's scheme on the same side, or Dispatch's.
+    /// off or to the other vision gives each side that vision's scheme, or Dispatch's.
     var colorVision: ColorVision {
         didSet {
             guard colorVision != oldValue else { return }
@@ -213,51 +255,6 @@ final class MobileSettings {
             applyHostColors()
             conformScheme()
         }
-    }
-
-    /// The SSH client engine new connections and key files use (`SSHTransportEngine.preferred`): one of the engines
-    /// MobileTransport has (`SSHTransportEngine.allCases`), the Swift engine unless chosen. A change applies at once to
-    /// what starts next; open connections keep the engine they started with.
-    var sshEngine: SSHTransportEngine {
-        didSet {
-            guard sshEngine != oldValue else { return }
-            defaults.set(sshEngine.rawValue, forKey: Self.sshEngineKey)
-            Self.applySSHEngine(sshEngine)
-        }
-    }
-
-    /// Whether there is anything to choose: more than one engine in this build (Settings shows the row only then).
-    nonisolated static var offersSSHEngineChoice: Bool { SSHTransportEngine.allCases.count > 1 }
-
-    /// The choice as saved: the Swift engine (`SSHTransportEngine.standard`) unless another engine of this build was
-    /// chosen. A saved engine this build lacks (russh, saved by a build that had it) counts as no choice.
-    nonisolated static func storedSSHEngine(_ defaults: UserDefaults = .standard) -> SSHTransportEngine {
-        defaults.string(forKey: sshEngineKey).flatMap(SSHTransportEngine.init(rawValue:)) ?? .standard
-    }
-
-    /// Remove all data's part: no saved choice, so the default engine.
-    func resetSSHEngine() {
-        sshEngine = .standard
-        defaults.removeObject(forKey: Self.sshEngineKey)
-    }
-
-    /// The engine a choice runs on: a Debug build's `DISPATCH_SSH_ENGINE` (`TEST_RUNNER_DISPATCH_SSH_ENGINE` under
-    /// xcodebuild) wins over the saved choice, so a test run picks its engine whatever the simulator saved.
-    nonisolated static func effectiveSSHEngine(_ choice: SSHTransportEngine,
-                                               environment: SSHTransportEngine? = SSHTransportEngine.environmentChoice)
-        -> SSHTransportEngine {
-        environment ?? choice
-    }
-
-    /// Makes `choice` (or the environment's) the engine of every connection and key file from now on: at launch, before
-    /// the first host connects, and when Settings changes it.
-    nonisolated static func applySSHEngine(_ choice: SSHTransportEngine) {
-        SSHTransportEngine.preferred = effectiveSSHEngine(choice)
-    }
-
-    /// The saved choice applied (`applySSHEngine`): the launch's first step, before any host connects or key loads.
-    nonisolated static func applyStoredSSHEngine(_ defaults: UserDefaults = .standard) {
-        applySSHEngine(storedSSHEngine(defaults))
     }
 
     /// Color-code hosts (the Mac's `showHostColors`); off draws every host in neutral grey.
@@ -281,21 +278,18 @@ final class MobileSettings {
         if hostColors.enabled != showHostColors { hostColors.enabled = showHostColors }
     }
 
-    /// A scheme not made for `colorVision` gives way to that vision's own on the same side, or, leaving colorblind mode,
-    /// to Dispatch's (the Mac's `conformSchemes`).
+    /// Each side's scheme not made for `colorVision` gives way to that vision's own for the side, or, leaving colorblind
+    /// mode, to Dispatch's (the Mac's `conformSchemes`).
     private func conformScheme() {
-        guard ColorVision(bundledScheme: terminalScheme) != colorVision else { return }
-        guard let own = ColorVision.bundledSchemes[colorVision] else {
-            terminalScheme = TerminalConfiguration.defaultScheme
-            return
+        for dark in [true, false] where ColorVision(bundledScheme: self[schemeDark: dark]) != colorVision {
+            let own = ColorVision.bundledSchemes[colorVision]
+            self[schemeDark: dark] = (dark ? own?.dark : own?.light)?.first ?? TerminalConfiguration.defaultScheme
         }
-        let dark = TerminalSchemes.url(terminalScheme).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .map { TerminalSchemes.parse($0, file: terminalScheme).isDark } ?? true
-        terminalScheme = (dark ? own.dark : own.light).first ?? terminalScheme
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        allowProgramClipboard = defaults.bool(forKey: Self.programClipboardKey)
         autoApproveUnsafePastes = Self.autoApprovesUnsafePastes(defaults)
         appearance = defaults.string(forKey: Self.appearanceKey).flatMap(Appearance.init(rawValue:)) ?? .dark
         backgroundRefresh = defaults.bool(forKey: Self.backgroundRefreshKey)
@@ -303,14 +297,15 @@ final class MobileSettings {
         speechVoice = Self.speechVoice(defaults)
         let style = TerminalStyle(defaults)
         terminalFont = style.font.name
-        terminalScheme = style.scheme
+        terminalScheme = TerminalSchemes.chosen(defaults, dark: true)
+        terminalSchemeLight = TerminalSchemes.chosen(defaults, dark: false)
         textContrast = style.textContrast
         boldIsBright = style.boldIsBright
         cursor = style.cursor
         cursorBlink = style.cursorBlink
         ligatures = style.ligatures
         lineSpacing = style.lineSpacing
-        chatFont = defaults.string(forKey: Self.chatFontKey).flatMap(MobileChatFont.init(rawValue:)) ?? .system
+        chatFont = defaults.string(forKey: Self.chatFontKey).flatMap(ChatFontChoice.init(rawValue:)) ?? .system
         chatTextSize = defaults.string(forKey: Self.chatTextSizeKey).flatMap(ChatTextSize.init(rawValue:)) ?? .standard
         chatSendWhileWorking = defaults.string(forKey: Self.chatSendWhileWorkingKey).flatMap(ChatSendWhileWorking.init(rawValue:)) ?? .queue
         chatAgentStart = defaults.string(forKey: Self.chatAgentStartKey).flatMap(ChatAgentStart.init(rawValue:)) ?? .chat
@@ -319,10 +314,9 @@ final class MobileSettings {
         notifyFinished = defaults.object(forKey: Self.notifyFinishedKey) as? Bool ?? true
         notifyFailed = defaults.object(forKey: Self.notifyFailedKey) as? Bool ?? true
         notificationSound = defaults.string(forKey: Self.notificationSoundKey).flatMap(NotificationSound.init(rawValue:)) ?? .standard
-        notificationText = defaults.object(forKey: Self.notificationTextKey) as? Bool ?? true
+        notificationText = defaults.object(forKey: Self.notificationTextKey) as? Bool ?? false
         colorVision = defaults.string(forKey: Self.colorVisionKey).flatMap(ColorVision.init(rawValue:)) ?? .typical
         showHostColors = defaults.object(forKey: Self.hostColorsKey) as? Bool ?? true
-        sshEngine = Self.storedSSHEngine(defaults)
         // What the shared models read (`didSet` does not run in an initializer).
         TabSegment.agentStart = chatAgentStart
     }
@@ -356,6 +350,7 @@ final class MobileSettings {
             self[keyPath: key] = saved[keyPath: key]
             changed = true
         }
+        take(\.allowProgramClipboard)
         take(\.autoApproveUnsafePastes)
         take(\.appearance)
         take(\.backgroundRefresh)
@@ -364,6 +359,7 @@ final class MobileSettings {
         take(\.speechVoice)
         take(\.terminalFont)
         take(\.terminalScheme)
+        take(\.terminalSchemeLight)
         take(\.textContrast)
         take(\.boldIsBright)
         take(\.cursor)

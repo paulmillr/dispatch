@@ -43,7 +43,7 @@ public struct KeyExchangeOutput: Sendable {
   /// `H`. The first exchange's is the session id for the connection's life.
   public let exchangeHash: [UInt8]
   /// `K` exactly as it enters the exchange hash and the key derivation: an mpint's encoding for ECDH and
-  /// curve25519, a string's for mlkem768x25519 (length prefix included either way).
+  /// curve25519, a string's for the ML-KEM hybrids (length prefix included either way).
   public let encodedSharedSecret: SecretBytes
   /// The method's hash, for the key derivation.
   public let hash: HashAlgorithm

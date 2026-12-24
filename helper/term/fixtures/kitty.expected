@@ -1,0 +1,292 @@
+stream kitty.stream
+case scroll
+size 20 8
+piece 1 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 - - 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case scroll-partly
+size 20 8
+piece 2 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 5 -1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case scroll-alt
+size 20 8
+piece 3 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 6 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case scroll-none
+size 20 8
+piece 4 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 6 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case su
+size 20 8
+piece 5 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case su-alt
+size 20 8
+piece 6 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 4 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 6 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case sd
+size 20 8
+piece 7 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case il-dl
+size 20 8
+piece 8 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 4 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 9 4 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case region
+size 20 8
+piece 9 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 1 0 0 0 0 0 10 32 22 4 2 4 2 40 40 0 10 32 22 32 32
+case region-partly
+size 20 8
+piece 10 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case region-top
+size 20 8
+piece 11 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 4 0 0 0 0 0 0 10 32 22 4 2 4 2 40 40 0 10 32 22 32 32
+case region-bottom
+size 20 8
+piece 12 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 4 4 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case region-sd
+size 20 8
+piece 13 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 4 4 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case region-il
+size 20 8
+piece 14 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case ed2
+size 20 8
+piece 15 "\u{1b}_Gi=7;OK\u{1b}\\"
+case ed3
+size 20 8
+piece 16 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 8 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case ed22
+size 20 8
+piece 17 "\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 - - 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case ris
+size 20 8
+piece 18 "\u{1b}_Gi=7;OK\u{1b}\\"
+case alt
+size 20 8
+piece 19 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7,p=9;ENOENT: image not found\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case alt-1047
+size 20 8
+piece 20 "\u{1b}_Gi=7;OK\u{1b}\\"
+case cursor
+size 20 8
+piece 21 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 17 4 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 7 1 16 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case sizes
+size 20 8
+piece 22 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+placement 7 1 5 1 0 0 3 5 4 8 10 12 3 0 3 2 27 32 4 8 10 12 32 32
+placement 7 2 8 2 0 -5 0 0 0 0 0 0 0 1 2 1 20 20 0 0 32 32 32 32
+placement 7 3 10 2 0 1000 9 19 0 0 0 0 0 0 5 3 32 32 0 0 32 32 32 32
+case query
+size 20 8
+piece 23 "\u{1b}_Gi=31;OK\u{1b}\\\u{1b}_Gi=32;OK\u{1b}\\\u{1b}_Gi=40;OK\u{1b}\\\u{1b}_Gi=41;OK\u{1b}\\\u{1b}_Gi=42;OK\u{1b}\\\u{1b}_Gi=43;OK\u{1b}\\"
+case transmit
+size 20 8
+piece 24 "\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=2,I=5;OK\u{1b}\\\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_GI=5,p=3;ENOENT: image not found\u{1b}\\\u{1b}_Gi=3,I=5;OK\u{1b}\\\u{1b}_Gi=3,I=5;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+placement 3 1 4 1 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+case errors
+size 20 8
+piece 25 "\u{1b}_Gi=1;EINVAL: unsupported format\u{1b}\\\u{1b}_Gi=1;EINVAL: unsupported medium\u{1b}\\\u{1b}_Gi=99;ENOENT: image not found\u{1b}\\\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=1,I=2;EINVAL: image ID and number are mutually exclusive\u{1b}\\"
+case quiet
+size 20 8
+piece 26 "\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\"
+case formats
+size 20 8
+piece 27 "\u{1b}_Gi=4;OK\u{1b}\\\u{1b}_Gi=5;OK\u{1b}\\\u{1b}_Gi=6;OK\u{1b}\\\u{1b}_Gi=11;OK\u{1b}\\"
+placement 4 0 0 -4 0 0 0 0 0 0 0 0 0 0 13 5 128 96 0 0 128 96 128 96
+placement 5 1 13 0 0 0 0 0 0 0 0 0 0 0 2 1 20 15 0 0 20 15 20 15
+placement 6 2 15 0 0 0 0 0 0 0 0 0 0 0 5 4 50 76 0 0 50 76 50 76
+placement 11 3 0 4 0 0 0 0 0 0 0 0 0 0 5 4 50 76 0 0 50 76 50 76
+case chunked
+size 20 8
+piece 28 "\u{1b}_Gi=4;OK\u{1b}\\"
+placement 4 0 0 0 0 0 0 0 0 0 0 0 3 2 3 2 30 40 0 0 32 32 32 32
+placement 5 1 4 1 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+case chunked-other
+size 20 8
+piece 29 "\u{1b}_Gi=7;ENOENT: image not found\u{1b}\\\u{1b}_Gi=4;OK\u{1b}\\"
+case replace
+size 20 8
+piece 30 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7,p=1;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7,p=1;OK\u{1b}\\\u{1b}_Gi=7,p=1;OK\u{1b}\\"
+placement 7 1 9 3 0 0 0 0 0 0 0 0 2 2 2 2 20 40 0 0 32 32 32 32
+case numbers
+size 20 8
+piece 31 "\u{1b}_Gi=1,I=13;OK\u{1b}\\\u{1b}_Gi=2,I=13;OK\u{1b}\\\u{1b}_Gi=2,I=13;OK\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 32 32 32 32
+case delete-ids
+size 20 8
+piece 32 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7,p=2;OK\u{1b}\\\u{1b}_Gi=7,p=3;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;ENOENT: image not found\u{1b}\\"
+case delete-cells
+size 20 8
+piece 33 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\"
+placement 7 2 8 5 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case delete-lines
+size 20 8
+piece 34 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\"
+case delete-range
+size 20 8
+piece 35 "\u{1b}_Gi=1,I=3;OK\u{1b}\\\u{1b}_Gi=10;OK\u{1b}\\\u{1b}_Gi=20;OK\u{1b}\\\u{1b}_Gi=1,I=3;OK\u{1b}\\\u{1b}_Gi=10;OK\u{1b}\\\u{1b}_Gi=20;OK\u{1b}\\"
+case delete-all
+size 20 8
+piece 36 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=9;OK\u{1b}\\\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7;ENOENT: image not found\u{1b}\\\u{1b}_Gi=9;OK\u{1b}\\\u{1b}_Gi=9;ENOENT: image not found\u{1b}\\"
+case relative
+size 20 8
+piece 37 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7,p=5;OK\u{1b}\\\u{1b}_Gi=7,p=6;OK\u{1b}\\\u{1b}_Gi=7,p=8;ENOPARENT: parent placement not found\u{1b}\\\u{1b}_Gi=7,p=9;ENOPARENT: parent image not found\u{1b}\\\u{1b}_Gi=7,p=6;EINVAL: placement cannot be its own parent\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 0 -2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 7 5 5 -1 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+placement 7 6 3 1 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+placement 8 1 4 0 0 0 0 0 0 0 0 0 1 1 1 1 10 20 0 0 32 32 32 32
+case relative-orphan
+size 20 8
+piece 38 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=7,p=5;OK\u{1b}\\\u{1b}_Gi=7,p=6;OK\u{1b}\\\u{1b}_Gi=7,p=7;EINVAL: virtual placement cannot refer to a parent\u{1b}\\"
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case virtual
+size 20 8
+piece 39 ""
+placement 7 0 - - 1 0 0 0 0 0 0 0 2 1 2 1 20 20 0 0 32 32 32 32
+case resize
+size 20 8
+piece 40 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 15 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 10 3 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+size 10 8
+placement 7 0 5 4 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 0 6 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+size 25 8
+placement 7 0 10 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 0 3 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+size 25 3
+placement 7 0 10 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 0 2 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case alt-resize
+size 20 8
+piece 41 "\u{1b}_Gi=7;OK\u{1b}\\\u{1b}_Gi=8;OK\u{1b}\\"
+placement 7 0 4 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 8 5 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+size 20 4
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 8 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+size 20 8
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 8 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+size 12 8
+placement 7 0 0 0 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+placement 8 1 8 1 0 0 0 0 0 0 0 0 4 3 4 3 40 60 0 0 32 32 32 32
+case evict-transient
+size 20 8
+piece 42 "\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=2;OK\u{1b}\\\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=3;OK\u{1b}\\\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=4;OK\u{1b}\\\u{1b}_Gi=5;OK\u{1b}\\\u{1b}_Gi=4;ENOENT: image not found\u{1b}\\\u{1b}_Gi=3;ENOENT: image not found\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+placement 1 1 4 1 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+case evict
+size 20 8
+piece 43 "\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=2;OK\u{1b}\\\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=3;OK\u{1b}\\\u{1b}_Gi=2;ENOENT: image not found\u{1b}\\\u{1b}_Gi=4;OK\u{1b}\\\u{1b}_Gi=1;OK\u{1b}\\\u{1b}_Gi=3;ENOENT: image not found\u{1b}\\"
+placement 1 0 0 0 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+placement 1 1 4 1 0 0 0 0 0 0 0 0 0 0 4 2 32 32 0 0 32 32 32 32
+stream pi-image.stream
+size 120 40
+piece 51 ""
+placement 4075017209 0 0 6 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 52 ""
+placement 4075017209 0 0 4 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 53 ""
+placement 4075017209 0 0 2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 55 ""
+placement 4075017209 0 0 0 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 56 ""
+placement 4075017209 0 0 -2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 75 ""
+placement 4075017209 0 0 -6 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 76 ""
+placement 4075017209 0 0 -8 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 77 ""
+placement 4075017209 0 0 -12 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 81 ""
+piece 91 ""
+placement 4075017209 1 0 2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 92 ""
+placement 4075017209 1 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 2 0 6 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 93 ""
+placement 4075017209 1 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 2 0 4 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 94 ""
+placement 4075017209 1 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 2 0 2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 96 ""
+placement 4075017209 1 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 2 0 0 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+size 100 40
+placement 4075017209 1 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 2 0 -6 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 98 ""
+placement 4075017209 1 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 2 0 -10 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 99 ""
+piece 107 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+piece 108 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 109 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 0 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 110 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 -2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 140 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 -6 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 141 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 -8 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 142 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 -10 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 143 ""
+placement 4075017209 3 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 4 0 -12 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 147 ""
+piece 153 ""
+placement 4075017209 5 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 6 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 164 ""
+placement 3810268265 7 0 4 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4075017209 5 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 6 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 165 ""
+placement 3810268265 7 0 2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4075017209 5 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 6 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 167 ""
+placement 3810268265 7 0 0 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4075017209 5 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 6 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 169 ""
+placement 3810268265 7 0 -2 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4075017209 5 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 6 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+piece 183 ""
+placement 3810268265 7 0 -4 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4075017209 5 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 256 256 256 256
+placement 4171724294 6 - - 0 0 0 0 0 0 0 0 60 30 60 30 600 600 0 0 32 32 32 32
+stream claude.stream
+size 80 24
+size 154 44
+piece 135 "\u{1b}_Gi=31;OK\u{1b}\\"

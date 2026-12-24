@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -24,19 +25,9 @@ extension FilesCoordinator {
 
     /// A diff answering within this keeps the previous one on screen instead of flashing a loading state.
     static let loadingDelay: Duration = .milliseconds(150)
-    nonisolated static let page = 200
     /// A log read the helper refused as busy is asked again after this, up to `logRetries` times before the tick.
     static let logRetryDelay: Duration = .milliseconds(300)
     static let logRetries = 3
-    /// Untracked files whose lines are counted for the Changes list, per status.
-    nonisolated static let countedUntracked = 50
-    /// An untracked file bigger than this shows no line count: counting it would read it whole.
-    nonisolated static let countedBytes: UInt64 = 256 << 10
-    /// What one status read may read of untracked files to count them; the files left over are counted on later reads.
-    nonisolated static let countBudget: UInt64 = 4 << 20
-    /// Staged or unstaged binaries whose sizes one status read asks git for (`diff --stat`, one each); the rest wait
-    /// for the next read.
-    nonisolated static let sizedBinaries = 16
     /// Folders remembered per connection before the cache starts again.
     static let cachedFolders = 512
 
@@ -105,7 +96,7 @@ extension FilesCoordinator {
             watch.refsDue = true
             watch.changes?.input = nil
             // `git add` or a commit changes the blobs a binary's sizes describe.
-            watch.sizes = [:]
+            watch.statusCache.sized = [:]
         } else if tick {
             // Commits reads the status too: its uncommitted row and the branch's ahead and behind come from it. After
             // failures (a status that hits the helper's deadline on a large tree, a lock) the reads back off, a tick
@@ -209,6 +200,7 @@ extension FilesCoordinator {
         cancelResolving(watch)
         watch.statusTask?.cancel()
         watch.statusTask = nil
+        watch.statusToken += 1
         watch.statusAttempt = nil
         watch.logTask?.cancel()
         watch.logTask = nil
@@ -227,8 +219,7 @@ extension FilesCoordinator {
     private func reset(_ session: FilesSession, _ watch: Watch) {
         stop(watch)
         watch.marks = nil
-        watch.untracked = [:]
-        watch.sizes = [:]
+        watch.statusCache = GitStatusEnricher.Cache()
         watch.pages = nil
         watch.pagesTarget = nil
         watch.refs = []
@@ -247,7 +238,7 @@ extension FilesCoordinator {
         if !session.signatureChecks.isEmpty { session.signatureChecks = [:] }
         if session.commitFile != nil { session.commitFile = nil }
         if session.commitDiff != nil { session.commitDiff = nil }
-        if session.logWanted != Self.page { session.logWanted = Self.page }
+        if session.logWanted != GitLink.page { session.logWanted = GitLink.page }
         // Another repository's branch names nothing here.
         if session.logRef != nil { session.logRef = nil }
         if !session.gitRefs.isEmpty { session.gitRefs = [] }
@@ -304,7 +295,7 @@ extension FilesCoordinator {
                 return
             case .failure(.source):
                 // Offline, past the deadline, a busy or broken helper: no answer. What shows stays (on a tab never
-                // resolved that is `.loading`, so ⇧⌘U's Changes waits instead of falling back to Files for good) and
+                // resolved that is `.loading`, so ⇧⌘L's Commits waits instead of falling back to Files for good) and
                 // the next tick asks again.
                 watch.failed = key
                 return
@@ -378,7 +369,8 @@ extension FilesCoordinator {
     // MARK: Status and marks
 
     /// Every tab reads the status on the tick, after a prompt and when Commits is entered or left: the header counts its
-    /// files, Review lists them, Commits shows them as its uncommitted row, and the branch's ahead and behind.
+    /// files, Commits shows them as its uncommitted row and lists them when that row is selected, and the branch's ahead
+    /// and behind.
     private func status(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
         let due = watch.statusDue || watch.statusAttempt != repository
         guard due else { return }
@@ -390,21 +382,20 @@ extension FilesCoordinator {
         guard watch.statusTask == nil else { return }
         watch.statusDue = false
         watch.statusAttempt = repository
-        let counted = watch.untracked, sized = watch.sizes
+        let cache = watch.statusCache
         let listed = listedFiles(session, repository, marks: watch.marks)
         let source = queries.source
         watch.statusToken += 1
         let token = watch.statusToken
         watch.statusTask = Task { [weak self, weak watch] in
-            let result = await Self.readStatus(queries, counted: counted, sized: sized, listed: listed)
+            let result = await Self.readStatus(queries, cache: cache, listed: listed)
             guard let self, let watch, watch.statusToken == token else { return }
             watch.statusTask = nil
             defer { self.sync(watch) }
             guard watch.shows, watch.source === source, let session = watch.session, session.git.repository == repository else { return }
             switch result {
             case .success(let read):
-                watch.untracked = read.counted
-                watch.sizes = read.sized
+                watch.statusCache = read.cache
                 var status = read.status
                 status.loadedAt = self.environment.now()
                 let previous = session.status.map(GitChangesText.ordered) ?? []
@@ -431,10 +422,10 @@ extension FilesCoordinator {
     }
 
     /// The uncommitted selection under a new status (`GitChangesText.reconciled`): the same change, else its path in the
-    /// area it moved to (`git add`), else the change now where it was, else the first. Nothing selected stays so off the
-    /// Review tab; on it, the first change is picked, as its list shows it selected.
+    /// area it moved to (`git add`), else the change now where it was, else the first. Nothing selected stays so unless
+    /// Commits shows the uncommitted changes; then the first change is picked, as their files show it picked.
     private func reconcileSelection(_ session: FilesSession, previous: [GitChange]) {
-        guard let status = session.status, session.changesSelection != nil || session.tab == .changes else { return }
+        guard let status = session.status, session.changesSelection != nil || session.showsUncommitted else { return }
         let selection = GitChangesText.reconciled(session.changesSelection, previous: previous,
                                                   current: GitChangesText.ordered(status))
         if selection != session.changesSelection { session.changesSelection = selection }
@@ -442,16 +433,16 @@ extension FilesCoordinator {
 
     /// Size and modification time of the files the last status (`marks`) changed or left untracked whose folders are
     /// listed: a count, or a binary's sizes, is redone when they change.
-    private func listedFiles(_ session: FilesSession, _ repository: GitRepository, marks: GitMarks?) -> [String: Stamp] {
+    private func listedFiles(_ session: FilesSession, _ repository: GitRepository, marks: GitMarks?) -> [String: GitStatusEnricher.Stamp] {
         guard let marks, !marks.isEmpty else { return [:] }
         let root = repository.root
-        var out: [String: Stamp] = [:]
-        for (path, state) in session.listings where FilesLoader.path(path, isInside: root) {
+        var out: [String: GitStatusEnricher.Stamp] = [:]
+        for (path, state) in session.listings where FilesPath.isWithin(path, root) {
             let folder = path == root ? "" : String(path.dropFirst(root == "/" ? 1 : root.count + 1))
             for entry in state.entries where entry.isRegularFile && entry.name != ".git" {
                 let relative = folder.isEmpty ? entry.name : folder + "/" + entry.name
                 guard let mark = marks.mark(relative, directory: false), mark != GitChangeKind.ignored.rawValue else { continue }
-                out[relative] = Stamp(size: entry.size, modified: entry.modified)
+                out[relative] = GitStatusEnricher.Stamp(size: entry.size, modified: entry.modified)
             }
         }
         return out
@@ -460,73 +451,17 @@ extension FilesCoordinator {
     private struct StatusRead: Sendable {
         var status: GitStatus
         var marks: GitMarks
-        var counted: [String: Counted]
-        var sized: [String: Sized]
+        var cache: GitStatusEnricher.Cache
     }
 
     /// The status, both sides' counts, the untracked files' line counts and the binaries' sizes, folded into one
     /// `GitStatus`.
-    private nonisolated static func readStatus(_ queries: GitQueries, counted: [String: Counted], sized: [String: Sized],
-                                               listed: [String: Stamp]) async -> Result<StatusRead, GitError> {
+    private nonisolated static func readStatus(_ queries: GitQueries, cache: GitStatusEnricher.Cache,
+                                               listed: [String: GitStatusEnricher.Stamp]) async -> Result<StatusRead, GitError> {
         do {
-            async let porcelainRead = queries.status()
-            async let unstagedRead = queries.numstat(cached: false)
-            async let stagedRead = queries.numstat(cached: true)
-            let porcelain = try await porcelainRead, unstaged = try await unstagedRead, staged = try await stagedRead
-            var next: [String: Counted] = [:]
-            var budget = countBudget
-            let untracked = porcelain.changes.filter { $0.area == .untracked && !$0.path.hasSuffix("/") && $0.representable }
-                .prefix(countedUntracked)
-            for change in untracked {
-                let stamp = listed[change.path]
-                if let known = counted[change.path], known.matches(stamp) {
-                    next[change.path] = known
-                    continue
-                }
-                if let size = stamp?.size, size > countedBytes {
-                    // Too big to count: no count, and nothing read until the listing shows it changed.
-                    next[change.path] = Counted(lines: nil, binary: false, stamp: stamp)
-                    continue
-                }
-                // What this read has left must cover the file (the most a count reads, while its size is not listed):
-                // else a later read counts it, rather than reading part of it now for nothing.
-                guard budget >= stamp?.size ?? countedBytes,
-                      let count = try? await queries.untrackedLines(change.path, limit: countedBytes) else { continue }
-                budget -= min(UInt64(count.read), budget)
-                next[change.path] = Counted(lines: count.lines, binary: count.binary,
-                                            stamp: stamp ?? Stamp(size: count.size, modified: count.modified))
-            }
-            var changes = GitStatusEnrichment.counts(porcelain.changes, unstaged: unstaged, staged: staged) { path in
-                next[path].map { .init(lines: $0.lines, binary: $0.binary, size: $0.stamp?.size) }
-            }
-            // A binary's sizes, so the list says "binary · 48 KB → 51 KB" before anything is selected. Asked again
-            // after a prompt (`pass`) or, for the work tree's side, when its listing shows the file changed.
-            var sizes: [String: Sized] = [:], asked = 0
-            for index in changes.indices where changes[index].binary && changes[index].area != .untracked
-                && changes[index].representable {
-                let change = changes[index]
-                let stamp = change.area == .unstaged ? listed[change.path] : nil
-                var known = sized[change.id]
-                if let sizes = known, let stamp, sizes.stamp != stamp {
-                    // Sized before its folder was listed: the listing showing the work tree's size it gave confirms it.
-                    if sizes.stamp == nil, sizes.new == stamp.size { known?.stamp = stamp } else { known = nil }
-                }
-                if known == nil, asked < sizedBinaries {
-                    asked += 1
-                    if let found = try? await queries.sizes(change) {
-                        known = Sized(old: found.old, new: found.new, stamp: stamp)
-                    }
-                }
-                guard let known else { continue }
-                sizes[change.id] = known
-                changes[index].oldSize = known.old
-                changes[index].newSize = known.new
-            }
-            let status = GitStatus(branch: porcelain.branch, head: porcelain.head.map { String($0.prefix(7)) },
-                                   upstream: porcelain.upstream, ahead: porcelain.ahead, behind: porcelain.behind,
-                                   changes: changes, loadedAt: Date(timeIntervalSince1970: 0), truncated: porcelain.truncated,
-                                   unscanned: porcelain.unscanned)
-            return .success(StatusRead(status: status, marks: GitMarks(porcelain), counted: next, sized: sizes))
+            let porcelain = try await queries.status()
+            let enriched = try await GitStatusEnricher.enrich(porcelain, using: queries, cache: cache, listed: listed)
+            return .success(StatusRead(status: enriched.status, marks: GitMarks(porcelain), cache: enriched.cache))
         } catch let error as GitError {
             return .failure(error)
         } catch {
@@ -540,7 +475,7 @@ extension FilesCoordinator {
         guard session.showsLog else { return }
         let target = LogTarget(repository: repository, scope: session.logScope, filter: session.logFilter,
                                ref: session.logScope == .branch ? session.logRef : nil, tagged: session.logTagged)
-        let wanted = max(session.logWanted, Self.page)
+        let wanted = max(session.logWanted, GitLink.page)
         if watch.logTask != nil {
             // A different scope or filter replaces the read in flight; more of the same waits for it.
             guard watch.logTarget != target else { return }
@@ -645,10 +580,8 @@ extension FilesCoordinator {
     private nonisolated static func readLog(_ queries: GitQueries, target: LogTarget, base: GitLogPages?, refs: [GitRefRecord],
                                             head: String?, checkRefs: Bool, wanted: Int) async -> Result<LogRead, GitError> {
         do throws(GitError) {
-            // The refs and HEAD side by side: each is a git run (and its filter probe) through the helper's queue.
-            async let refsRead = checkRefs ? Self.attempt { () throws(GitError) in try await queries.refs() } : .success(refs)
-            async let headRead = checkRefs ? Self.attempt { () throws(GitError) in try await queries.head() } : .success(head)
-            let current = try await refsRead.get(), tip = try await headRead.get()
+            // The helper reads both fields together; asking for either separately would repeat that whole read.
+            let (current, tip) = checkRefs ? try await queries.branches() : (refs, head)
             // A branch shown in place of HEAD's pages from its own commit.
             let shown = target.ref.flatMap { ref in current.first { $0.refname == ref }?.hash }
             let refGone = target.ref != nil && shown == nil
@@ -666,20 +599,32 @@ extension FilesCoordinator {
         }
     }
 
-    /// A read's failure as a value, for an `async let` (whose errors are untyped).
-    private nonisolated static func attempt<T: Sendable>(_ read: @Sendable () async throws(GitError) -> T) async
-        -> Result<T, GitError> {
-        do throws(GitError) { return .success(try await read()) } catch { return .failure(error) }
-    }
-
     // MARK: Selections
 
-    /// The selected uncommitted change: git's diff for staged and unstaged changes, the file itself for an untracked
-    /// one. Read again when the status shows the change differently (its counts moved) or after a prompt.
+    /// The uncommitted change picked while Commits shows the uncommitted changes: git's diff for staged and unstaged
+    /// changes, the file itself for an untracked one. Read again when the status shows the change differently (its
+    /// counts moved) or after a prompt. Once the row goes, its selection moves: to HEAD's commit once the log holds it
+    /// (the commit just made, or the one the changes were undone back to), and over another branch's history or the
+    /// tagged commits, which the row does not top, to the first.
     private func changesDiff(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
-        guard session.tab == .changes else { return }
+        if session.selectedCommit == FilesSession.uncommitted, let status = session.status, session.logUncommitted == 0 {
+            let commits = session.log?.commits ?? []
+            if let head = status.head, let commit = commits.first(where: { $0.hash.hasPrefix(head) }) {
+                session.selectedCommit = commit.hash
+            } else if session.logRef != nil || session.logTagged || status.head == nil {
+                session.selectedCommit = commits.first?.hash
+            }
+        }
+        guard session.showsUncommitted else {
+            // Nothing left to pick (all committed): the last diff goes too; a pick left behind keeps its diff.
+            if session.changesSelection == nil, session.changesDiff != nil {
+                cancel(&watch.changes)
+                session.changesDiff = nil
+            }
+            return
+        }
         if let status = session.status, session.changesSelection.map({ id in !status.changes.contains { $0.id == id } }) ?? true {
-            // Coming to the tab with nothing selected, or with a selection the status does not list.
+            // Coming to the row with nothing picked, or with a pick the status does not list.
             reconcileSelection(session, previous: GitChangesText.ordered(status))
         }
         guard let id = session.changesSelection else {
@@ -704,7 +649,7 @@ extension FilesCoordinator {
     /// The selected commit's signature, checked once it is known to carry one (the log says so), beside its detail:
     /// gpg can take a moment, so the files and diff never wait for it. Kept by hash; a failed source asks on the tick.
     private func signature(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
-        guard session.tab == .commits, let hash = session.selectedCommit,
+        guard session.tab == .commits, let hash = session.selectedCommit, hash != FilesSession.uncommitted,
               session.log?.commits.first(where: { $0.hash == hash })?.signature != nil,
               session.signatureChecks[hash] == nil else { return }
         if let job = watch.signature, job.key == hash, job.input != nil { return }
@@ -728,7 +673,7 @@ extension FilesCoordinator {
 
     private func detail(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
         guard session.tab == .commits else { return }
-        guard let hash = session.selectedCommit else {
+        guard let hash = session.selectedCommit, hash != FilesSession.uncommitted else {
             cancel(&watch.detail)
             if session.commitDetail != nil { session.commitDetail = nil }
             if session.commitDetailError != nil { session.commitDetailError = nil }
@@ -770,7 +715,7 @@ extension FilesCoordinator {
     /// The file picked in the commit's detail; waits for that detail, which says whether it was renamed.
     private func commitDiff(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
         guard session.tab == .commits else { return }
-        guard let hash = session.selectedCommit, let path = session.commitFile else {
+        guard let hash = session.selectedCommit, hash != FilesSession.uncommitted, let path = session.commitFile else {
             cancel(&watch.commit)
             if session.commitDiff != nil { session.commitDiff = nil }
             return
@@ -791,7 +736,7 @@ extension FilesCoordinator {
     /// Loads a diff into its slot. The previous diff stays until the new one answers; one slower than `loadingDelay`
     /// shows as loading under its new key meanwhile.
     private func load(_ slot: Slot, _ watch: Watch, key: String, input: AnyHashable, fresh: Bool, repository: GitRepository,
-                      source: any FilesSource, _ body: @escaping @Sendable () async throws(GitError) -> GitDiff) {
+                      source: any GitSource, _ body: @escaping @Sendable () async throws(GitError) -> GitDiff) {
         switch slot {
         case .changes: cancel(&watch.changes)
         case .commit: cancel(&watch.commit)
@@ -877,34 +822,6 @@ extension FilesCoordinator {
         var tagged = false
     }
 
-    /// An untracked file's size and modification time as its folder's listing shows them.
-    struct Stamp: Hashable, Sendable {
-        var size: UInt64
-        var modified: Date?
-    }
-
-    /// An untracked file's counted lines and the stamp they were counted at.
-    struct Counted: Hashable, Sendable {
-        var lines: Int?
-        var binary: Bool
-        var stamp: Stamp?
-
-        /// Still good: the listing shows the file as it was counted (the stamp is the listing's, or the read's when its
-        /// folder was not listed then), or does not show it (its folder is collapsed): nothing tells it changed, so it
-        /// is not read again.
-        func matches(_ listed: Stamp?) -> Bool {
-            guard let listed, let stamp else { return true }
-            return listed == stamp
-        }
-    }
-
-    /// A staged or unstaged binary's sizes as `diff --stat` gave them, and (unstaged) its listing's stamp then.
-    struct Sized: Hashable, Sendable {
-        var old: UInt64
-        var new: UInt64
-        var stamp: Stamp?
-    }
-
     /// One selection's load: what it is for and, while it runs, its task.
     @MainActor final class Job {
         let key: String
@@ -952,9 +869,7 @@ extension FilesCoordinator {
         var statusTask: Task<Void, Never>?
         var statusToken = 0
         var marks: GitMarks?
-        var untracked: [String: Counted] = [:]
-        /// By `GitChange.id`.
-        var sizes: [String: Sized] = [:]
+        var statusCache = GitStatusEnricher.Cache()
 
         var refsDue = false
         var refs: [GitRefRecord] = []

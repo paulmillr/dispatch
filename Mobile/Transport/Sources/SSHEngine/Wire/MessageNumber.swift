@@ -25,7 +25,7 @@ public struct MessageNumber: RawRepresentable, Hashable, Sendable, CustomStringC
 
   // MARK: Key exchange method specific, 30-49
   // Every supported method uses the same pair: ecdh-sha2-* (RFC 5656 §7.1), curve25519-sha256 (RFC 8731) and
-  // mlkem768x25519-sha256 (draft-ietf-sshm-mlkem-hybrid-kex, KEX_HYBRID_INIT/REPLY) all send 30 and answer 31.
+  // the ML-KEM hybrids (RFC 10042, KEX_HYBRID_INIT/REPLY) all send 30 and answer 31.
 
   /// The client's ephemeral value (KEX_ECDH_INIT, KEX_HYBRID_INIT).
   public static let kexECDHInit = MessageNumber(30)

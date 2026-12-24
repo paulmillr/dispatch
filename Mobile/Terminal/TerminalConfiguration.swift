@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 @preconcurrency import Term
 @preconcurrency import TermApple
@@ -43,9 +44,6 @@ struct TerminalConfiguration: Equatable, Sendable {
     /// (`TerminalFeed.clipboardWrite`), true only for plain SSH shells. Never a user setting.
     var clipboardWrite = false
 
-    /// Where Dispatch's themes are (`DispatchMobile.app/ghostty`).
-    static var themes: URL { TerminalSchemes.dispatchFolder }
-
     /// `clipboard-write = deny` by default: the phone has no trusted consent surface for a remote program's write, so it
     /// fails closed instead of turning an `ask` request into an unconditional write in the SurfaceHost. Behind a helper
     /// the writer is whatever runs in a server-owned multiplexer session, shared with other clients and agents, so its
@@ -65,7 +63,7 @@ struct TerminalConfiguration: Equatable, Sendable {
         let size = TerminalFontScale.size(fontSize, family: fontFamily ?? "JetBrains Mono")
         return lines.joined(separator: "\n") + "\n" + """
         font-size = \(size)
-        theme = \(themePath)
+        theme = \(scheme)
         minimum-contrast = \(textContrast == .always ? 4.5 : 1)
         macos-option-as-alt = true
         window-padding-x = \(paddingX)
@@ -86,15 +84,27 @@ struct TerminalConfiguration: Equatable, Sendable {
         var config = Config()
         config.load(Array(text.utf8))
         config.finalize(dark: true) { name, diagnostics in
-            Config.theme(name, resources: Self.themes.path, environment: [:], diagnostics: &diagnostics)
+            if let text = TerminalSchemes.text(name) { return Array(text.utf8) }
+            diagnostics.append("theme \"\(name)\" not found")
+            return nil
         }
         if textContrast == .lightThemes && !Self.isDark(config.background) { config.minimumContrast = 4.5 }
-        config.glow = SchemeGroup.glowing.contains(URL(fileURLWithPath: themePath).lastPathComponent)
+        config.glow = SchemeGroup.glowing.contains(scheme)
         return config
     }
 
-    /// The scheme's file, Dispatch's own when the app has no such scheme.
-    var themePath: String { (TerminalSchemes.url(theme) ?? Self.themes.appendingPathComponent(Self.defaultScheme)).path }
+    /// The scheme's name, Dispatch's own when the app has no such scheme.
+    var scheme: String { TerminalSchemes.text(theme) == nil ? Self.defaultScheme : theme }
+
+    @MainActor private static var sides: [String: Bool] = [:]
+
+    /// `isDark` of a scheme's background, read once per scheme; one the app does not have counts as Dispatch's.
+    @MainActor static func isDark(_ scheme: String) -> Bool {
+        if let known = sides[scheme] { return known }
+        let dark = TerminalSchemes.text(scheme).map { TerminalSchemes.parse($0, file: scheme).darkBackground } ?? true
+        sides[scheme] = dark
+        return dark
+    }
 
     /// A dark background, as `TerminalSchemes.Scheme.isDark` judges a scheme: relative luminance under a half.
     static func isDark(_ background: RGB) -> Bool {

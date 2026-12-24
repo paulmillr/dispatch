@@ -1,9 +1,10 @@
+import DispatchCore
 import AppKit
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ClaudeTransportTests: XCTestCase {
+final class ClaudeTransportTests: RecordedCase {
     func testLocalStopAndRecovery() async throws { try await walkthrough("local") }
     func testTmuxChatStopAndPicker() async throws { try await walkthrough("tmux") }
     func testHerdrChatStopAndPicker() async throws { try await walkthrough("herdr") }
@@ -17,18 +18,18 @@ final class ClaudeTransportTests: XCTestCase {
         let server = Process(); server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         server.arguments = [script, "serve", "--state", state.path, "--delay", "0.025"]
         server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
-        let child = try System.Child(server)
-        defer {
-            child.stop()
+        let child = try await System.Child(server)
+        defer { await AppReplay.retire {
+            await child.stop()
             print("Claude \(backend) fixture: " + state.path)
-        }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let socket = state.appendingPathComponent("herdr.sock").path
-        defer { if backend == "herdr" { _ = try? HerdrSocket(path: socket).request("server.stop") } }
+        defer { await AppReplay.retire { if backend == "herdr" { _ = try? await HerdrSocket(path: socket).request("server.stop") } } }
         if backend == "tmux" {
             try await app.attach(); try await app.ready()
         } else if backend == "herdr" {
@@ -43,7 +44,7 @@ final class ClaudeTransportTests: XCTestCase {
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer { print("Claude \(backend) final: \(session.status ?? "none") / \(session.submissionFailure ?? "none") / \(session.modelPicker?.error ?? "none")\n\(terminal.agentMenuScreen)") }
+        defer { AppReplay.retire { print("Claude \(backend) final: \(session.status ?? "none") / \(session.submissionFailure ?? "none") / \(session.modelPicker?.error ?? "none")\n\(terminal.agentMenuScreen)") } }
         session.manualViewChoice = true
         TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration"].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {
@@ -63,7 +64,7 @@ final class ClaudeTransportTests: XCTestCase {
         // ahead of the message, nothing is sent, and the user is told.
         try await TestSupport.eventually(timeout: .seconds(10)) {
             session.draft == "unsent native input preserve Chat draft" && session.submissionID == nil
-                && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) && session.submissionFailure != nil
+                && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" && session.submissionFailure != nil
         }
         XCTAssertNil(session.terminalPromptNotice)
         XCTAssertNil(session.optimisticPrompt, "Chat must not append to existing native input")
@@ -79,7 +80,7 @@ final class ClaudeTransportTests: XCTestCase {
         XCTAssertNil(session.optimisticPrompt, "Chat must not append to existing native input")
         // The strip's Clear empties the prompt; Chat's draft is untouched.
         runtime.chat.clearTerminalPrompt(session)
-        try await TestSupport.eventually { ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) && session.terminalPromptNotice == nil }
+        try await TestSupport.eventually { ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" && session.terminalPromptNotice == nil }
         XCTAssertEqual(session.draft, "preserve Chat draft")
         // A message long enough to wrap moves whole to the draft when Chat shows, line for line as it was typed.
         func compact(_ text: String) -> String { text.filter { !$0.isWhitespace } }
@@ -89,7 +90,7 @@ final class ClaudeTransportTests: XCTestCase {
         terminal.insertText(wrapped, replacementRange: NSRange(location: NSNotFound, length: 0))
         try await TestSupport.eventually { ClaudeModelMenu.composerText(terminal.agentMenuScreen).map(compact) == compact(wrapped) }
         runtime.chat.chooseChat(true, session: session)
-        try await TestSupport.eventually { session.draft == wrapped && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) }
+        try await TestSupport.eventually { session.draft == wrapped && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" }
         XCTAssertNil(session.terminalPromptNotice)
         // Text the keys lost track of stays, and the strip says so as soon as Chat shows.
         session.draft = ""
@@ -101,7 +102,7 @@ final class ClaudeTransportTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(5)) { session.terminalPromptNotice?.contains("edited with arrows") == true }
         XCTAssertEqual(session.draft, "")
         runtime.chat.clearTerminalPrompt(session)
-        try await TestSupport.eventually { ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen) && session.terminalPromptNotice == nil }
+        try await TestSupport.eventually { ClaudeModelMenu.composerText(terminal.agentMenuScreen) == "" && session.terminalPromptNotice == nil }
         func reply(_ text: String) -> Bool {
             !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text.contains(text) }
         }
@@ -136,7 +137,7 @@ final class ClaudeTransportTests: XCTestCase {
                 XCTAssertTrue(side.messages.contains { $0.user && $0.text.contains("Skipped") })
                 XCTAssertEqual(session.sessionID, conversation)
                 XCTAssertFalse(session.turns.flatMap(\.items).contains { $0.text.contains("multiple questions in Claude side") })
-                let requests = String(decoding: try System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self)
+                let requests = String(decoding: try await System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self)
                 func strings(_ value: Any) -> [String] {
                     if let text = value as? String { return text.components(separatedBy: .newlines) }
                     if let array = value as? [Any] { return array.flatMap(strings) }
@@ -168,7 +169,7 @@ final class ClaudeTransportTests: XCTestCase {
             // Selection travels through tmux or herdr menu keys; it must apply to
             // this conversation only and leave Claude's saved settings untouched.
             let settingsPath = state.appendingPathComponent("claude-home/settings.json")
-            let settings = try? System.read(settingsPath)
+            let settings = try? await System.read(settingsPath)
             runtime.chat.openModelPicker(session, column: .model)
             let picker = try XCTUnwrap(session.modelPicker)
             try await TestSupport.eventually(timeout: .seconds(20)) { !picker.loading }
@@ -182,12 +183,13 @@ final class ClaudeTransportTests: XCTestCase {
             picker.selectScope(try XCTUnwrap(picker.scope.first { $0.number == 1 }))
             try await TestSupport.eventually(timeout: .seconds(15)) { session.modelPicker == nil && !session.busy }
             selectedModel = true
-            XCTAssertEqual(session.model, ClaudeModelMenu.modelID(detail: model.detail) ?? model.name)
+            XCTAssertEqual(session.model, AgentModelMenu.claudeModelID(model.detail) ?? model.name)
             XCTAssertEqual(session.effort, "low")
-            XCTAssertEqual(try? System.read(settingsPath), settings)
+            let written = try? await System.read(settingsPath)
+            XCTAssertEqual(written, settings)
             // Direct submission does not retry while Claude settles the confirmation.
             try await TestSupport.eventually(timeout: .seconds(15)) {
-                !session.awaitingPromptAck && runtime.chat.canPickModel(session) && ClaudeModelMenu.isEmptyComposer(terminal.agentMenuScreen)
+                !session.awaitingPromptAck && runtime.chat.canPickModel(session) && ClaudeModelMenu.composerText(terminal.agentMenuScreen) == ""
             }
         }
 
@@ -230,7 +232,7 @@ final class ClaudeTransportTests: XCTestCase {
         try await TestSupport.eventually(timeout: .seconds(15)) { reply("Local Claude fixture reply: recovered after stop via " + backend) }
         XCTAssertEqual(session.sessionID, conversation)
         if selectedModel {
-            let requests = try String(decoding: System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self).split(separator: "\n").map {
+            let requests = try String(decoding: await System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self).split(separator: "\n").map {
                 try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
             }.filter { ($0["path"] as? String)?.split(separator: "?").first == "/v1/messages" }
             let body = try XCTUnwrap(requests.last?["body"] as? [String: Any])

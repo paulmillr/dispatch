@@ -8,16 +8,20 @@ struct TabBarPlacement {
 
     /// Where the strip's content starts: after the window controls, past the full-screen sidebar button, or at the
     /// strip inset. Only the strip leading the window makes that room; the strips below it keep the full width.
+    /// Beside the sidebar's rail the lights reach over the rail into the strip's row, so it starts the rail sooner.
     @MainActor func leading(_ window: WindowState, sidebarVisible: Bool) -> CGFloat {
         if sidebarSlot { return 0 }
-        if titlebar?.leading == true { return window.controlsInset }
+        if titlebar?.leading == true {
+            let rail = sidebarVisible && window.sidebarRail && !window.isFullScreen ? window.railWidth + 1 : 0
+            return max(Chrome.stripInset, window.controlsInset - rail)
+        }
         return Chrome.stripInset
     }
 }
 
 extension TabBarPlacement {
     /// With the sidebar hidden, the strip leading the window stands in its host mark for the sidebar toggle whenever
-    /// it has one (remote tabs, or other spaces to switch to): the mark's picker shows the sidebar. Full screen asks
+    /// it has one (remote tabs, or other spaces to switch to): the mark's click shows the sidebar. Full screen asks
     /// whether that strip is a tab strip at all (a tmux pane header has no mark); the title row always is one.
     @MainActor static func markReplacesSidebarToggle(space: Space?, workspace: Workspace, sidebarVisible: Bool,
                                                      fullScreen: Bool) -> Bool {
@@ -302,7 +306,7 @@ struct TabBar<Row: View>: View {
         // the tabs do.
         return HStack(spacing: 0) {
             if let mark {
-                StripHostMark(host: mark, workspace: workspace, controller: controller)
+                StripHostMark(host: mark, controller: controller)
                     .transition(markTransition)
             }
             Group {

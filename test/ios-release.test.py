@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,7 +36,162 @@ runner = load('run_script', 'scripts/run.py')
 simulators = load('ios_simulator', 'scripts/ios_simulator.py')
 watches = load('watch_simulator', 'scripts/watch_simulator.py')
 setup_mobile = load('setup_mobile', 'scripts/setup_mobile.py')
-adhoc = load('release_adhoc', 'scripts/release/adhoc.py')
+
+
+class RunnerSignalTests(unittest.TestCase):
+    def test_a_terminated_run_still_stops_its_live_fixture(self):
+        """ios.py stops its live fixture (/tmp/sim-<pid>, its sshd) only in the `finally` around xcodebuild; SIGTERM (a
+        leg's timeout, a killed run) ended Python without it (0.1.9 the same). A terminated run exits through it."""
+        import signal
+        import textwrap
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / 'stopped'
+            code = textwrap.dedent(f'''
+                import importlib.util, os, signal, time
+                spec = importlib.util.spec_from_file_location('ios_runner', {str(ROOT / 'test/ios.py')!r})
+                ios = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(ios)
+                ios.terminations()
+                try:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    time.sleep(10)
+                finally:
+                    open({str(marker)!r}, 'w').close()
+            ''')
+            done = subprocess.run([sys.executable, '-c', code], timeout=30, capture_output=True)
+            self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
+            self.assertTrue(marker.exists())
+
+
+class LiveFixtureCaptureTests(unittest.TestCase):
+    def test_fixture_teardown_keeps_remote_captures_beside_app_captures(self):
+        ios = load('ios_runner', 'test/ios.py')
+        fixture = load('mobile_live_fixture', 'scripts/mobile-live-fixture.py')
+        # The runner only moves recordings, never decodes them: any bytes prove they are kept unchanged.
+        recording = bytes(range(256)) * 4
+        for staging, collision in (('build/ios-captures', False), ('build/ipad-captures', False),
+                                   ('build/ios-captures', True)):
+            with self.subTest(staging=staging, collision=collision), tempfile.TemporaryDirectory() as checkout, \
+                 tempfile.TemporaryDirectory(prefix='sim-') as directory, contextlib.ExitStack() as stack:
+                root, host = Path(checkout), Path(directory)
+                sources = root / 'Mobile/Tests'
+                sources.mkdir(parents=True)
+                (sources / 'Example.swift').write_text('final class Example: XCTestCase {\n'
+                                                      ' func testOne() { TestSupport.open() }\n}\n')
+                stage = root / staging
+                stage.mkdir(parents=True)
+                app = stage / 'Example/testOne/observed-app.rpl.zst'
+                app.parent.mkdir(parents=True)
+                app.write_bytes(recording)
+                remote = host / 'home/.cache/dispatch-capture'
+                for case in ('aabbcc', 'ddeeff'):
+                    folder = remote / case
+                    folder.mkdir(parents=True)
+                    for name in ('helper-42.rpl.zst', 'reactor-42-0.rpl.zst'):
+                        (folder / name).write_bytes(recording)
+                (host / 'sshd.log').write_text('fixture log\n')
+                kept = stage / 'remote-helper' / ('fixture-' + host.name.removeprefix('sim-'))
+                if collision:
+                    kept.mkdir(parents=True)
+                    (kept / 'earlier.rpl.zst').write_bytes(recording)
+                serve = Mock()
+                # A still-running serve loop would time out if the runner retained live.json after failed export.
+                serve.wait.side_effect = lambda **kw: self.assertTrue(not collision or serve.terminate.called)
+                # Native process setup is macOS-only. The runner's stop closure and the fixture's actual
+                # teardown run here, including removal by the SSH fixture, after evidence is exported.
+                def run(command, **kwargs):
+                    action = command[2]
+                    if command[1].endswith('mobile-ssh-fixture.py'):
+                        self.assertEqual(action, 'stop')
+                        shutil.rmtree(host)
+                    elif action == 'stop':
+                        captures = Path(command[command.index('--captures') + 1]) if '--captures' in command else None
+                        if captures is None:
+                            fixture.stop(host)
+                        else:
+                            try:
+                                fixture.stop(host, captures=captures)
+                            except OSError:
+                                return subprocess.CompletedProcess(command, 1)
+                    return subprocess.CompletedProcess(command, 0, stdout='{}')
+
+                stack.enter_context(patch.object(ios, 'ROOT', root))
+                stack.enter_context(patch.object(ios, 'STAGE', stage))
+                stack.enter_context(patch.object(ios.os, 'getpid', return_value=host.name.removeprefix('sim-')))
+                stack.enter_context(patch.dict(os.environ, {}, clear=True))
+                stack.enter_context(patch.object(ios.subprocess, 'run', side_effect=run))
+                stack.enter_context(patch.object(ios.subprocess, 'Popen', return_value=serve))
+                for name in ('git_signature', 'fixture_helper', 'chat_readback', 'stop_password', 'stop_sshd', 'git_gate'):
+                    stack.enter_context(patch.object(fixture, name))
+                _, stop = ios.live_fixture(['DispatchMobileTests/Example/testOne'], None, {})
+                self.assertIsNotNone(stop)
+                if collision:
+                    self.assertIn('teardown failed', stop()[0])
+                    self.assertTrue(host.exists())
+                    self.assertEqual((kept / 'earlier.rpl.zst').read_bytes(), recording)
+                    self.assertEqual((remote / 'aabbcc/helper-42.rpl.zst').read_bytes(), recording)
+                    continue
+                self.assertEqual(stop(), [])
+                self.assertFalse(host.exists())
+                self.assertEqual(sorted(str(path.relative_to(kept)) for path in kept.rglob('*.rpl.zst')),
+                                 [f'{case}/{name}' for case in ('aabbcc', 'ddeeff')
+                                  for name in ('helper-42.rpl.zst', 'reactor-42-0.rpl.zst')])
+                for path in kept.rglob('*.rpl.zst'):
+                    self.assertEqual(path.read_bytes(), recording)
+                self.assertEqual(app.read_bytes(), recording)
+
+
+class LiveFixtureGitHistoryTests(unittest.TestCase):
+    def test_linear_history_does_not_make_case_cleanup_visit_every_git_object(self):
+        fixture = load('commits_fixture', 'scripts/commits_fixture.py')
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / 'history'
+            hashes = fixture.build(repo, fixture.linear(120, None), {'refs/heads/main': '0'}, 'refs/heads/main', None)
+            self.assertEqual(fixture.git(repo, 'rev-list', '--count', 'HEAD'), '120')
+            self.assertEqual(fixture.git(repo, 'rev-parse', 'HEAD'), hashes['0'])
+            self.assertEqual(fixture.git(repo, 'show', '-s', '--format=%s', hashes['119']), 'Change 1')
+            self.assertEqual(fixture.git(repo, 'status', '--porcelain'), '')
+            storage = dict(line.split(': ', 1) for line in fixture.git(repo, 'count-objects', '-v').splitlines())
+            self.assertEqual(int(storage['count']), 0, 'unrelated case cleanup walks every loose fixture object')
+
+
+class LiveFixtureStartTests(unittest.TestCase):
+    def test_a_start_that_fails_after_the_claude_fixture_began_leaves_none_once_stopped(self):
+        """test/ios.py stops a start that failed half way; the Claude fixture it had begun ends with it (a failed
+        password build or tmux start once left mobile-claude-fixture.py serving for good)."""
+        import signal
+        import time
+        fixture = load('mobile_live_fixture', 'scripts/mobile-live-fixture.py')
+        real = subprocess.run
+        serving = lambda root: [line.split(None, 1)[0] for line in real(['/bin/ps', '-axww', '-o', 'pid=,command='],
+                                capture_output=True, text=True).stdout.splitlines() if f'serve --state {root}/cl' in line]
+        with tempfile.TemporaryDirectory(prefix='sim-', dir='/tmp') as directory, contextlib.ExitStack() as stack:
+            root = Path(directory)
+            self.addCleanup(lambda: [os.kill(int(pid), signal.SIGKILL) for pid in serving(root)])
+
+            def run(command, *args, **kwargs):
+                # The SSH fixture's own start (sshd, its user): only the profile the live fixture reads from it.
+                if len(command) > 1 and str(command[1]).endswith('mobile-ssh-fixture.py'):
+                    if command[2] == 'start':
+                        home = root / 'home'
+                        home.mkdir()
+                        (root / 'profile.json').write_text(json.dumps({'home': str(home), 'user': 'user', 'port': 1}))
+                        (root / 'sshd_config').write_text('')
+                    return subprocess.CompletedProcess(command, 0)
+                return real(command, *args, **kwargs)
+            stack.enter_context(patch.object(fixture.subprocess, 'run', side_effect=run))
+            for name in ('stop_sshd', 'start_sshd', 'git_gate'):
+                stack.enter_context(patch.object(fixture, name))
+            # tmux failing to start: the start fails after the Claude fixture began.
+            stack.enter_context(patch.object(fixture, 'tmux', return_value=subprocess.CompletedProcess([], 1, '', 'no server')))
+            with self.assertRaises(SystemExit):
+                fixture.start(root)
+            self.assertTrue(serving(root), 'the Claude fixture had begun')
+            fixture.stop(root)
+            deadline = time.monotonic() + 5
+            while serving(root) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(serving(root), [], 'the stop ended the Claude fixture')
 
 
 class SigningConfigTests(unittest.TestCase):
@@ -288,158 +445,11 @@ def elf(machine):
     return b'\x7fELF\x02\x01\x01' + bytes(11) + machine.to_bytes(2, 'little') + bytes(40)
 
 
-class AdHocTests(unittest.TestCase):
-    """scripts/release/adhoc.py: the Ad Hoc profiles release/iphone.sh signs with, and the install page."""
-    TEAM, PHONE = 'ABCDE12345', 'example.fictional.mobile'
-    CERTIFICATE = b'fictional distribution certificate'
-
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        self.folder = self.root / 'profiles'
-        self.folder.mkdir()
-        self.decoded = {}
-        xcode = [self.root / 'xcode-new', self.root / 'xcode-old']
-        patcher = unittest.mock.patch.object(adhoc, 'XCODE', xcode)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        patcher = unittest.mock.patch.object(adhoc.subprocess, 'run', self.run_tool)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def run_tool(self, command, **_):
-        if command[:2] == ['security', 'find-identity']:
-            digest = hashlib.sha1(self.CERTIFICATE).hexdigest().upper()
-            return subprocess.CompletedProcess(command, 0, f'  1) {digest} "Apple Distribution: Fictional Person ({self.TEAM})"\n', '')
-        return subprocess.CompletedProcess(command, 0, plistlib.dumps(self.decoded[command[-1]]), b'')
-
-    def profile(self, bundle, name=None, **changes):
-        from datetime import datetime, timedelta
-        entitlements = {'application-identifier': f'{self.TEAM}.{bundle}'}
-        if bundle != self.PHONE:
-            entitlements['com.apple.security.application-groups'] = ['group.' + self.PHONE]
-        profile = {'Name': f'Fictional {bundle}', 'UUID': f'UUID-{bundle}', 'TeamIdentifier': [self.TEAM],
-                   'Entitlements': entitlements, 'ProvisionedDevices': ['fictional-udid-1', 'fictional-udid-2'],
-                   'DeveloperCertificates': [self.CERTIFICATE], 'CreationDate': datetime(2026, 1, 1),
-                   'ExpirationDate': datetime.now() + timedelta(days=200)}
-        profile.update(changes)
-        path = self.folder / f'{name or bundle}.mobileprovision'
-        path.write_bytes(b'signed')
-        self.decoded[str(path)] = profile
-
-    def check(self):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            adhoc.profiles(str(self.folder), self.TEAM, self.PHONE, str(self.root / 'options.plist'))
-        return output.getvalue()
-
-    def test_profiles_are_installed_and_named_in_the_export_options(self):
-        bundles = [self.PHONE, self.PHONE + '.watchkitapp', self.PHONE + '.watchkitapp.widgets']
-        for bundle in bundles:
-            self.profile(bundle)
-        self.assertRegex(self.check(), r'^3 profiles, until \d{4}-\d\d-\d\d, 2 devices\n$')
-        options = plistlib.loads((self.root / 'options.plist').read_bytes())
-        self.assertEqual(options['provisioningProfiles'], {bundle: f'UUID-{bundle}' for bundle in bundles})
-        self.assertEqual((options['method'], options['signingStyle'], options['teamID']), ('release-testing', 'manual', self.TEAM))
-        for folder in adhoc.XCODE:
-            self.assertEqual(sorted(path.name for path in folder.iterdir()),
-                             sorted(f'UUID-{bundle}.mobileprovision' for bundle in bundles))
-
-    def test_the_newest_usable_profile_of_a_bundle_wins(self):
-        from datetime import datetime
-        for bundle in [self.PHONE, self.PHONE + '.watchkitapp', self.PHONE + '.watchkitapp.widgets']:
-            self.profile(bundle)
-        self.profile(self.PHONE, name='newer', UUID='UUID-newer', CreationDate=datetime(2026, 6, 1))
-        self.check()
-        options = plistlib.loads((self.root / 'options.plist').read_bytes())
-        self.assertEqual(options['provisioningProfiles'][self.PHONE], 'UUID-newer')
-
-    def test_names_what_is_wrong_with_each_profile(self):
-        from datetime import datetime
-        self.profile(self.PHONE, ProvisionedDevices=[])
-        self.profile(self.PHONE, name='expired', ExpirationDate=datetime(2025, 1, 1))
-        self.profile(self.PHONE + '.watchkitapp', Entitlements={'application-identifier': f'{self.TEAM}.{self.PHONE}.watchkitapp'})
-        self.profile(self.PHONE + '.watchkitapp.widgets', DeveloperCertificates=[b'another certificate'])
-        self.profile(self.PHONE + '.watchkitapp.widgets', name='managed', IsXcodeManaged=True)
-        with self.assertRaises(SystemExit) as stopped:
-            self.check()
-        message = str(stopped.exception.code)
-        for expected in ('not a Distribution, Ad Hoc profile', 'expired on 2025-01-01', 'no App Group group.' + self.PHONE,
-                         'made for another certificate', 'Xcode-managed',
-                         f'no usable Ad Hoc profile for {self.PHONE}, {self.PHONE}.watchkitapp, {self.PHONE}.watchkitapp.widgets'):
-            self.assertIn(expected, message)
-        self.assertFalse((self.root / 'options.plist').exists())
-
-    def test_another_teams_identity_signs_nothing(self):
-        self.TEAM = 'ZYXWV98765'
-        with self.assertRaises(SystemExit) as stopped:
-            adhoc.profiles(str(self.folder), 'ZYXWV98764', self.PHONE, str(self.root / 'options.plist'))
-        self.assertIn('no valid Apple Distribution identity of team ZYXWV98764', str(stopped.exception.code))
-
-    def site(self, page='<div class="fine"><span>version 0.0.1</span><span>iOS 26+</span></div>', url=None):
-        folder = self.root / 'site'
-        folder.mkdir(exist_ok=True)
-        (folder / 'index.html').write_text(f'<h1>Fictional</h1>{page}')
-        (folder / 'manifest.plist').write_bytes(plistlib.dumps({'items': [{
-            'assets': [{'kind': 'software-package', 'url': url or 'https://example.invalid/hidden/Dispatch.ipa'},
-                       {'kind': 'display-image', 'url': 'https://example.invalid/hidden/icon.png'}],
-            'metadata': {'bundle-identifier': self.PHONE, 'bundle-version': '0.0.1', 'kind': 'software', 'title': 'Dispatch'}}]}))
-        return folder
-
-    def test_the_site_gets_the_build_and_keeps_its_addresses(self):
-        folder, ipa = self.site(), self.root / 'built.ipa'
-        ipa.write_bytes(b'fictional ipa')
-        before = plistlib.loads((folder / 'manifest.plist').read_bytes())
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            adhoc.site(str(folder), self.PHONE)
-        self.assertEqual(output.getvalue(), 'installs Dispatch.ipa, from 2 files\n')
-        adhoc.site(str(folder), self.PHONE, str(ipa), '1.2.3', adhoc.label('1.2.3', '20260101.1200'))
-        self.assertEqual((folder / 'Dispatch.ipa').read_bytes(), b'fictional ipa')
-        after = plistlib.loads((folder / 'manifest.plist').read_bytes())
-        self.assertEqual(after['items'][0]['metadata']['bundle-version'], '1.2.3')
-        self.assertEqual(after['items'][0]['assets'], before['items'][0]['assets'])
-        self.assertEqual((folder / 'index.html').read_text(),
-                         '<h1>Fictional</h1><div class="fine"><span>version 1.2.3-20260101.1200</span><span>iOS 26+</span></div>')
-        self.assertEqual(adhoc.label('0.1.7', '20261110.0403'), '0.1.7-20261110.0403')
-        self.assertEqual(adhoc.address(str(folder)), 'https://example.invalid/hidden/')
-
-    def test_the_configured_address_replaces_the_manifests(self):
-        folder, ipa = self.site(), self.root / 'built.ipa'
-        ipa.write_bytes(b'fictional ipa')
-        elsewhere = 'https://example.invalid/elsewhere'
-        self.assertEqual(adhoc.address(str(folder), elsewhere + '/'), elsewhere + '/')
-        adhoc.site(str(folder), self.PHONE, str(ipa), '1.2.3', '1.2.3-20260101.1200', elsewhere)
-        after = plistlib.loads((folder / 'manifest.plist').read_bytes())
-        self.assertEqual([asset['url'] for asset in after['items'][0]['assets']],
-                         [elsewhere + '/Dispatch.ipa', elsewhere + '/icon.png'])
-        with self.assertRaises(SystemExit) as stopped:
-            adhoc.site(str(folder), self.PHONE, url='http://example.invalid/elsewhere')
-        self.assertIn('must be an https:// address', str(stopped.exception.code))
-
-    def test_a_site_it_cannot_fill_in_stops_it(self):
-        for page, url, expected in [('<p>no version</p>', None, 'must say the version once'),
-                                    ('<span>version 1</span><span>version 2</span>', None, 'must say the version once'),
-                                    (None, 'http://example.invalid/Dispatch.ipa', 'an https:// address ending in .ipa'),
-                                    (None, 'https://example.invalid/Dispatch.zip', 'an https:// address ending in .ipa')]:
-            with self.subTest(expected=expected, page=page, url=url):
-                folder = self.site(**({'page': page} if page else {}), url=url)
-                with self.assertRaises(SystemExit) as stopped:
-                    adhoc.site(str(folder), self.PHONE)
-                self.assertIn(expected, str(stopped.exception.code))
-        with self.assertRaises(SystemExit) as stopped:
-            adhoc.site(str(self.site()), 'example.fictional.other')
-        self.assertIn('the bundle-identifier must be example.fictional.other', str(stopped.exception.code))
-        with self.assertRaises(SystemExit):
-            adhoc.site(str(self.root / 'nothing'), self.PHONE)
-
-
 class ReleaseScriptTests(unittest.TestCase):
     """scripts/release/ui.sh, which the signing machine's scripts share."""
 
     def test_a_step_hides_none_of_the_callers_variables(self):
-        # iphone.sh's publish_record runs in a step and names the record's folder and the page after $label: a local
-        # of step's under that name made every build "recorded".
+        # A caller's $label, read inside its step: a local of step's under that name once replaced it with the step's.
         script = ('source "$1/scripts/release/ui.sh"; out="$2" label=0.1.7-20261110.1432 log=mine begun=early; '
                   'record() { echo "$label $log $begun" > "$out/seen"; }; step recorded "$out/step.log" record')
         with tempfile.TemporaryDirectory() as folder:
@@ -450,7 +460,7 @@ class ReleaseScriptTests(unittest.TestCase):
 
 
 class ReleaseBundleTests(unittest.TestCase):
-    def bundle(self, directory, protocol=42):
+    def bundle(self, directory):
         helper = Path(directory) / 'DispatchMobile.app/helper'
         helper.mkdir(parents=True)
         binaries = {'darwin-arm64': b'\xca\xfe\xba\xbe mac', 'linux-aarch64': elf(183), 'linux-x86_64': elf(62)}
@@ -458,41 +468,34 @@ class ReleaseBundleTests(unittest.TestCase):
             (helper / (name + '.gz')).write_bytes(gzip.compress(binary))
         digest = b''.join(hashlib.sha256(binaries[name]).digest() for name in release.HELPERS)
         (helper / 'version').write_text(hashlib.sha256(digest).hexdigest() + '\n')
-        (helper / 'protocol-version').write_text(f'{protocol}\n')
         return helper.parent
 
     def test_a_complete_bundle_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             version = (app / 'helper/version').read_text().strip()
-            self.assertEqual(release.helper_problems(app, 42, lambda _: ['arm64'], version), [])
+            self.assertEqual(release.helper_problems(app, lambda _: ['arm64'], version), [])
 
     def test_names_every_helper_fault(self):
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             (app / 'helper/linux-x86_64.gz').write_bytes(gzip.compress(elf(183)))
             # A universal Mac helper is a fault now: Apple silicon only.
-            problems = release.helper_problems(app, 7, lambda _: ['x86_64', 'arm64'], 'other')
+            problems = release.helper_problems(app, lambda _: ['x86_64', 'arm64'], 'other')
             self.assertTrue(any('darwin-arm64 has' in problem for problem in problems), problems)
             self.assertTrue(any('linux-x86_64 is not an ELF for machine 62' in problem for problem in problems))
             self.assertTrue(any('not the hash of the bundled binaries' in problem for problem in problems))
             self.assertTrue(any('differs from build/helper-rust' in problem for problem in problems))
-            self.assertTrue(any('protocol-version' in problem for problem in problems))
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             (app / 'helper/linux-aarch64.gz').unlink()
-            self.assertEqual(release.helper_problems(app, 42, lambda _: []), ['missing helper/linux-aarch64.gz'])
+            self.assertEqual(release.helper_problems(app, lambda _: []), ['missing helper/linux-aarch64.gz'])
         # A helper bundled as is: what App Store Connect refused ("Invalid bundle structure").
         with tempfile.TemporaryDirectory() as directory:
             app = self.bundle(directory)
             (app / 'helper/darwin-arm64').write_bytes(b'\xca\xfe\xba\xbe mac')
-            problems = release.helper_problems(app, 42, lambda _: ['arm64'])
+            problems = release.helper_problems(app, lambda _: ['arm64'])
             self.assertEqual(problems, ['helper/darwin-arm64 is bundled as is; App Store Connect refuses it (bundle it gzipped)'])
-
-    def test_reads_the_protocol_version_from_the_swift_source(self):
-        self.assertEqual(release.protocol_version('    public static let version: UInt64 = 1347\n'), 1347)
-        source = (ROOT / 'Dispatch/Helper/HelperBinary.swift').read_text()
-        self.assertIsNotNone(release.protocol_version(source))
 
     IPHONE = ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']
 

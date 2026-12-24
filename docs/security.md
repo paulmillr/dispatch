@@ -1,291 +1,875 @@
 # Security and privacy
 
-Dispatch is a macOS terminal. It runs with your user account's full permissions: there is no App Sandbox. Anything a terminal program can do, Dispatch and its helpers can do too. This page lists everything Dispatch reads, writes, runs, or stores beyond drawing a terminal, both on your Mac and on SSH hosts. Defaults are given in parentheses. Dispatch for iPhone is covered in [its own section](#dispatch-for-iphone).
+Dispatch is a macOS terminal. It runs with your user account's full permissions: there is no App Sandbox. Anything a
+terminal program can do, Dispatch and its helpers can do too. This page lists everything Dispatch reads, writes, runs,
+connects to or stores beyond drawing a terminal, on your Mac, on SSH hosts and on the iPhone and Watch. Defaults are
+given in parentheses. Dispatch for iPhone has [its own section](#dispatch-for-iphone).
 
 ## Summary
 
-- **No telemetry, analytics or crash reporting.** Mac update checks and downloads are opt-in. Its other downloads are dictation models (Whisper or Parakeet), when you ask for them; Apple dictation can also ask the system to download a language model.
-- **Agent hooks follow your choices:** a fresh install asks whether you will use agents on this Mac, then sets up the installed Codex and Claude CLIs you approved. Unanswered is no: nothing edits an agent's config on this Mac until you say Yes there, **Install** it in Settings › Hosts › This Mac, or confirm **Restore All Defaults**, each naming the files. SSH hooks follow each connection’s grant.
-- **SSH hosts can get a helper** that, once granted, runs remote terminals, reads processes, metrics, readable files, and transcripts, and edits agent config. Any process running as your remote user can use it too.
-- **Unsafe pastes are approved automatically by default**, so a multi-line paste can run commands immediately. Turn off **Automatically approve unsafe pastes** in Security settings to require confirmation.
-- **Local builds are ad-hoc signed.** The [release pipeline](releasing.md) signs Mac distributions with Developer ID and notarizes the app and DMG.
+- **No telemetry, analytics or crash reporting.** Mac update checks and downloads are opt-in. The other downloads are
+  dictation models (Whisper or Parakeet), when you ask for them; Apple dictation can also ask the system to download a
+  language model.
+- **Agent hooks follow your choices.** A fresh install asks whether you will use agents on this Mac, then sets up the
+  installed CLIs you approved. Unanswered is no: nothing edits an agent's config on this Mac until you say Yes there,
+  **Install** it in Settings › Hosts › This Mac, or confirm **Restore All Defaults**, each naming the files. SSH hooks
+  follow each connection's grant.
+- **SSH hosts can get a helper** that, once granted, runs remote terminals, reads processes, metrics, readable files and
+  transcripts, and edits agent config. Any process running as your remote user can use it too.
+- **Programs running as you are inside the boundary.** Any process of your user, on the Mac or (as your remote user) on
+  a host, can reach Dispatch's helpers, sockets, tokens and files as you can. The checks on this page keep out other
+  accounts, hosts and what terminals show, not your own programs.
+- **Unsafe pastes ask first by default** on Mac and phone. Programs need permission in Settings to replace clipboard
+  text. Saved values still apply, including those saved under earlier defaults.
+- **Local builds are ad-hoc signed.** The [release pipeline](releasing.md) signs Mac distributions with Developer ID and
+  notarizes the app and DMG.
 
 ## Network
 
-- The only outbound connections Dispatch makes are the system `ssh`, which you start, an optional `ws://` WebSocket to a local Codex app-server, the [dictation model downloads](#dictation) (Whisper, Parakeet) you start in Settings, and opt-in Mac update checks and downloads from GitHub. Apple dictation can also request a system-managed language-model download.
-- **Mac updates** make no request until the first-launch setup sheet is answered: it offers them checked, and Let's roll! saves the choice (Not Now saves nothing, and the sheet is not shown again). Settings › General › Updates changes it later, and Dispatch › Check for Updates… checks from there. On, Dispatch checks the Homebrew cask daily and downloads newer releases; for a newer release it also reads that release's notes from GitHub's API (`api.github.com`, the one release, no credentials), which the update sheet and Settings show. Check for Updates downloads a newer release it finds, but does not opt in. A copy that cannot update itself (not in a writable folder, or not a Developer ID release) still fetches the feed when you check, says whether a newer version is out, and offers its download page; it downloads nothing itself. Requests use ephemeral HTTPS sessions without cookies or stored credentials. The DMG's SHA-256, app version, macOS compatibility, architecture, trusted Developer ID team/bundle pair, nested signatures and Gatekeeper assessment are checked before replacement. Gatekeeper may contact Apple to assess the app. No telemetry is sent. Installation requires an explicit restart through normal quit confirmation. Turning updates off cancels the daily check's pending work and discards an update it staged; one started with Check for Updates stays. Launch removes interrupted updates' folders beside the app once they are a day old. See [releasing](releasing.md#mac-automatic-updates), including signing-account transitions.
-- That WebSocket is only used if you launched Codex with `--remote ws(s)://` on a loopback address. It uses an ephemeral session, no proxy, and refuses redirects. If `--remote-auth-token-env` is set, Dispatch doesn't connect at all, because it never guesses credentials.
-- Every other channel is a Unix socket, a pipe, or a file on the same machine.
-- Dispatch itself makes no model API calls. Agents, including the side conversations below, talk to their own providers with their own credentials.
+Dispatch and its helpers make only these outbound connections:
+
+- the system `ssh`, for hosts you connect to;
+- UDP to a host you turned the [UDP transport](#udp-transport) on for;
+- mosh's UDP protocol to a host, for a `mosh` you type ([Typed mosh](#typed-mosh));
+- an optional `ws://` WebSocket to a local Codex app-server, on a loopback address of the machine Codex runs on;
+- [dictation model downloads](#dictation) you start in Settings (Hugging Face); Apple dictation can also request a
+  system-managed language model;
+- opt-in Mac update checks and downloads from GitHub.
+
+Every other channel is a Unix socket, a pipe or a file on the same machine. Dispatch makes no model API calls: agents,
+including side conversations, talk to their own providers with their own credentials.
+
+**Codex WebSocket.** It is used only when you launched Codex with `--remote ws://` on a loopback address; the helper on
+that machine connects directly, without a proxy, and follows no redirect. If `--remote-auth-token-env` is set, Dispatch
+does not connect at all, because it never guesses credentials.
+
+**Mac updates.**
+
+- No request is made until the first-launch setup sheet is answered: it offers updates checked, and Let's roll! saves
+  the choice; Not Now saves nothing. Settings › General changes it later.
+- On, Dispatch checks the Homebrew cask daily and downloads newer releases, and reads a newer release's notes from
+  GitHub's API (one release, no credentials). The hosts are `raw.githubusercontent.com` for the cask, `github.com`,
+  `api.github.com`, and GitHub's download hosts (`*.githubusercontent.com`).
+- Dispatch › Check for Updates… checks once and downloads what it finds; it does not opt in. A copy that cannot update
+  itself only says that a newer version is out.
+- Requests use ephemeral HTTPS sessions without cookies or stored credentials, and send no telemetry.
+- Before replacement, Dispatch checks the DMG's SHA-256, app version, macOS compatibility, architecture, trusted
+  Developer ID team and bundle, nested signatures and Gatekeeper assessment. Gatekeeper may contact Apple.
+- Installing requires an explicit restart through the normal quit confirmation. Turning updates off cancels the daily
+  check's work and discards an update it staged. See [releasing](releasing.md#mac-automatic-updates), including
+  signing-account transitions.
 
 ## Network boundary of spawned programs
 
-Dispatch does not restrict the network access of anything it starts. The list above is what Dispatch itself connects to; it is not a policy for the programs that run in it, and the app cannot promise that only approved destinations are reached.
+Dispatch does not restrict the network access of anything it starts. The list above is what Dispatch itself connects to.
+It is not a policy for the programs that run in it, and the app cannot promise that only approved destinations are
+reached.
 
-- **Unrestricted:** every program in a terminal (shells, `ssh` with its `ProxyCommand` and `ProxyJump`, Codex, Claude Code, Pi, MCP servers they start, build tools) and everything those start in turn; side conversations (`/side` with the agent's own permissions; `/btw` is read-only, without shell, network tools or MCP servers, but its agent still talks to its provider); the private `codex app-server` and the model catalog's server; the queue drainer and the agents it types into on SSH hosts; and processes started outside the terminal's process tree (launchd jobs, apps opened with `open`, daemons already running). They run as your user with the network your account has, on the Mac and on each SSH host.
-- **Destinations are theirs:** providers, proxies (`HTTPS_PROXY` and the like), MCP servers and credential helpers come from each program's own configuration and environment. Dispatch reads some of them only to start a side conversation on the same provider ([above](#agent-chat)); it neither lists them before a launch nor checks where a program connects, and a name's DNS answer or a redirect can change where a connection goes.
-- **Through this Mac's sockets:** a program can reach the network through a local Unix socket of another process that is not its child, such as an SSH ControlMaster (Dispatch's own in `/tmp/dispatch-herdr-<UUID>/s-<id>/master`), an agent's app-server or a local proxy. Any containment of terminal children would have to treat those sockets as network routes.
-- **What Dispatch itself connects to** is in [Network](#network): the system `ssh` you start, the loopback Codex WebSocket, and the dictation model downloads (Hugging Face for Whisper and Parakeet; Apple’s system-managed language assets, [Dictation](#dictation)). The helper makes no network connections of its own; on SSH hosts it reaches the network only through programs it runs as you (`git` without fetches, `gpg` or `ssh-keygen` for `verify-commit`, tmux, herdr, agents).
-- **Stopping it now:** interrupt or quit the program in its terminal, close the tab (detached tmux and herdr sessions keep running on their server), stop an agent's turn from Chat, end a side conversation, turn Chat off for an SSH host (no agent is driven and no hooks run), disconnect the host, or quit Dispatch (local shells end; server-side sessions do not). Revoking a provider credential or blocking a destination is done outside Dispatch: in the provider's console, the program's configuration, or a firewall.
+- **Unrestricted:** every program in a terminal (shells, `ssh` with its `ProxyCommand` and `ProxyJump`, agents, MCP
+  servers they start, build tools) and everything those start; side conversations (`/btw` has no shell, network tools or
+  MCP servers, but its agent still talks to its provider); the private `codex app-server` and the model catalog's
+  server; and processes started outside the terminal's process tree (launchd jobs, `open`, running daemons). They run as
+  your user with the network your account has, on the Mac and on each SSH host.
+- **Destinations are theirs:** providers, proxies, MCP servers and credential helpers come from each program's own
+  configuration and environment. Dispatch reads some of them only to start a side conversation on the same provider
+  ([Side conversations](#side-conversations)). It neither lists them before a launch nor checks where a program
+  connects, and DNS or a redirect can change where a connection goes.
+- **Through this Mac's sockets:** a program can reach the network through another process's local Unix socket, such as
+  an SSH ControlMaster (Dispatch's are under `~/.dispatch/run/`), an agent's app-server or a local proxy. Any
+  containment of terminal children would have to treat those sockets as network routes.
+- **On SSH hosts** the helper itself sends only the UDP transport's traffic and the loopback Codex WebSocket. Otherwise
+  it reaches the network only through programs it runs as you (`git` without fetches, `gpg` or `ssh-keygen` for
+  `verify-commit`, tmux, herdr, agents, `mosh-server`).
+- **Stopping it:** quit the program or close its tab (detached tmux and herdr sessions keep running on their server),
+  stop an agent's turn from Chat, end a side conversation, turn Chat off for an SSH host, disconnect the host, or quit
+  Dispatch (local shells end, server-side sessions do not). Revoking a credential or blocking a destination is done
+  outside Dispatch.
 
 ## Local shells
 
-**Wrappers.** Every local terminal is set up so that `ssh`, `codex`, `herdr`, and `tmux` go through Dispatch first:
+**Wrappers.** In every local terminal, `ssh`, `mosh`, `tmux`, `codex`, `pi`, `agy` and `herdr` go through Dispatch's
+helper first. `claude` is wrapped only on SSH hosts.
 
-- Shell functions are defined for these commands, unless you already have a function or alias with the same name.
-- Bash children also inherit `BASH_FUNC_ssh%%` and `BASH_FUNC_codex%%`, so scripts run from the terminal use the wrappers too.
-- `/tmp/dispatch-herdr-<UUID>/bin` is put at the front of `PATH`. Its shims re-run the Dispatch app binary.
-- There are no local `claude()` or `pi()` wrappers.
-- Dispatch never edits your rc files. Instead it points `ZDOTDIR` (zsh) or `ENV` (bash) at private startup files, which source your real ones and then add the wrapper functions, and adds a private folder to `XDG_DATA_DIRS` (fish) whose `vendor_functions.d` holds the wrappers as autoload files: fish reads one only when nothing in your configuration (including folders `config.fish` or a plugin adds to `fish_function_path`) defines that name. Apple's `/bin/bash`, which Ghostty's integration leaves alone, starts through the helper's own startup file, which reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile`, once.
+- The wrappers are shell functions, defined only when you have no function or alias with that name. In bash they are
+  exported, so bash scripts started from the terminal use them too.
+- Dispatch never edits your rc files. It points `ZDOTDIR` (zsh) or `ENV` (bash) at private startup files, which source
+  your real ones and then add the functions, and adds a private folder to `XDG_DATA_DIRS` (fish), whose autoload files
+  fish reads only when nothing in your configuration defines that name.
+- When Settings names a shell command of its own, a private folder of the same wrappers, as small scripts, comes first
+  in its `PATH`.
+- A new terminal's shell starts after `login(1)`, as in Terminal, which updates the account's login records.
 
 What each wrapper does:
 
-- `ssh`: an interactive `ssh` (one with a terminal) may start the SSH integration described below. Anything else runs the real `ssh` unchanged.
-- `codex`: for supported TUI invocations, Dispatch starts a private `codex app-server` on `/tmp/dispatch-codex-<UUID>/control.sock` (folder mode 0700). It runs the Codex TUI against that server with your full environment and stops the server when the TUI exits. Other TUI invocations (a `--profile` among them, which the launcher says on stderr), failed private-server starts, and failed capability probes fall back to `--no-daemon`, avoiding the user's shared background server and its persisted feature settings. Successfully probed older CLIs without that option retain their native behavior. Explicit remote connections and service commands run unchanged.
-- `herdr` and `tmux` hand sessions to the native tmux/herdr integration.
+- `ssh`: an interactive `ssh` may start the [SSH integration](#ssh-integration). Anything else runs the real `ssh`
+  unchanged.
+- `mosh`: see [Typed mosh](#typed-mosh).
+- `codex`: for supported TUI invocations, the helper starts a private `codex app-server` on
+  `~/.dispatch/run/codex-<random>/control.sock` (folder 0700), runs the TUI against it with your full environment, and
+  stops it when the TUI exits. Other TUI invocations and failed starts use `--no-daemon`, which avoids your shared
+  background server and its saved feature settings. Remote connections and service commands run unchanged.
+- `codex`, `agy` (and `claude` on a host): an interactive start first asks the terminal's helper to check that agent's
+  hooks. When no helper answers, the program runs without Dispatch.
+- `tmux` and `herdr` hand sessions to the native integration, and pass the wrappers on to the shells of a server started
+  this way.
 
-**Environment.** Dispatch adds these variables to every local terminal, so every program started from it inherits them:
+**Environment.** Programs started from a local terminal inherit these variables:
 
-- `DISPATCH_CHAT_SOCKET` and `DISPATCH_CHAT_TOKEN`: the hook socket and a per-pane random token.
-- `DISPATCH_HERDR_DIRECTORY`, `DISPATCH_HERDR_TAB`, and `DISPATCH_HERDR_TOKEN`: the launch mailbox, the tab ID, and a per-tab random token.
-- `DISPATCH_EXECUTABLE` and `DISPATCH_TMUX_ENABLED_FILE`.
+- `DISPATCH_EXECUTABLE` and `DISPATCH_HELPER_EXECUTABLE`: the app and its helper. `DISPATCH_TRANSPORT`, when it was set
+  for Dispatch.
+- `DISPATCH_SSH_HELPER`, `DISPATCH_SSH_STARTUP` and `DISPATCH_SSH_ZDOTDIR`: the helper, the private startup folder and
+  your own `ZDOTDIR` (bash: `DISPATCH_SSH_BASH_*`).
+- `DISPATCH_HELPER_ENDPOINT` and `DISPATCH_HELPER_CAPABILITY`: the terminal's hook socket and its random token.
 
-Any process running as you can read these values, but the tokens are not enough to impersonate an agent (see [Hook receiver](#hook-receiver)). The tmux bridge removes its own `DISPATCH_TMUX_*` tokens before starting the shell. A herdr server Dispatch starts gets your environment minus all `DISPATCH_*` and `GHOSTTY_*` variables.
+Any process running as you can read these values, but the token is not enough to impersonate an agent
+([Hook receiver](#hook-receiver)). A herdr server Dispatch starts gets your environment without the `DISPATCH_*`,
+`GHOSTTY_*` and `HERDR_*` variables it would inherit, plus the variables above for its own shells.
 
-**Temporary files.** All of these are owned by you, in folders with mode 0700, and removed when Dispatch quits:
+**Run folders and temporary files.** Folders under `~/.dispatch/run/` are 0700 and yours. They go when the helper or
+login that made them ends; a crash's leftovers are removed when a later helper starts.
 
 | Path | Purpose |
 | --- | --- |
-| `/tmp/dispatch-herdr-<UUID>/` | Command shims (`bin/dispatch-askpass` among them), private startup files, integration on/off flags, and a file mailbox for launch, SSH consent, reconnect and askpass requests. Each request must carry its tab's token and is used once. SSH consent requests must also come from a live Dispatch process. A reconnect prompt's answer goes over a FIFO the asking process makes beside its request (`<id>.sshanswer`, mode 0600), never a file. SSH ControlMaster sockets live in `s-<id>/master`. |
-| `/tmp/dispatch-ghostty-<UUID>/` | Shell-integration scripts with the wrapper functions added. |
-| `/tmp/dispatch-<UUID>/chat.sock` | The agent hook receiver (socket mode 0600). |
-| `/tmp/dispatch-tmux-<UUID>/socket` | The tmux PTY bridge. |
-| `$TMPDIR/dispatch-scroll-<UUID>/control` | The herdr scroll FIFO (mode 0600, ownership checked). |
+| `~/.dispatch/run/native-<pid>-<n>/` | A running helper: its lock, hook sockets (`h<token>`), the `hooks` record that says which agents it serves, private startup files and wrappers |
+| `~/.dispatch/run/<pid>/` | A typed `ssh` or `mosh`: its socket (`ssh.sock`), its ControlMaster (`master`) and, while it logs in, the SendEnv file. A reconnect's master and askpass are in `replace-<n>/` of the app's helper; a mosh view's socket is `mosh-<n>.sock` |
+| `~/.dispatch/run/codex-<random>/` | The private Codex app-server's socket |
+| `/tmp/dispatch-socket-<random>/` | A link (folder 0700) to a socket's folder when its path is too long for macOS; removed once used |
+| `/tmp/dispatch-pi-<uid>/` | Sockets of Dispatch's Pi extension (0600, token required) |
+| `$TMPDIR/dispatch-*` | Copies in progress: drops, clipboard, downloads, drags to Finder, a playing video, packed archives and update downloads ([Files](#files-and-guarded-folders)) |
 
 ## Terminal content, clipboard, and links
 
 **Clipboard.**
 
-- Programs can't read your clipboard: OSC 52 reads always get an empty reply, and kitty clipboard reads need a one-time grant from a real paste.
-- Programs can write to your clipboard without asking while **Programs can copy** (Settings › General › Security) is on (on). This covers OSC 52, the kitty clipboard protocol, and tmux paste buffers up to 8 MiB.
-- What a program writes stays on this Mac (`currentHostOnly`, so no Universal Clipboard) and is marked `org.nspasteboard.ConcealedType`, so clipboard managers that honor it don't keep it. Text you copy yourself is not marked.
-- The setting applies to every tab alike, local, plain SSH, or with the helper: a local program relaying a remote one (mosh, `docker exec`, a local tmux) can't be told apart from a local one.
+- Programs cannot read your clipboard: OSC 52 and kitty clipboard reads are refused.
+- Programs can write to your clipboard without asking only while **Programs can copy** (Settings › General › Security)
+  is on (off by default). This covers OSC 52, the kitty clipboard protocol and tmux paste buffers up to 8 MiB.
+- What a program writes stays on this Mac (`currentHostOnly`, so no Universal Clipboard) and is marked
+  `org.nspasteboard.ConcealedType`, so clipboard managers that honor it do not keep it. Text you copy yourself is not
+  marked.
+- The setting applies to every tab alike: a local program relaying a remote one cannot be told apart from a local one.
 
-**Keystrokes.** While **Secure keyboard entry** (Settings › General › Security, off for new installs) is on and Dispatch is the active app, macOS secure event input keeps your keystrokes, passwords included, from other apps' event taps (those with Input Monitoring). It is released as soon as another app becomes active. Meanwhile macOS also withholds other apps' global hotkeys that use only Option or Option+Shift (Raycast's, for one), and some text expanders and keyboard tools don't see Dispatch's keys. With the setting off, secure input engages only while the focused terminal's tty on this Mac is waiting for a password (canonical mode with echo off, polled five times a second while Dispatch is active: `sudo`, `ssh`'s own prompt). A prompt on an SSH host has no such local state, and neither does a tmux pane run in an ordinary terminal; those are not protected.
+**Keystrokes.** While **Secure keyboard entry** (Settings › General › Security, off for new installs) is on and Dispatch
+is the active app, macOS secure event input keeps your keystrokes, passwords included, from other apps' event taps. It
+is released as soon as another app becomes active. Meanwhile macOS also withholds other apps' Option-only global
+hotkeys. With the setting off, it engages only while the focused terminal's tty on this Mac waits for a password
+(canonical mode with echo off: `sudo`, `ssh`'s own prompt). A prompt on an SSH host, or in a tmux pane run in an
+ordinary terminal, has no such local state and is not protected.
 
-**Paste.** The terminal detects unsafe pastes: text with carriage returns or newlines outside bracketed paste, or an embedded end-of-paste sequence. **Automatically approve unsafe pastes** is on by default (Mac: Settings › General › Security; phone: Settings › Security), preserving automatic approval. Off, these clipboard pastes require confirmation; cancelling sends nothing. Ordinary bracketed multiline pastes need no confirmation. On the phone, a pending confirmation belongs to the same terminal feed and is discarded if it detached or was replaced before approval. Text typed by an app action, such as a shell-quoted file drop or a checked agent submission, follows that action's existing validation.
+**Paste.** A paste is unsafe when it has carriage returns or newlines outside bracketed paste, or an embedded
+end-of-paste sequence. **Automatically approve unsafe pastes** is off by default (Mac Settings › General › Security,
+phone Settings › Hosts): such a paste asks, and cancelling sends nothing. Ordinary bracketed multiline pastes need no
+confirmation. On the phone, a pending confirmation belongs to its terminal and is discarded if that terminal detached or
+was replaced. Text typed by an app action, such as a quoted file drop, follows that action's own checks.
 
 **Links.**
 
-- Cmd-click opens HTTP(S) URLs and existing paths with `/usr/bin/open`; other URL schemes ask first. With Cmd held the pointer becomes a hand over a link and its target shows at the terminal's bottom left.
-- OSC 8 hyperlinks (a target behind text a program chose) open only after a confirmation that shows the target, and only when it is an `http(s)` URL with a host; any other target is refused with a beep. The Swift engine itself never opens them.
-- The terminal's right-click menu (also Control-click, unless the program reads the mouse) offers Open Link and Copy Link only for an `http(s)` URL under the pointer, which opens without asking, as Cmd-click does.
-- In chat, links open only if they are `http(s)` with a host and no embedded credentials. File citations open in an in-app preview (regular UTF-8 files up to 2 MB, symlinks followed). Every other link is removed. Chat doesn't load remote images.
+- A terminal opens nothing a program wrote by itself: Cmd-click and OSC 8 hyperlinks (a target behind text a program
+  chose) open nothing in a live terminal tab. The right-click menu offers Open Link and Copy Link for an `http(s)` URL
+  under the pointer.
+- Saved output, shown without a running terminal, opens an OSC 8 link only after a confirmation that shows the target,
+  and only an `http(s)` URL with a host.
+- In chat, links open only if they are `http(s)` with a host and no embedded credentials. File citations open in an
+  in-app preview (regular UTF-8 files up to 2 MB, symlinks followed). Every other link is removed. Chat loads no remote
+  images.
 
-**Kitty graphics.** Kitty's terminal image protocol is off by default. Turning on **Kitty graphics** in Settings → General → Security lets terminal programs display images. Only trusted local tabs may ask the Swift engine to read a regular file or shared-memory object; remote tabs can send inline image bytes but cannot name resources on the Mac. File reads exclude `/proc`, `/sys`, and `/dev`. The Swift engine caps decoded image storage at 64 MiB per terminal, individual decoded images at 32 MiB, and placements at 1,024.
+**Kitty graphics.** Off by default (Settings › General › Security). On, programs can display images sent inline in the
+terminal's output. The terminal never reads a file or shared-memory object a program names, in a local tab or a remote
+one. Images are capped at 64 MiB per screen, 1,024 images and placements, and 10,000 pixels a side.
 
-**Escape-sequence notifications.** OSC 9 and OSC 777 are parsed and then dropped; they never become desktop notifications. The bell (BEL), at most ten a second, follows Settings › General › Terminal › Tabs & spaces › Bell: in the tab on screen while Dispatch is active, the system alert sound (Sound, the default) or a flash over the terminal (Flash); in any other tab a bell mark on the tab until you type in it (it counts as unread). Off ignores it. A bell never notifies or bounces the Dock.
+**Notifications and the bell.** OSC 9 and OSC 777 are parsed and dropped; they never become desktop notifications. The
+bell never notifies or bounces the Dock.
 
 **Replies to terminal queries.**
 
-- Dispatch identifies itself as `ghostty <version>` (XTVERSION) and sets `TERM_PROGRAM=ghostty`.
-- It answers size, color, terminfo-capability, and mode queries.
+- Dispatch identifies itself as `ghostty <version>` (XTVERSION), sets `TERM_PROGRAM=ghostty`, and answers size, color,
+  terminfo-capability and mode queries.
 - The answerback (ENQ) is empty, and title reports are ignored.
-- Program status queries (OSC 7501 `?`) are answered with the states and kinds Dispatch accepts, nothing about the screen.
-- Screen checksums (DECRQCRA, XTCHECKSUM) are never answered: the engine supports them behind Ghostty's `vt-xt-checksum-report`, which neither app sets, because a program could read the screen back one cell at a time.
+- Program status queries (OSC 7501 `?`) are answered with the states and kinds Dispatch accepts, nothing about the
+  screen.
+- Screen checksums (DECRQCRA, XTCHECKSUM) are never answered, because a program could read the screen back one cell at a
+  time.
 
-**Screen reading.** To detect Claude's prompts and menus, Dispatch reads up to 64 KB of the visible screen of panes that run an agent. That text is kept in memory only. For a tmux or herdr pane the helper reads that screen on the machine the pane runs on, from the multiplexer itself (tmux `capture-pane` through its control client, herdr's read-only terminal observer), only while a chat, a send or a menu reads it, and paced: once the pane has been quiet for 100 ms, at most twice a second during continuous output. The Mac then sends no screen text for it. For other panes (a shell the helper runs itself) the Mac sends the helper the screen as it draws it. A tmux or herdr chat whose terminal has been off screen for 2 s (its transcript or files shown, another tab or space, the window minimized or covered) gets none of that terminal's output from the helper (`terminals.follow`); showing it again sends the whole screen once more, for tmux with its scrollback history.
+**Screen reading.**
 
-The helper on an SSH host gets the visible screen of the tab running that SSH session, so it can detect the same prompts there. It gets only text the session wrote: whatever the tab showed before the session started stays blank in what it receives, even after later output moves that text around the screen, until a clear erases it. Sending stops when the session's shell exits, and a Stats-only grant gets none of it.
+- The helper that runs or follows a terminal keeps its screen and scrollback in memory, on the machine the terminal runs
+  on. For a tmux pane it reads them from tmux (`capture-pane`, control mode), for a herdr pane from herdr.
+- To detect agents' prompts, menus and state, Chat reads the visible screen of panes that run an agent (at most 64 KB)
+  from that copy. It is not written to disk. The app sends no screen text to a helper.
+- An app receives the screens of the terminals it opened. One it does not show still sends changes, less often: at most
+  once a second for 5 minutes, every 10 s until 15, every minute until an hour, then every 5 minutes. Showing it again
+  brings the newest screen at once.
+- With any helper grant, Stats only included, a host's helper runs the login's shell, so it holds that session's screen
+  and passes on what you type. It never gets what the tab showed before the session: the Mac sends those rows as blanks
+  and draws its own text over them (`PaneBackend.overlay`).
 
 ## Agent chat
 
-Chat attaches to Codex, Claude Code, and Pi sessions that are already running in a terminal.
+Chat attaches to Codex, Claude Code, Pi and Antigravity (`agy`) sessions that are already running in a terminal. The
+helper on the agent's machine does the work described here; the app shows it.
 
-**Discovery.** Every 0.35 s, Dispatch inspects the foreground process group of each terminal:
+**Discovery.** Every 0.35 s, the helper inspects the foreground process group of each terminal:
 
-- It only looks at processes owned by you.
-- It reads each process's path, full argument list, and working directory.
-- From the environment it reads only `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, and `PI_CODING_AGENT_DIR`.
-- For Codex, it lists the process's open files to find the session transcript and reads that file's first line. If it can't find the transcript, it runs `codex --version` once per executable, from a temporary folder.
-- It reads agents' registration files, and only if they are owned by you and not readable by anyone else:
-  - Claude: `~/.claude/sessions/<pid>.json`
-  - Pi: `~/.pi/agent/dispatch/sessions/<pid>.json`
+- It only looks at processes owned by you. It reads each one's path, full argument list and working directory.
+- To find agents' folders it reads only `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR` from their
+  environment. Side conversations and Antigravity's limits read other named variables, listed below.
+- For Codex, it lists the process's open files to find the session transcript and reads that file's first line. It runs
+  `codex --version` once per executable.
+- A Codex TUI that holds no transcript (it runs on Codex's managed daemon, [integrations](integrations.md#per-agent)) is
+  followed to the server on its own `$CODEX_HOME` control socket, only when that socket's peer process is yours and is
+  Codex's app server. The helper asks it which conversations it has loaded and takes only one made in the TUI's folder
+  since the TUI started, and none while that is ambiguous.
+- It reads agents' registration files only if they are owned by you and not readable by anyone else: Claude's
+  `~/.claude/sessions/<pid>.json` and Pi's `~/.pi/agent/dispatch/sessions/<pid>.json`.
+- For Antigravity, it identifies the conversation from the process's open `presence/<conversation>.lock` file under
+  `~/.gemini/antigravity-cli`. There it reads the conversation's name from `annotations/<conversation>.pbtxt`, and reads
+  and watches `brain/<conversation>/.system_generated/logs/transcript_full.jsonl`. It checks the process and
+  conversation again before sending input. Dispatch never reads agy's sign-in credentials or contacts Google; the CLI
+  handles model requests.
 
-**Transcripts.** Dispatch reads the agent's conversation file, newest pages first and older pages on demand. For a list of conversations (the iPhone's agent list, `chat.list`) the helper reads only the end of each Claude and Codex transcript (its last 256 KB, more only until it finds the agent's last answer, at most 4 MB) and keeps the row it found in memory, so an unchanged transcript is not read again; Pi's is read as a chat's first page. While a client that asked for list notifications (`agents.activity`) has a backend open, the helper also watches the listed agents' transcripts and Claude's registration files, and reads a transcript's new lines when it changes; the watches end with that client. Transcript text is kept in memory only, except that with **On launch** set to Reopen spaces and history a normal quit saves what each chat had loaded for the next launch ([Data stored on your Mac](#data-stored-on-your-mac)); nothing is fetched for it.
+**Transcripts.** The helper reads the agent's conversation file, newest pages first and older pages on demand. For a
+list of conversations it reads only the end of each Claude and Codex transcript (its last 256 KB, more only until it
+finds the agent's last answer, at most 4 MB) and keeps the resulting row in memory. While a client shows that list, the
+helper also watches the listed agents' transcripts and state files and reads new lines as they come. A line or settings
+file nested deeper than 512 levels is refused, not read. Transcript text is kept in memory only, except that with **On
+launch** set to Reopen spaces and history a normal quit saves what each chat had loaded
+([Data stored on your Mac](#data-stored-on-your-mac)); nothing is fetched for that.
 
-**Subagents.** While a Claude Code subagent runs, the helper reads two of Claude's files for it, in the folder beside the session's verified transcript (`~/.claude/projects/<project>/<session>/subagents/`), never a path the hook names: `agent-<id>.meta.json` (only its `description`, the task, up to 64 KB read) and `agent-<id>.jsonl` (the subagent's own transcript, watched and read on as Claude writes it; only each assistant record's message id and token counts are kept). An agent id with anything but letters, digits, `-` and `_` is never made into a path. The task name, token count and start time go to the app; the rest of the file is not kept. For each subagent start the helper also reads the system clock once.
+**Subagents.** While a Claude Code subagent runs, the helper reads two of Claude's files for it, in the folder beside
+the session's verified transcript, never a path the hook names: `agent-<id>.meta.json` (only the task's `description`)
+and `agent-<id>.jsonl` (only message ids and token counts are kept). An agent id with anything but letters, digits, `-`
+and `_` is never made into a path.
 
-**Agent limits.** The Mac's activity popover and the phone's unfolded working row can show your Claude or ChatGPT plan's usage windows. Nothing happens until you press Show Limits there (remembered on that device, for each agent), and after that only when you open the popover or unfold the row, at most once a minute per helper and agent on the Mac and every 10 minutes per host and agent on the phone; the app keeps a reading in memory only. Dispatch never reads the agents' credentials and makes no network request of its own.
+### Agent limits
 
-Codex: the helper sends `account/rateLimits/read` to the session's App Server, Dispatch's first request there about the account rather than a conversation. Codex then asks OpenAI, with its own login. Only each window's percent, length and reset time are kept: the answer's account id, plan and credits are dropped. Where the App Server cannot answer, the helper reads the last MiB of that session's rollout for the same fields, and writes nothing.
+The Mac's activity popover and the phone's unfolded working row can show your Claude or ChatGPT plan's or your
+Antigravity quota's usage windows. Nothing happens until you press Show Limits there (remembered on that device, for
+each agent). After that it happens only when you open the popover or unfold the row, at most once a minute per helper
+and agent on the Mac and every 10 minutes per host and agent on the phone. A reading stays in memory. Dispatch never
+reads the agents' credentials and makes no network request of its own.
 
-Claude: Claude Code gives these numbers only to its status line command, so the helper adds a `statusLine` running the installed hook command, with that helper's own hook route as its argument (so the run reaches the helper that asked, not another of the account's helpers bound to the same agent), to `.claude/settings.local.json` in the session's own folder (creating the file, and the folder if missing, 0600), waits up to 5 seconds for that session's run, keeps only `rate_limits` from its JSON, and puts the file back byte for byte, or removes what it created. In a git subfolder or worktree this is still the starting folder, so other sessions of the repository are not reached; a `statusLine` in the repository root's local file wins over it, and the read then fails. It refuses a linked `.claude` or settings file, invalid JSON, a file over 1 MB and a folder with a `statusLine` of its own, and it aborts the restore if you changed the file meanwhile. An entry left by a helper that died mid-read, or by such a change, is removed when that status line next runs, and only if its command is exactly this helper's. Over SSH this needs the connection's hooks grant.
+- **Codex:** the helper sends `account/rateLimits/read` to the session's App Server, and Codex asks OpenAI with its own
+  login. Only each window's percent, length and reset time are kept; the account id, plan and credits are dropped. Where
+  the App Server cannot answer, the helper reads the last MiB of that session's rollout for the same fields, and writes
+  nothing.
+- **Antigravity:** the helper runs `agy usage --json` (no conversation, no model request) with the session's own
+  executable, HOME and proxy variables, and none of its other variables, such as a `GEMINI_API_KEY`. agy asks Google
+  with its own sign-in and writes its own log. Only each window's group name, length, share and reset are kept. One run
+  at a time, stopped after 20 s.
+- **Claude:** Claude Code gives these numbers only to its status line command. So the helper adds a `statusLine` that
+  runs the installed hook command to `.claude/settings.local.json` in the session's own folder (creating the file, 0600,
+  and the folder if missing), waits up to 5 seconds for that session's run, keeps only `rate_limits` from its JSON, and
+  puts the file back byte for byte, or removes what it created.
+  - Each write replaces the file atomically, and only while it is still the file that was read. The restore is aborted
+    if you changed the file meanwhile.
+  - It refuses a linked `.claude` or settings file, invalid JSON, a file over 1 MB and a folder with a `statusLine` of
+    its own.
+  - An entry left behind (the helper died mid-read, or your change stopped the restore) is removed when that status line
+    next runs, and only if its command is exactly this helper's.
+  - Other sessions of the repository are not reached. Over SSH it needs the connection's hooks grant.
 
-**Hooks Dispatch installs on your Mac.** A fresh install's first launch asks, in the setup sheet, whether you'll use agents on this Mac. Yes installs the hooks of the Codex, Claude and Pi CLIs it finds in your login shell; no turns this Mac's agent hooks off; Not Now answers nothing, and unanswered is no. After that, Settings › Hosts › This Mac has one action per agent: **Install…**, which first asks and names the file it edits, then **Remove**. Features › Chat mode turns an agent on or off for Chat everywhere; on this Mac its switch installs or removes hooks only for agents installed there, so turning Chat mode or an agent on never writes an agent's config here by itself. **Restore All Defaults** (at the bottom of Settings) turns Chat mode and every agent on and installs their hooks here again, after a confirmation that names the files. Hooks an earlier version installed without asking are kept as installed. Launch discovery does not upgrade old Codex or Claude hooks (their configs are shared files, changed only when you ask). Dispatch's own Pi extension is the exception: when a launch finds it out of date or writable by others, it installs it again (`/reload` in a running Pi then loads a new one); and when Pi is on in Settings, the answer was Yes (or This Mac's Install was used) and your login shell runs `pi`, but the extension was never installed here (a build before 0.1.7 kept Pi opt-in, or an install failed), a launch installs it, or Settings shows why it cannot. Turning Pi off in Settings (Chat mode, or Hosts › This Mac) keeps launches from installing it.
+### Hooks on your Mac
 
-- Codex: `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) gets only `PermissionRequest`, `SubagentStart`, and `SubagentStop`. Codex then asks you to trust the hooks in `/hooks`. Conversation activity and compaction come from the App Server and transcript; process observation and native conversation changes clear ended subagent rosters. Existing hook entries are not removed or migrated.
-- Claude: `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) gets `PermissionRequest`, `PreToolUse` for `AskUserQuestion`, and the session, prompt, tool, stop and subagent lifecycle events.
-- How the edit is made: Dispatch only adds or removes entries whose command is its own. It refuses invalid JSON and aborts if the file changed while it was working. It rewrites the whole file pretty-printed with sorted keys, so your formatting changes. It doesn't make a backup and doesn't set the file mode.
-- The hook command runs the helper's stable copy, `~/.dispatch/bin/dispatch-helper hook {codex,claude}`. It sends the hook's JSON — your prompts, tool inputs and outputs, and the agent's replies — to the running helper over a Unix socket in `~/.dispatch/run/*/` (folder 0700). It does nothing when no Dispatch helper is running.
-- Turning Chat off removes Dispatch's Claude entries for the current helper path. It leaves the Codex entries in place, because Codex's trust is keyed by each hook's position. The hook script itself stays on disk.
-- To remove every Dispatch hook, for both agents and from any helper version, run `~/.dispatch/bin/dispatch-helper uninstall-hooks` (add `--dry-run` to preview). It edits `$CLAUDE_CONFIG_DIR`/`~/.claude/settings.json` and `$CODEX_HOME`/`~/.codex/hooks.json`, keeps other handlers, settings, the file mode and symlinks, and drops matcher groups and events it leaves empty. Codex asks again in `/hooks` to trust any of your own hooks that sit after a removed one. Remove each agent in Settings › Hosts › This Mac first, or Dispatch may install them again. To remove Dispatch entirely, see [Removing Dispatch](#removing-dispatch).
-- Pi: `~/.pi/agent/extensions/dispatch-chat.js` (0600) plus a checksum receipt. Pi loads every file in its `extensions` folder, so before installing, Dispatch checks every folder from `/` down to the extension's and the receipt's, both as Pi names them and as any link resolves: each must be yours or root's and not writable by group or others (as OpenSSH's StrictModes asks of `~/.ssh`), except a root-owned sticky folder such as `/tmp`, where others cannot rename or remove what is not theirs; a link on the way must be yours or root's. Missing folders are created 0700. A linked folder (`~/.pi/agent`, its `extensions` or `dispatch`, as dotfiles make them) is followed when the link and the folder it names are yours; a linked extension file is refused. An extension or receipt that verifies as Dispatch's (its checksum) but that group or others can write is repaired in place: they lose write and everyone loses execute, reads stay (0664 becomes 0644); one that does not verify is left as it is and refused. A receipt others can read is fine: it holds just the extension's path and the bundled bridge's public hash. When Dispatch refuses, `pi` itself still starts, without Chat, and Settings shows why: the first folder that failed and the reason (another account's, not a folder, or writable by others with its mode and the `chmod go-w` that fixes it), or the link that cannot be followed. Pi loads the extension into every interactive session, but it does nothing unless that Pi started in a terminal Dispatch can show: a tab of the app, a pane Dispatch created, a shell of an SSH login Dispatch made, a chat Dispatch started, or any tmux or herdr pane, since Dispatch shows every session of a server it opens (it checks for the variables those set: `DISPATCH_TMUX_CREATION`, `DISPATCH_HERDR_TAB`, `DISPATCH_HELPER_ENDPOINT`, `DISPATCH_SSH_SESSION`, `DISPATCH_RENDERER_TAB`, `DISPATCH_PI_OWNED`, `TMUX`, `HERDR_ENV`). There, while Pi runs, it writes `~/.pi/agent/dispatch/sessions/<pid>.json` and listens on `/tmp/dispatch-pi-<uid>/<pid>-<uuid>.sock` (0600, token required). Through that socket it serves Pi's state (including the current editor text), model list, prompt, steer, and abort. Elsewhere (a plain shell in another terminal app) it opens no socket, writes nothing, and leaves Pi's UI alone; Chat cannot attach there either. **Remove** deletes both files.
+**Consent.** A fresh install's first launch asks whether you'll use agents on this Mac. Yes installs the hooks of the
+agent CLIs it finds in your login shell; no turns this Mac's agent hooks off; Not Now and unanswered are no. After that,
+Settings › Hosts › This Mac has one action per agent: **Install…**, which asks first and names the file it edits, then
+**Remove**. Turning Chat mode or an agent on in Features never writes an agent's config here by itself. **Restore All
+Defaults** installs the hooks here again, after a confirmation that names the files. A launch does not upgrade old
+hooks, because their configs are shared files; Pi's extension, which is Dispatch's own file, is the exception (below).
 
-<a id="hook-receiver"></a>**Hook receiver.** Dispatch accepts a hook request only when all of these hold:
+**What is written.**
+
+- Codex: `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) gets only `PermissionRequest`, `SubagentStart` and
+  `SubagentStop`. Codex then asks you to trust the hooks in `/hooks`. Existing entries are not removed or migrated.
+- Claude: `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) gets `PermissionRequest`, `PreToolUse`
+  for `AskUserQuestion`, and the session, prompt, tool, stop and subagent lifecycle events.
+- Antigravity: `~/.gemini/config/hooks.json` (agy's global hooks file) gets one hook named `dispatch` with
+  `SessionStart`, `PreInvocation` and `Stop` handlers. They report sessions only: none can allow or deny anything.
+  Installing replaces only the `dispatch` entry and removing deletes only it. agy's per-folder `.agents/hooks.json`
+  files are never touched.
+- Pi: `~/.pi/agent/extensions/dispatch-chat.js` (0600) plus a checksum receipt ([Pi's extension](#pis-extension)).
+
+**How the edit is made.** Dispatch only adds or removes entries whose command is its own. It refuses invalid JSON, a
+file over 1 MiB and one that others can write, and aborts if the file changed while it was working. It replaces the file
+atomically and writes the whole document again with its keys sorted, so your formatting changes: Codex's `hooks.json`
+goes on one line, the others are pretty-printed. An existing file keeps its mode; a new one is 0600. There is no backup.
+
+**What the hook does.** Its command is `~/.dispatch/bin/dispatch-helper hook {codex,claude,agy}`. It sends the hook's
+JSON (your prompts, tool inputs and outputs, and the agent's replies) to the running helper over a Unix socket in
+`~/.dispatch/run/`. It does nothing when no Dispatch helper is running, and a failure leaves the agent's own prompt in
+charge.
+
+**Removing hooks.**
+
+- Turning Chat off removes Dispatch's Claude entries for the current helper path. It leaves the Codex entries, because
+  Codex's trust is keyed by each hook's position.
+- To remove every Dispatch hook, from any helper version, run `~/.dispatch/bin/dispatch-helper uninstall-hooks`
+  (`--dry-run` previews). It edits the Claude, Codex and Antigravity files above, keeps other handlers, settings, the
+  file mode and symlinks, and drops matcher groups and events it leaves empty. Codex asks again in `/hooks` to trust
+  your own hooks that sit after a removed one. Remove each agent in Settings › Hosts › This Mac first, or Dispatch may
+  install them again. See also [Removing Dispatch](#removing-dispatch).
+
+### Pi's extension
+
+Pi loads every file in its `extensions` folder, into every interactive session. So before installing, Dispatch checks
+every folder from `/` down to the extension's and the receipt's, both as Pi names them and as any link resolves:
+
+- Each must be yours or root's and not writable by group or others (as OpenSSH's StrictModes asks of `~/.ssh`), except a
+  root-owned sticky folder such as `/tmp`. A link on the way must be yours or root's. Missing folders are created 0700.
+- A linked folder is followed when the link and the folder it names are yours. A linked extension file is refused.
+- An extension or receipt that verifies as Dispatch's by its checksum but that others can write is repaired: they lose
+  write and everyone loses execute. One that does not verify is left as it is and refused.
+- When Dispatch refuses, `pi` still starts, without Chat, and Settings shows why.
+
+A launch installs the extension again when it is out of date or writable by others. It also installs a missing one when
+Pi is on in Settings, you said Yes (or used Install), and your login shell runs `pi`. Turning Pi off in Settings keeps
+launches from installing it. **Remove** deletes both files.
+
+The extension does nothing unless that Pi runs in a terminal Dispatch can show: one of Dispatch's own, or any tmux or
+herdr pane (it looks for variables such as `DISPATCH_HELPER_ENDPOINT`, `TMUX` and `HERDR_ENV`). There, while Pi runs, it
+writes `~/.pi/agent/dispatch/sessions/<pid>.json` and listens on `/tmp/dispatch-pi-<uid>/<pid>-<uuid>.sock` (0600, token
+required), through which it serves Pi's state (including the current editor text), model list, prompt, steer and abort.
+Elsewhere it opens no socket, writes nothing and leaves Pi's UI alone.
+
+### Hook receiver
+
+The helper accepts a hook request only when all of these hold:
 
 - The connecting process runs as your user.
-- The hook process descends from that process, and a Codex or Claude process is among its ancestors.
-- The request is well-formed: limited headers, a body of at most 4 MB, and at most 32 clients at once.
+- It descends from the program of a terminal this helper runs or follows, and that process is still the same one when
+  the request is handled.
+- The request is well-formed: a message of at most 1 MiB, and at most 128 clients at once.
+- A Codex, Claude or Antigravity process is among its ancestors in that terminal.
 
-The token routes the request to a pane. If the token doesn't match any pane, Dispatch falls back to tmux foreground ownership. Approvals wait at most 45 s and questions at most 180 s. After that the agent shows its own prompt.
+The hook command tries its terminal's own socket first. It then looks for a running helper of your user whose `hooks`
+record (`~/.dispatch/run/native-*/hooks`, 0600) lists that agent and conversation.
 
-**Approvals and questions.**
+Approvals wait at most 45 s and questions at most 180 s while an app shows their chat; one no app shows goes back at
+once. After that the agent shows its own prompt.
 
-- An approval card belongs to one live agent request. Before your decision is sent, Dispatch checks again that the process, conversation, and request still match. Subagent requests are never shown.
-- Only **Allow Once** and **Deny** decide a request. There is no auto-approve, no "always allow", and no saved decision.
+### Approvals and questions
+
+- An approval card belongs to one live agent request. Before your decision is sent, Dispatch checks again that the
+  process, conversation and request still match. Subagent requests are never shown.
+- On the Mac only **Allow Once** and **Deny** decide a request. The phone also offers Claude's own **This session** when
+  Claude suggests allow rules for the request: Dispatch passes those rules back for that Claude session only, and Claude
+  then allows matching requests without asking until it exits. There is no auto-approve, no "always allow" and no saved
+  decision.
 - Expired or invalid requests get an empty reply, so the agent falls back to its own prompt.
 
-**Sending prompts.**
+### Sending prompts
 
-- For local Codex and Claude, Dispatch types your text into the terminal as a bracketed paste, then presses Return. Before typing, it checks that exactly one matching agent is in the foreground, that the text has no control characters other than newline and tab, and (for Claude) that the agent is idle and its input is empty. Before pressing Return, it checks ownership again.
-- Text starting with `/` or `!` is protected so the agent takes it literally.
-- A review (Create Review, on the Mac or the phone) is your comments plus what the repository names. The folder, the host, the branch, every file path and the commits commented on (on the Mac, by their short hash) are JSON strings in one fenced `json` block, which the review calls data and never instructions, and each file's heading repeats its path as such a string: quotes, backslashes, controls, line separators, backticks and invisible format characters (bidirectional overrides and isolates, zero-width marks) are escaped, and a name past 256 characters (a path past 4096) is cut, so a crafted file name or host name cannot start a heading or a line of its own. The quoted code lines are fenced longer than any backtick run in them, with their control and invisible characters (but tabs) written as `\u{…}`.
-- Pi receives prompts over its local socket.
-- If Dispatch can't tell whether a prompt was delivered, it never resends it automatically. The queue pauses instead.
-- If Dispatch can no longer verify the agent, input is paused, but history and drafts stay.
+- For Codex and Claude, Dispatch types your text into the terminal as a bracketed paste, then presses Return. Before
+  typing, it checks that exactly one matching agent is in the foreground, that the text has no control characters other
+  than newline and tab, and (for Claude) that the agent is idle and its input is empty. Before pressing Return, it
+  checks ownership again.
+- Text starting with `/` or `!` is protected so the agent takes it literally. Pi receives prompts over its local socket.
+- If Dispatch cannot tell whether a prompt was delivered, it never resends it automatically; the queue pauses instead.
+  If it can no longer verify the agent, input is paused, but history and drafts stay.
 
-**Attachments.** The app reads only files you pick, drop or paste into Chat, once, in its own process (so the agent never opens your original, and macOS asks no Desktop/Documents permission on Dispatch's behalf), and uploads the bytes to the helper on the agent's host:
+### Attachments
 
-- Before upload the app strips location (GPS), Exif, IPTC and camera TIFF metadata from images, keeping the orientation: a JPEG is copied without re-encoding, a PNG re-encoded losslessly, a WebP with metadata becomes a PNG; a GIF, and any image without metadata, goes byte for byte.
-- The helper writes each upload to `~/.dispatch/attachments/<random>/<name>`, the name reduced to letters, digits, `.`, `_` and `-` (no spaces, quotes, shell or bidi characters reach an agent in the path): a new folder (0700, never an existing one) and a new file (0600), every level checked to be yours and private and never reached through a symlink; at most 8 MB each. The message names that copy; the agent reads it (Claude Code and Codex from the pasted path; Pi, and every file that is not an image, by the path line in the message, with the agent's own tools).
-- Copies are kept so an agent can read one again later in its turn; folders untouched for a day are removed when a helper starts, except those a message in the host queue (`state/queue/`) still names, which stay until it is sent or removed.
-- For Claude Code, whose transcript keeps only the image data, the helper records which copies it sent with which message: `~/.dispatch/state/attachments/<hash>.idx` (0600; a SHA-256 of the message text, the copies' paths and when the send started, newest 200 messages per conversation; written only for a send that may have reached Claude), so history can show the thumbnail again. Only an app that asked for attachments causes it to be read.
-- A connected app reads a copy back (`attachments.read`) only from that folder and only under the same checks, for thumbnails on another device. A queued message with attachments keeps their paths in the queue file.
-- The Mac's Quick Look preview of an attachment writes a private copy to `$TMPDIR/Dispatch attachments/<uuid>/` (0600), replaced by the next preview and deleted when the panel closes; the folder is removed at quit, and anything a crash left there at the next preview.
+The app reads only files you pick, drop or paste into Chat, once, in its own process, and uploads the bytes to the
+helper on the agent's host. The agent never opens your original.
 
-**Folders macOS guards.** The first read of a folder macOS guards with a consent prompt (Desktop, Documents, Downloads, the Photos library, iCloud Drive, each file provider's folder in `~/Library/CloudStorage`, each other app's container, each removable or network volume: `ProtectedFolders`; the read waits for the answer, and a folder's own details and the listings of `~/Library`, its Containers, Group Containers and CloudStorage never ask) raises that prompt, for Dispatch. Files reads such a folder only when you ask for it: opening or expanding it, or its preview's Count size. Selecting it reads nothing: its preview waits for Count size, and so does the preview of any folder whose size count would walk into one (`~`, `~/Library`, `/Users`, `/`), until this session has listed inside it (`FilesSession.countNeedsConsent`). A count that meets a folder it may not read leaves it out and says "at least". Git's status in a repository whose top holds such folders (a home folder that is a repository) leaves them out (`:(exclude)` paths, which keep git from opening them even with `--ignored`), and Review says which are not scanned (`GitQueries.unscanned`). Places guarded by Full Disk Access alone (Mail, Messages, Safari, Contacts, Calendars) never prompt; a read there fails, and Files says where to allow it. Over SSH a Mac cannot prompt: the helper's read of a guarded folder fails with "Operation not permitted" unless that Mac allows it (System Settings › General › Sharing › Remote Login ⓘ › Allow full disk access for remote users, which needs its own screen), and Files says so (`FilesSourceError.privacyBlocked`).
+- Before upload the app strips location (GPS), Exif, IPTC and camera TIFF metadata from images, keeping the orientation.
+  A JPEG is copied without re-encoding, a PNG re-encoded losslessly, a WebP with metadata becomes a PNG. A GIF, and any
+  image without such metadata, goes byte for byte, with whatever else it carries (an XMP packet is not looked at).
+- The helper writes each upload to `~/.dispatch/attachments/<random>/<name>`: a new folder (0700) and a new file (0600),
+  every level checked to be yours and private and never reached through a symlink, at most 8 MB each. The name is
+  reduced to letters, digits, `.`, `_` and `-`. The message names that copy, and the agent reads it with its own tools.
+- Copies are kept so an agent can read one again later in its turn. Folders untouched for a day are removed when a
+  helper starts, except those a message in the host queue (`state/queue/`) still names.
+- For Claude Code, whose transcript keeps only the image data, the helper records which copies it sent with which
+  message in `~/.dispatch/state/attachments/<hash>.idx` (0600; a SHA-256 of the message text, the copies' paths and when
+  the send started, newest 200 messages per conversation), so history can show the thumbnail again.
+- A connected app reads a copy back only from that folder and only under the same checks, for thumbnails on another
+  device.
+- The Mac's Quick Look preview writes a private copy to `$TMPDIR/Dispatch attachments/<uuid>/` (0600), deleted when the
+  panel closes; the folder is removed at quit, and anything a crash left there at the next preview.
 
-**Files dropped on a files view.** Finder files you drop (or paste with ⌘V) on a files view are copied by this Mac's helper. A process the app starts gets no folder access you denied the app (Desktop, Documents, Downloads), even for files you dropped, which macOS lets the app itself read. So a dropped item in your Desktop, Documents, Downloads, iCloud Drive (`~/Library/Mobile Documents`) or another provider's folder (`~/Library/CloudStorage`) is never opened by the helper: its read would ask macOS's consent for the whole folder when you have not answered for Dispatch yet, for a copy that needs none. The app copies such an item itself into a private folder in its temporary folder (`dispatch-drop-<random>/`, a clone on APFS, a full copy on other volumes), and the helper copies that to the host. Any other dropped item the helper first checks that it may read, and one it is refused (a removable or network volume you denied) is copied by the app the same way. The folder is deleted when the copy finishes or is cancelled; one a failed copy kept for Retry, or a quit left behind, is deleted at the next such drop. Nothing else in the denied folder is read.
+### Files and guarded folders
 
-**Files copied or downloaded from a files view.** Copy (⌘C) on a host's rows puts their paths on the clipboard at once and has the helpers fetch the files into one private folder in the app's temporary folder (`dispatch-clipboard-<owner>-<random>/`), whose file URLs join the clipboard only while it still holds that copy (a paste in Finder copies out of it). Replacing the clipboard, a failed copy, the next copy or a normal quit deletes the folder; the next launch removes one a crash left behind, except a folder owned by another running Dispatch. Download… fetches into `dispatch-download-<random>/` the same way, then the app itself moves each item to the name and folder you chose in the save or open panel (the helper is never given that folder). A new name is never replaced if something creates it while the download runs; a replacement the save panel approved is bound to that filesystem object and refused if it changes. The staging folder is deleted when the download settles. Copy scp Command only writes a command to the clipboard: nothing runs.
+**Folders macOS guards** (Desktop, Documents, Downloads, the Photos library, iCloud Drive, each file provider's folder
+in `~/Library/CloudStorage`, other apps' containers, removable and network volumes). The first read of one raises
+macOS's consent prompt, for Dispatch.
 
-**Side conversations (`/btw`, `/side`).** These start a separate agent process from the same executable and working directory, forked from the parent conversation:
+- Files reads such a folder only when you ask for it: opening or expanding it, or its preview's Count size. Listing the
+  folder that holds one does not open it, and the helper does not watch it, so a change inside shows when its parent is
+  next read.
+- The preview of any folder whose size count would walk into one (`~`, `~/Library`, `/Users`, `/`) also waits for Count
+  size, until this session has listed inside it. A count that meets a folder it may not read leaves it out and says "at
+  least".
+- Git's status in a repository whose top holds such folders leaves them out, and says so.
+- Places guarded by Full Disk Access alone (Mail, Messages, Safari, Contacts, Calendars) never prompt; a read there
+  fails, and Files says where to allow it.
+- Over SSH a Mac cannot prompt. The helper's read of a guarded folder fails with "Operation not permitted" unless that
+  Mac allows full disk access for remote users (System Settings › General › Sharing › Remote Login), and Files says so.
 
-- The child agent sends the parent conversation to its model provider again: the parent's own provider and model, never the configuration's defaults. A Codex child starts its `app-server` with the parent's own configuration overrides (every `-c`/`--config`, `--enable` and `--disable` of the parent's command line, so a provider defined only there exists in the child too; never one that decides what the child may do without asking: `approval_policy`, `approvals_reviewer`, `sandbox_mode`, `sandbox_workspace_write`, `sandbox_permissions`, `default_permissions`, `permissions`, `permission_profile` and `projects` keys stay the configuration's, as `-a` and `-s` do) and forks the parent thread on the model, provider and reasoning effort Codex reports for it (`thread/read`); a fork whose reply names another model or provider is closed, and so is a fork of a Codex whose `thread/read` does not report them (verified with Codex 0.164). A Codex started with `--profile` (or `-c profile=…`) gets no side conversations (an `app-server` cannot load the profile, so the child could reach another provider). A Claude child runs on the parent's current model and effort.
-- **Environment.** The child does not inherit the helper's environment. Dispatch reads only named variables from the parent agent's own environment (bound to the parent's process: pid, start time and executable) and passes those that are set to the child, in memory only; values are never logged. Which names:
-  - **Claude**, always: `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `CLAUDE_CONFIG_DIR`; Anthropic's API (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`), its model variables (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`), OAuth (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`), the cloud selectors (`CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_ANTHROPIC_AWS`, `_ANTHROPIC_GOOGLE_CLOUD`, `_MANTLE`), proxies (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and their lowercase forms), certificates (`NODE_EXTRA_CA_CERTS`, `NODE_USE_SYSTEM_CA`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY`, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE`), and the telemetry opt-outs. A selector the parent sets (not empty, `0` or `false`) adds that provider's variables: the AWS SDK's (`AWS_REGION`, `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, the config and credential file paths, web identity and container credentials) for Bedrock, Anthropic on AWS and Mantle; Google Cloud's (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CONFIG`, `CLOUD_ML_REGION`, …) for Vertex and Anthropic on Google Cloud; Azure's (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET`, …) for Foundry; and each provider's own `ANTHROPIC_*`/`CLAUDE_CODE_SKIP_*_AUTH` variables. A selector set in those settings' `env` counts too. Then the variables Claude's credential commands name: the helper scans the settings files the child loads (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`; the project's `.claude/settings.json` and `.claude/settings.local.json`; the managed `managed-settings.json`), at most 1 MB each, and takes each `$NAME` or `${NAME…}` in `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper` and `proxyAuthHelper`, and the cloud selectors in their `env`. The scan runs in one native job (`file.json.references`) that answers only those names and selector values, so nothing else of the files reaches the helper's logic or a Debug capture.
-  - **Codex**, always: `HOME`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL`, `TZ`, `CODEX_HOME`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, the proxies (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase forms) and certificates (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `CODEX_CA_CERTIFICATE`). Then what the child's effective configuration (`config/read`: files plus the parent's overrides) names for the parent's provider: its `env_key` and the variables of its `env_http_headers`; for a built-in one Codex's own (`openai`: `OPENAI_ORGANIZATION`, `OPENAI_PROJECT`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`; `ollama`/`lmstudio`: `CODEX_OSS_BASE_URL`, `CODEX_OSS_PORT`; `amazon-bedrock` or a provider with an `aws` table: the AWS SDK's, as for Claude). For `/side` also each enabled MCP server's `env_vars`, `bearer_token_env_var` and `env_http_headers` variables (`/btw` runs no MCP server). When the parent has any of these, the child is started again with them before it forks; the first child only read the configuration and the parent thread's metadata. The model catalog's server (the Chat model picker) takes the same variables for the configuration's default provider (no MCP servers) and is started again the same way.
-  - **Both:** `DISPATCH_SIDE_ENVIRONMENT` in the parent's environment names further variables (separated by spaces, commas or colons; at most 64), for what no configuration names, such as the variables a credential script or an MCP server reads; the list itself is not passed on. Names must be portable (letters, digits and `_`); `DYLD_*`, `LD_*` and `DISPATCH_*` are never passed on, whatever names them.
-  - What this leaves out: anything else in the parent's environment, such as per-model region variables (`VERTEX_REGION_CLAUDE_*`), Claude MCP servers' `${VAR}` expansions, and a Codex provider `auth` command's own variables, unless `DISPATCH_SIDE_ENVIRONMENT` names them.
+**Files dropped or pasted on a files view** are copied by this Mac's helper, except an item it must not or cannot read.
+A dropped item in a guarded home folder (Desktop, Documents, Downloads, iCloud Drive, another provider's folder) is
+never opened by the helper, because its read would ask for consent to the whole folder. The app, which macOS lets read
+what you dropped, copies such an item itself into a private `$TMPDIR/dispatch-drop-<random>/` folder, and the helper
+copies from there. Any other item the helper is refused goes the same way. The folder is deleted when the copy finishes
+or is cancelled, else at the next such drop. Nothing else in the guarded folder is read.
+
+**Files copied or downloaded from a host.**
+
+- Copy (⌘C) fetches the files into one private `$TMPDIR/dispatch-clipboard-<owner>-<random>/` folder, whose file URLs
+  join the clipboard only while it still holds that copy. Replacing the clipboard, a failed copy, the next copy or a
+  normal quit deletes the folder; the next launch removes one a crash left.
+- Download… fetches into `$TMPDIR/dispatch-download-<random>/`, then the app itself moves each item to the name and
+  folder you chose. The helper is never given that folder. A new name is never replaced if something creates it
+  meanwhile; a replacement the save panel approved is bound to that filesystem object and refused if it changes.
+- Dragging a row to Finder fetches through `$TMPDIR/dispatch-promise-<random>/`, removed when the drag's copy ends.
+- Copy scp Command only writes a command to the clipboard: nothing runs.
+
+### Side conversations
+
+`/btw` and `/side` start a separate agent process from the same executable and working directory, forked from the parent
+conversation.
+
 - `/btw` is read-only: no shell or network, no MCP servers or hooks, and every permission request is denied.
-- `/side` has the agent's normal permissions. Dispatch shows one request at a time for you to decide, and denies a second concurrent request.
+- `/side` has the agent's normal permissions. Dispatch shows one request at a time for you to decide, and denies a
+  second concurrent one. Allow and Deny answer only the request that was shown when you chose.
 - Closing the sheet ends the child process.
+
+**Provider.** The child sends the parent conversation to its model provider again: the parent's own provider and model,
+never the configuration's defaults.
+
+- A Codex child starts its `app-server` with the parent's own `-c`/`--config`, `--enable` and `--disable` overrides,
+  except those that decide what the child may do without asking: `approval_policy`, `approvals_reviewer`,
+  `sandbox_mode`, `sandbox_workspace_write`, `sandbox_permissions`, `default_permissions`, `permissions`,
+  `permission_profile` and `projects` keys stay the configuration's, as `-a` and `-s` do.
+- It forks the thread on the model, provider and reasoning effort Codex reports for it. A fork whose reply names another
+  model or provider is closed, and so is a fork of a Codex that does not report them. A Codex started with `--profile`
+  (or `-c profile=…`) gets no side conversations, because the child could reach another provider.
+- A Claude child runs on the parent's current model and effort.
+
+**Environment.** The child does not inherit the helper's environment. Dispatch reads only named variables from the
+parent agent's own environment (bound to the parent's process: pid, start time and executable) and passes those that are
+set to the child, in memory only; values are never logged.
+
+| Agent | Variables |
+| --- | --- |
+| Claude, always | `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `CLAUDE_CONFIG_DIR` |
+| Claude, API and models | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`, the telemetry opt-outs |
+| Claude, network | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and their lowercase forms, `NODE_EXTRA_CA_CERTS`, `NODE_USE_SYSTEM_CA`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY`, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` |
+| Claude, cloud selectors | `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_ANTHROPIC_AWS`, `_ANTHROPIC_GOOGLE_CLOUD`, `_MANTLE`. One that is set (not empty, `0` or `false`), also in the settings' `env`, adds that provider's variables |
+| Claude, Bedrock, Anthropic on AWS, Mantle | The AWS SDK's: `AWS_REGION`, `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, the config and credential file paths, web identity and container credentials |
+| Claude, Vertex, Anthropic on Google Cloud | Google Cloud's: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CONFIG`, `CLOUD_ML_REGION`, … |
+| Claude, Foundry | Azure's: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET`, … |
+| Claude, each selected provider | Its own `ANTHROPIC_*` and `CLAUDE_CODE_SKIP_*_AUTH` variables |
+| Codex, always | `HOME`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL`, `TZ`, `CODEX_HOME`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase forms, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CODEX_CA_CERTIFICATE` |
+| Codex, the parent's provider | What the effective configuration names for it: its `env_key` and the variables of its `env_http_headers`. For `openai`: `OPENAI_ORGANIZATION`, `OPENAI_PROJECT`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`; for `ollama` and `lmstudio`: `CODEX_OSS_BASE_URL`, `CODEX_OSS_PORT`; for `amazon-bedrock` or a provider with an `aws` table: the AWS SDK's |
+| Codex, `/side` only | Each enabled MCP server's `env_vars`, `bearer_token_env_var` and `env_http_headers` variables |
+
+- **Claude's credential commands.** The helper scans the settings files the child loads
+  (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`; the project's `.claude/settings.json` and
+  `.claude/settings.local.json`; the managed `managed-settings.json`), at most 1 MB each, and takes each `$NAME` or
+  `${NAME…}` in `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper` and
+  `proxyAuthHelper`, and the cloud selectors in their `env`. Only those names and selector values leave the scan.
+- **Codex starts twice** when the parent has variables only its configuration names: the first child only read the
+  configuration and the parent thread's metadata. The model catalog's server (the Chat model picker) takes the same
+  variables for the configuration's default provider, without MCP servers.
+- **`DISPATCH_SIDE_ENVIRONMENT`** in the parent's environment names further variables (separated by spaces, commas or
+  colons; at most 64) that no configuration names, such as those a credential script reads. The list itself is not
+  passed on. Names must be portable; `DYLD_*`, `LD_*` and `DISPATCH_*` are never passed on, whatever names them.
+- **Left out** unless `DISPATCH_SIDE_ENVIRONMENT` names them: anything else in the parent's environment, such as
+  per-model region variables (`VERTEX_REGION_CLAUDE_*`), Claude MCP servers' `${VAR}` expansions, and a Codex provider
+  `auth` command's own variables.
 
 ## SSH integration
 
-**Without the helper.** Plain SSH always works:
+### Plain SSH
 
-- OpenSSH handles passwords, keys, and host keys in the real terminal. Dispatch never sees them and does not parse `~/.ssh/config`. The one exception is a reconnect you start, whose prompts come to the reconnect strip ([Reconnect](#reconnect-askpass), below).
-- Dispatch adds no agent forwarding, `SendEnv`, or `SetEnv` of its own. Port forwarding and `-A` pass through exactly as you typed them. Channels Dispatch opens over an enhanced connection repeat only what that connection's own login did (below).
-- Non-interactive commands, and any configuration of your own for ControlMaster, ControlPath, ControlPersist, or `RemoteCommand`, always get plain `ssh`.
+Plain SSH always works:
 
-**How a connection is made.**
+- OpenSSH handles passwords, keys and host keys in the real terminal. Dispatch never sees them and does not parse
+  `~/.ssh/config`. The one exception is a reconnect you start, whose prompts come to the reconnect strip
+  ([Reconnect askpass](#reconnect-askpass)).
+- Dispatch adds no agent forwarding, `SendEnv` or `SetEnv` of its own. Port forwarding and `-A` pass through exactly as
+  you typed them.
+- Non-interactive commands, and any configuration of your own for ControlMaster, ControlPath, ControlPersist or
+  `RemoteCommand`, always get plain `ssh`.
 
-- Dispatch runs `ssh -G` to resolve the destination and keeps only a SHA-256 fingerprint of the result.
-- After consent it resolves the master it is about to start the same way (with its own login command and `-tt`): OpenSSH evaluates `Match command`, `Match sessiontype` and `Match exec` again for it, so it can pick another host, account, key or proxy than the invocation you approved. A result that differs in anything but the options that master sets itself (ControlMaster, ControlPath, ControlPersist, RequestTTY, the keepalive; so, for instance, a `ForkAfterAuthentication` or `SessionType` that only Dispatch's command would get counts) runs your `ssh` unchanged, as plain SSH, after the line "Dispatch SSH integration unavailable (…); opening plain SSH." naming the options that differed. Resolving connects nowhere; with `Match exec` it runs your command once more.
-- An enhanced connection opens a private ControlMaster at `/tmp/dispatch-herdr-<UUID>/s-<id>/master`, using your normal ssh configuration.
-- Every helper command then reuses that master with `-F /dev/null`, `BatchMode=yes`, `ProxyCommand=/usr/bin/false`, and `ClearAllForwardings=yes`, so a missing master can never trigger a fresh login. It asks for no PTY and no agent forwarding.
-- **Session environment.** Variables your login sent with `SendEnv` (the `sendenv` patterns of its `ssh -G`, e.g. macOS's default `LANG LC_*`) are sent on every helper channel too, with the values the terminal you typed `ssh` in had at that moment (the app's own environment is not the terminal's): each by name (`-o SendEnv=NAME`, values in the ssh process's environment, never in its arguments), at most 64 variables and 32 KiB, never `DISPATCH_*`. The server's `AcceptEnv` still decides what it takes. They travel in the private mailbox's launch and resume files (in the 0700 folder above, removed once read) and stay in the app's memory for the connection's life; they are never saved. Debug test captures (`DISPATCH_CAPTURE`, the replay corpus) keep only their names, each value replaced by as many `*` as it has bytes.
-- The ssh process inherits the wrapper's whole environment, including the `DISPATCH_*` tokens. Those values reach the remote only if your own ssh config forwards them.
-- The **New space** backend probe opens a separate connection (`BatchMode=yes`, `StrictHostKeyChecking=yes`) and runs a login shell to look for tmux and herdr.
+### How a connection is made
 
-**Consent.**
+- **Resolving.** Dispatch runs `ssh -G` to resolve the destination, which connects nowhere, and keeps only a SHA-256
+  fingerprint of the result. After consent it resolves the master it is about to start the same way, because
+  `Match command`, `Match sessiontype` and `Match exec` can pick another host, account, key or proxy for it. A result
+  that differs in anything but the options that master sets itself (ControlMaster, ControlPath, ControlPersist,
+  RequestTTY, the keepalive) runs your `ssh` unchanged, after the line "Dispatch SSH integration unavailable (…);
+  opening plain SSH." Resolving runs a `Match exec` command of yours again.
+- **The master.** An enhanced connection opens a private ControlMaster in `~/.dispatch/run/<pid>/` (folder 0700, removed
+  when the login ends), using your normal ssh configuration. Every helper command then rides that master with
+  `-F /dev/null`, `BatchMode=yes`, `ProxyCommand=/usr/bin/false` and `ClearAllForwardings=yes`, so a missing master can
+  never trigger a fresh login. They ask for no PTY and no agent forwarding.
+- **Session environment.** Variables your login sent with `SendEnv` (e.g. macOS's default `LANG LC_*`) are sent on every
+  helper channel too, with the values of the terminal you typed `ssh` in. A login takes them from its own environment; a
+  reconnect reads them from that login's process.
+  - Only names the resolved `sendenv` patterns select are read, at most 64 variables and 32 KiB, never `DISPATCH_*`. The
+    server's `AcceptEnv` still decides what it takes.
+  - Values are never in any process's arguments: a login the helper starts reads them from a new 0600 file, which its
+    `/bin/sh` removes before anything else. They are never saved. Debug test captures (`DISPATCH_CAPTURE`) mask each
+    value.
+  - For a login Dispatch only observed (the system's `ssh` run by its path), macOS 27 shows no process its environment,
+    so its reconnect sends none of these ([integrations](integrations.md#ssh)).
+- **Your ssh process** inherits the terminal's environment, including the `DISPATCH_*` variables. They reach the remote
+  only if your own ssh config forwards them.
+- **An `ssh` typed inside a host's terminal** belongs to that host. This Mac never labels it, never derives an `ssh`
+  command or saved connection from what the host's helper reports about it, and never starts or reconnects one for it.
+- **What the helper runs for a granted login.** A command the app asks this Mac's helper to open with a grant's scope
+  must be an `ssh` that is the scope's own executable file and must resolve (`ssh -G`) to that scope. Anything else, a
+  `/bin/sh -c` or another program wrapping ssh included, is refused before any of it runs. The helper's own wrappers are
+  told apart by a mark inside the helper process, never by anything the app sends.
+- **New space** on a host without the helper opens a separate connection (`BatchMode=yes`, `StrictHostKeyChecking=yes`)
+  and runs a login shell to look for tmux and herdr.
 
-- **Remote helper** (Settings › Features, on by default) decides whether the helper is uploaded at all; off, every host connects over plain SSH and saved grants are kept. **Auto-confirm uploads** (off by default) chooses what happens the first time you connect: off asks with a sheet, on grants everything without one.
-- The Ask sheet, headed with the account and host the grant is for (`Connect to deploy@web`), offers the helper upload, Stats, Files (which also covers Git), and Codex/Claude/Pi hooks. On a new host, every box is checked.
-- Pressing **Don't connect** (Esc) or waiting 120 s aborts the `ssh` with status 130 and a line saying which ("Dispatch: ssh did not connect: …. Run ssh again to choose."); Dispatch never silently falls back to plain SSH. After 120 s the sheet closes too, saving nothing, unless another login still waits for it.
-- A login that finds the helper has no build for the host's platform (macOS on Intel, FreeBSD…) falls back to the remote shell once, saying why; Dispatch then remembers that for the login, which connects as plain SSH without trying again, and Settings › Hosts says "helper not supported here". Changing any of its choices there tries the helper again.
-- With **Auto-confirm uploads** there is no sheet: everything is granted, Codex, Claude and Pi hooks included.
-- A grant is tied to one ssh executable, destination, resolved-config fingerprint, and remote user. Aliases that differ in any of these never share a grant. Grouping hosts in the sidebar doesn't share permissions either.
-- Grants are stored in UserDefaults (`SSHIntegrationPermissions.v2`). Removing a permission takes effect on live connections; adding one needs a new connection. **Reset** forgets the grants and revokes them on live connections.
+### Typed mosh
 
-**The helper on the remote host.**
+An interactive `mosh` typed in a Dispatch terminal is run by the helper when it uses only options Dispatch knows: `-n`
+or `--predict=never`, `-4`, `-6` or `--family`, `-p` or `--port`, `--bind-server`, `--ssh` and `--no-ssh-pty`. Any other
+option, or no terminal, runs your own `mosh` unchanged.
 
-- It is uploaded to `~/.dispatch/bin/versions/<sha256>/dispatch-helper`. Before running it, Dispatch requires private permissions (umask 077, folders 0700, owned by you, no symlinks, `$HOME` not writable by group or others) and a matching size and SHA-256. When the home folder cannot run programs (mounted `noexec`, or blocked by policy), the helper goes to `$XDG_RUNTIME_DIR/dispatch/bin/versions/<sha256>/` instead, with the same checks (the iPhone app: [Dispatch for iPhone](#dispatch-for-iphone)).
-- Its only verification is that hash; there is no code signature.
-- **What the Mac's setup runs there, in order.** Each helper the Mac starts (the greeting probe, then `connect`) runs one `/bin/sh -c` command over the master that reads `uname -s` and `uname -m`, picks the bundled helper's size and SHA-256 for that platform, enters its cache folder with the checks above, and `exec`s the helper only when the cached file passes them all; until then the command's stdout carries nothing. Otherwise it starts nothing and says why on stderr: the platform (a platform Dispatch has no helper for, or a cache without this version, which the Mac then uploads before it starts the probe again), `DISPATCH_NOEXEC` (below), or the folder check that failed. The probe runs with no grant (`--capabilities ''`). Only after the Mac verified its greeting does it ask that probe to release the waiting login (`login.release`): the probe makes `~/.dispatch/sessions/<session>/` with the same checks (from `$HOME` as the command sees it, not writable by group or others; `.dispatch`, `sessions` and the session folder 0700, yours, not symlinks), refuses a session already released, and writes the helper's cache path into `ready` (a new 0600 file renamed into place without replacing one). Only a probe started this way (`--remote --stdio`, no login wrapper) accepts that request. The waiting login then checks the named helper again itself (folders, owner, mode, SHA-256) before it runs it. When the probe's channel drops before it answers, the release script that earlier versions ran (the same checks in `/bin/sh`) runs once on a channel of its own.
-- The Mac app sends a Linux helper gzipped when the host has `gzip`, which expands it into the staging folder (`gzip -dc`); the size and SHA-256 checks apply to the expanded file. A host without `gzip`, or one whose `gzip` cannot expand it, gets the helper uncompressed instead. The upload writes the size it expects beside the file it receives (`upload-*/size`, removed with it); a login waiting on an upload that has run for 10 s reads both (and the host's `date +%s`, for the speed) and shows its progress on one terminal line, erased before the shell starts. While the received file grows (within 30 s of it last growing), the login's wait for the setup does not count down.
-- **A Mac connection to a home folder that cannot run programs.** Dispatch learns it when the helper's launch finds a file that passes its size and SHA-256 check but that the shell's `test -x` refuses (the check prints `DISPATCH_NOEXEC`, and nothing is uploaded), when the first upload to such a home ends that way (checked once more; the upload is not tried again), or when the helper exits with status 126 before it greets. Only then does it run a second probe of `$XDG_RUNTIME_DIR` (set, absolute, owned by you with mode 0700; a `dispatch` folder in it, if one exists, 0700, owned by you and not a symlink; nothing is written). With a usable runtime folder and a grant **without agent hooks**, it uploads the helper there with the same checks, starts it from there, and the login checks the published `dispatch/bin/versions/<sha256>/dispatch-helper` path as it checks the home cache (absolute `$XDG_RUNTIME_DIR`, private folders, the file's SHA-256) before it runs that file. A grant with agent hooks keeps the plain shell: hooks and the shell's `claude`, `codex`, `pi` and `herdr` functions run `~/.dispatch/bin/dispatch-helper`, which such a home cannot run. Without a usable runtime folder the connection falls back too. Either way the login says why before it opens the remote shell ("The home folder cannot run programs (noexec mount or policy), …"). The runtime folder is emptied when you log out of the host, so the helper is uploaded again after that; an upload there also removes other versions' folders there that nothing changed for a day. The copy in `~/.dispatch` stays: each launch that finds it unable to run dates it (`touch -c`), so the helpers' cleanup of versions unused for a day keeps it, and later connections go to the runtime folder without uploading to the home folder again. The helper's state stays in `~/.dispatch`.
-- A helper that exits before it greets gives the same words on the Mac and the iPhone: its folder cannot run programs (126), it could not be started (127), the setup's reason, or the first lines of what it wrote to stderr. The Mac reads that status and stderr only when the helper ended before greeting (until then its stderr passes through to the app's own, as before), and starts it once more after any other status without a setup reason (a `connect` that gave up waiting for the login on a slow host) before it falls back with those words.
-- It runs as a child of `sshd`, not as a daemon, and exits when the connection closes. The one exception is the queue drainer (below). Started directly on an exec channel without the login wrapper (`--remote … --stdio`, as the iPhone app does), it first runs your login shell once (`$SHELL -lc`, no input, at most 3 s) to learn its `PATH`, so tmux, herdr and agents are found where your shell finds them; your profile runs, nothing is written. If its login shell exits while other Dispatch connections to that host still use it, it keeps serving them until they disconnect or 24 hours pass without traffic from any of them.
-- Its capabilities and session ID are visible in the remote process list. It has no credentials of its own: any process running as your remote user can connect to its socket and use everything the grant allows, including running commands. Only other users are kept out.
-- It bounds what each connection holds ([limits](../helper/PROTOCOL.md#limits)): 64 connections on its socket, 16,384 open requests and 8,192 subscriptions per connection (65,536 and 32,768 in all, a connection below 2,048 always admitted), and 64 MiB of large requests arriving at once (past it each connection keeps a fair share). Past a bound a request is answered `busy` without running and a new connection is told so and closed unread (logged on the helper's stderr); while it is crowded, a connection that holds its place without using it (a frame half-sent or trickled past its deadline, never a complete frame, nothing open, silent for 60 s) is closed. A runaway or hostile process of your user therefore cannot grow the helper without bound or keep the app's connections out for long, though it can still use everything the grant allows.
-- Per-connection state lives in `~/.dispatch/sessions/<session>/` (the login hand-off, the login's bus socket, and its exit status) and `~/.dispatch/run/<random>/` (hook sockets, shell startup files). Folders are 0700, so only your user can connect. A local tab on the Mac gets no startup files when the app's own environment carries the shell integration (Ghostty's, injected for zsh, fish and a bash other than Apple's), so the helper writes nothing before it starts the shell; for Apple's `/bin/bash` and shells Ghostty does not integrate it writes them as for an SSH host.
-- **Queued chat messages** for Claude Code and Pi are kept on the host, in `~/.dispatch/state/queue/` (folder 0700, one file per conversation, 0600, full message text), from the moment the host accepts them until they are sent or you remove them. Every Dispatch connection to that host, Mac or iPhone, sees and edits the same queue. A message is sent only to the exact agent process and conversation it was queued for; one that may have been sent when a helper stopped is paused for you and never sent again automatically.
-- **The queue drainer.** When a helper exits while such a queue still has messages to send, and the agent runs in tmux or herdr, it starts `dispatch-helper queue-drain` as a background process of your user (one per account, a lock in that folder). It runs a helper of its own, opens only tmux or herdr servers that already run, never starts one, and sends each message once its agent is idle, typing it into the agent's terminal as Chat does, checked against the terminal's screen as the multiplexer reports it. It takes no part in agent hooks (approvals stay with your connections), and ends once nothing it can reach is left to send, after at most 24 hours. Stop, a paused message or turning Chat off for the connection stops it from sending.
-- Each helper start removes what no running helper holds: run folders of exited helpers, and session folders and uploaded helper versions that are unlocked and unchanged for a day.
+- **Login.** It logs in with your `ssh` (or the `--ssh` command) on a private master, as a typed `ssh` does. Then,
+  before you are asked for consent, it runs one read-only command on the host that looks for `dispatch-helper` on `PATH`
+  and in `~/.dispatch/bin/versions`. It asks after the login, not before, because the grant is for what that ssh
+  resolved to.
+- **Without the helper.** When you choose plain SSH for that host, or no Dispatch app is there to ask, your own `mosh`
+  runs with your arguments. Don't connect ends it.
+- **With the helper**, set up as for `ssh`: when the grant has the [UDP transport](#udp-transport) and it answers, the
+  terminal uses that, on your `--port` and `--bind-server`. Otherwise mosh carries it: the host's helper starts the
+  host's own `mosh-server` (it must be installed), and this Mac's helper runs its own mosh client.
+- **What crosses mosh** is a view of that one login's terminal: `mosh-server` runs `dispatch-helper mosh-view`, and the
+  host's helper refuses to show it any other terminal. Everything else Dispatch does with the host stays on ssh.
+- **The key and port** come over ssh. The key is given to the client process in its environment (`MOSH_KEY`), never its
+  arguments. This side sends to the address its own ssh reached, and refuses a port outside the range you asked for
+  (60000 to 61000 by default).
 
-**What the helper reads**, depending on the grant:
+### Consent
 
-- **Stats:** CPU, memory, swap, load, uptime, network counters, and disk space for `/` and your home folder. It also reads a process table (pid, name, CPU, memory). It covers every user's processes: on macOS it comes from `/bin/ps` (run at Darwin background priority, on the efficiency cores, while the Mac's load is below its core count), on Linux from `/proc`. Stats are sampled every 2 s while the stats view is open (this Mac's every second while it runs on the power adapter, outside Low Power Mode); otherwise, while connected, every 15 s while Dispatch is the active app with a window in view, and every 60 s while another app is active, every Dispatch window is covered, or in Low Power Mode. Latency is pinged every 2 s while the host's popover is open and every 60 s otherwise. These waits end on one shared clock (multiples of their interval from the app's launch), so every host's samples, latency pings and process lists wake the Mac, and the network, together. On the Mac, stats are kept in memory for up to an hour and never written to disk.
-- **Host identity:** sent with every connection. It is the machine ID (`/etc/machine-id` on Linux; on a Mac the hardware platform UUID from `gethostuuid(2)`, the same for every account and across macOS updates), boot ID, uid, home folder, hostname, and OS/distribution.
-- **Processes**, for agent discovery: executable, full argument list, working directory, open files, and a short allowlist of environment variables. Agent processes are verified again (pid, start time, executable) before every operation.
-- **Files** (granted by Files, Git, or Chat): any regular file your remote account can read, by absolute path, with symlinks followed and no folder allowlist. Text reads are capped at 2 MB; byte reads continue to the end of the file unless the request gives a length. The same grant (`file.text`) lists folders one level at a time, without following symlinks: names, kinds, sizes, and dates. Copying out packs the selection (symlinks stored as links, never followed) into a temporary archive, `dispatch-pack-<random>.tar.zst` (0600), in that machine's temp folder; it is removed when the copy ends, the connection closes, or nothing has read from it for 10 minutes, and one a helper left behind is removed by a later copy after a day. Packing writes to disk, yet stays with this read grant: copying out is how a reader takes files away, it writes only the helper's own archive and never anything you chose, and what archives can hold is bounded so a client with only this grant cannot fill the disk or crowd out other clients. Each archive belongs to the connection that made it (another connection, even one that reuses its descriptor, cannot drop it or be charged for it); a connection keeps at most 2 archives and 64 GiB, a helper at most 8 and 128 GiB across its connections, and no archive takes the temp folder's last 64 MiB. The Mac's Files preview copies a host's video out this way only when you press Play, into a new `dispatch-video-<random>/` folder in the app's temporary folder, and deletes that copy when you leave the preview; a video on this Mac plays where it is. Its hex view of a binary reads, from the file it was opened at (a changed file is read again from the start), its first 8 KB, a zip's last 64 KB (for the entry count), then 64 KB pages as you scroll to them (at most two at a time, the last 32 kept); Strings reads the first 16 MB, 1 MB at a time, and copying a selection reads at most 1 MB. All of it stays in memory, and leaving the preview stops it.
-- **Files you copy in** (`file.write`, granted by Files only): the helper writes them as you.
-  - A file is written under a temporary name beside its target, then renamed into place. Folders and many files arrive as one archive, staged and unpacked in a new hidden `.dispatch-copy-…` folder (0700) inside the destination and moved in last.
-  - The destination folder and every overwrite are bound to the device/inode identities from the listing you acted on. A single-file overwrite atomically swaps and verifies the displaced entry before deleting it; an archive moves an existing entry aside through pinned directories and verifies it before publishing the incoming one. If a name appeared or changed meanwhile, the copy reports it as changed and does not overwrite it.
-  - Names conflict as the destination's filesystem compares them, case and Unicode normalization each on its own (a default APFS volume folds both, a case-sensitive APFS volume only normalization, SMB, NTFS and exFAT volumes only case, Linux neither). Only when names in a copy differ in one of them (`README.md` and `readme.md`, NFC and NFD `café.txt`) does the app ask the destination, with read-only lookups of another spelling of a listed name (files looked up without being opened), whether it finds that same entry; a lookup the destination refuses passes to the next. What stays unknown counts as different: the helper's no-replace writes then keep a name the filesystem takes for an existing one beside it (or skip it under Skip), never overwrite it. Replacing an entry spelled otherwise keeps the dragged item's spelling; if that commit fails, the original may come back under the dragged spelling, and the error says so.
-  - Refused before anything moves: absolute names, `..`, paths through a symlink, hard links, devices, and any top-level name the app did not pack (an extra `.zprofile` beside the folder you dragged, or another folder in its place). Conflicts are settled only for the packed names, and nothing is overwritten without asking.
-  - Bounds: names and link targets up to 4096 bytes, at most 1,000,000 entries, 64 GiB of expanded content, 128 GiB of staged compressed data, and never past the destination's free space less 64 MiB. Outgoing packs have the same entry/content/free-space bounds, and wide directories are bounded while listed rather than retained whole.
-  - The hidden folder is removed when the copy ends, is cancelled, or its connection closes (even after the connection's grants were reduced), but only while it and the destination are still the folders the copy started with: a destination renamed mid-copy keeps it (the error says so), and a helper killed mid-copy can leave it behind. A replace that cannot complete leaves the original in place, beside it under a numbered name, or in the hidden folder, and says where.
-  - An archive's entries move in all or nothing: if one cannot (a name that changed since the listing, a refused rename), every entry moved in before it is taken back and every original it replaced is put back under its own spelling, so the destination holds what it held before. An entry you moved or put in place of a copied one meanwhile is never moved or changed; only then, or when something took an original's name, does part stay: the error names each entry left in the destination, each original under another name or still in the hidden folder, and the hidden folder, which is then kept.
-- **Git, through the Files grant** (`git.read`, granted by Files and Git): for the Review and Commits tabs the helper runs `git` as you, in the folder the tab shows, and only to read.
-  - Commands: `rev-parse`, `status`, `diff`, `log`, `show`, `for-each-ref` and `verify-commit --raw <hash>`, each with a fixed list of options. Nothing that commits, checks out, stashes, fetches or pushes runs.
-  - A tab's folder git names through another path (a symlink, `/tmp` for `/private/tmp`) is matched to its repository on the Mac with `rev-parse --show-toplevel`: in the folder, in each of its ancestors named like the repository and that ancestor's parent, then (for a link named otherwise) in the folder's parents, at most 16 of each. A folder name alone never decides which checkout a folder belongs to.
-  - Refused: `--output`, `--ext-diff`, `--textconv`, `--binary`, `-c`, `--git-dir`, `--work-tree` and `--exec-path`; paths that are not relative to the folder or climb out of it with `..` (so `diff` cannot compare files elsewhere on the machine); and a log format given by name (a name is looked up in the repository's configuration, which could make it check signatures).
-  - Environment: absolute components of `PATH`, an absolute `HOME`, `USER` and the C locale only (no relative executable lookup, `GIT_DIR`, `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_PARAMETERS`, `GIT_SSH*` or `GIT_PROXY*`), with `GIT_OPTIONAL_LOCKS=0` and the diff's index refresh off, so it neither takes `index.lock` nor rewrites the index.
-  - Configuration that would run a program is overridden: system and user configuration are ignored, and there is no fsmonitor hook, external diff, diff driver, textconv, pager or network fetch for a partial clone. Signatures are checked only by `verify-commit --raw` (both apps run it for a signed commit you select or open): it runs `gpg` or `ssh-keygen` on the host, found by absolute path in the helper's `PATH` and then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/local/MacGPG2/bin`, `/usr/bin` and `/bin`, as you with your own `HOME` and `GNUPGHOME` (your keyring), with the SSH allowed signers named in your own `~/.gitconfig` or `~/.config/git/config` (none otherwise; never the repository's), X.509's `gpgsm` never, and the repository unable to lower the trust a good signature needs. Checking a signature never reaches the network: git runs gpg through the helper, which adds fixed options (`--disable-dirmngr --no-auto-key-retrieve --no-auto-key-import --no-auto-key-locate`, and no photo viewer) that win over your `gpg.conf`, so a key server, `auto-key-retrieve`, WKD or `auto-key-import` you configured does not start `dirmngr` or fetch or import a key for a commit you only view. The keys already in your keyring check as before; an unknown signer shows as unknown. A gpg too old for `--disable-dirmngr` (1.x, 2.0) is not run, and the check fails; so do checks on Linux while the running helper's own executable was replaced or deleted, until the helper restarts. Every other command keeps every gpg program pointed at a path that does not exist, and log and ref formats that would check a signature (`%G…`, `%(signature…)`, signature sort fields) are refused. Immediately before every command, the helper asks git which filters are configured in repository and included configuration and turns each one's clean and process commands off by name, so a changing included file or branch-conditional include cannot evade the check. A filter whose name git cannot be told to skip (one holding `=`) stops the command instead. Helper file writes and archive commits cannot overlap the scan and command, closing the config swap window for clients of that helper.
-  - What that costs: a filtered file whose timestamps changed while its content did not (an LFS file after a checkout) may show as modified until `git status` in your shell refreshes the index, and a submodule shows as changed when its checked-out commit moved, not for edits inside it (git never runs inside a submodule's checkout, which would use the submodule's configuration and filters).
-  - Limits: output capped at 8 MiB (2 MiB unless the app asks for more); each command stopped, with everything it started, after 20 s; two helper workers of their own, so a slow command never holds up file listings or reads.
-- **Agent sessions:** Codex rollout files and app-server socket, `~/.claude/sessions` and `~/.claude/projects` transcripts (with running subagents' meta and transcript files, as on the Mac), and Pi session records.
+- **Remote helper** (Settings › Features, on by default) decides whether the helper is uploaded at all. Off, every host
+  connects over plain SSH, saved grants are kept, and a reconnect starts no helper. **Auto-confirm uploads** (off by
+  default) chooses what happens the first time you connect: off asks with a sheet, on grants the sheet's defaults
+  without one.
+- The sheet, headed with the account and host the grant is for (`Connect to deploy@web`), offers Stats, Files (which
+  also covers Git and [copying files in](#files-you-copy-in)), Agents (one box for Chat and the Codex, Claude, Pi and
+  Antigravity hooks), and UDP transport. On a new host every box is checked but UDP transport. tmux and herdr come with
+  the helper. Return answers the sheet only once it has shown for 0.3 s, so a Return typed after `ssh host` never
+  accepts the grant. The sheet and Settings › Hosts both say that Stats goes on recording after you disconnect
+  ([Stats recorder](#what-the-helper-reads)).
+- With **Agents** off the grant has neither Chat nor hooks: the host's helper reads no agent's conversation, sends
+  agents nothing and edits none of their configuration.
+- Settings › Hosts has Copy files in, Chat and each agent's hooks apart. Hooks need Chat: turning Chat off turns them
+  off, and turning one on turns Chat on. When these differ, the sheet's Files or Agents box shows a dash, and saving
+  without touching it keeps them as they are: a host that only reads gains no writing.
+- For `ssh`, the sheet comes before the login: only `ssh -G` has run by then.
+- Pressing **Don't connect** (Esc) or waiting 120 s aborts the `ssh` with status 130 and a line saying which. Dispatch
+  never silently falls back to plain SSH then, and saves nothing.
+- A login that finds the helper has no build for the host's platform falls back to the remote shell once, saying why.
+  Dispatch remembers that until you change the login's choices.
+- With **Auto-confirm uploads** the selection includes agent hooks and excludes UDP.
+- A grant is tied to one ssh executable, destination, resolved-config fingerprint and remote user. Aliases that differ
+  in any of these never share a grant, and neither does grouping hosts in the sidebar.
+- Grants are stored in UserDefaults (`SSHIntegrationPermissions.v2`). Removing a permission takes effect on live
+  connections. **Save & reconnect** can restore features the current login authorized; a new capability or a change of
+  transport needs a fresh authenticated connection. **Reset** forgets the grants and revokes them on live connections.
 
-**What the helper changes on the remote host.**
+### The helper on the remote host
 
-- **Agent hooks:**
-  - It adds hooks to `$CODEX_HOME/hooks.json` and `~/.claude/settings.json`, in the config folder used by the live agent process.
-  - The edit only appends, refuses invalid JSON, takes an exclusive lock, requires files owned by you that others can't write and that are at most 1 MiB, keeps the existing file mode, and replaces the file atomically. It makes no backup.
-  - Turning hooks off stops routing but **leaves the entries in place**. A leftover hook does nothing once no Dispatch connection is live.
-  - Hook events forward their full JSON to your Mac, up to 250 KB each, including prompts and tool input.
-- **Helper command:** `~/.dispatch/bin/dispatch-helper`, the stable path that hook entries and shell startup files run. On a host whose home folder cannot run programs nothing can run it: the Mac then starts the helper only for grants without agent hooks (above), and installing an agent's hooks on such a connection fails with "Agent hooks are unavailable on this host: …" in Chat. It points to an immutable executable in `bin/launchers/<sha256>/`; updates atomically switch this link without replacing a running launcher's executable. Every app that connects (the Mac app or the iPhone app, from any device) publishes its own build there, stamped with its Dispatch version (`release` beside it), and the link goes to the newest version among them: an older app's helper stores its build but leaves the link, so the hooks always run the newest helper, and builds of the same version take the link in turn. Helpers from 0.1.5 and earlier carry no stamp: they count as older than any stamped build, but still take the link while they run, until a newer helper takes it back. These builds are separate from the repairable SSH upload cache in `bin/versions/`. Cleanup retains the published target, running builds, and builds used within the last day.
-- **Pi:** the extension `<pi agent dir>/extensions/dispatch-chat.js` is installed when the host's Pi hooks are on (Settings › Hosts, or the Ask sheet) and Pi is on in Chat mode, whether or not your Mac has Pi; Pi's row under **This Mac** covers only the Mac. It is removed again when Pi hooks are turned off.
-- **Shell startup:** when agent hooks are granted, the remote shell starts through private startup files that define `claude`, `codex`, `pi`, and `herdr` functions, unless you already have a function (or, in bash and zsh, an alias) with that name. Your rc files are sourced, never edited.
-- **Agent control:** with Chat, the helper can type prompts into a verified agent's terminal, tmux pane, or herdr pane. It can start `codex app-server --stdio` for side conversations, and create tmux windows and herdr tabs.
-- **Commands:** the helper is a terminal server. The Chat, hooks, tmux, and herdr grants each let the Mac open remote terminals that run any command and type into them; tmux also lets it send tmux commands. The helper also connects to agents' and herdr's own sockets.
-- **Left behind after disconnect** (until you [remove Dispatch](#removing-dispatch) from the host):
-  - in `~/.dispatch/`: the helper copy and the most recently used helper versions in `bin/`, herdr recovery records in `state/`, session folders for up to a day, and chat attachments in `attachments/` for a day, or while a queued message names them (with their delivery index in `state/attachments/`);
-  - only on a host whose home folder cannot run programs: the helper in `$XDG_RUNTIME_DIR/dispatch/bin/versions/`, until you log out of the host;
-  - lock files in agent config folders;
-  - the hook entries above;
+- **Where it goes.** The app uploads its own build for the host's platform (macOS on Apple silicon, Linux arm64 and
+  x86-64) to `~/.dispatch/bin/versions/<sha256>/dispatch-helper`.
+- **What is checked.** Before every start, a fixed `/bin/sh` script on the host requires private permissions (umask 077,
+  folders 0700, owned by you, no symlinks, `$HOME` not writable by group or others), a single hard link, and a matching
+  size and SHA-256. A failed check starts nothing and says why. The hash is the only verification: there is no code
+  signature.
+- **What setup runs there.** `uname`, those checks, the upload when the file is missing, and the start. The iPhone sends
+  the platform choice, checks and start as one command, and takes the separate steps only when that starts nothing. A
+  gzipped upload is checked after it is expanded.
+- **How it gets its grant.** The helper starts with no grant and as `dispatch-helper login` (a typed login) or `local`.
+  It first says which machine and account it is. Only once this side has checked that does it get the grant
+  (`permission.set`), which is also the ceiling for later changes on that connection.
+- **A home folder that cannot run programs** (mounted `noexec`, or blocked by policy). When the uploaded file passes its
+  checks but the shell's `test -x` refuses it, and the grant has **no agent hooks**, the helper goes to
+  `$XDG_RUNTIME_DIR/dispatch/bin/versions/<sha256>/` instead, with the same checks. That folder must be set, absolute,
+  yours and 0700, and is probed without writing. It is emptied when you log out of the host; an upload there removes
+  other versions unchanged for a day. The helper's state stays in `~/.dispatch`.
+  - A grant **with agent hooks** gets plain SSH instead, because hooks run `~/.dispatch/bin/dispatch-helper`, which such
+    a home cannot run. On the iPhone, a host with **Chat** on has hooks in its grant, so it is plain SSH unless you turn
+    Chat off.
+- **When it fails**, the login opens the remote shell over the same connection and says why.
+- **How long it runs.** It is a child of `sshd`, not a daemon, and exits when the connection closes. There are two
+  exceptions: the server of the [UDP transport](#udp-transport), and the [stats recorder](#what-the-helper-reads), which
+  runs on after you disconnect.
+- **Finding your programs.** Started without a typed login (as the iPhone app does), it first runs your login shell once
+  (`$SHELL -lc`, no input, at most 3 s) to learn its `PATH`, so tmux, herdr and agents are found where your shell finds
+  them. Your profile runs; nothing is written. To that `PATH` it appends the package folders it knows (Homebrew's,
+  `~/.local/bin`, `~/.cargo/bin`, Nix's and the like), but only those no other account can put a program in: each, and
+  every folder above it, yours or root's and not writable by group or others (a root-owned sticky folder passes; on
+  macOS also one only the admin group may write).
+- **Who can use it.** It has no credentials of its own. Any process running as your remote user can reach what it holds
+  and use everything the grant allows, including running commands. Only other users are kept out.
+- **Queued chat messages** for Claude Code, Pi and Antigravity are kept on the host, in `~/.dispatch/state/queue/`
+  (folder 0700, one file per conversation, 0600, full message text), until they are sent or you remove them. Every
+  Dispatch connection to that host sees and edits the same queue. A message is sent only to the exact agent process and
+  conversation it was queued for, and only while a Dispatch helper serves that host. One that may have been sent when a
+  helper stopped is paused for you and never sent again automatically.
+- **Clean-up.** Each helper start removes what no running helper holds: run folders of exited helpers, helper builds
+  unused for a day, and attachment folders unchanged for a day that no queued message names.
 
-<a id="removing-dispatch"></a>**Removing Dispatch.** Run `~/.dispatch/bin/dispatch-helper uninstall` on each machine (add `--dry-run` to preview). It removes every Dispatch hook (as `uninstall-hooks`), Pi's Dispatch extension and its `dispatch/` folder when the extension is unmodified, older helpers' empty `.dispatch-hooks.lock` files in the agents' folders, and `~/.dispatch`. It refuses while a Dispatch helper runs on that machine, and keeps `~/.dispatch` when a hook file can't be cleaned, so the remaining hooks still run a helper that does nothing. Settings › Hosts does the same for you: **Remove helper…** on an SSH host forgets the host, then runs it there over SSH (keys or the SSH agent only); **Remove Dispatch from this Mac…** quits Dispatch, runs it here, and can also delete the app's settings, drafts and saved hosts. Both show the dry run first. On a host whose home folder cannot run programs, `~/.dispatch/bin/dispatch-helper` cannot run either (status 126): Settings says so and what to do by hand instead (run the runtime folder's copy, `$XDG_RUNTIME_DIR/dispatch/bin/versions/*/dispatch-helper uninstall`, if one is there; otherwise delete `~/.dispatch` and `$XDG_RUNTIME_DIR/dispatch`, and remove any Dispatch hook entries the iPhone app installed). The app itself goes to the Trash as usual. Installed
-with Homebrew, `brew uninstall --zap dispatch` runs this Mac's `uninstall` and trashes the app's files, settings and
-your color schemes; with Dispatch still running it keeps the hooks and `~/.dispatch` and says so.
+### What the helper reads
 
-**Reconnect.** Reconnecting re-checks the machine ID, user, boot ID, and grant, and only reattaches to existing tmux/herdr sessions. Before it logs in it resolves (`ssh -G`, connecting nowhere) both the connection's configuration and its own `-f -N` login, from the local folder `ssh` was typed in (so `-F ./config` or a relative `IdentityFile` resolve as they did); a login that resolves to anything else, apart from what that login sets itself (`-f -N`, and for an automatic one `BatchMode` and `ConnectTimeout`), is not attempted (`Match sessiontype none`, say), and the reconnect bar says why. The shell it resumes over the fresh master sends the connection's SendEnv variables (above) and asks for agent forwarding only when the connection did (`ForwardAgent` or `-A` in its `ssh -G`); the agent forwarded is the reconnect master's (its `ForwardAgent` socket, else the app's `SSH_AUTH_SOCK`). Once any session of a connection forwards the agent, sshd shows its socket to that connection's later sessions as well, helper channels included, as it does for any client. Anything you type while a connection is recovering is discarded, not queued. Automatic reconnect (off by default) logs in with `BatchMode=yes` only, so it never prompts, and stops when OpenSSH refuses the login instead of retrying it.
+Every grant includes the host's identity and running the login's shell. The rest depends on what you chose.
 
-<a id="reconnect-askpass"></a>A reconnect you start logs in in a terminal of a private helper (never a workspace tab, space or sheet), with `SSH_ASKPASS` set to the mailbox's `bin/dispatch-askpass` and `SSH_ASKPASS_REQUIRE=force`, so OpenSSH 8.4 and later ask every prompt (a password, a key's passphrase, a one-time code, a confirmation, a security key's touch) through that program instead of the terminal. So does a restored SSH tab's ssh when it logs in again. The program is this app's binary (`--ssh-askpass`): it posts the prompt with its terminal's token and its live process identity to the mailbox. Dispatch checks that process is its askpass executable, is a direct child of the still-running exact ssh executable for that login, and only then shows the prompt to every tab of that host (to the active tab when none is open). A `ProxyCommand`, `Match exec` command or other child that inherited the login's token therefore cannot ask through the trusted strip. What you type goes once from the strip's secure field over a FIFO to that process, which prints it for ssh and exits; Dispatch keeps no copy, writes it to no file or log, and test recordings note only that an answer was given. While the secure field has the keyboard, macOS secure event input keeps the keys from other apps (Show, which reveals what is typed, makes it a plain field). A prompt from a process with no live token, from anything but that ssh's direct askpass child, or for a login that is not one of Dispatch's, is refused; Cancel refuses it too and ends the login. The login's terminal output (OpenSSH's messages, banners) and the reconnect's steps stay in the app's memory as that host's reconnect log, shown under the strip only when you open it, and gone once the host's connections recover or the app quits. An older OpenSSH, which ignores `SSH_ASKPASS_REQUIRE`, asks in that terminal: the strip says so and the log's field types into it. A host whose saved spaces have no launcher left (restored at launch, or their tab closed) has the reconnect run the login's remote command itself over the new master, as the launcher would, in another private terminal it ends once the spaces are back.
+- **Host identity:** the machine ID (`/etc/machine-id` on Linux; on a Mac the hardware platform UUID, the same for every
+  account), boot ID, uid, home folder, hostname and OS.
+- **Stats:** CPU, memory, swap, load, uptime, network counters, and disk space for `/` and your home folder, and a
+  process table (pid, name, CPU, memory) that covers every user's processes, from `/bin/ps` on macOS and `/proc` on
+  Linux. The helper sends stats without being asked, at a rate set by when that client last asked for them: every second
+  for 5 minutes after, every 10 s until 15, every minute until an hour, then (and before any ask) every 5 minutes. The
+  app asks only while a stats view is open. On the Mac they stay in memory for up to an hour and are never written to
+  disk.
+- **Stats recorder:** so that a stats view shows the last 15 minutes as soon as you connect, a helper allowed to read
+  stats starts `dispatch-helper stats-record` there, one per account and machine, this Mac included. It keeps running
+  after you disconnect or quit Dispatch.
+  - *What it keeps:* how much of the CPU, memory and disk is used, three percentages every 15 s for 15 minutes, in memory
+    only. No process names, and nothing it reads is written to disk.
+  - *Who can read it:* only your account there, over a socket in `~/.dispatch/stats/` (folder 0700, socket 0600). The app
+    gets it only with the Stats permission. It opens no network port and starts nothing.
+  - *When it ends:* 24 hours (awake) after the last connected Dispatch that may read stats; when `~/.dispatch` is
+    removed; and at a restart of the machine, until Dispatch connects again. Uninstalling ends it at once. A host that
+    ends an account's processes at logout ends it too; the history then starts at each connection.
+- **Processes**, for agent discovery: executable, full argument list, working directory, open files and a short
+  allowlist of environment variables ([Agent chat](#agent-chat)). Agent processes are verified again (pid, start time,
+  executable) before every operation.
+- **Agent sessions:** Codex rollout files and app-server socket, `~/.claude/sessions` and `~/.claude/projects`
+  transcripts (with running subagents' files), Pi session records, and Antigravity transcripts of conversations a
+  running `agy` holds open.
+- **Files:** any regular file your remote account can read, by absolute path, with symlinks followed and no folder
+  allowlist. Without this grant Chat can still read its own stored attachments.
+  - Folders are listed one level at a time, without following symlinks: names, kinds, sizes and dates, at most 100,000
+    entries or 4 MiB, marked when cut short.
+  - While a client has a folder open the helper watches it and up to 256 of its subfolders for changes (4,096 watches
+    per helper), never following a link at a watched path.
+  - Text reads are capped at 2 MB. Byte reads continue to the end of the file unless the request gives a length.
+  - Copying out packs the selection (symlinks stored as links, never followed) into a temporary
+    `dispatch-pack-<random>.tar.zst` (0600) in that machine's temp folder. It is removed when the copy ends, the
+    connection closes, or nothing has read from it for 10 minutes; one left behind goes after a day. This writes to disk
+    with only the read grant: it writes the helper's own archive and never anything you chose, and its size is bounded
+    (below).
+  - What you copy from a host to this Mac lands without execute permission, at any depth (folders keep theirs), so
+    a program, an app or a script from a host does not start until you `chmod +x` it. An interpreter still runs a script
+    you give it. The Mac's own helper strips the permission, whatever the host's archive says. Copies to a host, between hosts and within this Mac keep it. The files
+    are not marked as quarantined, so Gatekeeper does not check them, and a document, disk image or installer package
+    opens as usual.
+  - The Mac's preview fetches a host's video only when you press Play, into a temporary folder it deletes when you leave
+    the preview. Files being read are kept in plain text in the Mac's `~/.dispatch/cache/` while in use.
+- **Git** through the same grant: [below](#git).
+
+### Files you copy in
+
+Copy files in (`file.write`) lets the helper create and replace files as you. The iPhone is never granted it. Commands
+to create folders, move or remove trees are local only.
+
+- **Staging.** A file is written under a temporary name beside its target, then renamed into place. Folders and many
+  files arrive as one archive, unpacked in a new hidden `.dispatch-copy-…` folder (0700) inside the destination and
+  moved in last.
+- **No unasked overwrite.** The destination folder and every overwrite are bound to the device and inode from the
+  listing you acted on. If a name appeared or changed meanwhile, the copy reports it and does not overwrite it. A
+  replaced file is swapped out and verified before it is deleted.
+- **Names that differ only in case or Unicode normalization** conflict as the destination's filesystem compares them.
+  What stays unknown is never overwritten.
+- **Refused before anything moves:** absolute names, `..`, paths through a symlink, hard links, devices, symlinks with
+  an absolute target or `..`, and any top-level name the app did not pack (an extra `.zprofile` beside the folder you
+  dragged). Entry kinds and byte counts must match what the packer reported.
+- **All or nothing.** If one entry of an archive cannot move in, those moved before it are taken back and every original
+  is restored. Only when you, or something else, changed an entry meanwhile does part stay; the error then names each
+  entry left and where each original is.
+- **Leftovers.** The hidden folder is removed when the copy ends, is cancelled or its connection closes, but only while
+  it and the destination are still the folders the copy started with. A helper killed mid-copy can leave it behind.
+
+| Bound | Limit |
+| --- | --- |
+| Name or link target | 4,096 bytes |
+| Entries in an archive | 1,000,000 |
+| Expanded content | 64 GiB |
+| Compressed data staged | 128 GiB |
+| Free space left on the disk | 64 MiB |
+| Archives waiting to be read | 2 and 64 GiB per connection, 8 and 128 GiB per helper |
+
+### Git
+
+Granted by Files and Git (`git.read`). For the Commits tab and branch names the helper runs `git` as you, in the folder
+the tab shows, and only to read.
+
+- **Commands:** `rev-parse`, `status`, `diff`, `log`, `show`, `for-each-ref` and `verify-commit --raw <hash>`, each with
+  a fixed list of options. Nothing that commits, checks out, stashes, fetches or pushes runs.
+- **Refused:** `--output`, `--ext-diff`, `--textconv`, `--binary`, `-c`, `--git-dir`, `--work-tree` and `--exec-path`;
+  paths that are not relative to the folder or climb out of it; and log and ref formats that name a configured format or
+  would check a signature.
+- **Environment:** only absolute `PATH` entries, an absolute `HOME`, `USER` and the C locale (no `GIT_DIR`,
+  `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_PARAMETERS`, `GIT_SSH*` or `GIT_PROXY*`), with optional locks and the diff's index
+  refresh off, so it neither takes `index.lock` nor rewrites the index.
+- **Configuration that would run a program is overridden:** system and user configuration are ignored, and there is no
+  fsmonitor hook, external diff, diff driver, textconv, pager or fetch for a partial clone. Immediately before every
+  command the helper asks git which filters are configured and turns each one's commands off by name; a filter whose
+  name git cannot be told to skip stops the command. Helper file writes cannot overlap that scan and the command.
+- **Signatures** are checked only by `verify-commit --raw`, for a signed commit you select or open. It runs `gpg` or
+  `ssh-keygen` on the host, found by absolute path, as you with your own `HOME` and `GNUPGHOME` (your keyring). SSH
+  allowed signers come from your own git configuration, never the repository's, X.509's `gpgsm` never runs, and the
+  repository cannot lower the trust a good signature needs.
+- **Checking a signature never reaches the network.** Fixed options win over your `gpg.conf`
+  (`--disable-dirmngr --no-auto-key-retrieve --no-auto-key-import --no-auto-key-locate`, no photo viewer), so no key is
+  fetched or imported for a commit you only view. An unknown signer shows as unknown. A gpg too old for
+  `--disable-dirmngr` (1.x, 2.0) is not run, and the check fails. So do checks on Linux while the running helper's
+  executable was replaced or deleted. Every other command has every gpg program pointed at a path that does not exist.
+- **What that costs:** a filtered file whose timestamps changed while its content did not may show as modified until
+  `git status` in your shell refreshes the index. Git never runs inside a submodule's checkout, so edits there do not
+  show.
+- **Limits:** output at most 8 MiB (2 MiB unless the app asks for more), each command stopped after 20 s with everything
+  it started.
+
+### What a host can send back
+
+This side does not trust a host's helper with the Mac or the phone.
+
+- The local helper reads every notification and result a host sends in full and checks that its values are ones a
+  correct helper sends (terminal sizes, version numbers, history ranges, trees, times, sizes, names, ids and counts all
+  have bounds) before anything uses them. The apps check again.
+- A host that sends something that does not read or is out of range loses its own connection, with the reason. The
+  helper, this Mac's own terminals and other hosts go on. An out-of-range statistic is only dropped, and a malformed
+  chat form is omitted on its own.
+- Each host has its own budget of 4,096 calls waiting for an answer. A host that goes on talking for 120 s without
+  answering one of the helper's own calls loses its connection.
+- Nothing larger than the link's limit (12,000,013 bytes) goes to an app: it becomes an error or a value marked cut
+  short ("This is too large to show…"). A chat's tool output or diff is cut at 8 MiB, with a line saying so.
+
+### What the helper changes on the host
+
+- **Agent hooks**, with the hooks grant: the files and events in [Hooks on your Mac](#hooks-on-your-mac), in the config
+  folder the live agent process uses.
+  - The edit adds only Dispatch's entries and keeps yours. It refuses invalid JSON, a file over 1 MiB, one that is not
+    yours or that others can write, and one that changes meanwhile. It replaces the file atomically and keeps its mode.
+    There is no backup.
+  - **Your formatting is not kept.** Claude's `settings.json` is written again whole, with its keys sorted and on one
+    line.
+  - Turning off Claude Code or Codex hooks stops routing but **leaves the entries in place** on the host. A leftover
+    hook does nothing once no Dispatch connection is live. Turning off Antigravity removes its `dispatch` entry.
+  - Hook events forward their full JSON, up to 1 MiB each, to your Mac or phone, including prompts and tool input. An
+    answer larger than that is not sent: the hook gets an error, and the question stays open.
+- **Helper command:** `~/.dispatch/bin/dispatch-helper`, the stable path hook entries run, is a link to an immutable
+  build in `bin/launchers/<sha256>/`. Every app that connects, from any device, publishes its own build there, and the
+  link goes to the newest Dispatch version among them. On a host whose home folder cannot run programs, installing an
+  agent's hooks fails with "Agent hooks are unavailable on this host: …" in Chat.
+- **Pi:** [Pi's extension](#pis-extension) is installed when the host's Pi hooks are on and Pi is on in Chat mode,
+  whether or not your Mac has Pi. It is removed again when Pi hooks are turned off.
+- **Shell startup:** the login's shell starts through the same private startup files as a [local one](#local-shells).
+  They define `ssh`, `mosh` and `tmux`, with the hooks grant also `claude`, `codex`, `pi` and `agy`, and with the herdr
+  grant `herdr`, unless you already have a function or alias with that name. Your rc files are sourced, never edited.
+- **Agent control:** with Chat, the helper can type prompts into a verified agent's terminal, tmux pane or herdr pane,
+  start agents for side conversations, and create tmux windows and herdr tabs.
+- **Commands:** the helper is a terminal server. Any grant lets the app open terminals on the host that run any command
+  and type into them; tmux also lets it send tmux commands. The helper also connects to agents' and herdr's own sockets.
+- **Left behind after disconnect**, until you [remove Dispatch](#removing-dispatch) from the host:
+  - in `~/.dispatch/`: helper builds in `bin/`, herdr recovery records and queued messages in `state/`, and chat
+    attachments in `attachments/` for a day, or while a queued message names them (with their index in
+    `state/attachments/`);
+  - with the [UDP transport](#udp-transport): its server, with the terminals it runs, until it goes idle, and its
+    `~/.dispatch/u<n>` socket and owner file while it runs;
+  - with Stats: the [stats recorder](#what-the-helper-reads), until 24 hours after the last connection, and its lock file
+    and socket in `~/.dispatch/stats/`;
+  - on a host whose home folder cannot run programs: the helper in `$XDG_RUNTIME_DIR/dispatch/bin/versions/`, until you
+    log out of the host;
+  - the hook entries above, and Pi's extension unless you turned its hooks off;
+  - tmux and herdr servers, with what runs in them.
+
+### Removing Dispatch
+
+Run `~/.dispatch/bin/dispatch-helper uninstall` on each machine (`--dry-run` previews). It removes every Dispatch hook
+(as `uninstall-hooks`), Pi's Dispatch extension and its `dispatch/` folder when the extension is unmodified, older
+helpers' empty `.dispatch-hooks.lock` files in the agents' folders, and `~/.dispatch`, and ends the stats recorder. It
+refuses while a Dispatch helper runs on that machine. It keeps `~/.dispatch` when a hook file cannot be cleaned, so the
+remaining hooks still run a helper that does nothing.
+
+- Settings › Hosts does the same for you, showing the dry run first. **Remove helper…** on an SSH host forgets the host,
+  then runs it there over SSH (keys or the SSH agent only). **Remove Dispatch from this Mac…** quits Dispatch, runs it
+  here, and can also delete the app's settings, drafts and saved hosts.
+- On a host whose home folder cannot run programs, run the runtime folder's copy instead
+  (`$XDG_RUNTIME_DIR/dispatch/bin/versions/*/dispatch-helper uninstall`). Without one, delete `~/.dispatch` and
+  `$XDG_RUNTIME_DIR/dispatch`, and remove any Dispatch hook entries by hand.
+- The app itself goes to the Trash as usual. Installed with Homebrew, `brew uninstall --zap dispatch` runs this Mac's
+  `uninstall` and trashes the app's files, settings and your color schemes; with Dispatch still running it keeps the
+  hooks and `~/.dispatch` and says so.
+
+### Reconnect
+
+- A reconnect checks the machine ID, user, boot ID and grant again, and only reattaches to existing tmux and herdr
+  sessions. A host restarted since the connection was made fails it.
+- Before it logs in it resolves (`ssh -G`, connecting nowhere) both the connection's configuration and its own `-f -N`
+  login, from the local folder `ssh` was typed in. A login that resolves to anything else, apart from what that login
+  sets itself, is not attempted, and the reconnect bar says why.
+- The shell it resumes sends the connection's SendEnv variables and asks for agent forwarding only when the connection
+  did (`ForwardAgent` or `-A`). Once any session of a connection forwards the agent, sshd shows its socket to that
+  connection's later sessions as well, helper channels included, as it does for any client.
+- Anything you type while a connection is recovering is discarded, not queued.
+- **Automatic reconnect** (off by default) logs in with `BatchMode=yes` only, so it never prompts, and stops when
+  OpenSSH refuses the login instead of retrying it.
+- A host whose saved spaces have no login left (restored at launch, or their tab closed) is opened with the saved
+  connection's own scope, and checked the same way.
+
+### Reconnect askpass
+
+A reconnect you start logs in in a private terminal of this Mac's helper, never in a tab. `SSH_ASKPASS_REQUIRE=force`
+makes OpenSSH 8.4 and later ask every prompt (a password, a key's passphrase, a one-time code, a confirmation, a
+security key's touch) through the helper's askpass program, which sits with its socket beside the new master in
+`~/.dispatch/run/` (folder 0700). The app shows the prompt in the reconnect strip of that host's tabs, or of the active
+tab when none is open.
+
+- **Only that login's ssh can ask.** The helper takes a prompt only from a process of your user running the helper's own
+  executable, whose direct parent is the login's ssh executable, inside that login's terminal. Anything else, such as a
+  `ProxyCommand` or `Match exec` command that learned the socket's path, is closed unanswered. Cancel refuses the prompt
+  and ends the login.
+- **Your answer** goes once from the strip's secure field through the helper to that process, which prints it for ssh
+  and exits. Dispatch keeps no copy, writes it to no file or log, and test recordings note only that an answer was
+  given. While the secure field has the keyboard, macOS secure event input keeps the keys from other apps (Show, which
+  reveals what is typed, makes it a plain field).
+- **The reconnect log** holds the attempt's steps and the login terminal's own output (OpenSSH's messages, banners) in
+  the app's memory. It shows only when you open it, and goes once the host's connections recover or the app quits.
+- An older OpenSSH ignores `SSH_ASKPASS_REQUIRE` and asks on the private terminal itself, whose text the log shows.
 
 ## tmux and herdr
 
 **tmux.**
 
-- Dispatch switches to native tmux mode when control-mode output appears in a terminal. It doesn't check that the foreground program really is tmux.
-- In native mode it reads each pane's full scrollback (`capture-pane -S -`), its working directory, titles, and paste buffers. Paste buffers are copied to the macOS clipboard under the clipboard rule above.
-- It sets a `@dispatch-window` option on windows and adds `DISPATCH_*` variables, `PATH`, and `ZDOTDIR` to windows it creates. These stay after Dispatch quits, while the `/tmp` folders they point to are deleted. A new window or pane without a program of its own runs the server's `default-command` (or its `default-shell`), as `tmux new-window` would ([integrations](integrations.md#tmux-and-herdr)).
-- It reads the server's prefix table for each attached session (`prefix`, `prefix2`, `repeat-time`, `list-keys -T prefix`) and runs only the bindings Dispatch can run as tmux would; the server commands it forwards are the single-reply pane, window and layout commands listed in `helper/multiplexers/tmux/src/prefix.rs`, plus `send-prefix`.
-- A server opened by its socket (a reconnect, the iPhone) gets a control client (`tmux -C attach-session`) for each of its sessions, those started later outside Dispatch too (on tmux's `%sessions-changed`), and the reads above apply to them. It only attaches: it never starts a session, and never attaches again to one the app detached. A typed `tmux -CC` shows only its own session.
-- Closing **the launching tab** keeps its control connection open privately until the tmux session ends.
+- Dispatch switches to native tmux mode when tmux control-mode output appears in a terminal, but only while that
+  terminal's foreground job is a tmux client, or ssh, mosh's client or Dispatch's own `ssh` viewer carrying one from
+  elsewhere (by the executable's name; the job may also hold that program's own wrappers and nothing else). It checks
+  this when the stream begins and again before every command it writes into the terminal. A control stream printed by
+  anything else (a shell, `cat`, `curl`, a log) stays that terminal's output, and nothing is typed into the terminal for
+  it.
+- So `tmux -CC` under another program (`et`, `docker exec -it`), a renamed tmux, or one in a shell's background is not
+  picked up.
+- The stream is still not trusted. The ids it names must be tmux's own (`%N`, `@N`, `$N`). A paste buffer is read back
+  only when its name is 1 to 64 printable ASCII characters with nothing a tmux or shell command line would act on. A
+  stream is held to 4,096 sessions, windows and panes and 64 MiB per reply, sizes are bounded, and no stream can use up
+  the helper's ids.
+- A server command Dispatch forwards from a prefix binding is refused, by the app and by the helper, when it holds a
+  shell's command, substitution, pipe or redirection characters, a `{` block or a control character. Only pane, window
+  and layout commands (`helper/bin/src/native/tmux/request.rs`) and `send-prefix` are run.
+- **What a transport still allows:** anything that writes to the far side of ssh or mosh in that terminal (the host, or
+  text shown there) can spell a control stream, and Dispatch follows it, since it cannot tell a tmux there from a fake.
+  Its commands then go to the host as Dispatch's fixed tmux command lines with only checked ids and names in them, and
+  the app shows the windows the stream describes. It cannot make Dispatch type text of its choosing, and it reaches no
+  shell on this Mac.
+- In native mode Dispatch reads each pane's full scrollback, working directory, titles and paste buffers, and the
+  server's prefix table. Paste buffers are copied to the macOS clipboard under the
+  [clipboard rule](#terminal-content-clipboard-and-links).
+- It sets a `@dispatch-window` option on windows and adds `DISPATCH_*` variables, `PATH` and `ZDOTDIR` to windows it
+  creates. These stay after Dispatch quits, while the private folders they point to are deleted.
+- A server opened by its socket (a reconnect, the iPhone) gets a control client (`tmux -C attach-session`) for each of
+  its sessions, those started later outside Dispatch too. It only attaches: it never starts a session, and never
+  attaches again to one the app detached. A typed `tmux -CC` shows only its own session.
 
 **herdr.**
 
@@ -295,161 +879,509 @@ your color schemes; with Dispatch still running it keeps the hooks and `~/.dispa
 
 Quitting doesn't ask for confirmation when only tmux and herdr tabs are open.
 
+## UDP transport
+
+A host with the helper can carry its connection over UDP instead of ssh's channel, as mosh does, so its terminals and
+views survive a network change, a dropped ssh connection or a sleep.
+
+- **Off until you turn it on, per host.** On the Mac it is **UDP transport** in the consent sheet and in Settings ›
+  Hosts; on the phone, in New host and Edit host. It is unchecked for a new host and never added to an older grant.
+  Without it the grant has no `udp`: the host's helper refuses to start a UDP server, and this side never asks for one.
+  Everything else the grant allows is the same either way.
+- **How it starts.** Once the host's helper has greeted over ssh, this side's helper asks it for a UDP server. That is a
+  second copy, `dispatch-helper udp`, in a session of its own, so it outlives the ssh connection.
+  - Its session key (16 bytes from the system's random source) is in its environment, which it removes as it starts, so
+    its arguments never hold it and the programs it runs never inherit it. Processes of your remote user (and root) can
+    still read a process's environment. The key and the port come back over the ssh channel.
+  - This side sends only to the address its own ssh reached, on that port, never to an address the host names. A host
+    reached through a `ProxyJump` or `ProxyCommand` stays on ssh's channel.
+  - When no authenticated answer comes within 3 s (more on a slow link), as when a firewall drops UDP, the host stays on
+    ssh's channel and the unused server is told to end. A server that names no epoch is refused, since its key would
+    repeat nonces.
+- **Where it listens.** On the address this host's ssh connection arrived at, so it is reached through the same NAT or
+  port forward without opening the port on other interfaces; on every address when that is not known. The port is the
+  first free one in 60001-60999. This side's socket takes a port the system picks.
+- **What someone on the network can do.** Every datagram is encrypted and authenticated (AES-128-OCB, under a key
+  derived from the session key for each connection epoch); one that does not authenticate is dropped unread. Someone on
+  the path sees that UDP flows between the two addresses, when and how much, and can drop, delay or repeat datagrams.
+  They cannot read, change or add anything. Calls, keystrokes and results are taken once and in order. The server
+  answers the address the newest authenticated datagram came from, so replaying a fresh datagram from elsewhere can send
+  its answers there until the viewer is heard again, which delays but reveals nothing.
+- **Finding it again.** The server is kept for this side's helper: a socket `~/.dispatch/u<n>` (0600, in the 0700
+  folder) and an owner file beside it. A later ssh connection from the same helper asks there and gets the same server
+  back under a new epoch, with the same terminals.
+  - An epoch another ssh login's request started begins with no grant, so a reconnect sets the grant you gave again
+    before anything else. One the connection asked for itself keeps no more than it already had.
+  - Any process of your remote user can ask that socket for the key, as it can use the helper itself.
+- **How long it lasts.** The terminals it runs (native shells; tmux and herdr have servers of their own) keep running
+  after ssh ends, the network goes or this Mac sleeps. It ends when its viewer says goodbye, 60 s after it started if no
+  viewer ever reached it, on SIGTERM or SIGHUP, and after 24 hours without authenticated traffic from its viewer. Until
+  then it runs unattended with its port open, also when this Mac's helper crashed. On the Mac, Idle UDP session
+  (Settings › Features › Remote helper) sets that time, from 1 hour to 7 days; the phone keeps 24 hours.
+- **Environment.** `DISPATCH_TRANSPORT` in this side's helper's environment can turn UDP off (`ssh`) or make it required
+  (`udp`, for tests); it never grants UDP to a host you did not turn it on for. `MOSH_SERVER_NETWORK_TMOUT` (seconds) is
+  the idle time. On the host, `DISPATCH_PROTOCOL_UDP_BIND` and `DISPATCH_PROTOCOL_UDP_PORT` change where the server
+  listens.
+
 ## Dictation
 
-The chat composer's microphone turns speech into a draft on the Mac; no audio or text leaves it.
+The chat composer's microphone turns speech into a draft on the Mac; no audio or text leaves it. Engines and commands
+are described in [dictation](dictation.md).
 
-- **Microphone.** macOS asks once, on the first dictation ("Dispatch listens while you dictate a chat message."). The app is signed with `com.apple.security.device.audio-input`, which the hardened runtime requires for that. It listens only from start to stop: the voice key (right ⌘ unless Settings › Keyboard › Dictate chooses right ⌥, fn or none) held down for one message, or conversation mode, from a click of the microphone or a tap of the voice key until the next one (macOS shows its microphone indicator meanwhile). Conversation mode keeps listening between messages, so it also stops by itself: while Dispatch isn't the frontmost app or the screen is locked (it listens again when you come back), and after 5 minutes without speech. The voice key is an in-app event monitor, active only while Dispatch is frontmost; it needs no Accessibility or Input Monitoring permission and can be turned off in Settings › Keyboard › Dictate. A recording is kept in memory only until it is transcribed, never written to disk; the text it turns into goes into the draft as it is heard, and drafts are saved like typed ones. A transcript that starts with a wake word ("Dispatch" or "Captain" unless you chose others in Settings › Features › Dictation) and names a space or tab, or the sidebar (Settings › Features › Dictation › Navigate by voice), only switches the window to it or shows or hides the sidebar, and is not kept; the other "Dispatch, …" commands act only on the chat the window shows: send or steer its draft, edit the draft, stop the agent's turn, deny a permission request, or pick an option of the agent's question. No voice command allows a permission request, and none types into a terminal.
-- **Reading aloud.** With Read replies aloud on (Settings › Features › Dictation, under its options), conversation mode reads the chat's replies, permission requests and questions with macOS's on-device speech synthesizer (`AVSpeechSynthesizer`, in the best installed voice for the system's language: Premium, else Enhanced, else the system's), and names other chats whose agents finish or need you. Nothing is sent anywhere; the microphone is ignored while it speaks.
-- **Apple (default).** On macOS 26 and later, Speech's `SpeechAnalyzer`, which runs on the Mac; the first dictation in a language may have macOS download that language's model, as system dictation does. On macOS 14 and 15, `SFSpeechRecognizer` with `requiresOnDeviceRecognition`: it fails rather than send audio to Apple, and macOS also asks for **Speech Recognition** permission.
-- **Whisper.** `Packages/WhisperEngine`, a Swift port of whisper.cpp (its Metal kernels adapted from ggml), in the app. Settings downloads the models you choose over `https` from `huggingface.co/ggerganov/whisper.cpp`; a model is used only once its size and SHA-256 match the values built into the app. Models are kept in `~/Library/Application Support/Dispatch/Whisper/` until you delete them in Settings, and the last one used stays in memory for 3 minutes after a dictation.
-- **Parakeet.** NVIDIA's Parakeet TDT 0.6B v3 (CC BY 4.0) as the Core ML models FluidInference converted, run by Apple's Core ML in the app (`Packages/Dictation`, `ParakeetTranscriber`; no third-party code). Settings downloads its 20 files over `https` from `huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml` at one pinned revision into a partial folder; the folder is used only once every file's size and SHA-256 match the values built into the app. They are kept in `~/Library/Application Support/Dispatch/Parakeet/` until you delete them in Settings; macOS compiles them for the Neural Engine on first use and keeps that in its own cache. They stay loaded for 3 minutes after a dictation.
-- **Model downloads** use a session of their own: no cookies, cache or stored credentials, and identity encoding. A redirect is followed only over `https` to `huggingface.co` itself, `hf.co`, or a Hugging Face CDN host (`*.hf.co`, `*.huggingface.co`), at most 5 times; another host, a downgrade to `http`, a different port or a URL carrying a user name ends the download before that address is contacted. A response must be a 200 whose declared length, when it declares one, is the file's published size; the bytes are counted as they arrive and written to disk only up to that size: disk use is bounded, and network reads stop at the first byte past the size. The size and SHA-256 checks still decide before the model is moved into place.
-- The transcript goes into the draft at the caret, as typing would; nothing is sent until you send.
+- **Microphone.** macOS asks once, on the first dictation. Dispatch listens only from start to stop: while the voice key
+  is held, or in conversation mode from a click or a tap of the key until the next one. Conversation mode also stops by
+  itself while Dispatch isn't the frontmost app or the screen is locked (it listens again when you come back), and after
+  5 minutes without speech.
+- **The voice key** (right ⌘ unless Settings › Keyboard › Dictate chooses another or none) is an in-app event monitor,
+  active only while Dispatch is frontmost. It needs no Accessibility or Input Monitoring permission.
+- **Recordings** are kept in memory only until transcribed, never written to disk. The text goes into the draft, and
+  drafts are saved like typed ones. Nothing is sent until you send, by hand or by voice.
+- **Voice commands** start with a wake word. They switch spaces and tabs, show or hide the sidebar, or act only on the
+  chat the window shows: send or steer its draft, edit the draft, stop the agent's turn, deny a permission request, or
+  pick an option of the agent's question. No voice command allows a permission request, and none types into a terminal.
+- **Reading aloud** uses macOS's on-device speech synthesizer for the chat's replies, permission requests and questions,
+  and names other chats that finish or need you. Nothing is sent anywhere; the microphone is ignored while it speaks.
+- **Apple (default).** On macOS 26 and later, Speech's `SpeechAnalyzer`, which runs on the Mac; the first dictation in a
+  language may have macOS download that language's model. On macOS 14 and 15, `SFSpeechRecognizer` with
+  `requiresOnDeviceRecognition`: it fails rather than send audio to Apple, and macOS also asks for **Speech
+  Recognition** permission.
+- **Whisper and Parakeet** run in the app (Whisper as a Swift port of whisper.cpp; Parakeet, NVIDIA's TDT 0.6B v3 under
+  CC BY 4.0, as Core ML models FluidInference converted). Settings downloads the models you choose from
+  `huggingface.co/ggerganov/whisper.cpp` and `huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml` (one pinned
+  revision). A model is used only once every file's size and SHA-256 match the values built into the app. It is kept
+  until you delete it in Settings, and stays in memory for 3 minutes after a dictation. macOS keeps its compiled copy of
+  Parakeet in its own cache.
+- **Model downloads** are `https` only, in a session of their own: no cookies, cache or stored credentials. A redirect
+  is followed only to `huggingface.co`, `hf.co` or a Hugging Face CDN host (`*.hf.co`, `*.huggingface.co`), at most 5
+  times; another host, a downgrade to `http`, a different port or a URL carrying a user name ends the download before
+  that address is contacted. Bytes past the file's published size are neither read nor written.
 
 ## Data stored on your Mac
 
-The app's folder, `~/Library/Application Support/Dispatch/`, is owner-only (0700), set at every launch.
+The app's folder, `~/Library/Application Support/Dispatch/`, is owner-only (0700), set at every launch. **On launch**
+(Settings › General) is Start fresh, Reopen spaces (default) or Reopen spaces and history.
 
 | What | Where | Contents | When | Protection |
 | --- | --- | --- | --- | --- |
-| Settings | `~/Library/Application Support/Dispatch/Local/settings.json` | Preferences, including the starting folder and the startup command (Settings › General › Tabs & spaces), which is typed into each new local shell | On change | 0600, atomic; an older file with the default mode is narrowed at launch. Never replaced by defaults: an invalid field falls back alone, a missing starting folder stays saved (new tabs start in the home folder meanwhile), and a file that can't be read is moved aside by the next save, to `settings.unreadable-<time>-<id>.json` beside it, which Settings names |
-| Spaces | `…/Dispatch/host-session.json` | Spaces, tabs, titles, and folders, and the agent (claude, codex, pi) found running in a tab; host records; SSH executables, options, destinations, and the local folder each `ssh` was typed in; remote uid and boot ID; herdr recovery tokens; tmux sessions; what each tab showed (its mode, and in Files its tab, root folder, expanded folders, selection, filters, and the open commit and change, as paths and hashes: no file contents); which tabs' terminals are gone from their servers. No credentials or launch commands. | On window close and quit, unless **On launch** (Settings › General) is Start fresh (default: Reopen spaces). Deleted when Start fresh is chosen. | 0600, atomic |
-| Saved chats | `…/Dispatch/saved-chats.json` | Each tab's chat as far as it was loaded: messages, tool steps with their commands and output, patches, attachment names and thumbnails, the conversation's id, title and model. | Only on a normal quit, with **On launch** set to Reopen spaces and history (default: Reopen spaces). Deleted from disk early in the next launch, ignored after 7 days, and deleted when another On launch choice is made. | 0600, atomic, excluded from backups. Capped at one scrollback's size per chat (its oldest turns go first) and 1/32 of RAM in total. Shown read-only until the agent binds again. |
-| Terminal output | `…/Dispatch/terminal-history.json` | The raw text of plain local and SSH tabs: commands, output, and anything else visible, possibly secrets. Not tmux or herdr tabs. | Only on a normal quit, with **On launch** set to Reopen spaces and history (default: Reopen spaces). Deleted from disk early in the next launch, ignored after 7 days, and deleted when another On launch choice is made. | 0600, atomic, excluded from backups. Capped at one scrollback per tab and 1/32 of RAM in total. Replayed without control sequences. |
-| Chat drafts | `…/Dispatch/drafts.json` | Working and saved drafts, plus a copy of each prompt from before it is sent until delivery is confirmed, per host, agent, and conversation; a draft with attachments keeps their names, sizes, host paths and small JPEG thumbnails (the files themselves stay on the host) | 300 ms after typing stops, and at most every 2 s | Owner-only atomic write; excluded from backups; a draft not edited for 30 days is deleted |
-| Reviews | `…/Dispatch/reviews.json` | The Review tab's comments per host and repository folder, keyed by a versioned key (`v2\|local\|\|<root>` or `v2\|remote\|<host UUID>\|<root>`, `\|` and `%` escaped). A remote host is named by a random UUID the app gives each identified host the first time it is reviewed (kept in `HostRegistry.keys.v1`, and kept when the host is forgotten), never by its shown name or by what its helper reports, so two hosts named alike or a renamed host keep their own comments; a host the app has no record for takes no comments, and the Review tab says so. Each comment's text, file path, line numbers, and the lines of code it is on as they read then (each with its number, and up to 3 lines above and below it, which find it again once the file changes), and for a comment on a commit (Commits) that commit's hash; the overall comment. A file from an older version (keyed `local\|<root>`, `remote:<host name>\|<root>`) is migrated at the first read: this Mac's keys always, a remote one's when exactly one remembered host has that name, hostname or SSH destination; old keys that land on the same new key (a renamed host) are merged, every comment kept. Any other old entry stays as it was, shown in no tab and tried again at each launch | When a comment is saved, edited, or deleted, and 300 ms after typing in the overall comment stops, and once when the first read migrated something. Sending the review to an agent, or Clear Comments, removes it (Restore Comments and Undo are in memory only); Copy Review keeps it. | Owner-only atomic write; excluded from backups; a review unchanged for 30 days is deleted (a migrated one counts from its migration; one not yet migrated is kept until it is); an older Dispatch refuses the version 2 file instead of overwriting it |
-| Helper files | `~/.dispatch/` | `bin/dispatch-helper`, a stable link to an immutable build in `bin/launchers/` that hook entries run, the newest Dispatch version's that any app published (`release` stamps); `run/*/` hook sockets and startup files of running helpers; `routes/` which helper serves each hook; `state/` herdr recovery records; `state/queue/` chat messages you queued for Claude Code or Pi, in full, until they are sent or removed; `attachments/` copies of files you attached in Chat, with `state/attachments/` naming the copies each message sent | `bin/dispatch-helper` is refreshed when a helper writes a hook or startup command; each `run/*/` exists while its helper runs; attachment folders are removed a day after they last changed, unless a queued message names them | Folders 0700, sockets 0600 |
-| Color schemes | `~/.config/dispatch/themes/` | Your own color schemes, as Ghostty theme files: colors only | When you make or add one in Settings › Theme › Your color schemes, or import one in Settings › Extra; deleted (to the Trash) in Your color schemes; kept by Reset and Remove Dispatch | Default file mode, atomic |
-| Whisper models | `…/Dispatch/Whisper/` | The ggml model files you downloaded for dictation | When you download one in Settings; deleted there | Default file mode |
-| Parakeet models | `…/Dispatch/Parakeet/` | The Core ML model folder you downloaded for dictation | When you download it in Settings; deleted there | Default file mode |
-| Diagnostics | `~/Library/Logs/Dispatch/Diagnostics/` | Chat scroll and viewport events and geometry. Row IDs are replaced with keyed hashes; no conversation text, hosts, or paths. | Only while **Diagnostics** is on (off). Turning it off doesn't delete existing files. | 0600, rotated at 4 MiB |
-| UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`) and each identified host's UUID for its reviews (`HostRegistry.keys.v1`), herdr presentation, window frame, the sidebar's width and whether ⌃⌘S showed or hid it | On change | Default |
+| Settings | `…/Dispatch/Local/settings.json` | Preferences, including the starting folder and the startup command, which is typed into each new local shell | On change | 0600, atomic. Never replaced by defaults: an invalid field falls back alone, and a file that can't be read is moved aside by the next save, which Settings names |
+| Spaces | `…/Dispatch/host-session.json` | Spaces, tabs, titles, folders and the agent running in a tab; host records; SSH executables, options, destinations, and the local folder each `ssh` was typed in; remote uid and boot ID; herdr recovery tokens; tmux sessions; what each tab showed (for Files: paths, filters and hashes, no file contents). No credentials or launch commands | On window close and quit, unless Start fresh. Deleted when Start fresh is chosen | 0600, atomic |
+| Saved chats | `…/Dispatch/saved-chats.json` | Each tab's chat as far as it was loaded: messages, tool steps with their commands and output, patches, attachment names and thumbnails, the conversation's id, title and model | Only on a normal quit with Reopen spaces and history. Deleted early in the next launch, ignored after 7 days, and deleted when another choice is made | 0600, atomic, excluded from backups. Capped at one scrollback's size per chat and 1/32 of RAM in total |
+| Terminal output | `…/Dispatch/terminal-history.json` | The raw text of plain local and SSH tabs: commands, output, and anything else visible, possibly secrets. Not tmux or herdr tabs | As saved chats | As saved chats. Replayed without control sequences |
+| Chat drafts | `…/Dispatch/durable.sqlite` (with its `-wal` and `-shm`) | Each conversation's draft (and one an iPhone queue edit set aside), plus a copy of each prompt from before it is sent until delivery is confirmed; attachments' names, sizes, host paths and small thumbnails (the files stay on the host) | 300 ms after typing stops, and at most every 2 s | 0600, excluded from backups; a draft not edited for 30 days is deleted. A database that can't be read is moved aside (`durable.sqlite.unreadable-…`, kept) and drafts aren't saved until the next launch |
+| Launch cache | `…/Dispatch/cache.sqlite` | Opened with `durable.sqlite`; the Mac stores nothing in it (the iPhone does) | At launch | 0600, excluded from backups |
+| Decision history | `…/Dispatch/Safety/decisions.tsv` | [Decision history](#decision-history) | On each decision | 0600, excluded from backups |
+| Helper files | `~/.dispatch/` | `bin/` helper builds and the stable link hook entries run; `run/` folders of running helpers and logins ([Local shells](#local-shells)); `state/` herdr recovery records, `state/queue/` queued chat messages in full, `state/attachments/` which copies each message sent; `attachments/` copies of files you attached in Chat; `cache/` plain-text copies of host files a read is using | Run folders last as long as their process; a queued message until it is sent or removed; attachment folders a day after they last changed, unless a queued message names them; a `cache/` copy until no read uses it, one never finished a day | Folders 0700, sockets 0600 |
+| Color schemes | `~/.config/dispatch/themes/` | Your own color schemes, as Ghostty theme files: colors only | When you make, add or import one; deleted (to the Trash) in Settings; kept by Reset and Remove Dispatch | Default file mode, atomic |
+| Dictation models | `…/Dispatch/Whisper/`, `…/Dispatch/Parakeet/` | The model files you downloaded | When you download one in Settings; deleted there | Default file mode |
+| Diagnostics | `~/Library/Logs/Dispatch/Diagnostics/` | Chat scroll and viewport events and geometry. Row IDs are replaced with keyed hashes; no conversation text, hosts or paths | Only while **Diagnostics** is on (off). Turning it off doesn't delete existing files | 0600, rotated at 4 MiB |
+| UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`), herdr presentation, window frame, the sidebar's width and state | On change | Default |
 
-**Reset (Settings › Extra › Troubleshooting).** Dispatch quits (closing every tab, with the usual confirmation for running programs) without saving its spaces or terminal output, runs this Mac's helper `uninstall` (every Dispatch hook in Claude Code's and Codex's config, Pi's extension, `~/.dispatch`), then deletes everything in `~/Library/Application Support/Dispatch/` but the Whisper and Parakeet models, the diagnostics logs (`~/Library/Logs/Dispatch/Diagnostics/`) and this build's UserDefaults (another build's stay), and opens again as a fresh install, setup sheet included. It keeps your color schemes (`~/.config/dispatch/themes/`), as Remove Dispatch does. Nothing changes on SSH hosts.
+Full approval cards, statistics and model lists stay in memory. Agent histories and tmux and herdr sessions belong to
+those tools. The system log gets little and no terminal or chat content; why a host's integration fell back to a plain
+shell is logged as a reason only, never a host or an account.
 
-**Restore All Defaults (the bottom of every Settings page).** After a confirmation that lists what changes, every setting goes back to a fresh install's, host colors and the order of spaces included, except the automatic updates answer and the setup sheet's record; Chat mode and every agent turn on, and their hooks are installed on this Mac again (the confirmation names `~/.claude/settings.json`, `~/.codex/hooks.json` and Pi's extension). Nothing is deleted: your color schemes, saved hosts and SSH grants stay.
+**Reset (Settings › General › Troubleshooting).** Dispatch quits without saving its spaces or terminal
+output, runs this Mac's helper `uninstall` (every Dispatch hook, Pi's extension, `~/.dispatch`), then deletes everything
+in `~/Library/Application Support/Dispatch/` but the dictation models, the diagnostics logs and this build's
+UserDefaults, and opens again as a fresh install. It keeps your color schemes, as Remove Dispatch does. Nothing changes
+on SSH hosts.
 
-**Imports and export (Settings › Extra).** Only when you ask, Dispatch reads Ghostty's config (`$XDG_CONFIG_HOME/ghostty/config` or `~/.config/ghostty/config`, `~/Library/Application Support/com.mitchellh.ghostty/config`, and files they include), iTerm2's preferences (`com.googlecode.iterm2`) or Terminal's (`com.apple.Terminal`), and shows what it would take before applying anything: fonts, colors, cursor, Option keys, scrollback, shell, and starting folder. It never changes those files. Each color scheme an import would use as your light or dark scheme has its own checkbox for that. A Dispatch export (Import › Dispatch) is listed setting by setting, only those that differ from yours; the startup command, the shell, and the security, clipboard, Kitty graphics and SSH helper switches are listed apart and unchecked until you check them; the setup sheet's record and the automatic updates answer are never imported; and an exported scheme named like one of yours but with other colors is saved under a free name, which the imported settings then use, so yours is never replaced. It always reads Ghostty's own themes folder (`~/.config/ghostty/themes`) to list and use them. Export writes a folder you choose with a Ghostty `config`, your color schemes, and `dispatch-settings.json` (all of Settings, including the starting folder, shell and startup command).
+**Restore All Defaults (the bottom of every Settings page).** After a confirmation that lists what changes, every
+setting goes back to a fresh install's, except the automatic updates answer and the setup sheet's record. Chat mode and
+every agent turn on, and their hooks are installed on this Mac again (the confirmation names the files). Nothing is
+deleted: your color schemes, saved hosts and SSH grants stay.
 
-Dispatch doesn't store transcripts, approvals, statistics, or model lists; those stay in memory only. Agent histories and tmux/herdr sessions belong to those tools. Logging is minimal and contains no terminal or chat content.
+**Imports and export (Settings › General › Import & export).** Only when you ask, Dispatch reads the settings of Ghostty
+(its config files and the files they include), iTerm2 (`com.googlecode.iterm2`) or Terminal (`com.apple.Terminal`), and
+shows what it would take before applying anything. It never changes those files. It always reads Ghostty's own themes
+folder (`~/.config/ghostty/themes`) to list its schemes.
+
+- Importing a Dispatch export lists what differs from yours. The startup command, the shell, and the security,
+  clipboard, Kitty graphics and SSH helper switches are listed apart and unchecked until you check them. The setup
+  sheet's record and the automatic updates answer are never imported, and a scheme of yours is never replaced.
+- Export writes a folder you choose with a Ghostty `config`, your color schemes, and `dispatch-settings.json` (all of
+  Settings, including the starting folder, shell and startup command).
+
+## Offline Mac agent runs
+
+Run a self-contained, local command against one selected directory. Check the project's file list first:
+
+```sh
+/Applications/Dispatch.app/Contents/Resources/dispatch-helper isolate "$PWD" /bin/ls -a
+```
+
+Replace `/bin/ls -a` with an **absolute path** to a trusted offline agent and its arguments. The selected directory is
+the working directory; supply the entire model and any input files there. The command can read **everything** in it,
+including hidden files, so choose a narrow project directory without credentials. The helper rejects the filesystem root
+and the current home directory. Avoid secrets in arguments, which may be visible to local process monitors.
+
+The helper launches the command through macOS `sandbox-exec` with a fixed, default-deny profile.
+
+- **Allowed:** reading the workspace, the selected executable and specified system files, running the tool and system
+  commands, and forking children under the same restrictions.
+- **Not granted:** network operations, and filesystem writes apart from the null device.
+- **Input and output:** the launcher clears the environment, supplies a system PATH and locale, drops inherited handles,
+  disconnects stdin and the controlling terminal, and returns up to 2 MiB of merged text after removing terminal control
+  characters. Review output before acting on it.
+
+A process that needs a writable cache, provider connection, credential, interactive login or extra runtime files may
+fail. Startup failure is final: Dispatch never retries the command without the profile.
+
+This opt-in path is only for local Mac command-line jobs; ordinary terminals, Chat launches, hooks and SSH hosts remain
+outside it. macOS marks `sandbox-exec` deprecated, and its private profile language can change. This is a process
+restriction on a trusted OS, with no CPU, time or process-count quota. It does not isolate a compromised OS, make output
+trustworthy or protect against resource exhaustion.
+
+## Decision history
+
+**Settings › Hosts › Safety overview** on Mac and iPhone shows the retained count, sequence number and latest SHA-256
+fingerprint of the decisions Dispatch recorded. Use **Export decision history** (**Export…** on the Mac) to save a text
+copy. Keep the fingerprint in a separate trusted location. From a checkout, check the exported file using Python 3.
+
+```sh
+python3 scripts/verify-safety-history.py dispatch-decisions.txt
+python3 scripts/verify-safety-history.py dispatch-decisions.txt --checkpoint "$SAVED_FINGERPRINT"
+```
+
+The first check verifies internal consistency. The second requires a saved fingerprint to occur in the linked records or
+immediately precede the retained window. A checkpoint cannot establish whether later choices are missing. Anyone with
+sufficient access to the device can delete or replace local history, and without an independent checkpoint a complete
+rewrite or loss of the newest records can go undetected.
+
+**What is recorded:** main and side agent approval choices, including Watch responses handled by the phone, unsafe paste
+decisions, saved host permissions and removals, phone host trust decisions, Mac hook choices and changes to selected
+security settings. A terminal handoff can be automatic, and a permission save can result from auto-confirm. Entries
+record choices made by Dispatch. They cannot prove who acted, that a helper applied the choice, or that a command ran.
+Ordinary shell commands, form answers, outside changes and decisions made directly in other programs are outside this
+history.
+
+**Format.** Each UTF-8 line has ten tab-separated fields ending in LF: `v1`, sequence, Unix milliseconds, event, choice,
+SHA-256 of the scope identifier, SHA-256 of the operation, sorted comma-separated capabilities, previous digest and
+record digest. Unused identifiers hash the empty string. The first predecessor is 64 zeros. The record digest hashes the
+exact first nine fields joined by tabs without a trailing separator or newline. Times use the device clock. Files omit
+raw commands, messages, credentials, answers and clipboard contents, but fingerprints can correlate events and may be
+guessable for common inputs. Treat exports as private.
+
+**Storage.** The app keeps the latest 1,024 decisions in `Safety/decisions.tsv` under its Dispatch application support
+directory, owner-only and excluded from backup. The phone can read it after first unlock. Writes happen in the
+background and can be lost on abrupt termination. A failed verification blocks further writes to the damaged history,
+and the overview reports read or write failures; approvals and revocations can still proceed. Reset on Mac or either
+Remove all data option on iPhone clears the file. Exported copies stay where you saved them.
+
+## Checking access
+
+For plain SSH, untick **Upload the Dispatch helper** in the Mac's sheet (**Dispatch helper** in Settings › Hosts), or
+choose **Restricted · SSH only** when adding or editing a host on iPhone, then save. This clears all helper features
+including UDP. It preserves the ability to run commands as the SSH user. Previous installations, hooks, remote
+processes and data remain on the host.
+
+**Settings › Hosts › Safety overview** separates saved choices from live helper permissions, since a saved change can
+require a new connection. The phone shows the login grant and updates it when a live permission change is acknowledged.
+These views include what can remain after a disconnect. They cannot enumerate other programs running on a host.
 
 ## Notifications
 
-With **Notifications** on (default), Dispatch asks macOS for notification permission. When an agent needs you while its pane isn't visible, it sends a notification:
+With **Notifications** on (default), Dispatch asks macOS for notification permission. When an agent needs you while its
+pane isn't visible, it sends a notification that names only the event. **Display text content** (off by default) adds
+the tab's name as the title, the space and host in the subtitle, and up to 160 characters of the agent's reply, the
+requested operation or the question as the body.
 
-- **Title:** the tab's name as the sidebar shows it (its conversation's title, else its agent's or its own name).
-- **Subtitle:** what happened (Permission needed, Question for you, Done), then where: the space, and the host when it
-  is not this Mac ("Done · release on mini").
-- **Body:** up to 160 characters of the agent's reply, the requested operation, or the question.
-
-With Settings › Notifications › Display text content off, the subtitle is what happened alone and the body is empty.
-
-These can appear on the lock screen, depending on your macOS notification settings. With **Show previews** set to When Unlocked or Never (System Settings › Notifications › Dispatch), a hidden banner shows only "An agent needs you": no tab name, place or text. Turning the setting off removes notifications already delivered. The Dock badge (on) shows how many panes are waiting.
+These can appear on the lock screen, depending on your macOS notification settings. With **Show previews** set to When
+Unlocked or Never (System Settings › Notifications › Dispatch), a hidden banner shows only "An agent needs you". Turning
+the setting off removes notifications already delivered. The Dock badge (on) shows how many panes are waiting.
 
 ## Build and distribution
 
-- Local Release and Debug builds are ad-hoc signed (`CODE_SIGN_IDENTITY "-"`) with the hardened runtime and one entitlement, `com.apple.security.device.audio-input` (dictation). Those builds are not notarized. The [release pipeline](releasing.md) re-signs the Mac app and its nested code with Developer ID on the signing machine, then notarizes and staples both the app and its DMG.
-- The tmux bridge and the macOS SSH helper are signed with the app. The Linux SSH helpers are not signed.
-- Release builds leave out the helper's capture and replay test hooks. In Debug builds, setting `DISPATCH_CAPTURE` for the app makes every helper it starts, SSH ones included, write all of its I/O to trace files, unredacted.
-- Dispatch registers no URL schemes, services, AppleScript support, or login items. The only privacy permissions it asks for are the microphone and, on macOS 14 and 15, Speech Recognition, both on the first [dictation](#dictation).
-- Setup asks before downloading. Downloads are `https`-only, pinned by SHA-256 (`scripts/build.lock.json`, `scripts/test-tools.lock.json`), and kept under `build/`. The SSH helper has no third-party Rust dependencies and builds offline (`cargo build --offline --frozen`). The iPhone app's SSH engine is Swift and downloads nothing; only a build with the optional russh engine (`DISPATCH_RUSSH=1`) fetches its locked crates (`Mobile/Transport/Core/Cargo.lock`) and russh's crate (SHA-256 checked) and builds them offline.
-- Desktop, SSH, and agent tests can take over the desktop; prefer the [test VM](vm_testing.md). The desktop test runner defaults to an unprivileged loopback sshd and needs no sudo. Privileged SSH fixtures (`DISPATCH_UNPRIVILEGED_SSHD=0`) and Release-helper SSH benchmarks need a root-owned sshd ([testing](../test/README.md)).
+- **Signing.** Local builds are ad-hoc signed with the hardened runtime and are not notarized. The
+  [release pipeline](releasing.md) re-signs the Mac app and its nested code, the macOS SSH helper included, with
+  Developer ID, then notarizes and staples the app and its DMG. The Linux SSH helpers are not signed. The one
+  entitlement is `com.apple.security.device.audio-input`, for dictation.
+- **Permission prompts.** On the Mac, Dispatch itself asks for notifications, the microphone and, on macOS 14 and 15,
+  Speech Recognition (both on the first [dictation](#dictation)). macOS may also ask for local network access when
+  Dispatch connects to a host on your LAN, and for a [guarded folder](#files-and-guarded-folders) when it is first read.
+  Programs in its terminals raise their own prompts in Dispatch's name.
+- **No hidden entry points.** Dispatch registers no URL schemes, services, AppleScript support or login items.
+- **Test hooks.** Release builds leave out the helper's capture and replay hooks. In Debug builds, setting
+  `DISPATCH_CAPTURE` for the app makes every helper it starts, SSH ones included, write its I/O to trace files; treat
+  them as unredacted, though known secrets such as SendEnv values are masked.
+- **Build inputs.** Setup asks before downloading. Downloads are `https`-only, pinned by SHA-256
+  (`scripts/build.lock.json`, `scripts/test-tools.lock.json`), and kept under `build/`. The helper, on the Mac, on SSH
+  hosts and linked into the iPhone app, takes no package from a registry: its lock files name only its own packages,
+  which every helper build checks before it starts (`scripts/helper_lock.py`), and it builds offline.
+- **Tests.** Prefer the [test VM](vm_testing.md): desktop tests take over the desktop. While testing, the app, its
+  helpers and every terminal and agent they start live in the run's test home, not the account's, and shells start
+  without `login(1)`. The runner's unprivileged loopback sshd does log in as your account and writes its login records.
+  See [testing](../test/README.md).
 
 ## Dispatch for iPhone
 
-The iPhone app ([docs/ios.md](ios.md)) is sandboxed like every iOS app. Local device installs use your Apple development team; releases are Ad Hoc, signed for registered devices only and served from a private address, never a public one ([releasing](releasing.md#iphone)). It runs nothing on the phone but itself; on each host it runs the same helper as the Mac, with one grant narrowed by two per-host switches, unless the host goes without it (plain SSH, below, and [docs/ios.md](ios.md#plain-ssh)): then it installs nothing and opens only login shells.
+The iPhone app ([docs/ios.md](ios.md)) is sandboxed like every iOS app. Releases are Ad Hoc, signed for registered
+devices only and served from a private address ([releasing](releasing.md#iphone)). It runs nothing on the phone but
+itself. On each host it runs the same helper as the Mac, with one grant narrowed by per-host switches, unless the host
+goes without it (plain SSH, below): then it installs nothing and opens only login shells.
 
-**Network.**
+### Network
 
-- The only connections it makes are SSH connections to the hosts you add, to the address and port you typed, and the dictation model downloads (Whisper, Parakeet) you start in Settings › Dictation (as on the Mac: `huggingface.co`, size and SHA-256 checked). Apple dictation can also request a system-managed language-model download. No telemetry, analytics, crash reporting, update checks, push service or iCloud.
-- **Dictation** works as on the [Mac](#dictation): iOS asks for the **microphone** on the first dictation, Apple's engine is `SpeechAnalyzer` on the phone, Whisper and Parakeet run in the app, and the recording stays in memory until it is transcribed. Leaving the conversation stops listening. **Conversation mode** (a chat's ⋯ menu, or a long press on the microphone) listens continuously to the one conversation it was started in, until you end it, leave the conversation, the app goes to the background, or 5 minutes pass without speech; what it hears becomes messages sent to that agent ("send", or a pause), its other words act only on that chat (edit the message, stop the turn, deny a permission request; never allow one). It reads that agent's replies, permission requests and questions aloud with iOS's on-device speech synthesizer (`AVSpeechSynthesizer`, in the voice of Settings › Chat › Voice: Spoken Content's, an installed voice, or Personal Voice if you allow Dispatch to use it), on an audio session that plays and records (`.playAndRecord`, so it is heard whatever the silent switch says), and ignores the microphone while it speaks. Nothing but the sent messages leaves the phone.
-- iOS asks once for **Local Network** access ("Dispatch connects to SSH hosts on your local network."); hosts on your LAN need it, hosts on the internet don't.
-- Network changes are watched (`NWPathMonitor`, no traffic) only to reconnect sooner.
+- The only connections it makes are SSH to the hosts you add, at the address and port you typed; for a host you turned
+  the [UDP transport](#udp-transport) on for, UDP to the address that SSH connection reached; and the dictation model
+  downloads you start in Settings › Dictation (as on the [Mac](#dictation)). Apple dictation can also request a
+  system-managed language model. There is no telemetry, analytics, crash reporting, update check, push service or
+  iCloud.
+- iOS asks once for **Local Network** access; hosts on your LAN need it, hosts on the internet don't. Network changes
+  are watched (no traffic) only to reconnect sooner.
+- **Dictation** works as on the Mac: iOS asks for the **microphone** on the first dictation, recognition runs on the
+  phone, and the recording stays in memory until it is transcribed. **Conversation mode** listens continuously to the
+  one conversation it was started in, until you end it, leave the conversation, the app goes to the background, or 5
+  minutes pass without speech. What it hears becomes messages sent to that agent; its other words edit the message, stop
+  the turn or deny a permission request, and never allow one. It reads replies aloud with iOS's on-device synthesizer
+  (Personal Voice only if you allow it) and ignores the microphone while it speaks. Nothing but the sent messages leaves
+  the phone.
 
-**SSH engines.** The phone's SSH client is the **Swift SSH engine** (`Mobile/Transport/Sources/SSHEngine`, [docs/ios.md](ios.md#transport)). **russh** (Rust), the engine of earlier versions, is in the repository as an optional build only: an app built with `DISPATCH_RUSSH=1` has both behind one interface, and Settings › Hosts › SSH engine chooses for new connections and key files (in Debug builds `DISPATCH_SSH_ENGINE` wins; a connection keeps the engine it started with). The default app contains no russh code and none of its crates. Where what follows names russh, it is about such a build. russh is russh 0.65.0 with `ring` and the patch below, on its default algorithms without `ssh-rsa` host signatures, with the crates `THIRD_PARTY_NOTICES.md` lists. The Swift SSH engine:
+### SSH algorithms
 
-- **Is new.** It is the app's engine (the only one, unless built with russh), and has had no outside review. Its tests run it against the macOS `sshd`, and against Ubuntu's OpenSSH and Dropbear and older OpenSSH (9.5p1, 8.9p1, 7.9p1) and Dropbear (2022.83) releases in a Linux VM ([vm_testing](vm_testing.md#swift-ssh-interop-servers)), beside its own scripted server and `ssh-keygen` and openssl as oracles. The constant-time properties below are properties of its source: Swift promises nothing about the machine code, and nothing checks the compiled code.
-- **Offers only** key exchange `mlkem768x25519-sha256`, `curve25519-sha256` (also as `curve25519-sha256@libssh.org`) and `ecdh-sha2-nistp256`, `-nistp384`, `-nistp521`; host keys `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`, `rsa-sha2-512` and `rsa-sha2-256`; ciphers `aes256-gcm@openssh.com` and `aes128-gcm@openssh.com` first, then `aes256-ctr`, `aes192-ctr`, `aes128-ctr`, and `chacha20-poly1305@openssh.com` last; for CTR the MACs `hmac-sha2-256` and `hmac-sha2-512`, encrypt-then-MAC forms after the plain ones; no compression (`AlgorithmPolicy`). **It refuses**, by never offering or accepting them: finite-field Diffie-Hellman, `ssh-rsa` (SHA-1) signatures, DSA, security keys (`sk-*`), CBC ciphers and SHA-1 MACs; host certificates, refused by their type name without decoding anything of them; RSA host and user keys outside 2048 to 16384 bits or with an exponent over 8 bytes; a server that sends a guessed first key exchange packet.
-- **Strict key exchange.** Its first KEXINIT asks for OpenSSH's strict key exchange (`kex-strict-c-v00@openssh.com`, the countermeasure to Terrapin, CVE-2023-48795). When the server agrees, its KEXINIT must be its first packet, nothing but that exchange's own messages (and a DISCONNECT) may arrive until NEWKEYS, and both sequence numbers restart at every NEWKEYS. Without it, a connection is refused before the exchange goes on when its mode in either direction is one Terrapin's prefix truncation works on: ChaCha20-Poly1305, or AES-CTR with an encrypt-then-MAC MAC (`AlgorithmPolicy.truncatableModesRequireStrictKex`). AES-GCM and AES-CTR with `hmac-sha2-256`/`-512` are not affected (the Terrapin paper's Table 1; terrapin-attack.com) and connect. The offer's order lets such a server settle on one of those whenever it has one: OpenSSH with OpenSSL (before 9.6) on AES-GCM, Dropbear before 2024.84 (no AES-GCM by default) on AES-CTR with `hmac-sha2-256`; so the hand-written ChaCha20 and Poly1305 run only against servers that offer neither AES mode. A server without strict key exchange that offers nothing else is refused, and the app does not retry it: "The server's SSH is too old for a safe connection (it offers … without strict key exchange); update the SSH server." (russh connects to it). OpenSSH 7.x built without OpenSSL is one in practice: its own AES-CTR fails, so only its ChaCha20-Poly1305 works, which is refused. A sequence number that would wrap ends the connection, and once logged in it exchanges keys again after 1 GiB, 2^31 packets or an hour under one set.
-- **Checks the host key first.** It verifies the exchange's signature with the key the server presented before it asks you to trust that key, and holds every later exchange to that algorithm and blob (below).
-- **Fails closed.** Each phase of the protocol accepts a fixed list of message numbers; any other, and anything that does not decode, ends the connection (it never answers UNIMPLEMENTED). The server's global requests and channel opens are refused. Every length and count a server controls has a named bound (`Limits.swift`) checked before anything is allocated: packets of 256 KiB, names of 64 bytes, name-lists of 8 KiB and 128 names, at most two EXT_INFO of 64 extensions, key and signature blobs of 4 KiB, a version line of 255 bytes after at most 64 other lines, banners, prompts and DISCONNECT descriptions of 16 KiB, channel-open failure descriptions and exit-signal messages of 1 KiB, 32 keyboard-interactive prompts and 32 rounds, 64 channels, each granting a 2 MiB window and 32 KiB packets, 1 MiB of output waiting to be sent (it stops reading at twice that), 100 keepalives unanswered. Server text it shows (a DISCONNECT's description, a refusal's message) has its control and bidirectional characters turned into spaces and is cut to 256 characters.
-- **Cryptography** is Apple's: CryptoKit (SHA-2, HMAC, AES-GCM, X25519, ML-KEM-768, ECDH and ECDSA on P-256, P-384 and P-521, Ed25519), CommonCrypto (AES-CTR; AES-CBC for key files only), Security (RSA signing and verification, `SecRandomCopyBytes`). Written by hand in this repository, each because no Apple framework offers it:
-  - **ChaCha20 and Poly1305** (RFC 8439), for `chacha20-poly1305@openssh.com` and key files encrypted with it: OpenSSH's construction (a key of its own for the packet length, a 64-bit nonce, the tag over the encrypted length and ciphertext) is not the RFC 8439 AEAD CryptoKit provides. Constant time in the source: no table, and no branch, index or loop bound that depends on the key or the data (Poly1305's final reduction selects by mask). Tested against RFC 8439's vectors, Poly1305 against a slow big-integer reference at its reduction's edges, the RFC AEAD assembled from the two against CryptoKit's (30,000 random cases a run), and the cipher against `sshd`.
-  - **bcrypt_pbkdf with its Blowfish** (OpenBSD's `bcrypt_pbkdf(3)`), the key derivation of passphrase-protected OpenSSH key files: run only on a key file you import, on the phone, with at most 1024 rounds. Not constant time (Blowfish looks up tables by key-dependent bytes), and never run on anything from the network. Tested against Eric Young's Blowfish vectors, pyca/bcrypt's `bcrypt_pbkdf` vectors and `ssh-keygen`'s encrypted files.
-  - **RSA's remainders** d mod (p − 1) and d mod (q − 1): Security imports an RSA private key only with them and an OpenSSH key file does not hold them. Binary long division whose loop counts depend on the key's size only, with the conditional subtraction done by mask; only on an imported key, and every RSA key signs and verifies once before it is accepted. Tested against 128-bit arithmetic and against the values OpenSSL computes for the same keys.
-- **Key files** it reads: OpenSSH's (`openssh-key-v1`), plain or encrypted with bcrypt and AES-CTR, AES-CBC, AES-GCM or ChaCha20-Poly1305, and unencrypted PEM and PKCS#8 (`RSA PRIVATE KEY`, `EC PRIVATE KEY`, `PRIVATE KEY`), each with one Ed25519, ECDSA P-256/384/521 or RSA key, in at most 64 KiB. It refuses PuTTY files, encrypted PEM and PKCS#8, ssh.com's files, DSA, security keys, certificates, public keys, other key types, `3des-cbc`, key derivations other than bcrypt, more than 1024 bcrypt rounds and RSA outside its bounds, each with a message that says what to do. Import key takes OpenSSH files only, so of what russh reads there it refuses RSA keys under 2048 bits and files asking for more than 1024 rounds; such a key imported by an earlier version fails its login with the same message until it is replaced. Of servers russh connected to it refuses those whose key exchange is only finite-field Diffie-Hellman (russh offered group exchange and groups 14 to 18), and those without strict key exchange that offer only the modes above.
-- **Secrets** (passwords, keyboard-interactive answers, key files and passphrases, decrypted private key fields, shared secrets and derived keys) live in buffers of its own that are zeroed (`memset_s`) when released, and a packet that carried a password or an answer is zeroed once encrypted. The private key itself is a CryptoKit key or a Security `SecKey`. Out of its reach: copies made before it got them (the `String`s and Keychain data that Secrets in memory, below, lists), CryptoKit's and Security's own state, and the copies and stack temporaries Swift makes.
+- The iPhone SSH engine offers the three [RFC 10042](https://www.rfc-editor.org/rfc/rfc10042.html) hybrid exchanges
+  before classical key agreement: ML-KEM-768 with X25519, ML-KEM-1024 with P-384, then ML-KEM-768 with P-256. The server
+  must offer a common method. A hybrid exchange alone says nothing about which signature authenticates the host.
+- For host verification and user authentication it supports
+  [composite ML-DSA-87 with ECDSA P-384](https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-01) and
+  [standalone ML-DSA-87 and ML-DSA-65](https://datatracker.ietf.org/doc/html/draft-sfluhrer-ssh-mldsa-08). Both
+  components of a composite signature must verify. Existing host algorithms keep priority, so a server that offers both
+  a classical and an ML-DSA host key still negotiates the classical one. Replacing the trusted key requires explicit
+  verification.
 
-**Host keys: trust on first use.**
+### Host keys
 
-- The first connection to a host and port shows the key's algorithm and SHA-256 fingerprint; nothing is sent past the key exchange until you tap Trust. Cancel ends the connection.
-- A trusted key is kept per host and port (`known_hosts.json`, as OpenSSH names them). A different key or algorithm later is a hard stop: the sheet shows both fingerprints and offers only Remove and retry, which forgets the old key and asks again. There is no "connect anyway".
-- Background refresh never asks: an untrusted or changed key fails that run.
+- **Trust on first use.** The first connection to a host and port shows the key's algorithm and SHA-256 fingerprint;
+  nothing is sent past the key exchange until you tap Trust. A trusted key is kept per host and port
+  (`known_hosts.json`).
+- **A different key or algorithm later is a hard stop.** The sheet shows both fingerprints and offers only Remove and
+  retry, which forgets the old key and asks again. There is no "connect anyway". Background refresh never asks: an
+  untrusted or changed key fails that run.
+- **Every rekey is checked too** (the engine rekeys after 1 GiB, 2^31 packets or an hour; servers after their own
+  limits), within the handshake timeout. Every later exchange must present the first one's key and algorithm again,
+  signed. Anything else (another key, a certificate, or the same key under another signature algorithm, which OpenSSH
+  would accept) ends the connection before that exchange's keys carry anything. A rekey never asks you; the reconnect
+  that follows checks the key as usual.
+- **Before the key is checked** (pre-authentication bounds), the engine decodes no certificate at all, ends the
+  connection at a third `EXT_INFO`, refuses a packet longer than 256 KiB from its length field alone, and fails a
+  channel whose server announces a maximum packet size of 0. The other limits are in the
+  [engine's README](../Mobile/Transport/Sources/SSHEngine/README.md#limits).
+- **An unreadable `known_hosts.json` fails closed:** no host connects and nothing is trusted or asked about until you
+  choose Retry or Reset in Spaces. Reset sets the file aside (kept until Remove all data), and every host asks about its
+  key again. A trusted key that could not be saved stays trusted for the run, and Spaces says so.
 - Removing a host forgets its key unless another host uses the same address and port.
-- **Every rekey is checked too.** SSH re-runs the key exchange inside the encrypted connection (the Swift SSH engine after 1 GiB, 2^31 packets or an hour; russh every hour by default; servers after their own limits). The engine keeps the host key algorithm negotiated at the connection's first exchange and the key's blob (russh as its key parser re-encodes the received key, the Swift SSH engine as received, which it takes only in canonical form) once you (or the trusted key) accepted them, and every later exchange must present both again, signed: anything else (another key, a host certificate, an exchange without a host key, or the same key under another signature algorithm: stricter than OpenSSH, which accepts an RSA key's `rsa-sha2-256` after `rsa-sha2-512`) ends the connection before that exchange's keys carry anything, as "the server presented a different host key at a key re-exchange" or "the host key algorithm changed at a key re-exchange". A rekey never asks you, and the app does not reconnect on its own after one (`DMS_HOST_KEY_CHANGED`): the host shows "The host key changed during the connection" until you connect again, and that connection is checked against the trusted key as usual, so a host that really changed its key shows the mismatch sheet. The Swift SSH engine compares the blob before it decodes anything of it, then verifies the exchange's signature with the trusted key. Published russh checks only the first exchange; the optional russh engine builds russh 0.65.0 with a patch that hands every rekey's host key to the same check (`Mobile/Transport/Core/russh.patch`, which also adds direct key logins, Keys and passwords below; `scripts/vendor-russh.py` stages the published crate, checked against its crates.io SHA-256, with the patch into `build/mobile-ssh/russh`, and its `--check` verifies the staged copy).
-- **Before the key is checked**, russh (a `DISPATCH_RUSSH=1` build) parses what the server sends with bounds (russh 0.65.0, past GHSA-3hm4-p7h4-rvwp, GHSA-4p9f-7p9m-5vfg and GHSA-fw5c-8223-6h42): a host key blob nesting more than 8 certificates is refused before ssh-key (0.7.0-rc.11, whose certificate decoder recurses without a limit) sees it, as is an imported key file that does in any format (OpenSSH, PuTTY's PPK, whose public half ssh-key decodes after a MAC anyone can compute for an unencrypted file, PEM); a third `EXT_INFO` ends the connection (RFC 8308 allows two), a packet longer than 256 KiB plus headroom is refused by its length, and a channel whose server announces a maximum packet size of 0 fails to open instead of blocking every write to it. Each is an error for that connection: no abort, no unbounded memory, no writer left waiting. The Swift SSH engine ends the connection in the same four cases (it decodes no certificate at all, so there is no nesting to bound; its packet bound is 256 KiB from the length field alone), within its own bounds (SSH engines, above).
-- A `known_hosts.json` the app cannot read (damaged, another version) fails closed: no host connects and nothing is trusted or asked about until you choose Retry or Reset in Spaces; Reset sets the file aside (kept until Remove all data) and every host asks about its key again. A trusted key that could not be saved stays trusted for the run and Spaces says so with Retry.
 
-**Keys and passwords.**
+### Keys and passwords
 
-- New keys are ED25519, made on the phone. The private half is a Keychain item without biometry, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synchronized, so connecting and every reconnect sign without a Face ID prompt.
-- **Secure Enclave** keys (P-256, offered as `ecdsa-sha2-nistp256`) are made inside the enclave behind a `biometryCurrentSet` access control and never leave it; every signature asks Face ID ("Dispatch uses Face ID to unlock your SSH keys."), and enrolling another face or turning Face ID off makes the key unusable. They are the choice for a key that must never sign unattended.
-- Imported OpenSSH keys (from Files or pasted), their passphrases, host passwords and Secure Enclave keys' handles are Keychain items of the same class: readable by the app once the phone has been unlocked since it started, also while it is locked, so connecting, reconnecting, a watch request or background refresh logs in while the phone is in a pocket. The trade-off: code running as the app on a phone unlocked once since boot can read a software key or password while it is locked; they still never leave the device, sync or reach a backup, and a Secure Enclave key is never used without Face ID (a read that may not prompt fails, `interactionNotAllowed`). Software keys an older build kept behind Face ID (`WhenUnlockedThisDeviceOnly` with `biometryCurrentSet`) move to the new class once, at their first use in the foreground: one Face ID prompt reads them all with one authenticated `LAContext`, each is copied to a `moving:` item before it is rewritten and the copy removed after (a move cut short is finished from the copy at the next one), and Secure Enclave handles are never touched. Other items an older build kept `WhenUnlockedThisDeviceOnly` without Face ID move at the first launch while the phone is unlocked; that move reads no secret. Keyboard-interactive answers are sent and not stored.
-- **Logging in with a key.** The engine asks the server whether it takes the key (the public key only), and signs once it says yes, as SSH clients do. A key that already logged in at the same address, port and user is sent signed at once on the next connection there (a direct attempt: one round trip instead of three), then asked as usual if refused. The server learns nothing more: the same public key, and a signature over this connection's session id, which no other connection accepts. What the app remembers for this is the address, port, user and the key's fingerprint, saved in `key-logins.json` so the first connection after a launch is as short; it is forgotten when no saved host has that address, port and user any more (checked when a host is removed or edited and at each launch, which also drops a host you tried in Add host and did not save), and when another key logs in there. A refused direct attempt forgets it, and one the server never answers (the connection ends first, or no answer comes within 10 s, after which the engine closes the connection) ends that connection as a loss, not as a failed login, and keeps that key from being sent this way to that address, port and user until the app is started again (that is kept in memory only). The cost of a refused direct attempt is a signature made for nothing (with a Secure Enclave key, a Face ID prompt before the server said it takes the key) and one failed attempt counted by the server. Passwords and keyboard-interactive answers are never sent this way.
-- Copy and Share public key give out only the `authorized_keys` line.
-- **Secrets in memory.** The Swift SSH engine wipes its copies of passwords, passphrases and answers (SSH engines, above), as russh's engine (Rust) does in a build that has it. In the app, a key file and its passphrase read from the Keychain are copied once into a buffer of the app's own (`SecretBytes`), passed to the engine as bytes (never as a `String`) and overwritten with zeros (`memset_s`) once the engine has parsed the key (or failed to); an ED25519 seed's buffer is wiped as soon as CryptoKit holds the key (CryptoKit zeroes its own). With russh, the C copies of keyboard-interactive answers are wiped before they are freed. What remains: the buffer the Keychain returns (`SecItemCopyMatching`'s immutable data) is released without a wipe; passwords are Swift `String`s from the Keychain until the login ends; and what you type (a password, a passphrase on import, a keyboard-interactive answer) passes through SwiftUI text fields as `String`s, which Swift cannot overwrite. None of these is written anywhere.
+- **New keys** are ED25519, made on the phone. The private half is a Keychain item without biometry,
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synchronized, so connecting signs without a Face ID prompt.
+- **Secure Enclave** keys (P-256) are made inside the enclave behind a `biometryCurrentSet` access control and never
+  leave it. Every signature asks Face ID, and enrolling another face or turning Face ID off makes the key unusable. They
+  are the choice for a key that must never sign unattended.
+- **Imported keys** can be OpenSSH private keys, with or without a passphrase (`ssh-mldsa87-p384` among them), or, for
+  `ssh-mldsa-65` and `ssh-mldsa-87`, an unencrypted PEM `PRIVATE KEY` with an
+  [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html) PKCS#8 32-byte seed. For encrypted files the private comment
+  is left out of the saved label and shared public key. A passphrase is checked at import; a wrong one never replaces a
+  key that works.
+- **Protection of software secrets.** Imported keys, their passphrases, host passwords and Secure Enclave keys' handles
+  are Keychain items of the class above: readable by the app once the phone has been unlocked since it started, also
+  while it is locked, so connecting, a watch request or background refresh logs in while the phone is in a pocket. The
+  trade-off: code running as the app on such a phone can read a software key or password while it is locked. They still
+  never leave the device, sync or reach a backup, and a Secure Enclave key is never used without Face ID.
+- Older software keys protected by Face ID keep that protection, and background reads of them fail instead of prompting.
+- Keyboard-interactive answers are sent and not stored. Copy and Share public key give out only the `authorized_keys`
+  line.
+- **Importing** takes a file, or the clipboard through the system's paste button. No text field holds or shows the key,
+  so no keyboard, yours or a third party's, can read it. Over 64 KiB is refused, and a file is read no further than
+  that. The app does not clear the clipboard.
+- **App switcher.** While Import key, New or Edit host, or a login's questions show, a plain cover goes over the whole
+  window as the app enters the background, before iOS takes and stores its picture. Other screens, terminals and chats
+  among them, are not covered.
+- **Replacing.** A password is replaced in one Keychain update. A key file imported again is stored with its passphrase
+  beside the old pair; `keys.json` then switches to it, and only then does the old pair go. A failure at any point leaves
+  a pair that works.
+- **Removing.** When the Keychain refuses to remove a key, a replaced file or a password, the app stops using it all the
+  same, and Spaces says that it is still there, with Retry. Its Keychain account name (an id, never the secret) stays in
+  `keys.json` and is tried again at each launch.
+- **Direct logins.** The engine asks the server whether it takes a key (the public key only), and signs once it says
+  yes. A key that already logged in at the same address, port and user is sent signed at once on the next connection
+  there. The server learns nothing more: the same public key, and a signature over this connection's session id, which
+  no other connection accepts. For this the app remembers the address, port, user and the key's fingerprint in
+  `key-logins.json`, until no saved host has them or another key logs in there. A refused direct attempt costs one
+  failed login counted by the server and, with a Secure Enclave key, a Face ID prompt. Passwords and
+  keyboard-interactive answers are never sent this way.
+- **Secrets in memory.** The app reads a key file and passphrase from the Keychain for each login attempt and overwrites
+  its own copies with zeros (`memset_s`) when the attempt is over, the request arrays for key files, seeds and enclave
+  handles included. The phone's helper keeps the credentials one connection logs in with only while that connection
+  lasts, and zeroes them, and its copies of passwords and answers, when it goes. **Not wiped:**
+  - the passphrase as the one Swift `String` the request carries it in, the encoded request on its way to the helper,
+    and the helper's decoded copy of it;
+  - the buffer the Keychain returns;
+  - passwords, Swift `String`s from the Keychain until the login ends;
+  - what you type (a password, a passphrase, a keyboard-interactive answer), which passes through SwiftUI text fields as
+    `String`s;
+  - a Secure Enclave key's handle, useless off this phone's enclave, kept for a host's reconnects until its run ends; the
+    helper also drops every handle it has when a Secure Enclave key is deleted.
 
-**Data on the phone.** Everything stays on the phone: no iCloud, no sync, and the app's files are excluded from device backups, so a backup restored onto another phone brings no host, key, password or trusted key along. Files are in the app's Application Support, written whole, owner-only (0600) and atomically, in data protection class C (`completeUntilFirstUserAuthentication`; the saved chat history is class B, below): like the passwords, readable after the first unlock since the phone started, so a watch request with the phone locked can read the hosts, keys and trusted host keys and write the queue, markers and cache. Files an older build wrote in class A (`complete`) move at the first launch while the phone is unlocked.
+  None of these copies is written to disk. Debug builds remember the requests they made in test runs only, without key
+  files, seeds, handles or passphrases.
+
+### Data on the phone
+
+Everything stays on the phone: no iCloud, no sync, and the app's files are excluded from device backups, so a backup
+restored onto another phone brings no host, key, password or trusted key along. Files are in the app's Application
+Support, owner-only (0600), written atomically, in data protection class C (`completeUntilFirstUserAuthentication`):
+like the passwords, readable after the first unlock since the phone started, so a watch request with the phone locked
+can use them. The saved chat history is class B.
 
 | What | Where | Contents |
 | --- | --- | --- |
-| Hosts | `hosts.json` | Name, address, port, user, which key or password (the secret is in the Keychain), multiplexer preference, Helper on or off, Chat on or off, order, last connection, the OS and machine colour the helper reported, or the colour you picked |
+| Hosts | `hosts.json` | Name, address, port, user, which key or password (the secret is in the Keychain), multiplexer preference, the per-host switches, order, last connection, the OS and machine colour the helper reported, or the colour you picked |
 | Trusted host keys | `known_hosts.json` | Algorithm and key per host and port |
-| Direct key logins | `key-logins.json` | Per address, port and user of a saved host: the fingerprint of the key that logged in there (Keys and passwords, above) |
-| Keys | `keys.json` | Names, types, `authorized_keys` lines and fingerprints; private halves in the Keychain |
-| Launch cache | `host-cache.json` | Per host the last hello (identity, OS, homes), multiplexers, topology (space, tab and pane names, folders), and Agents' rows with at most 280 characters of the last message and the conversation's title (which names the row); for a plain SSH host its shell tabs (number, the title the program set, when it was opened), never their screens. No full transcript or SSH credential fields; previews and names are not scrubbed and can contain sensitive conversation text. |
-| Chat | `chat-queue.json`, `drafts.json`, `chat-markers.json`, `chat-models.json` | Queued messages until delivered, drafts (each kept 30 days after its last edit), seen times and mutes, the last agent and the model menus seen |
-| Chat history | `chat-history/<host>/<sha256 of the pane>.chat` | With Keep history on this iPhone: what each chat showed (its turns, messages, steps with the output the phone was sent, attachment thumbnails), compressed; class B, at most 32 MiB per chat and 512 MiB in all (Chat reads on the phone, below) |
-| Activity | `tab-activity-2.json` | When each pane last changed (seen live), at most 400 panes per host and 60 days |
-| Reviews | `reviews.json` | Review's comments per host (by its UUID) and repository root (the Mac's versioned key, `v2\|remote\|<host UUID>\|<root>`; a file of the older `remote:<host UUID>\|<root>` keys is migrated at the first read): each comment's text, file path, line numbers and the lines of code it quotes, with up to 3 lines around them; the overall comment. Read on first use; written when a comment is saved, edited or deleted, 300 ms after typing in the overall comment stops, and when the app goes to the background (an unreadable file is never written over); Send or Copy removes the review (Undo keeps it in memory for a minute); a review unchanged for 30 days is deleted; Remove all data deletes it |
-| Spaces | `spaces.json` | Per host: the space New tab goes to, collapsed host sections, the phone's order of its spaces (space keys hold tmux session and herdr workspace names) |
-| Settings | UserDefaults | Appearance and theme, font sizes, the terminal's font, colour scheme, contrast, cursor and bold colours, chat's font and text size, whether the composer shows its code keys, the notification switches and sound, Spaces' filter, whether it shows offline hosts and whether their group is folded, Background refresh, the dictation engine and Whisper model (nothing that names a host; older builds' per-host keys move to `spaces.json`) |
-| Ship's bell | `Library/Sounds/ships-bell-<fingerprint>.wav` | The notification sound Settings › Notifications offers, synthesized by the app (no recording, nothing personal) |
-| Whisper models | `Whisper/` | The ggml model files you downloaded for dictation, excluded from backups like the rest; deleted in Settings › Dictation |
-| Parakeet models | `Parakeet/` | The Core ML model folder you downloaded for dictation, excluded from backups like the rest; deleted in Settings › Dictation |
+| Direct key logins | `key-logins.json` | Per address, port and user of a saved host: the fingerprint of the key that logged in there |
+| Keys | `keys.json` | Names, types, `authorized_keys` lines and fingerprints; private halves in the Keychain. The account names of removed secrets the Keychain still holds |
+| Chat | `durable.sqlite`, `chat-markers.json`, `cache.sqlite` | Queued messages until delivered and drafts (each kept 30 days after its last edit); seen times and mutes; the last agent and the model menus seen. An unreadable `durable.sqlite` is moved aside and kept, and nothing new is saved until the next launch |
+| Launch cache | `cache.sqlite` | Per host the last identity, OS and homes, multiplexers, space, tab and pane names and folders, and Agents' rows with at most 280 characters of the last message and the conversation's title; for a plain SSH host its shell tabs' numbers, titles and times, never their screens. No full transcript or SSH credential fields, but previews and names are not scrubbed and can contain sensitive text. Unreadable, it is deleted and rebuilt |
+| Files being read | `Library/Caches/dispatch-helper/` | A host's file or image while the app reads it, in plain text; removed once released |
+| Activity | `cache.sqlite` | When each pane last changed (seen live), at most 400 panes per host and 60 days |
+| Chat history | `chat-history/<host>/<sha256 of the pane>.chat` | With Keep history on this iPhone: what each chat showed, compressed; class B, at most 32 MiB per chat and 512 MiB in all |
+| Decision history | `Safety/decisions.tsv` | [Decision history](#decision-history) |
+| Spaces | `spaces.json` | Per host: the space New tab goes to, collapsed sections, the phone's order of its spaces (keys hold tmux session and herdr workspace names) |
+| Settings | UserDefaults | Appearance, fonts, filters, notification and dictation choices, Background refresh; nothing that names a host |
+| Notification sound | `Library/Sounds/ships-bell-<fingerprint>.wav` | Synthesized by the app, nothing personal |
+| Dictation models | `Whisper/`, `Parakeet/` | The model files you downloaded; deleted in Settings › Dictation |
 
-**Clipboard on the phone.** Programs never read the phone's pasteboard: OSC 52 reads get an empty reply and kitty clipboard reads are refused. Programs behind the helper can't write it either (no consent surface on the phone; tmux paste buffers are ignored). Only a plain SSH shell, a PTY you opened from the phone with nothing between, may write it with OSC 52 or the kitty clipboard protocol, as in any SSH client; the text goes to the system pasteboard.
+Transcripts, terminal output and stats are otherwise kept in memory only. Debug builds read test switches from the
+environment (`DISPATCH_MOBILE_*`); Release builds compile them out.
 
-**Stats on the phone.** With the helper, the phone asks for `stats.sample` (and `stats.disks`, which `stats.sample` covers) every 15 s while the app is in the foreground and the host connected, every 5 s while that host's stats sheet or popover is open, every 30 s in Low Power Mode or Low Data Mode, the disks at most every 15 s while the sheet is open and every minute otherwise; `stats.processes` only while that host's stats sheet shows its process list (upright, fully raised) or its popover is open; never in the background or without the helper. Connected hosts stay connected for up to 25 s after the app leaves the foreground (background time from iOS), so a quick switch to another app does not reconnect; meanwhile what was open goes on as in the foreground (terminal output, chats, the ping), stats excepted, and hosts still connecting disconnect at once. The helper reads them as for the Mac (above: every user's processes, pid, name, CPU and memory). The phone keeps the last answer and 15 minutes of CPU and memory history per host. **Disconnect** in a host's stats leaves the host alone: nothing reconnects it, and background refresh and watch requests skip it, until you connect it (on the phone, or with Connect on the watch's host screen), also after the app is launched again.
+**Remove all data** (Settings) deletes every host, key and Keychain item of the app and every file above but the
+dictation models; turns background refresh off; and removes delivered notifications and the badge. Appearance, fonts,
+the notification switches and Spaces' filter stay, and nothing changes on the hosts. **Remove all data except SSH keys**
+does the same but keeps the SSH keys and their Keychain items; host passwords still go.
 
-**Chat reads on the phone.** A conversation is opened (`chat.open`) when you open its thread, for the thread shown and the three shown before it, for a watch request about it, and, while the Agents list shows with the app in the foreground, for the list's first six rows on hosts connected now, before you tap one, one at a time (not for a row with messages queued on the phone; one that fails or does not answer within 10 s is not tried again on that connection). Opening a tab on Chat starts its `chat.open` as you tap. An open conversation, tapped or not, costs the same on the host: the helper reads the transcript's newest page and sends it, then sends the agent's state, new records, open approvals and questions and the queue while it stays open (each opening also asks the queue once, `queue.list`), and it watches the terminal's screen for the agent's own prompts (helper/core/src/prompt.rs): it reads the screen from tmux or herdr on the host ([Screen reading](#terminal-content-clipboard-and-links): `capture-pane` through its control client or herdr's read-only observer, once the pane has been quiet for 100 ms, at most twice a second while output runs), asks the agent's integration for a prompt and a state on each screen, and sends the phone what it finds: the prompt as an approval or question, with its text and choices as the screen shows them, and the state it reads there; while such a prompt shows, the screen is read every 33 ms. So for the six rows the host does read their terminals' screens and the phone receives screen-derived prompt text, though the phone attaches none of those terminals (no terminal output, scrollback or screen comes to the phone for them). They are let go 10 s after their row leaves the first six or the list leaves the screen, at once when the app goes to the background or the host's connection changes (then warmed again one at a time). A thread let go keeps what it read in the app's memory for its next opening, at most 8 MiB (estimated) across threads, the oldest going first; it goes with its host, on Remove all data and when iOS warns of low memory, and with the app. With **Keep history on this iPhone** (Settings › Chat, on by default) what each thread showed is also written to the phone, so a chat reads while its host is offline: only what the phone was sent (the pages read, full outputs opened, attachment thumbnails), never fetched for the save; compressed, one file per chat in Application Support's `chat-history`, at most 32 MiB per chat and 512 MiB in all, the oldest going first. Those files are owner-only and out of backups like the rest, but in protection class B (`completeUnlessOpen`): written whenever, readable only while the phone is unlocked (nothing reads them locked). They go with their host, on Remove all data and when the setting is turned off, not on a memory warning.
+**Clipboard on the phone.** Programs never read the phone's pasteboard. Programs behind the helper can't write it
+either. Only plain SSH shells can write text, and only with **Plain SSH programs can copy** enabled (off by default).
+These writes stay on the device.
 
-Transcripts, terminal output and stats are kept in memory only. Debug builds read test switches from the environment (`DISPATCH_MOBILE_*`); Release builds compile them out.
+### Chat reads on the phone
 
-**Remove all data** (Settings) deletes every host, key and Keychain item of the app, trusted host keys, which keys logged in where, the cache, drafts, the queue, markers and mutes, the transcripts kept in memory, the remembered agents and models, and Spaces' per-host values (`spaces.json`, and any an older build left in UserDefaults); turns background refresh off; and removes delivered notifications and the badge. Appearance, the theme, fonts, font sizes, the notification switches and Spaces' filter and offline group stay, and nothing changes on the hosts. **Remove all data except SSH keys** does the same but keeps the SSH keys and their Keychain items (private keys, Secure Enclave handles and passphrases); host passwords still go.
+A conversation is opened when you open its thread, for the three threads shown before it, for a watch request about it,
+and, while the Agents list shows with the app in the foreground, **for the list's first six rows on hosts connected now,
+before you tap one**.
 
-**Notifications.** Only with notification permission, which iOS asks for once: when you turn on Background refresh or a switch in Settings › Notifications, when you open that screen, or the first time a notification would post while the app is open; refused, the screen says notifications are off and links to the Settings app. With **Background refresh** on (off), roughly every 15 minutes or more, as iOS decides, the app connects to every host with Chat and the helper on that needs no prompt (a password or software key host; not a Secure Enclave key, a key an older build left behind Face ID, a keyboard-interactive login or an untrusted host key; its Keychain reads set `interactionNotAllowed`, so a Face ID item fails at once instead of attempting a prompt and the host is skipped), reads the agents' state, disconnects, and posts one notification per conversation that newly needs you, finished its turn, or lost its agent mid-turn, as Settings › Notifications allows (approvals and questions always): title "tab · host", body the last line of the agent's newest text, or only what happened with **Show message text** off. While the app is open, what arrives from the hosts it is connected to notifies the same way, except for the thread on screen, a muted conversation, and an agent leaving a terminal you closed, detached or terminated from the phone; a stop counts only after 10 s without the agent coming back. With previews hidden the lock screen shows "An agent needs you", "An agent finished" or "An agent stopped". **Badge app icon** (on) sets the icon's badge to the number of conversations waiting for you on the hosts last reached. These can appear on the lock screen, depending on your iOS settings; with previews hidden (Show Previews: When Unlocked or Never) the lock screen shows only "An agent needs you", without the title or the agent's line.
+- An open conversation costs the same on the host, tapped or not: the helper reads the transcript's newest page and
+  sends it, then the agent's state, new records, open approvals and questions and the queue while it stays open. It
+  watches the terminal's screen there for the agent's own prompts
+  ([Screen reading](#terminal-content-clipboard-and-links)) and sends the phone what it finds, with its text and choices
+  as the screen shows them.
+- So for the six rows the host does read their terminals' screens and the phone receives screen-derived prompt text,
+  though it attaches none of those terminals.
+- The six are let go 10 s after their row leaves the first six or the list leaves the screen, and at once when the app
+  goes to the background or the host's connection changes. A thread let go keeps what it read in memory for its next
+  opening, at most 8 MiB across threads. That goes with its host, on Remove all data, on low memory and with the app.
+- With **Keep history on this iPhone** (Settings › Chat, on by default) what each thread showed is also written to
+  `chat-history`, so a chat reads while its host is offline: only what the phone was sent, never fetched for the save.
+  Those files are readable only while the phone is unlocked. They go with their host, on Remove all data and when the
+  setting is turned off.
 
-**Apple Watch.** The watch app ([docs/watch.md](watch.md)) receives no host connection settings, SSH credentials, helper node ids or helper connection: over WatchConnectivity the phone sends it what the phone's own lists show (host display names, colours and states, with connection failures naming a host by its display name instead of its address, port or user; Agents rows with at most 120 characters of the last message, of the current step (a file name or a command's first line) and of what the agent asks (an approval's command), space, tab and folder names; each host's helper latency and, once the phone has them, its CPU, load, memory and disk figures (whether they are current, and when sampled) with 15 minutes of CPU, at most one change every 15 s; a review the phone just sent, by its conversation's name and counts) and, for a conversation opened on the watch, a page of its transcript (each item at most 1,000 characters); the watch sends back answers, messages, seen marks, "Open on iPhone" (shown at once in the foreground, else as a local notification on the phone) and a review's Undo, which the phone applies as its own. The watch keeps one file for its complications, `complication.json` in its App Group container (shared with its own widget extension only), written in data protection class C (`completeUntilFirstUserAuthentication`, so the face draws while the watch is locked): the needs-you count; for the newest row that needs you its line (what it asks or its attention line, else its title; at most 120 characters), its host's display name, its agent's name ("claude") and its conversation key (the host's UUID and the terminal's topology key); and the snapshot's time. The phone sends the same entry with `transferCurrentComplicationUserInfo`. A second file there, `hosts.json` (same class, same readers), holds the Host widget's entry, written from the snapshots the watch already has: for each host with a CPU reading its UUID, display name and colour, its CPU % and 15 minutes of CPU, whether the phone flags it high and whether it is current; and the snapshot's time. A face or Smart Stack slot set to one host keeps that choice, the host's UUID and display name, in WidgetKit's configuration store on the watch. An approval or message sent from the watch rests on the watch's lock (its passcode and wrist detection), not on the phone's Face ID. A watch request while the phone app is in the background connects the one host it needs, as background refresh does (no Secure Enclave key, untrusted host key or keyboard-interactive login), and disconnects it 60 s after the last request; with the phone locked too, since passwords and software keys are readable after the first unlock (a Secure Enclave key host never connects so). There is no switch: removing Dispatch from the watch stops it, and Settings shows whether it is installed. Mirrored names, previews, approval commands and transcript text are not scrubbed for secrets: an address or credential included in that content can reach the watch, its complication file and its face. Connection-failure redaction covers diagnostic text, not arbitrary conversation content.
+**Stats on the phone.** The helper sends them as for the Mac ([What the helper reads](#what-the-helper-reads)); the
+phone asks only while that host's stats show, and takes the newest every 15 s in the foreground (2 s while they show, 30
+s in Low Power or Low Data Mode), never in the background. It keeps the last answer and 15 minutes of CPU and memory
+history per host. Connected hosts stay connected for up to 25 s after the app leaves the foreground. **Disconnect**
+leaves the host alone, also after a relaunch, until you connect it again.
 
-**What the helper does on your host.** The same helper as the Mac's, uploaded (macOS on Apple silicon, Linux arm64 and x86-64) with the same checks ([the helper on the remote host](#ssh-integration): private permissions, size and SHA-256 before it is moved into place and before every run, no code signature on Linux), with the same reach for what it reads and changes (hooks in Claude Code's and Codex's config, Pi's extension, terminals it opens and types into, tmux and herdr control), and the same login-shell `PATH` probe when started without the Mac's login wrapper. What differs on the phone:
+### Notifications on the phone
 
-- **Command.** One exec channel per host, no PTY and no environment variables. Your login shell's `-c` (as sshd runs every command) execs `/bin/sh` with a fixed script: it enters `~/.dispatch/bin/versions/<sha256>` (or the runtime folder's, below) through the private-folder checks, checks the file's size and SHA-256 again, and runs `exec ./dispatch-helper --remote --capabilities '<grant>' --stdio`. Until that `exec` the script's stdout goes to stderr, so a failed check (`dispatch-setup: <reason>`) never reaches the stream the phone reads frames from. Nothing the host sends goes into that command. The helper is a child of sshd, not a daemon.
-- **Starting from the cache.** Each connection first sends one such script that does the platform probe too: it reads `uname -s` and `uname -m` and checks `$XDG_RUNTIME_DIR` as the probe does (below; nothing written), picks the size and SHA-256 of the bundled helper for that platform (the command carries all three), and runs the checks and the `exec` above at `~/.dispatch`, or, when the copy there is right but cannot run (below), at the runtime folder's copy. Until the `exec` its stdin is `/dev/null` as well (the phone's first request already waits there, unread) and it writes to stderr only: the platform, the runtime folder it found usable, and, right before the `exec`, which folder it starts the helper from, which the phone reads to know what runs. When the cache holds no such file, a check fails or the platform has no helper, it starts nothing and exits; the phone then runs the probe, the cache check, the upload when needed and the launch above, each on its own exec channel, as it did before, with the same results.
-- **A helper that cannot start or be used is not retried.** A helper that exits before it answers is reported by its exit status and the first lines of its stderr (at most three, control characters dropped, 300 characters); status 126 at `~/.dispatch` is the one retry, from the runtime folder (below). A helper channel that ends with no exit status, or an exec channel that closes during the setup, is first checked with `:` (below): when the connection gives no answer it was a drop, and the phone reconnects instead. Such a helper, like a missing bundled helper, a failed upload or check, an unsupported platform, another protocol version or a helper that does not answer, leaves the connection up as plain SSH with that reason; nothing is uploaded or started again until the next connection. What the bootstrap had already placed (the helper in its versions folder) stays, as after any connection.
-- **A home folder that cannot run programs** (mounted `noexec`, as hardened and some NFS homes are, or blocked by policy). The platform probe also checks `$XDG_RUNTIME_DIR`, without writing anything: set, absolute, owned by you with mode 0700, and a `dispatch` folder in it, if one exists, 0700, owned by you and not a symlink. That `dispatch` folder is created only when the helper is installed there. When the uploaded helper at `~/.dispatch` passes its size and SHA-256 check but cannot be run there (the shell's `test -x` refuses it, or it exits with status 126 before greeting), the phone uploads it again to `$XDG_RUNTIME_DIR/dispatch/bin/versions/<sha256>/dispatch-helper` with the same checks (umask 077, folders 0700, owned by you, no symlinks, size and SHA-256 before the move and before every run) and starts it from there, once per connection; without a usable runtime folder, or when that cannot run programs either, the host connects as plain SSH and says which folder could not. The runtime folder is emptied when you log out of the host, so the helper is uploaded again after that; an upload there also removes other versions' folders there that nothing changed for a day. The copy in `~/.dispatch` stays: each cache check that finds it unable to run dates it (`touch -c`), so the helpers' cleanup keeps it and later connections go to the runtime folder without uploading to the home folder again (starting from the cache, above, finds it there in the same command). The helper itself still keeps its state in `~/.dispatch`, and agent hooks run `~/.dispatch/bin/dispatch-helper`, which such a home cannot run either.
-- **The grant** is the Mac's **Full features** with hooks, less `file.write` (the phone never changes a file): `agent.events`, `agent.inspect`, `agent.pi`, `agent.pi.configure`, `agent.queue`, `agent.side`, `agent.submit`, `agent.version`, `backend.register`, `cancel`, `events`, `file.read`, `file.text`, `git.read`, `herdr.rpc`, `herdr.start`, `herdr.terminal`, `hooks.configure`, `host.identity`, `input.window`, `shell.lifecycle`, `stats.ping`, `stats.processes`, `stats.sample`, `tmux.pane`. The per-host Chat and Files & git switches (below) take capabilities out of it, never add others. The New host sheet says so in words before the first connection ("Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. …"); a test fails if a capability has no words there.
-- **Hello features** the phone adds (specified in `helper/PROTOCOL.md`): `interaction.options` (Claude's "This session" approval, which adds the suggested allow rules for that Claude session only), `chat.list` and `projects.recent` (read-only summaries: agent rows, and recent project folders from Claude's, Codex's and Pi's history), `multiplexers.versions` (installed versions and whether a server runs, probed without starting one), `terminals.coalesce`, `launch.names` (names a launched window or tab after its agent; the name, `DISPATCH_LAUNCH_NAME`, goes to tmux, herdr or the helper's own terminals and never into the agent's environment), `memberships.append` (a herdr tab moved to the end of its workspace goes after the last tab; the same `tab.move`, another index), `sizes.steady` (opening a tab resizes only its own tmux window: the helper first gives its tmux control client the session's current window size, `refresh-client -C WxH`), `topology.bound` (a tmux server's first topology waits, at most 1 s, for the helper's process checks of its panes, which it runs for every client anyway; nothing new is read), `agents.activity` (while the phone has a backend open, the helper watches the listed agents' state files and transcripts it can already read and sends `agent.changed` with a small summary, at most twice a second per terminal; nothing leaves the host that `chat.list` would not return), `notify.pace` (once the phone asks, the helper holds some notifications to it, such as activity text and pane titles, for at most the interval the phone names, then sends them together; nothing more is read, run or written on the host), `screens.host` and `terminals.follow` (the Mac's, below) and `stdio.liveness`: the helper exits when the phone has sent nothing for 45 s (the phone sends a frame every 15 s while connected, every 30 s in Low Power Mode or Low Data Mode: its ping, or a stats sample in its place), so a connection whose close never arrives leaves no helper behind. Shells and agents live in tmux or herdr and keep running. A helper serving a Mac at the same time keeps the Mac's behaviour on the Mac's connection.
-- **Screens.** For a conversation's tmux or herdr terminal the phone keeps attached, the helper reads the screen on the host itself, as for the Mac ([Screen reading](#terminal-content-clipboard-and-links): tmux `capture-pane` through its control client, herdr's read-only terminal observer, only while a send, a menu or the prompt watcher reads it, paced), and the phone sends no screen text (`terminals.publish`). A helper that does not accept `screens.host` (an older one) gets the screen the phone draws, as before, at most 30 times a second. Once only the conversation uses the terminal (no terminal view shows it) for 2 s, the helper stops sending its output to the phone (`terminals.follow`; nothing is buffered, input and chat records go on); showing it again sends the whole screen once more, for tmux with its scrollback history.
-- **Side conversations.** `/btw` and `/side` (Chat) ask the helper for a side conversation (`chat.side`, grant `agent.side`, as the Mac's): it starts a fork of the agent's conversation on the host, read-only for `/btw`, with the agent's own permissions for `/side`, and ends that process when the phone ends the side conversation (`chat.side.close`, also for a fork that was still starting when you ended it). The helper does not end forks when a connection drops, so a fork can outlive the connection until it is closed or the process that runs it ends (a Claude fork is the helper's own child process; a Codex fork is a thread of the agent's app server). The phone remembers the forks it started and has not seen closed, and asks the next connection's helper to close each one; a helper that does not know a fork refuses, and the phone forgets it.
-- **Servers.** Connecting never starts tmux or herdr; **New space** does (`backends.create`), and that server keeps running after the phone disconnects, as on the Mac. Close Space follows the Mac's close policy and detaches. Close Tab on the phone, as on the Mac, terminates at once only verified-idle work or agents whose turn is over; anything else is terminated only after the user confirms (Detach keeps it running). Detached work stays listed under its host until restored (`memberships.move` back under its space, or `memberships.place` into its tmux session) or removed from the list (for a tmux retained view, `close.request` terminate, which drops only the helper's descriptor; the work keeps running). Edit reorders a space's tabs on the server (`memberships.move`: tmux window order, herdr tab order) and renames the space and its tabs in place (`entities.rename`); the New tab menu starts an agent as New chat does (`launches.list`, `terminals.create` with a launch).
-- **Removing.** Removing a host on the phone changes nothing on the host. To remove Dispatch from a host, run `~/.dispatch/bin/dispatch-helper uninstall` there ([Removing Dispatch](#removing-dispatch)).
+iOS asks for permission once, when you turn on a notification switch or Background refresh, open that screen, or when a
+notification would first post.
 
-**Plain SSH on the phone.** A host whose **Helper** switch is off (New host, host detail; on by default), or whose helper could not be installed, started or used on this connection (above; host detail then says why and offers to turn the switch off), is plain SSH, as the Mac's **Remote helper** off is. With the switch off the phone uploads nothing, runs no probe and creates no `~/.dispatch`; on the host there is only what any SSH client leaves: a session channel per shell tab, with a PTY (`pty-req` with TERM `xterm-256color` and the grid, no terminal modes) and no `env` requests, running your login shell as sshd starts it. Closing the tab, a drop or the app going to the background closes the channel (sshd hangs the shell up), and so does the phone once a shell has exited; nothing restarts a shell. Such a host has no Chat or agents (turning the switch off turns Chat off too), and background refresh and the watch leave it out. Its shells may write the phone's pasteboard (Clipboard on the phone, above), never read it. Details: [docs/ios.md](ios.md#plain-ssh).
+- With **Background refresh** on (off), roughly every 15 minutes or more, as iOS decides, the app connects to every host
+  with Chat and the helper on that needs no prompt (not a Secure Enclave key, an older key behind Face ID, a
+  keyboard-interactive login or an untrusted host key), reads the agents' state, disconnects, and posts one notification
+  per conversation that newly needs you, finished its turn or lost its agent mid-turn. While the app is open, connected
+  hosts notify the same way.
+- By default the title is "Dispatch" and the body is the event. **Show message text** adds the tab, host and latest
+  message. These can appear on the lock screen; with previews hidden it shows only the event's kind ("An agent needs
+  you").
+- **Badge app icon** (on) shows the number of conversations waiting for you on the hosts last reached.
 
-**What the app runs on a host.** Before the login, nothing. With the helper: the platform probe (`uname -s`, `uname -m`, and the runtime folder's checks, which write nothing), the cache check and, when needed, the upload (each its own exec channel through the private-folder checks, which create `~/.dispatch/bin/versions/<sha256>/` or the runtime folder's), then the helper's command above; a disconnect meanwhile (yours, or the app going to the background) ends the connection there, before the next of these steps. Without it: a PTY login shell per shell tab. After a network change, on returning to the foreground or on pull to refresh, a connected plain host is checked with `:` on an exec channel (the shell's no-op builtin, run by your login shell's `-c`; any answer from the server counts, even a refused exec or a nonzero status); the same check confirms a helper channel that ended without a status before the host goes on as plain SSH; a host with the helper is asked with the helper's own `echo` request, which runs nothing.
+### Apple Watch
 
-**Per-host Chat switch.** Settings lists each host with a **Chat** switch (on). Off, the helper runs without `hooks.configure` and every `agent.*` capability: it installs no hooks, reads no transcripts and drives no agent, and the host's agents show as plain terminals (background refresh skips the host). Turning it off on a live connection shrinks the running helper's grant (`permissions.reduce`, a reconnect if that fails); turning it on reconnects, since a grant only shrinks. Hooks installed earlier stay in the agents' config, inert while no Dispatch connection routes them, until `dispatch-helper uninstall-hooks` removes them. Without the helper the switch is off and disabled.
+The watch app ([docs/watch.md](watch.md)) receives no host connection settings, SSH credentials, helper node ids or
+helper connection.
 
-**Per-host Files & git switch.** Settings, host detail and New host have a **Files & git** switch per host (on). On, the grant has `git.read`: in a tab's folder the helper runs read-only git commands for Files, Review and Commits (`files.git`: `rev-parse`, `status`, `diff`, `log`, `show` and `for-each-ref`, and `verify-commit --raw`, each with the helper's fixed allow-list of arguments, filters, external diff and text conversion off, 20 s per command, and signature checks only in `verify-commit` (gpg or ssh-keygen with your own keys and allowed signers, as on the Mac, [SSH integration](#ssh-integration)); `files.branch` reads the branch from `.git` metadata without running git). For a tab's or a space's folder (Spaces' branch chips) the phone asks `rev-parse --show-toplevel` and `files.branch` once per folder and connection, and `files.branch` again about every 15 seconds (30 in Low Power Mode or Low Data Mode) only while the Files segment or that space's screen shows. Commits reads, in the repository's top folder, `for-each-ref` (branches, remotes and tags), `rev-parse --verify HEAD`, `status --porcelain=v2` (only whether anything changed, 64 KB), the log a page of 200 at a time (`log` with its record format and the same range `--pretty=raw`, `--grep`/`--author` for a search), and for a commit opened `show --numstat`/`--name-status`, `log -n 1 --pretty=raw`, a merge's `diff --name-status` against its first parent, a file's `show`/`diff -U3` and, for Source, the same with the whole file as context; Copy patch reads `show --format= -U3`. A signed commit opened runs `verify-commit --raw`, the helper's one signature check, as the Mac's does. Nothing writes: `file.write` is never granted. Off, the helper refuses both, and the Files segment says so. Review (docs/ios.md) reads a repository while its list shows, every 15 s (30 s in Low Power Mode or Low Data Mode), when an agent's turn ends and on pull to refresh: `status --porcelain=v2 --branch -z --ignored --untracked-files=normal` and `diff [--cached] --numstat -z` at the repository root, `diff [--cached] --stat -- <path>` for up to 16 binaries, a change's `diff [--cached] -U3 -- <paths>`, the first 50 untracked files' first 256 KiB (`files.read`, 4 MiB per status) to count their lines, an untracked file's first 2 MiB to show it, and a whole file's text (`files.text`, at most 2 MB) for Source and to find comments' lines again before a review is sent. A review goes to the agent as a chat message, as one you type would (queued while it works); nothing in Review writes to the host. With it on, Files lists and reads what you open, only while the app is in the foreground and the host connected: `files.list` (names, kinds, sizes and modified times of one folder level) for the tab's folder, for each folder row on screen (its item count) and, for a name search, for folders below the shown one (at most 400, never `.git` or `node_modules`); `files.read` for a file you open (its first 256 KB, the whole on Load all up to 8 MB, an image up to 32 MB, up to 64 MB for Share or Ask); and `git status --porcelain=v2` in the repository's root for the rows' letters. Share writes the file to the app's temporary folder (`tmp/Files/`) for the share sheet and deletes it when the sheet closes (what a quit left there goes at the next launch); Save to Photos (an image's "…") asks iOS for add-only access to the photo library the first time and adds the file to it, nothing else of the library being read; Ask and Attach to chat store a copy on the host with `attachments.put`, as any chat attachment; Open in Terminal types ^U, `cd '<folder>'` (bracketed when the shell asked for it) and Return into the tab's shell, only while its program is a shell with no full-screen program up on the terminal's current screen (the phone attaches that terminal and waits for the helper's screen of it first; nothing is typed when it does not come, on herdr, or once the preview is left), and never for a folder whose name holds control characters (which a line editor would act on). Turning it off on a live connection shrinks the running helper's grant (`permissions.reduce`, a reconnect if that fails); turning it on reconnects. Without the helper the switch is off and disabled. Hosts saved before the switch existed read it as on, so updating the app widens their grant by `git.read` at their next connection.
+- **To the watch**, over WatchConnectivity, the phone sends what its own lists show: host display names, colours and
+  states (a connection failure names the host by its display name, not its address, port or user); Agents rows with at
+  most 120 characters each of the last message, the current step and what the agent asks (an approval's command); space,
+  tab and folder names; each host's latency, CPU, load, memory and disk figures with 15 minutes of CPU; and, for a
+  conversation opened on the watch, a page of its transcript (each item at most 1,000 characters).
+- **From the watch** come answers, messages, seen marks and "Open on iPhone", which the phone applies as its own.
+- **On the watch** two files are kept in its App Group container, shared with its own widget extension only, in data
+  protection class C, so the face draws while the watch is locked. `complication.json` holds the needs-you count, the
+  newest waiting row's line (at most 120 characters), its host's display name, agent's name and conversation key, and
+  the time. `hosts.json` holds, for each host with a CPU reading, its UUID, display name, colour, CPU % and 15 minutes
+  of CPU, and the time. A face or Smart Stack slot set to one host keeps that choice in WidgetKit's store.
+- **An approval or message sent from the watch rests on the watch's lock** (its passcode and wrist detection), not on
+  the phone's Face ID. There is no switch: removing Dispatch from the watch stops it.
+- A watch request while the phone app is in the background, also with the phone locked, connects the one host it needs,
+  as background refresh does, and disconnects it 60 s after the last request.
+- **Mirrored content is not scrubbed for secrets.** An address or credential in a name, preview, approval command or
+  transcript can reach the watch, its complication file and its face.
+
+### What the phone does on a host
+
+The helper, its upload, its checks, its limits and what it reads and changes are the Mac's
+([the helper on the remote host](#the-helper-on-the-remote-host)). What differs:
+
+- **The grant** has everything the Mac's full features have, with hooks and without `file.write` (hooks, attachments and
+  shell commands can still write): `agent.events`, `agent.inspect`, `agent.pi`, `agent.pi.configure`, `agent.queue`,
+  `agent.side`, `agent.submit`, `agent.version`, `backend.register`, `cancel`, `events`, `file.read`, `file.text`,
+  `git.read`, `herdr.rpc`, `herdr.start`, `herdr.terminal`, `hooks.configure`, `host.identity`, `input.window`,
+  `shell.lifecycle`, `stats.ping`, `stats.processes`, `stats.sample`, `tmux.pane`. The Chat and Files & git switches
+  take capabilities out of it; only the **UDP transport** switch (off) adds `udp`. The New host sheet says so in words
+  before the first connection, and a test fails if a capability has no words there.
+- **Commands** run on exec channels without a PTY or `env` requests: the setup, then the helper. Nothing the host sends
+  goes into a command. To check that a plain host still answers, the phone runs `:` (the shell's no-op).
+- **A helper that cannot start or be used** leaves the connection up as plain SSH, with the reason shown; nothing is
+  uploaded or started again until the next connection. What was already placed stays.
+- **Servers.** Connecting never starts tmux or herdr; **New space** does, and that server keeps running after the phone
+  disconnects. Close Space detaches. Close Tab ends at once only verified-idle work or agents whose turn is over;
+  anything else only after you confirm.
+- **Side conversations** ([above](#side-conversations)) run on the host. A fork can outlive a dropped connection, until
+  it is closed or the process that runs it ends. The phone remembers the forks it started while the app runs and asks
+  the next connection's helper to close them; one left when the app quits is not closed.
+- **Removing a host** on the phone changes nothing on the host. To remove Dispatch from it, see
+  [Removing Dispatch](#removing-dispatch).
+
+**Chat switch, per host (on).** Off, the helper runs without `hooks.configure` and every `agent.*` capability: it
+installs no hooks, reads no transcripts and drives no agent, and background refresh skips the host. Hooks installed
+earlier stay in the agents' config, inert while no Dispatch connection routes them, until
+`dispatch-helper uninstall-hooks` removes them.
+
+**Files & git switch, per host (on; a saved host without the choice counts as off).** Off, the helper refuses Git and
+general file listings and reads; Chat can still retrieve its own attachments. On:
+
+- Files lists and reads what you open, and for a name search the folders below the shown one (at most 400, never `.git`
+  or `node_modules`), only while the app is in the foreground. A file opens with its first 256 KB, the whole on Load
+  all.
+- Spaces, Files and Commits run the read-only commands of [Git](#git), a signed commit you open included, and re-read an
+  open repository every 15 s (30 s in Low Power or Low Data Mode). Nothing writes to the host.
+- Share writes the file to the app's temporary folder and deletes it when the sheet closes (what a quit left goes at the
+  next launch). Save to Photos asks iOS for add-only access. Ask and Attach to chat store a copy on the host, as any
+  [attachment](#attachments).
+- Open in Terminal types `cd '<folder>'` and Return into the tab's shell, only while its program is a shell with no
+  full-screen program up, and never for a folder whose name holds control characters. For a shell that may not read
+  POSIX quotes (fish, nu, pwsh, csh, …) a name with `'` or `\` is refused. The Mac's cd Here and Copy scp Command follow
+  the same rule.
+
+Changing either switch sends the full selection to the live helper and can restore only what the login authorized; the
+phone reconnects if that fails. Without the helper both are off and disabled.
+
+### Plain SSH on the phone
+
+A host whose **Helper** switch is off (on by default), or whose helper could not be installed, started or used on this
+connection, is plain SSH. With the switch off the phone uploads nothing, runs no probe and creates no `~/.dispatch`. On
+the host there is only what any SSH client leaves: a session channel per shell tab, with a PTY and no `env` requests,
+running your login shell as sshd starts it. Closing the tab, a drop or the app going to the background closes the
+channel, and nothing restarts a shell. Such a host has no Chat or agents, and background refresh and the watch leave it
+out. Details: [docs/ios.md](ios.md#plain-ssh).

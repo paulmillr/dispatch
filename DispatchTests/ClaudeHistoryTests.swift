@@ -5,7 +5,7 @@ import XCTest
 /// Claude transcripts opened as archived chats through the helper (chat.page): what the chat shows on
 /// the first page and as earlier pages load. Live appends to the file are the claude reader's own tests.
 @MainActor
-final class ClaudeHistoryTests: XCTestCase {
+final class ClaudeHistoryTests: RecordedCase {
     func testOutOfOrderResponseSurvivesInitialPageBoundaryAndLiveAppend() async throws {
         let response = try row("assistant", "early", ["role": "assistant", "content": [["type": "text", "text": "early reply"]]],
                                extra: ["parentUuid": "attachment-49"])
@@ -103,7 +103,7 @@ final class ClaudeHistoryTests: XCTestCase {
     private func open(_ data: Data, opens: Bool = true) async throws -> ChatSession {
         let url = System.temporary.appendingPathComponent("dispatch-claude-history-\(System.uuid()).jsonl")
         try data.write(to: url)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         return try await chat.archived(url, agent: "claude", session: sessionID, opens: opens)
     }
     private func row(_ type: String, _ id: String, _ message: [String: Any] = [:], extra: [String: Any] = [:]) throws -> Data {

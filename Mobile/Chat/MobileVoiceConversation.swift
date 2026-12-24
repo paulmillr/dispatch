@@ -1,3 +1,4 @@
+import DispatchCore
 @preconcurrency import AVFoundation
 import Dictation
 import Foundation
@@ -289,7 +290,7 @@ final class MobileVoiceConversation {
             events.append(Event(key: "question-" + question.id, text: bounded(question.question.question, 400), row: nil))
         }
         // As the Mac's "response ready": an ended turn whose last word is the agent's.
-        if !session.working, let turn = session.transcript.turns.last, turn.ended != nil,
+        if !session.turnRunning, let turn = session.transcript.turns.last, turn.ended != nil,
            let row = session.transcript.rows.last(where: { $0.turnID == turn.id }), case .agent = row.kind,
            !row.item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             events.append(Event(key: "response-" + turn.id + ":" + row.id, text: spoken(row.item.text), row: row.id))

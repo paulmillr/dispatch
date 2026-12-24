@@ -54,9 +54,9 @@ final class TerminalController {
     convenience init(presence: TerminalPresence) { self.init(presence: presence, owns: false) }
 
     /// Shows a feed's terminal through a presence of its own.
-    convenience init(feed: any TerminalFeed, scrollback: TerminalScrollback = .unknown,
+    convenience init(feed: any TerminalFeed,
                      configuration: TerminalConfiguration = TerminalController.storedConfiguration()) {
-        self.init(presence: TerminalPresence(feed: feed, scrollback: scrollback, configuration: configuration), owns: true)
+        self.init(presence: TerminalPresence(feed: feed, configuration: configuration), owns: true)
     }
 
     private init(presence: TerminalPresence, owns: Bool) {
@@ -112,7 +112,9 @@ final class TerminalController {
     /// `focused`: its pane is the focused one of the iPad's detail column (`PadPanes`), as it always is elsewhere.
     func appear(focused: Bool = true) {
         if focused { takeKeys() }
-        guard !presence.attached else { return }
+        // Without the ended check, a shell that had ended was started again whenever its view reappeared (an iPad's
+        // hardware keyboard showing up does that): the ended card went away for a new shell. An ended one stays ended.
+        guard !presence.attached, presence.ended == nil else { return }
         if hostView.hasSize { presence.start() } else { hostView.onSized = { [weak self] in self?.presence.start() } }
     }
 

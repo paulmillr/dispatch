@@ -234,6 +234,8 @@ class ProcessCleanupTests(unittest.TestCase):
             for port in (1, 43210):
                 with patch.object(Path, 'write_text', write):
                     home, work = codex_fixture.prepare(state, port)
+                    # The endpoint is published once the server listens (`ready`), never half written.
+                    codex_fixture.ready(state, port, home, work)
                 previous = {'port': port, 'home': str(home), 'work': str(work)}
                 self.assertEqual(json.loads(endpoint.read_text()), previous)
             self.assertIn(None, observed)

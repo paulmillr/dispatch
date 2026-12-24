@@ -23,13 +23,10 @@ final class IPadFidelityUITests: XCTestCase {
     static let sample = ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "P1", "-DispatchHardwareKeyboard", "YES"]
     static let touch = ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "P1", "-DispatchHardwareKeyboard", "NO"]
     static let claude = ["-DispatchTabsShow", "tab:herdr:app:1"], dev = ["-DispatchTabsShow", "tab:herdr:app:2"]
-    static let review = sample + claude + ["-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "review"]
     static let commits = sample + dev + ["-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits"]
 
     static let screens: [Screen] = [
         Screen(id: "I1", arguments: sample + dev + ["-DispatchTabsSegment", "files", "-DispatchFilesFolder", "src"]),
-        Screen(id: "I2", arguments: review + ["-DispatchReviewDiff", "Sidebar.tsx"]),
-        Screen(id: "I2b", arguments: review),
         Screen(id: "I3", arguments: commits + ["-DispatchTabsFilesRoute", "commits:c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2"]),
         Screen(id: "I3b", arguments: commits),
         // A hardware keyboard: the composer takes the focus, and the system's keyboard bar shows under it (a touch
@@ -49,8 +46,14 @@ final class IPadFidelityUITests: XCTestCase {
         }),
         Screen(id: "I7", arguments: sample + dev + ["-DispatchTabsSegment", "terminal"]),
         Screen(id: "I8", arguments: touch + claude + ["-DispatchTabsSegment", "chat"], then: { app in
+            let button = app.buttons["Compact sidebar"].firstMatch
+            if button.waitForExistence(timeout: 5) { button.press(forDuration: 1) }
             let hide = app.buttons["Hide sidebar"].firstMatch
             if hide.waitForExistence(timeout: 5) { hide.tap() }
+        }),
+        Screen(id: "I10c", arguments: touch + claude + ["-DispatchTabsSegment", "chat"], then: { app in
+            let button = app.buttons["Compact sidebar"].firstMatch
+            if button.waitForExistence(timeout: 5) { button.tap() }
         }),
         Screen(id: "I6", arguments: sample + claude + ["-DispatchTabsSegment", "files", "-DispatchFilesFolder", "src"], half: true),
         Screen(id: "I6b", arguments: sample + ["-DispatchSpacesMockup", "P1"], half: true),

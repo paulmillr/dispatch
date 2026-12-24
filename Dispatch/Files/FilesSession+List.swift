@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// One line of the outline (F2a): an entry, or what stands in for a folder's entries while they load, when it is
@@ -118,7 +119,7 @@ enum FilesOpenAction: Hashable, Sendable {
                 if base.isEmpty { out += placeholder(.empty, FilesFormatting.empty(hidden: hidden)) }
                 if listing.truncated {
                     out.append(FilesRow(id: FilesRow.placeholderID(.truncated, in: folder), parent: folder, depth: depth,
-                                        kind: .truncated, entry: nil, title: "showing the first 10,000", modified: "",
+                                        kind: .truncated, entry: nil, title: FilesFormatting.truncated(base.count), modified: "",
                                         size: ""))
                 }
                 // A refresh that failed after a good listing: the rows stay, the reason shows under them.
@@ -230,7 +231,8 @@ enum FilesOpenAction: Hashable, Sendable {
 // The list's behaviour on the session: what the outline, header and footer read and the keys they map to it.
 extension FilesSession {
     /// The outline's rows under `root`: listings flattened through the expanded folders, filtered (a match keeps
-    /// its folders) and sorted. `settingHidden` is Settings › Files › Show hidden files.
+    /// its folders) and sorted. `settingHidden` is the default while the tab has
+    /// not chosen (`FilesView.hiddenSetting`).
     func rows(root: String, settingHidden: Bool) -> [FilesRow] {
         FilesRowBuilder().rows(for: self, root: root, hidden: showsHidden(default: settingHidden)).rows
     }
@@ -269,11 +271,10 @@ extension FilesSession {
         }
     }
 
-    /// The detail beside the list shows something of its own: a file's preview, a change's diff, a commit.
+    /// The detail beside the list shows something of its own: a file's preview, a commit (or the uncommitted changes).
     var detailShowing: Bool {
         switch tab {
         case .files: preview != nil
-        case .changes: changesSelection != nil
         case .commits: selectedCommit != nil
         }
     }
@@ -336,7 +337,7 @@ extension FilesSession {
         rows.lazy.filter { $0.isEntry && self.selection.contains($0.id) }.map(\.id).joined(separator: "\n")
     }
 
-    /// ⇧⌘.: this tab's choice overrides the setting.
+    /// ⇧⌘. and the header's eye: this tab's choice overrides the setting.
     func toggleHidden(settingHidden: Bool) {
         showHidden = !showsHidden(default: settingHidden)
     }

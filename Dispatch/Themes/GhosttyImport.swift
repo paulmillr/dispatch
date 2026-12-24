@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Ghostty's settings as Dispatch can take them. Reads the user's config files (and the files they include) as
@@ -46,18 +47,12 @@ enum GhosttyImport {
     /// A theme by its `theme =` value (config/theme.zig): an absolute path, or a name in Ghostty's user themes, then
     /// Dispatch's bundled themes, then an installed Ghostty's own.
     static func theme(named name: String) -> TerminalTheme? {
-        let places: [URL]
-        if name.hasPrefix("/") { places = [URL(fileURLWithPath: name)] }
-        else {
-            guard !name.isEmpty, !name.contains("/") else { return nil }
-            places = [CustomThemes.ghosttyDirectory, System.resources.appendingPathComponent("ghostty/themes"),
-                      URL(fileURLWithPath: "/Applications/Ghostty.app/Contents/Resources/ghostty/themes")]
-                .map { $0.appendingPathComponent(name) }
-        }
-        for url in places {
-            if let text = try? String(contentsOf: url, encoding: .utf8), let theme = TerminalTheme(text: text) { return theme }
-        }
-        return nil
+        func read(_ url: URL) -> TerminalTheme? { (try? String(contentsOf: url, encoding: .utf8)).flatMap { TerminalTheme(text: $0) } }
+        if name.hasPrefix("/") { return read(URL(fileURLWithPath: name)) }
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        return read(CustomThemes.ghosttyDirectory.appendingPathComponent(name))
+            ?? BundledThemes.texts[name].flatMap { TerminalTheme(text: $0) }
+            ?? read(URL(fileURLWithPath: "/Applications/Ghostty.app/Contents/Resources/ghostty/themes").appendingPathComponent(name))
     }
 
     // MARK: Reading
@@ -202,8 +197,7 @@ enum GhosttyImport {
             else if let n = UInt64(bytes) { plan.setScrollback(ImportMapping.scrollback(bytes: n >= UInt64(Int.max) ? nil : Int(n))) }
         } else if let lines = value("scrollback-limit-lines") {
             if lines == "unlimited" { plan.setScrollback(.unlimited) }
-            // Dispatch's own line counts as themselves (its export writes them), others by their size.
-            else if let n = Int(lines) { plan.setScrollback(Scrollback.lineCounts.first { $0.lines == n } ?? ImportMapping.scrollback(lines: n)) }
+            else if let n = Int(lines) { plan.setScrollback(ImportMapping.scrollback(lines: n)) }
         }
         if var command = value("command") {
             // Ghostty 1.2's `direct:` and `shell:` prefixes say how it starts the command.
@@ -220,7 +214,8 @@ enum GhosttyImport {
         if let opacity = value("background-opacity").flatMap(Double.init), opacity.isFinite { plan.setTerminalOpacity(opacity) }
         switch value("clipboard-write") {
         case "deny": plan.setClipboardWrites(false)
-        case "allow", "ask": plan.setClipboardWrites(true)
+        case "allow": plan.setClipboardWrites(true)
+        case "ask": plan.setClipboardWrites(false)
         default: break
         }
         if value("clipboard-read") == "allow" { plan.skipped.append("clipboard-read (programs never read the clipboard)") }

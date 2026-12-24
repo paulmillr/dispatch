@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// One row of a file's diff (M5d): a hunk header, or a line with the number the shared `ToolDocument.lineNumbers`

@@ -16,8 +16,6 @@ final class FidelityUITests: XCTestCase {
     static let screens: [Screen] = {
         let appearance = Dictionary(uniqueKeysWithValues: AppearanceUITests.screens.map { ($0.id, $0) })
         let sample = AppearanceUITests.sample
-        let reviewDiff = sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
-                               "-DispatchTabsFilesMode", "review"]
         func demo(_ id: String) -> Screen { appearance[id] ?? Screen(id: id, environment: ["DISPATCH_MOBILE_CHAT_DEMO": id]) }
         return [
             appearance["M1d"]!,
@@ -58,29 +56,14 @@ final class FidelityUITests: XCTestCase {
             Screen(id: "C2-commit", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFilesMode", "commits", "-DispatchTabsFilesRoute",
                                                   "commits:c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2"]),
-            // Review on mba2's app repository (the sample's three comments): the list, offline, just sent.
-            Screen(id: "H2", arguments: sample + FidelityUITests.review),
-            Screen(id: "S3", arguments: sample + FidelityUITests.review + ["-DispatchTabsFiles", "offline"]),
-            Screen(id: "S4", arguments: sample + FidelityUITests.review + ["-DispatchReviewSent", "YES"]),
-            // Review's diff of Sidebar.tsx on mba2's app repository: the first comment open (R2), lines 45–48 selected
-            // (R3), the composer on them (R4), the outdated comment and the gap (S5).
-            Screen(id: "R2", arguments: reviewDiff + ["-DispatchReviewDiff", "Sidebar.tsx"]),
-            Screen(id: "R3", arguments: reviewDiff + ["-DispatchReviewDiff", "Sidebar.tsx:select"]),
-            Screen(id: "R4", arguments: reviewDiff + ["-DispatchReviewDiff", "Sidebar.tsx:compose"]),
-            Screen(id: "S5", arguments: reviewDiff + ["-DispatchReviewDiff", "Sidebar.tsx:outdated"]),
-            // Review's Create review sheet on mba2's app repository: to claude (R5), the second comment swiped open (R5b),
-            // and from the dev tab, which runs no agent (R5c).
-            Screen(id: "R5", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
-                                                  "-DispatchTabsFilesMode", "review", "-DispatchReviewSheet", "agent"]),
-            Screen(id: "R5b", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files",
-                                                   "-DispatchTabsFilesMode", "review", "-DispatchReviewSheet", "swipe"]),
-            Screen(id: "R5c", arguments: sample + ["-DispatchTabsShow", "tab:herdr:app:2", "-DispatchTabsSegment", "files",
-                                                   "-DispatchTabsFilesMode", "review", "-DispatchReviewSheet", "noagent"]),
+            // Commits' first row opened: the uncommitted changes as a commit (C2b), and Commits offline (S3).
+            Screen(id: "C2b", arguments: sample + FidelityUITests.commits + ["-DispatchTabsFilesRoute", "commits:uncommitted"]),
+            Screen(id: "S3", arguments: sample + FidelityUITests.commits + ["-DispatchTabsFiles", "offline"]),
         ] + hostStats
     }()
 
-    /// The claude tab's Files segment on Review.
-    static let review = ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "review"]
+    /// The claude tab's Files segment on Commits.
+    static let commits = ["-DispatchTabsShow", "tab:herdr:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits"]
 
     /// The host stats screens (W1a–W7, I5) on the simulator demo's mba2 (`HostStatsDemo`'s launch arguments); their
     /// renders are the mockup app's shots (`mockups/shots/<ID>-<name>-<scheme>.png`).

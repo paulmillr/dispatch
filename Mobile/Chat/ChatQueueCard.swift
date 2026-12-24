@@ -58,7 +58,7 @@ struct ChatQueuedBubbles: View {
         if !held, session.canSendNow(row) {
             Button { session.sendQueuedNow(row) } label: {
                 Text("Send Now")
-                if session.working { Text("Interrupts the current turn") }
+                if session.turnRunning { Text("Interrupts the current turn") }
                 Image(systemName: "arrow.up.circle")
             }
         }
@@ -95,7 +95,7 @@ struct ChatQueuedBubbles: View {
             }
             .padding(.horizontal, 6)
         } else {
-            ChatCaption(text: "\(queued) · " + (session.working ? "sends after this turn" : "sends next"), trailing: true)
+            ChatCaption(text: "\(queued) · " + (session.turnRunning ? "sends after this turn" : "sends next"), trailing: true)
         }
     }
 

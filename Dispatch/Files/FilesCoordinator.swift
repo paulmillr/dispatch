@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// What a tab shows: its terminal, the agent's chat, or files. A presentation choice only: the shell keeps
@@ -17,6 +18,8 @@ enum TabMode: String, Hashable, Sendable {
     /// The preview width last chosen on any tab: every tab without a width of its own lays out at it
     /// (`previewPreference`), so it reaches tabs whose session existed before the choice. In memory only.
     var lastPreviewWidth: CGFloat?
+    /// The commit summary's height last chosen on any tab (`detailSummaryPreference`), as `lastPreviewWidth`.
+    var lastDetailSummaryHeight: CGFloat?
     /// Closed tabs' views, oldest first, for Restore (FilesCoordinator+Restore.swift).
     @ObservationIgnored var retainedViews: [UUID: RetainedTabView] = [:]
     @ObservationIgnored var retainedOrder: [UUID] = []
@@ -50,6 +53,19 @@ enum TabMode: String, Hashable, Sendable {
     /// the default rule.
     func previewPreference(for session: FilesSession) -> CGFloat? { session.previewWidth ?? lastPreviewWidth }
 
+    /// A drag on the line between a commit's summary and its diff (nil, its double-click: the default again), remembered
+    /// for the tabs that have not chosen one.
+    func chooseDetailSummaryHeight(_ height: CGFloat?, for session: FilesSession) {
+        if session.detailSummaryHeight != height { session.detailSummaryHeight = height }
+        if lastDetailSummaryHeight != height { lastDetailSummaryHeight = height }
+    }
+
+    /// The height `GitCommitDetailStack` gives the summary at most: the tab's own choice, else the last one made
+    /// anywhere, else nil for the default.
+    func detailSummaryPreference(for session: FilesSession) -> CGFloat? {
+        session.detailSummaryHeight ?? lastDetailSummaryHeight
+    }
+
     func isShowing(_ id: UUID) -> Bool { sessions[id]?.visible == true }
 
     func mode(for id: UUID) -> TabMode {
@@ -72,6 +88,7 @@ enum TabMode: String, Hashable, Sendable {
         case .files:
             guard isShowing(id) || canShowFiles(id) else { return }
             let files = session(for: id)
+            if !files.visible { files.cameFrom = chat?.sessions[id]?.showChat == true ? .chat : .terminal }
             if let chat, let session = chat.sessions[id], session.showChat {
                 chat.setChatVisible(false, session: session, reason: "files")
                 // The user left chat: discovery must not bring it back over the terminal once files closes.
@@ -103,9 +120,24 @@ enum TabMode: String, Hashable, Sendable {
         }
     }
 
-    /// ⇧⌘F: files from any mode, the terminal from files.
-    func toggleFiles(_ id: UUID) {
-        switchMode(id, to: isShowing(id) ? .terminal : .files)
+    /// ⇧⌘F: the Files tab from any mode (from Commits too, and never the Commits tab a tab last showed); from the Files
+    /// tab, back to the mode files was entered from (`leaveFiles`).
+    func toggleFiles(_ id: UUID) { toggle(id, tab: .files) }
+
+    /// ⇧⌘L: the Commits tab from any mode (from the Files tab too), and from it back as ⇧⌘F goes back.
+    func toggleCommits(_ id: UUID) { toggle(id, tab: .commits) }
+
+    private func toggle(_ id: UUID, tab: FilesTab) {
+        if isShowing(id), existing(id)?.tab == tab { return leaveFiles(id) }
+        showFiles(id, tab: tab)
+    }
+
+    /// Files closes to the mode it was entered from: chat when it came from chat and chat can still show, else the
+    /// terminal.
+    func leaveFiles(_ id: UUID) {
+        guard isShowing(id) else { return }
+        let back = existing(id)?.cameFrom == .chat && chatAvailable(id) ? TabMode.chat : .terminal
+        switchMode(id, to: back)
     }
 
     /// ⇧⌘C: chat from any mode (from files too), the terminal from chat.
@@ -115,7 +147,7 @@ enum TabMode: String, Hashable, Sendable {
         chat.toggle(id)
     }
 
-    /// ⌃⌘3–5, ⇧⌘U, ⇧⌘L and the mode button's menu: files on one of its tabs, from any mode. Changes and Commits need a
+    /// ⌃⌘3–4, ⇧⌘L and the mode button's menu: files on one of its tabs, from any mode. Commits needs a
     /// repository (or one still resolving: the tab falls back to Files if there is none); outside one nothing changes.
     func showFiles(_ id: UUID, tab: FilesTab) {
         guard isShowing(id) || canShowFiles(id) else { return }
@@ -153,7 +185,7 @@ enum TabMode: String, Hashable, Sendable {
     /// Settings › Features › Files.
     var enabled: Bool { TerminalRuntime.shared.preferences.filesEnabled }
 
-    /// Double ⌃D anywhere in files mode (the list, Review, Commits, a preview), as chat's: an idle agent that can quit
+    /// Double ⌃D anywhere in files mode (the list, Commits, a preview), as chat's: an idle agent that can quit
     /// closes the tab and quits; anything else shows the terminal.
     func exitFromFiles(_ id: UUID) {
         if let chat, let agent = chat.sessions[id], chat.quitCommand(agent) != nil { return chat.quitFromChat(agent) }
@@ -189,11 +221,8 @@ enum TabMode: String, Hashable, Sendable {
 
     // Hooks the files view calls.
 
-    /// The shell printed a prompt: the visible files view refreshes once, and the sidebar reads that space's branch.
-    func shellPrompted(_ id: UUID) {
-        shellPromptedNow(id)
-        SpaceBranchPrompts.shared.prompted(id)
-    }
+    /// The shell printed a prompt: the visible files view refreshes once.
+    func shellPrompted(_ id: UUID) { shellPromptedNow(id) }
     /// ⌘R: list the root and the expanded folders again now.
     func refresh(_ id: UUID) { refreshNow(id) }
     // changeDirectory(_:to:) lives in FilesCoordinator+Terminal.swift, paste(_:) in

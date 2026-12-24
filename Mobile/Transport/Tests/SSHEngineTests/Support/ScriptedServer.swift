@@ -405,6 +405,24 @@ final class ScriptedServer {
       let key = P521.KeyAgreement.PrivateKey()
       let shared = try key.sharedSecretFromKeyAgreement(with: try P521.KeyAgreement.PublicKey(x963Representation: clientValue))
       return (Array(key.publicKey.x963Representation), shared.withUnsafeBytes { SecretBytes.mpint(magnitude: $0) })
+    case .mlkem768P256:
+      guard clientValue.count == 1184 + 65 else { throw Failure(description: "C_INIT size") }
+      let kem = try MLKEM768.PublicKey(rawRepresentation: clientValue.prefix(1184)).encapsulate()
+      let key = P256.KeyAgreement.PrivateKey()
+      let peer = try P256.KeyAgreement.PublicKey(x963Representation: clientValue.suffix(65))
+      let shared = try key.sharedSecretFromKeyAgreement(with: peer)
+      let input = kem.sharedSecret.withUnsafeBytes { Array($0) } + shared.withUnsafeBytes { Array($0) }
+      let encoded = SHA256.hash(data: input).withUnsafeBytes { SecretBytes.string($0) }
+      return (Array(kem.encapsulated) + Array(key.publicKey.x963Representation), encoded)
+    case .mlkem1024P384:
+      guard clientValue.count == 1568 + 97 else { throw Failure(description: "C_INIT size") }
+      let kem = try MLKEM1024.PublicKey(rawRepresentation: clientValue.prefix(1568)).encapsulate()
+      let key = P384.KeyAgreement.PrivateKey()
+      let peer = try P384.KeyAgreement.PublicKey(x963Representation: clientValue.suffix(97))
+      let shared = try key.sharedSecretFromKeyAgreement(with: peer)
+      let input = kem.sharedSecret.withUnsafeBytes { Array($0) } + shared.withUnsafeBytes { Array($0) }
+      let encoded = SHA384.hash(data: input).withUnsafeBytes { SecretBytes.string($0) }
+      return (Array(kem.encapsulated) + Array(key.publicKey.x963Representation), encoded)
     case .mlkem768x25519:
       guard clientValue.count == 1184 + 32 else { throw Failure(description: "C_INIT size") }
       let encapsulation = try MLKEM768.PublicKey(rawRepresentation: clientValue[0..<1184]).encapsulate()

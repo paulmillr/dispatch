@@ -5,7 +5,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ClaudeQuestionTests: XCTestCase {
+final class ClaudeQuestionTests: RecordedCase {
     /// The helper's questionnaire: one choice question, the first option with a preview.
     private func questions() -> ClaudeQuestions {
         ClaudeQuestions([.init(text: "Which example?", header: "Example", options: [
@@ -49,7 +49,7 @@ final class ClaudeQuestionTests: XCTestCase {
     func testQuestionFormNativeEventDelivery() async throws {
         try DesktopTestSupport.requireUnlocked()
         let previousPointer = CGEvent(source: nil)?.location
-        defer { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } }
+        defer { AppReplay.retire { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } } }
         AppFont.register()
         let approval = PendingApproval(key: "native-form", operation: "AskUserQuestion", questions: questions()) { _ in }
         let draft = try XCTUnwrap(approval.questionDraft)
@@ -59,7 +59,7 @@ final class ClaudeQuestionTests: XCTestCase {
         window.contentView = NSHostingView(rootView: ChatPermissionCard(approval: approval, openTerminal: {})
             .padding(24).background(Color.black))
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         try await click("Swift", draft: draft, in: window)
         try await TestSupport.eventually { draft.answers["Which example?"] == "Swift" }
         try await click("Send answers", draft: draft, in: window)
@@ -70,10 +70,10 @@ final class ClaudeQuestionTests: XCTestCase {
 
     func testRealLocalQuestionsChoicesCustomTextSkipAndRevocation() async throws {
         let restore = TestSupport.preserveRuntime()
-        defer { restore() }
+        defer { AppReplay.retire { restore() } }
         try DesktopTestSupport.requireUnlocked()
         let previousPointer = CGEvent(source: nil)?.location
-        defer { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } }
+        defer { AppReplay.retire { if let previousPointer { CGWarpMouseCursorPosition(previousPointer) } } }
         let fm = FileManager.default
         let claude = try XCTUnwrap([TestSupport.tool("claude")].first { fm.isExecutableFile(atPath: $0) })
         let state = System.temporary.appendingPathComponent("dispatch-claude-questions-" + System.uuid().uuidString)
@@ -81,14 +81,14 @@ final class ClaudeQuestionTests: XCTestCase {
         let server = Process(); server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         server.arguments = [script, "serve", "--state", state.path, "--delay", "0"]
         server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
-        let child = try System.Child(server)
-        defer { child.stop(); print("Claude question fixture: " + state.path) }
-        try await TestSupport.eventually { System.exists(state.appendingPathComponent("endpoint.json")) }
+        let child = try await System.Child(server)
+        defer { await AppReplay.retire { await child.stop(); print("Claude question fixture: " + state.path) } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
         let runtime = TerminalRuntime.shared, controller = AppDelegate(), previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
         try await TestSupport.integrations(["claude"], enabled: true, chat: runtime.chat)
         let chat = runtime.chat
-        defer { chat.setHelperIntegration("claude", enabled: false) }
+        defer { AppReplay.retire { chat.setHelperIntegration("claude", enabled: false) } }
         runtime.workspace = controller.workspace; runtime.start(preferences: Preferences())
         let workspace = controller.workspace; workspace.defaultDirectory = state.appendingPathComponent("work").path
         workspace.onCloseTabs = { runtime.close($0) }; workspace.newSpace()
@@ -97,7 +97,7 @@ final class ClaudeQuestionTests: XCTestCase {
         window.acceptsMouseMovedEvents = true
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
         do {
         let id = try XCTUnwrap(workspace.activeSurfaceID)
         try await TestSupport.eventually { runtime.views[id]?.surface != nil }
@@ -105,7 +105,7 @@ final class ClaudeQuestionTests: XCTestCase {
         defer { print("Claude question state: \(session.status ?? "none") / \(session.submissionFailure ?? "none")\n\(terminal.agentMenuScreen)") }
         session.manualViewChoice = true
         // Claude reads the configuration the helper installed its integration into (the test home's).
-        try TestSupport.trustClaudeWorkspace(state.appendingPathComponent("work"), config: System.home.appendingPathComponent(".claude"))
+        try await TestSupport.trustClaudeWorkspace(state.appendingPathComponent("work"), config: System.home.appendingPathComponent(".claude"))
         TerminalTestSupport.send(["python3", script, "launch", "--state", state.path, "--claude", claude, "--integration", "--hooks",
             "--config", System.home.appendingPathComponent(".claude").path].map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
         try await TestSupport.eventually(timeout: .seconds(15)) {

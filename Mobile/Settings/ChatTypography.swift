@@ -1,10 +1,9 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
-/// Chat's font (Settings, Chat, Font, G3): the Mac's choices (`ChatFont`, the same names). iOS has no Comic Sans:
+/// Chat's font (Settings, Chat, Font, G3): the Mac's choices (`ChatFontChoice`, the same names). iOS has no Comic Sans:
 /// Chalkboard SE, its system font in that hand, stands in. Latin Modern is bundled (`TermFonts`).
-typealias MobileChatFont = ChatFontChoice
-
 extension ChatFontChoice {
 
     /// The system font's own designs; nil for fonts drawn by name. San Francisco draws in SF Rounded, whose missing
@@ -60,19 +59,19 @@ enum ChatTextSize: String, CaseIterable, Identifiable, Sendable {
 /// How chat draws its text: the font and size Settings chose, and the terminal's font for code blocks and paths.
 /// The root sets it from the defaults (`mobileAppearance()`); bubbles (`ChatBubble`) and markdown code blocks read it.
 struct ChatTypography: Equatable, Sendable {
-    var font = MobileChatFont.system
+    var font = ChatFontChoice.system
     var size = ChatTextSize.standard
     var terminalFont = TerminalFont.sourceCodePro
     /// Settings' line spacing, shared with the terminal.
     var lineSpacing = LineSpacing.normal
 
-    init(font: MobileChatFont = .system, size: ChatTextSize = .standard, terminalFont: TerminalFont = .sourceCodePro,
+    init(font: ChatFontChoice = .system, size: ChatTextSize = .standard, terminalFont: TerminalFont = .sourceCodePro,
          lineSpacing: LineSpacing = .normal) {
         (self.font, self.size, self.terminalFont, self.lineSpacing) = (font, size, terminalFont, lineSpacing)
     }
 
     init(_ defaults: UserDefaults) {
-        font = defaults.string(forKey: MobileSettings.chatFontKey).flatMap(MobileChatFont.init(rawValue:)) ?? .system
+        font = defaults.string(forKey: MobileSettings.chatFontKey).flatMap(ChatFontChoice.init(rawValue:)) ?? .system
         size = defaults.string(forKey: MobileSettings.chatTextSizeKey).flatMap(ChatTextSize.init(rawValue:)) ?? .standard
         terminalFont = TerminalFont.named(defaults.string(forKey: MobileSettings.terminalFontKey))
         lineSpacing = defaults.string(forKey: MobileSettings.lineSpacingKey).flatMap(LineSpacing.init(rawValue:)) ?? .normal
@@ -82,7 +81,7 @@ struct ChatTypography: Equatable, Sendable {
     var bodySpacing: CGFloat { lineSpacing.chatSpacing(normal: 2, size: size.points) }
 
     /// The family a font choice draws in: nil for the system font's designs.
-    func family(_ choice: MobileChatFont) -> String? {
+    func family(_ choice: ChatFontChoice) -> String? {
         switch choice {
         case .system, .newYork: nil
         case .sameAsCode: terminalFont.name
@@ -93,7 +92,7 @@ struct ChatTypography: Equatable, Sendable {
     /// The bubbles' text: the chosen font at the chosen style, scaling with Dynamic Type.
     var body: Font { drawn(font) }
 
-    func drawn(_ choice: MobileChatFont) -> Font {
+    func drawn(_ choice: ChatFontChoice) -> Font {
         guard let family = family(choice) else { return .system(size.style, design: choice.systemDesign ?? .default) }
         MobileFonts.register()
         return .custom(family, size: size.points * choice.sizeScale, relativeTo: size.style)

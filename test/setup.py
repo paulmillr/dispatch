@@ -453,11 +453,11 @@ class BuildEntryPointTests(unittest.TestCase):
             expected = ['tests --list ' + option] + (['tests ' + option] if status == 0 else [])
             self.assertEqual((code, calls, (self.root / 'build').exists()), (status, expected, False))
         code, calls = self.invoke('root', '--test', 'ChatTests')
-        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup unset', 'tools', 'generate', 'generate', 'tests ChatTests']))
+        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup unset', 'tools', 'generate', 'tests ChatTests']))
         code, calls = self.invoke('root', '--test', 'ChatTests', TOOLS_EXIT='9')
         self.assertEqual((code, calls), (9, ['tests --list ChatTests', 'setup unset', 'tools']))
         code, calls = self.invoke('root', '--test', 'ChatTests', DISPATCH_SETUP_OFFLINE='1')
-        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup 1', 'tools', 'generate', 'generate', 'tests ChatTests']))
+        self.assertEqual((code, calls), (0, ['tests --list ChatTests', 'setup 1', 'tools', 'generate', 'tests ChatTests']))
 
     def testOfflineOverrideIsPreservedInBothModes(self):
         for args in ((), ('--prod',)):
@@ -817,6 +817,37 @@ class ConsentTests(unittest.TestCase):
         patcher = patch.dict(os.environ, {}, clear=True)
         patcher.start(); self.addCleanup(patcher.stop)
 
+    def testSetupPlansNoCratesForTheMacOrTheIphone(self):
+        # The helper takes no package from a registry (scripts/helper_lock.py; user 20 Dec: no dependencies in Rust), so
+        # setup downloads the project generator and the toolchain only: nothing more to approve for the helper, on the
+        # Mac or for --mobile, whose XCFramework is built and never fetched (no russh either: user 18 Nov).
+        scripts = {'setup-build-tools': Mock(), 'setup-ssh-rust': Mock(available=Mock(return_value=True))}
+        with patch.object(consent, 'load_script', side_effect=scripts.__getitem__):
+            self.assertEqual(consent.plan(), [])
+        for component in ('helper-crates', 'ssh-engine'):
+            with self.assertRaises(KeyError):
+                consent.describe(component)
+        self.assertFalse(hasattr(consent.load_script('setup_mobile'), 'downloads'))
+
+    def testTheHelpersLockFilesNameOnlyItsOwnPackages(self):
+        import helper_lock
+        self.assertEqual(helper_lock.foreign(), [], 'this checkout')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'helper/ssh').mkdir(parents=True)
+            (root / 'helper/target/debug').mkdir(parents=True)
+            (root / 'helper/Cargo.lock').write_text('[[package]]\nname = "dispatch-helper"\nversion = "0.1.0"\n')
+            # Build output is not the helper's.
+            (root / 'helper/target/debug/Cargo.lock').write_text(
+                '[[package]]\nname = "left-over"\nversion = "1.0.0"\nsource = "registry+https://index.example"\n')
+            helper_lock.check(root)
+            (root / 'helper/ssh/Cargo.lock').write_text(
+                '[[package]]\nname = "dispatch-protocol-ssh"\nversion = "0.1.0"\n\n'
+                '[[package]]\nname = "libc"\nversion = "0.2.191"\nsource = "registry+https://index.example"\n')
+            self.assertEqual(helper_lock.foreign(root), [('helper/ssh/Cargo.lock', 'libc', 'registry+https://index.example')])
+            with self.assertRaisesRegex(SystemExit, 'helper/ssh/Cargo.lock: libc'):
+                helper_lock.check(root)
+
     def testOnePromptListsEntirePlanBeforeReadingAnswer(self):
         output = io.StringIO()
         components = ['xcodegen', 'rust']
@@ -867,73 +898,44 @@ class ConsentTests(unittest.TestCase):
     def testFreshPlanIsLocalOnly(self):
         tools = Mock()
         tools.resolve.side_effect = RuntimeError('Missing compatible tool')
-        rust, mobile = Mock(), Mock()
+        rust = Mock()
         rust.available.return_value = False
-        mobile.downloads.return_value = True
-        mobile.enabled.return_value = True
-        # The Mac app's project has no iPhone package: only --mobile prepares its russh engine.
-        with patch.object(consent, 'load_script', side_effect=[tools, rust, mobile]):
+        with patch.object(consent, 'load_script', side_effect=[tools, rust]):
             self.assertEqual(consent.plan(), ['xcodegen', 'rust'])
-            mobile.downloads.assert_not_called()
-        with patch.object(consent, 'load_script', side_effect=[tools, rust, mobile]):
-            self.assertEqual(consent.plan(mobile=True), ['xcodegen', 'rust', 'ssh-engine'])
             for call in tools.resolve.call_args_list:
                 self.assertTrue(call.kwargs['offline'])
-        # Without DISPATCH_RUSSH=1 the iPhone app's SSH engine is the Swift one: nothing to fetch for it.
-        mobile.downloads.reset_mock()
-        mobile.enabled.return_value = False
-        with patch.object(consent, 'load_script', side_effect=[tools, rust, mobile]):
-            self.assertEqual(consent.plan(mobile=True), ['xcodegen', 'rust'])
-            mobile.downloads.assert_not_called()
-
-    def testTheRusshSwitchIsDispatchRussh(self):
-        mobile = consent.load_script('setup_mobile')
-        self.assertFalse(mobile.enabled({}))
-        self.assertFalse(mobile.enabled({'DISPATCH_RUSSH': '0'}))
-        self.assertTrue(mobile.enabled({'DISPATCH_RUSSH': '1'}))
-        # Without it, setup prepares nothing for the iPhone's SSH engine (no toolchain run, no build).
-        with patch.dict(os.environ, {}, clear=False), patch.object(mobile.subprocess, 'run') as run:
-            os.environ.pop('DISPATCH_RUSSH', None)
-            mobile.ensure(offline=True)
-            run.assert_not_called()
-        rust = consent.load_script('setup-ssh-rust')
-        self.assertNotIn('aarch64-apple-ios', rust.targets({}))
-        self.assertIn('aarch64-apple-ios-sim', rust.targets({'DISPATCH_RUSSH': '1'}))
-        self.assertIn('x86_64-unknown-linux-musl', rust.targets({}))
 
     def testWarmPlanHasNothingToApprove(self):
-        tools, rust, mobile = Mock(), Mock(), Mock()
+        tools, rust = Mock(), Mock()
         rust.available.return_value = True
-        mobile.downloads.return_value = False
-        mobile.enabled.return_value = True
-        with patch.object(consent, 'load_script', side_effect=[tools, rust, mobile]):
-            self.assertEqual(consent.plan(mobile=True), [])
+        with patch.object(consent, 'load_script', side_effect=[tools, rust]):
+            self.assertEqual(consent.plan(), [])
             self.assertEqual(tools.resolve.call_args_list, [call('xcodegen', offline=True)])
 
-    def testStaleEngineWithCachedCratesBuildsWithoutConsent(self):
-        # `setup.sh --mobile` prepares it before Xcode resolves the iPhone package, offline when it can.
+    def testAStaleEngineIsBuiltWithoutFetchingAnything(self):
+        # `setup.sh --mobile` prepares it before Xcode resolves the iPhone package. The helper has no crate to fetch, so
+        # the build is the same online and offline: the toolchain, then build-mobile-ssh.py, which takes no --fetch.
         mobile = consent.load_script('setup_mobile')
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(mobile, 'current', return_value=False), \
-                patch.object(mobile, 'russh', return_value=True), \
-                patch.object(mobile, 'CARGO', Path(directory) / 'cargo'):
-            self.assertTrue(mobile.downloads())
-            (Path(directory) / 'cargo').touch()
-            with patch.object(mobile.subprocess, 'run', return_value=Mock(returncode=0)) as run:
-                self.assertFalse(mobile.downloads())
-                self.assertEqual(run.call_args.args[0][1:], ['fetch', '--locked', '--offline'])
-        with patch.object(mobile, 'current', return_value=True), patch.object(mobile, 'russh_ready', return_value=True):
-            self.assertFalse(mobile.downloads())
-        # A current framework still needs the patched russh staged (Cargo.toml names it by path): its crate is a download.
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(mobile, 'current', return_value=True), \
-                patch.object(mobile, 'russh_ready', return_value=False), \
-                patch.object(mobile, 'CARGO', Path(directory) / 'cargo'):
-            (Path(directory) / 'cargo').touch()
-            with patch.object(mobile, 'russh', return_value=False):
-                self.assertTrue(mobile.downloads())
-            with patch.object(mobile, 'russh', return_value=True):
-                self.assertFalse(mobile.downloads())
+        for offline in (False, True):
+            with patch.object(mobile, 'current', return_value=False), patch.object(mobile.subprocess, 'run') as run:
+                mobile.ensure(offline=offline)
+            commands = [[Path(argument).name for argument in ran.args[0][1:]] for ran in run.call_args_list]
+            self.assertEqual(commands, [['setup-ssh-rust.py'] + (['--offline'] if offline else []), ['build-mobile-ssh.py']])
+        # A current framework needs nothing else.
+        with patch.object(mobile, 'current', return_value=True), patch.object(mobile.subprocess, 'run') as run:
+            mobile.ensure(offline=True)
+            self.assertEqual(len(run.call_args_list), 1)
+        # One made for the simulator is not the phone's: Xcode refuses it before the phase that would rebuild it.
+        with tempfile.TemporaryDirectory() as directory:
+            framework = Path(directory)
+            (framework / 'ios-arm64-simulator').mkdir()
+            self.assertFalse(mobile.has('iphoneos', framework))
+            self.assertTrue(mobile.has('iphonesimulator', framework))
+            self.assertTrue(mobile.has(None, framework))
+        with patch.object(mobile, 'current', return_value=True), patch.object(mobile, 'has', return_value=False), \
+                patch.object(mobile.subprocess, 'run') as run, patch.dict(os.environ, {'DISPATCH_MOBILE_PLATFORM': 'iphoneos'}):
+            mobile.ensure(offline=True)
+            self.assertIn('iphoneos', run.call_args_list[-1].args[0])
 
     def testStandaloneToolDeclinePreventsDownloads(self):
         with tempfile.TemporaryDirectory() as directory, \

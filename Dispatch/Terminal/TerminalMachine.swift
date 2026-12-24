@@ -9,15 +9,16 @@ enum TerminalMachine: Equatable, Codable, Sendable {
     #if canImport(AppKit)
     /// Where ssh to this machine runs (`SSHShell.workingDirectory`); nil for this Mac or when unknown.
     var sshDirectory: String? {
-        guard case .ssh(let shell) = self else { return nil }
-        return shell.workingDirectory
+        get async {
+            guard case .ssh(let shell) = self else { return nil }
+            return await shell.workingDirectory
+        }
     }
 
     /// What a new terminal on this machine runs; nil = this Mac's login shell.
-    /// `askpass`: the restored tab logging in again, whose ssh asks through the reconnect strip (`SSHAskpass`).
-    func command(running remote: String? = nil, askpass: UUID? = nil) -> String? {
+    func command(running remote: String? = nil) -> String? {
         guard case .ssh(let shell) = self else { return remote }
-        return shell.command(running: remote, askpass: askpass)
+        return shell.command(running: remote)
     }
     #endif
 }
@@ -26,10 +27,7 @@ struct SSHShell: Equatable, Codable, Sendable {
     let executable: String
     let options: [String]
     let destination: String
-    /// The local folder `ssh` was typed in (absolute), when the launcher knew it. OpenSSH resolves relative paths from the
-    /// working directory: `-F ./config`, `-i key`, a configuration's own `IdentityFile key`, `ProxyCommand ./proxy`,
-    /// `Match exec`. Reconnect, its configuration check and a clone run ssh from here; nil: as before (the account home
-    /// for a login, the app's own directory for `ssh -G`). Saved with the connection, like a local tab's directory.
+    /// The local folder ssh was typed in: relative configuration, identity and proxy paths resolve from here.
     var directory: String? = nil
 
     init(destination: String, options: [String] = [], executable: String = "/usr/bin/ssh", directory: String? = nil) {
@@ -57,22 +55,21 @@ struct SSHShell: Equatable, Codable, Sendable {
         return result
     }
     #if canImport(AppKit)
-    /// `directory` while it still exists (an observation): ssh for a connection typed in a folder since removed runs as
-    /// before rather than not at all (a configuration with absolute paths needs no folder).
+    /// A removed folder falls back to the previous working directory, as an unknown folder did.
     var workingDirectory: String? {
-        guard let directory, System.exists(URL(fileURLWithPath: directory, isDirectory: true)) else { return nil }
-        return directory
+        get async {
+            guard let directory, await System.exists(URL(fileURLWithPath: directory, isDirectory: true)) else { return nil }
+            return directory
+        }
     }
 
-    /// The command a terminal runs for this connection (running `remote` there instead of a shell):
-    /// through the app's ssh launcher, so it is attributed like ssh typed in a terminal, with this
-    /// exact ssh executable. A clone runs from the original's folder (`directory`, `DISPATCH_SSH_DIRECTORY`; the launcher
-    /// stays where it is when the folder is gone), so its relative paths resolve alike.
-    func command(running remote: String? = nil, askpass: UUID? = nil) -> String {
-        (["/usr/bin/env", "DISPATCH_SSH_EXECUTABLE=" + executable] + (directory.map { ["DISPATCH_SSH_DIRECTORY=" + $0] } ?? [])
-            + (askpass.map { ["DISPATCH_SSH_ASKPASS=" + $0.uuidString] } ?? [])
-            + [System.executable.path, "--ssh-launch"] + arguments + (remote.map { [$0] } ?? []))
-            .map(HerdrLaunch.quote).joined(separator: " ")
+    /// The command a terminal runs for this connection (running `remote` there instead of a shell): this login as an
+    /// ordinary `ssh` typed in a terminal, which the terminal's shell runs as the helper's ssh (a host typed in a pane),
+    /// with the same options. A clone runs from the original's folder (`DISPATCH_SSH_DIRECTORY`).
+    func command(running remote: String? = nil) -> String {
+        let command = (["ssh"] + (arguments + (remote.map { [$0] } ?? [])).map(HerdrLaunch.quote)).joined(separator: " ")
+        guard let directory else { return command }
+        return (["/usr/bin/env", "DISPATCH_SSH_DIRECTORY=" + directory]).map(HerdrLaunch.quote).joined(separator: " ") + " " + command
     }
     #endif
 

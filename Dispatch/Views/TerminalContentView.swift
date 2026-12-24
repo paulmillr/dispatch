@@ -168,6 +168,9 @@ struct TerminalContentView: View {
                             if let floatingLayout { LayoutPicker(space: floatingLayout, workspace: workspace) }
                         }) : nil)
                         .padding(.top, glassInset)
+                        // Its list, previews and commits are AppKit views that take the click, so no SwiftUI tap sees
+                        // it: a click anywhere in an unfocused pane's Files focuses the pane, and still lands.
+                        .background(PaneClickFocus(active: !focused) { workspace.selectSurface(tab.id) })
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
                         .zIndex(1)
                 }
@@ -366,4 +369,43 @@ private struct AgentLaunchCover: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("agent-launch-cover")
     }
+}
+
+/// Focuses a pane on a mouse-down anywhere in its area, whatever view under it takes the click (Files' outline, text and
+/// hex previews, Git's commits: AppKit views whose own mouse handling SwiftUI's taps never see). Only while `active`
+/// (the pane not focused) does it watch the window's clicks; it never takes them, so the click still selects a row.
+private struct PaneClickFocus: NSViewRepresentable {
+    let active: Bool
+    let focus: () -> Void
+
+    func makeNSView(context: Context) -> PaneClickFocusView { PaneClickFocusView() }
+    func updateNSView(_ view: PaneClickFocusView, context: Context) {
+        view.focus = focus
+        view.active = active
+    }
+    static func dismantleNSView(_ view: PaneClickFocusView, coordinator: ()) { view.active = false }
+}
+
+final class PaneClickFocusView: NSView {
+    var focus: (() -> Void)?
+    private var monitor: Any?
+    var active = false {
+        didSet {
+            guard active != oldValue else { return }
+            if active {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+                    if let self, let window = self.window, event.window === window, !self.isHiddenOrHasHiddenAncestor,
+                       self.convert(self.bounds, to: nil).contains(event.locationInWindow) {
+                        self.focus?()
+                    }
+                    return event
+                }
+            } else if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    isolated deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 }

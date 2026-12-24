@@ -69,13 +69,16 @@ final class IPadUITests: XCTestCase {
         return false
     }
 
-    /// The sidebar's filter menu (`PadFilterMenu`): its value starts with the filter's name.
-    private func filter(_ app: XCUIApplication) -> XCUIElement { app.buttons["Filter"].firstMatch }
+    /// Waits until the sidebar's title (`PadSectionSwitch`) names `section`.
+    private func waitForSection(_ app: XCUIApplication, _ section: String) -> Bool {
+        app.buttons.matching(identifier: "pad-section").matching(NSPredicate(format: "label == %@", section)).firstMatch
+            .waitForExistence(timeout: 5)
+    }
 
     /// The strip's mode button (`PadModeButton`): its value names the shown mode ("Chat selected").
     private func modeButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["tab-mode-button"] }
 
-    /// Shows `title` (Terminal, Chat, Files, Review, Commits) from the mode button's menu.
+    /// Shows `title` (Terminal, Chat, Files, Commits) from the mode button's menu.
     private func choose(_ app: XCUIApplication, _ title: String) {
         modeButton(app).tap()
         let item = app.buttons[title].firstMatch
@@ -115,15 +118,15 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(row.waitForSelection(), "Rotating back keeps the tab")
     }
 
-    /// ⌘1 and ⌘2 set the sidebar's filter (All, Agents); ⌘, opens Settings and ⌘/ Keyboard Shortcuts as form sheets;
+    /// ⌘1 and ⌘2 switch the sidebar between Spaces and Agents; ⌘, opens Settings and ⌘/ Keyboard Shortcuts as form sheets;
     /// nothing opens over a sheet; ⌥⌘N opens New chat.
     func testSectionAndSheetShortcuts() throws {
         let app = launch()
         wait(dispatchRow(app))
         app.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(filter(app).waitForValue(prefix: "Agents"), "⌘2: Agents")
+        XCTAssertTrue(waitForSection(app, "Agents"), "⌘2: Agents")
         app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(filter(app).waitForValue(prefix: "All"), "⌘1: All")
+        XCTAssertTrue(waitForSection(app, "Spaces"), "⌘1: Spaces")
 
         app.typeKey(",", modifierFlags: .command)
         let settings = app.navigationBars["Settings"]
@@ -190,7 +193,7 @@ final class IPadUITests: XCTestCase {
         let app = launch()
         let row = dispatchRow(app)
         wait(row)
-        let hide = app.buttons["Hide sidebar"], show = app.buttons["Show sidebar"]
+        let column = app.buttons["Compact sidebar"], show = app.buttons["Show sidebar"]
         app.typeKey("s", modifierFlags: [.command, .control])
         XCTAssertTrue(row.isHittable, "No tab: the sidebar is all there is")
 
@@ -214,12 +217,12 @@ final class IPadUITests: XCTestCase {
         app.typeKey("s", modifierFlags: [.command, .control])
         wait(show)
         app.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(filter(app).waitForValue(prefix: "Agents"), "⌘2 brings the sidebar back on Agents")
-        XCTAssertTrue(hide.isHittable)
+        XCTAssertTrue(waitForSection(app, "Agents"), "⌘2 brings the sidebar back on Agents")
+        XCTAssertTrue(column.isHittable)
         app.typeKey("s", modifierFlags: [.command, .control])
         wait(show)
         app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(filter(app).waitForValue(prefix: "All"), "⌘1 on All")
+        XCTAssertTrue(waitForSection(app, "Spaces"), "⌘1 on Spaces")
         XCTAssertTrue(row.waitForHittable())
     }
 

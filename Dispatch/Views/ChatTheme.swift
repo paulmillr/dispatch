@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import Observation
 import Term
@@ -182,7 +183,7 @@ struct ChatTypography: Equatable, Sendable {
     /// What ligatures off turns off, in Ghostty's font-feature syntax: programming (calt), standard and discretionary.
     static let noLigatures = "-calt, -liga, -dlig"
     /// San Francisco (drawn in SF Rounded) or New York: the system font in its design; nil: a font by name.
-    private var systemChoice: ChatFont?
+    private var systemChoice: ChatFontChoice?
     private var systemDesign: Font.Design? {
         switch systemChoice?.systemDesign {
         case .serif?: .serif
@@ -200,13 +201,13 @@ struct ChatTypography: Equatable, Sendable {
     var detail: Font { font(offset: -2) }
     func font(offset: CGFloat = 0, weight: Font.Weight = .regular) -> Font {
         if let systemDesign { return .system(size: pointSize(offset: offset), weight: weight, design: systemDesign) }
-        if [.semibold, .bold, .heavy, .black].contains(weight), let bold = ChatFont.boldPostScriptName(fontName) {
+        if [.semibold, .bold, .heavy, .black].contains(weight), let bold = ChatFontChoice.boldPostScriptName(fontName) {
             return .custom(bold, fixedSize: pointSize(offset: offset))
         }
         if weight == .regular, fontName == codeFontName, let plain = unligated(fontName, pointSize(offset: offset)) { return Font(plain) }
         return .custom(fontName, fixedSize: pointSize(offset: offset)).weight(weight)
     }
-    /// `font` in italic; in SF Rounded, which has none, San Francisco's italic (`ChatFont.italic(for:)`).
+    /// `font` in italic; in SF Rounded, which has none, San Francisco's italic (`ChatFontChoice.italic(for:)`).
     func italic(offset: CGFloat = 0, weight: Font.Weight = .regular) -> Font {
         if systemDesign == .rounded { return .system(size: pointSize(offset: offset), weight: weight, design: .default).italic() }
         return font(offset: offset, weight: weight).italic()
@@ -272,7 +273,7 @@ struct ChatTypography: Equatable, Sendable {
         // face's descriptor names that face and is ignored: the column fit regular names and cut "Search" in SF.
         let detail = NSFont(descriptor: selected.fontDescriptor, size: detailSize) ?? .systemFont(ofSize: detailSize)
         let semibold = systemChoice?.systemFont(ofSize: detailSize, weight: .semibold)
-            ?? ChatFont.boldPostScriptName(fontName).flatMap { NSFont(name: $0, size: detailSize) }
+            ?? ChatFontChoice.boldPostScriptName(fontName).flatMap { NSFont(name: $0, size: detailSize) }
             ?? detail.familyName.flatMap { NSFontManager.shared.font(withFamily: $0, traits: [], weight: 8, size: detailSize) }
             ?? NSFontManager.shared.convert(detail, toHaveTrait: .boldFontMask)
         stepTitleWidth = ceil(Self.stepNames.map { ($0 as NSString).size(withAttributes: [.font: semibold]).width }.max() ?? 64) + 1

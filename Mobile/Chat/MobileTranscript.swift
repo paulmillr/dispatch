@@ -68,14 +68,13 @@ struct MobileTranscript {
             case .ended:
                 if historical { batch.append(record) } else {
                     let index = transcript.turn(record.turnID, at: record.date, fileOffset: record.fileOffset)
-                    if transcript.turns[index].ended == nil, transcript.turns[index].items.contains(where: { $0.isNarration && !$0.text.isEmpty }) {
+                    let wasOpen = transcript.turns[index].ended == nil
+                    guard transcript.turns[index].finish(record) else { continue }
+                    if wasOpen, transcript.turns[index].items.contains(where: { $0.isNarration && !$0.text.isEmpty }) {
                         heldThinkingTurns.insert(record.turnID)
                     }
-                    transcript.turns[index].ended = record.date
                 }
                 applied.append(.ended(record.turnID))
-            case .compacted:
-                merge(ChatItem(id: record.key, kind: .notice, text: "Conversation compacted"), from: record)
             case .item(let item):
                 // A live user record can confirm the prompt shown while it was sent (ChatCoordinator.apply).
                 let item = earlier ? item : prepare(item, record.turnID)
@@ -83,7 +82,7 @@ struct MobileTranscript {
                 applied.append(.item(item, turn: record.turnID))
             case .commandOutput(let text) where !historical && !earlier:
                 applied.append(.output(text))
-            default: break
+            case .commandOutput: break
             }
         }
         if historical { transcript.mergeHistorical(batch) }
@@ -276,13 +275,18 @@ extension MobileTranscript {
         turns.reversed().lazy.compactMap { $0.items.last { $0.kind == .assistant } }.first
     }
 
-    /// When the newest record was written. A turn's end is a record too, usually the newest: `chat.list`'s `reply_ms`
-    /// (what unread compares with the seen marker) is the later of the answer and the turn's end, so a thread marked
-    /// seen through this stays read once its row comes from the list again.
-    var lastActivity: Date? {
+    /// The latest presented activity. Persisting a completed turn is not new activity.
+    var lastActivity: Date? { activity(includingDurableEnd: false) }
+
+    /// A seen marker must also cover the turn's durable completion: `chat.list` uses it for `reply_ms`.
+    var readThrough: Date? { activity(includingDurableEnd: true) }
+
+    private func activity(includingDurableEnd: Bool) -> Date? {
         turns.reversed().lazy.compactMap { turn in
             let items = turn.items.compactMap { $0.source?.time_ms }.max().map { Date(timeIntervalSince1970: Double($0) / 1000) }
-            let ended = turn.ended.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+            let end = turn.ended.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+            let durable = includingDurableEnd ? turn.durableEnd.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil } : nil
+            let ended = end.map { max($0, durable ?? $0) } ?? durable
             if let items, let ended { return max(items, ended) }
             return items ?? ended ?? (turn.started.timeIntervalSince1970 > 0 ? turn.started : nil)
         }.first

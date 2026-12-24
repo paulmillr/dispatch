@@ -1,3 +1,4 @@
+import DispatchCore
 import CoreText
 import Foundation
 import OSLog
@@ -52,7 +53,7 @@ struct TerminalFont: Identifiable, Equatable, Sendable {
 /// The font size is not among them: it is what a new terminal opens at (`TerminalController.storedConfiguration`),
 /// and a pinch changes one terminal.
 struct TerminalStyle: Equatable, Sendable {
-    /// Posted when Settings saves one of them; the open terminals restyle (`TerminalPresence`).
+    /// Posted when Settings saves one of them and when the app turns light or dark; the open terminals restyle (`TerminalPresence`).
     static let changed = Notification.Name("DispatchTerminalStyleChanged")
 
     var font = TerminalFont.sourceCodePro
@@ -67,10 +68,12 @@ struct TerminalStyle: Equatable, Sendable {
 
     init() {}
 
-    init(_ defaults: UserDefaults) {
+    /// The style on the side the app shows now.
+    @MainActor init(_ defaults: UserDefaults) { self.init(defaults, dark: MobileAppearance(stored: defaults.string(forKey: MobileAppearance.key)).isDark) }
+
+    init(_ defaults: UserDefaults, dark: Bool) {
         font = TerminalFont.named(defaults.string(forKey: MobileSettings.terminalFontKey))
-        scheme = TerminalSchemes.stored(defaults.string(forKey: MobileSettings.terminalSchemeKey))
-            ?? TerminalConfiguration.defaultScheme
+        scheme = TerminalSchemes.chosen(defaults, dark: dark)
         textContrast = defaults.string(forKey: MobileSettings.textContrastKey).flatMap(TextContrast.init(rawValue:))
             ?? .lightThemes
         boldIsBright = defaults.bool(forKey: MobileSettings.boldIsBrightKey)

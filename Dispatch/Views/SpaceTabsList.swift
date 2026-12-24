@@ -3,8 +3,8 @@ import SwiftUI
 /// Vertical tabs' sidebar inside a space (Preferences.verticalTabs, mockups/Mac U1–U10): the space's heading, then its
 /// tabs, a row each ("+ tab" is the bar's, SpaceTabsBar). A split lists its tabs under a heading per
 /// pane, and a tmux or herdr space whose windows are split side by side its windows under a heading per group; a
-/// window's panes are a line each. A row's close button shows under the pointer. Large (SidebarMetrics.cards) draws each
-/// tab as a card. Rows are presentation only: they select, reorder and close what the strips did.
+/// window's panes are a line each. A row's close button shows under the pointer. Rows are presentation only: they
+/// select, reorder and close what the strips did.
 struct SpaceTabsList: View {
     let space: Space
     let workspace: Workspace
@@ -15,14 +15,14 @@ struct SpaceTabsList: View {
     let waiting: Int
     @Environment(\.appTypography) private var typography
     private var glass: Bool { LiquidGlassStore.shared.active }
-    private var listInset: CGFloat { glass ? SpaceSidebar.glassInset + SpaceSidebar.glassRowInset : metrics.large ? 10 : 8 }
+    private var listInset: CGFloat { glass ? SpaceSidebar.glassInset + SpaceSidebar.glassRowInset : 10 }
 
     var body: some View {
         let space = workspace.liveSpace(space)
         let tabs = workspace.sidebarTabs(in: space)
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(spacing: metrics.cards ? metrics.rowSpacing : 2) {
+                VStack(spacing: 2) {
                     SpaceTabsHeading(space: space, workspace: workspace, controller: controller, metrics: metrics,
                                      waiting: waiting,
                                      pickerCenter: metrics.shortcutInset + SidebarGlassCircle<EmptyView>.side(typography) / 2)
@@ -50,15 +50,9 @@ struct SpaceTabsList: View {
     @ViewBuilder private func row(_ tab: SidebarTab, in space: Space) -> some View {
         let selection = selection(tab, in: space)
         let shortcut = shortcut(tab, in: space)
-        if metrics.cards {
-            SpaceTabCard(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
-                         metrics: metrics, selected: selection == .focused, shortcut: shortcut)
-                .id(tab.id)
-        } else {
-            SpaceTabRow(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
-                        metrics: metrics, selection: selection, shortcut: shortcut)
-                .id(tab.id)
-        }
+        SpaceTabRow(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
+                    metrics: metrics, selection: selection, shortcut: shortcut)
+            .id(tab.id)
     }
 
     private func selection(_ tab: SidebarTab, in space: Space) -> SpaceTabRow.Selection { Self.selection(tab, in: space) }
@@ -228,9 +222,8 @@ struct SpaceMenuItems: View {
 
 /// The space at the head of its tabs: Back to the spaces (a glass circle, as iOS 26's, with the count of other spaces
 /// that need you) centered in the space before the name; the name, larger than a tab's, where their titles start,
-/// which opens the space menu (SpaceMenuItems); dimmed under it the host (remote) and the folder, or for a tmux or
-/// herdr session its git branch (SpaceBranchObserver); and at the end, with two tabs or more, the layout picker,
-/// centered under the bar's New Tab (the host's widget is the footer's). A rule sets it apart from the tabs.
+/// which opens the space menu (SpaceMenuItems); dimmed under it the host (remote) and the folder; and at the end, with two tabs or more, the
+/// layout picker, centered under the bar's New Tab (the host's widget is the footer's). A rule sets it apart from the tabs.
 struct SpaceTabsHeading: View {
     let space: Space
     let workspace: Workspace
@@ -240,15 +233,14 @@ struct SpaceTabsHeading: View {
     /// How far from the heading's trailing edge the layout picker centers (under the bar's New Tab).
     let pickerCenter: CGFloat
     @Environment(\.appTypography) private var typography
-    @State private var branch: String?
 
     var body: some View {
         let host = workspace.hosts.record(space.hostID)
         // The name starts where the tab titles do: a row's leading inset, its activity column and kind glyph.
         // The bar's circles' size, which the layout picker sits under.
         let side = SidebarGlassCircle<EmptyView>.side(typography)
-        let titleColumn = metrics.cards ? 9 + metrics.discSize + 11 : SpaceTabRow.titleInset
-        let gap: CGFloat = metrics.cards ? 11 : 5
+        let titleColumn = SpaceTabRow.titleInset
+        let gap: CGFloat = 5
         HStack(spacing: gap) {
             // Back, centered in the free space before the name.
             Button { workspace.sidebarListsSpaces = true } label: {
@@ -270,7 +262,7 @@ struct SpaceTabsHeading: View {
             VStack(alignment: .leading, spacing: 1) {
                 Menu { SpaceMenuItems(space: space, workspace: workspace, controller: controller) } label: {
                     HStack(spacing: 5) {
-                        Text(workspace.liveName(space)).interfaceFont(size: metrics.nameSize + (metrics.cards ? 2.5 : 3.5), weight: .semibold)
+                        Text(workspace.liveName(space)).interfaceFont(size: metrics.nameSize + 3.5, weight: .semibold)
                             .foregroundStyle(Chrome.ink).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Chrome.palette.detail)
                     }
@@ -292,27 +284,22 @@ struct SpaceTabsHeading: View {
         .padding(.vertical, 4)
         .overlay(alignment: .bottom) { Rectangle().fill(Chrome.border).frame(height: 1).offset(y: 6) }
         .padding(.bottom, 12)
-        // A session's branch, read as the sidebar reads a space's; Files › Git off reads none.
-        .background {
-            if space.structured { SpaceBranchObserver(space: space, enabled: controller.settings.values.gitEnabled) }
-        }
-        .onPreferenceChange(SpaceBranchNames.self) { names in branch = names[space.id] }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-space-heading")
     }
 
     /// Where the space is, as the phone says it (mockups/Mac U11 B): the host by its name in its colour (a remote one),
-    /// then a session's git branch, else the folder's name; the full path in the help and for VoiceOver.
+    /// then the folder's name; the full path in the help and for VoiceOver.
     @ViewBuilder private func headingPlace(_ host: HostRecord) -> some View {
         let folder = SpaceTabPlace.spaceDirectory(space, in: workspace)
-        let named = space.structured && branch != nil ? branch : folder.flatMap { SpaceHoverDetails.folderName($0.path, home: $0.home) }
+        let named = folder.flatMap { SpaceHoverDetails.folderName($0.path, home: $0.home) }
         // A space named for its folder would say its name twice: a remote one's line says its host alone, a local one's
         // goes; the path stays in the help.
         let shown = SpaceHoverDetails.distinct(named, from: workspace.liveName(space))
         if space.hostID != .local || shown != nil {
         SpaceTabPlaceText(host: space.hostID == .local ? nil : host, folder: shown, size: metrics.detailSize)
             .help(folder?.path ?? "")
-            .accessibilityLabel([space.hostID == .local ? nil : host.name, branch.flatMap { space.structured ? $0 : nil } ?? folder?.path]
+            .accessibilityLabel([space.hostID == .local ? nil : host.name, folder?.path]
                 .compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("sidebar-space-place")
         }
@@ -419,31 +406,10 @@ struct SpaceTabRow: View {
 
     private var connecting: Bool { tab.surfaceIDs.contains { workspace.hostMoveMotion.connecting.contains($0) } }
 
-    private func select() {
-        if tab.window { workspace.selectWindow(tab.id) } else { workspace.selectTab(tab.id) }
-    }
-
-    /// As the strip tab's close: a window asks first if something runs there.
-    private func close() {
-        if tab.window { controller.closeWindow(tab.id) } else { controller.closeTab(tab.id) }
-    }
-
-    /// A tab dropped beside a tab lands in its pane; a window beside a window moves there on the server.
-    private func accepts(_ item: ReorderItem) -> Bool {
-        switch item {
-        case .tab(let id): return !tab.window && tab.pane.map { workspace.canMoveTab(id, to: $0) } == true
-        case .window(let id): return tab.window && workspace.canMoveWindow(id, beside: tab.id)
-        case .space, .host, .queued: return false
-        }
-    }
-
-    private func drop(_ item: ReorderItem, after: Bool) {
-        switch item {
-        case .tab(let id): if let pane = tab.pane { workspace.moveTab(id, to: pane, relativeTo: tab.id, after: after) }
-        case .window(let id): workspace.moveContainer(id, beside: tab.id, edge: nil, after: after)
-        case .space, .host, .queued: break
-        }
-    }
+    private func select() { SidebarTabActions.select(tab, in: workspace) }
+    private func close() { SidebarTabActions.close(tab, controller: controller) }
+    private func accepts(_ item: ReorderItem) -> Bool { SidebarTabActions.accepts(item, beside: tab, in: workspace) }
+    private func drop(_ item: ReorderItem, after: Bool) { SidebarTabActions.drop(item, beside: tab, after: after, in: workspace) }
 
     /// A window's pane: the window's layout with the pane filled, and its terminal's name; the focused pane's bright
     /// on the shown window. A click focuses the pane.
@@ -464,91 +430,32 @@ struct SpaceTabRow: View {
     }
 }
 
-/// Large's tab: a card as a space's is (SidebarCardChrome), at a tab's measure. Its kind in a neutral orb (its status's
-/// glyph there while it has news other than work), its title on up to two lines with its ⌘ keycap, then its status in a
-/// word when there is one; as tall as a space's card, taller when the title wraps.
-struct SpaceTabCard: View {
-    let tab: SidebarTab
-    let space: Space
-    let workspace: Workspace
-    let settings: SettingsStore
-    let controller: AppDelegate
-    let metrics: SidebarMetrics
-    let selected: Bool
-    let shortcut: String
-    @State private var hovered = false
+/// What a listed tab does, its row's in the column and its chip's on the rail alike.
+@MainActor enum SidebarTabActions {
+    static func select(_ tab: SidebarTab, in workspace: Workspace) {
+        if tab.window { workspace.selectWindow(tab.id) } else { workspace.selectTab(tab.id) }
+    }
 
-    var body: some View {
-        let name = SpaceTabLabel.name(tab, in: workspace, settings: settings)
-        let connecting = tab.surfaceIDs.contains { workspace.hostMoveMotion.connecting.contains($0) }
-        let activity = AgentActivity(tabIDs: tab.surfaceIDs, connecting: connecting)
-        // Unread, needs you, failed: the status takes the orb. Working keeps the kind's glyph and its pill's own.
-        let statusInOrb = (activity.finished || activity.blocked || activity.failed) && !activity.working
-        let host = workspace.hosts.record(tab.host)
-        HStack(alignment: .center, spacing: 11) {
-            SidebarCardOrb(hue: nil, selected: selected, size: metrics.discSize) {
-                if hovered {
-                    // Under the pointer the orb is the close button, as a strip tab's leading slot is.
-                    Button {
-                        if tab.window { controller.closeWindow(tab.id) } else { controller.closeTab(tab.id) }
-                    } label: { Image(systemName: "xmark").font(.system(size: metrics.detailSize, weight: .semibold)) }
-                        .buttonStyle(.plain)
-                        .help(tab.window ? "Close tab · asks first if something runs there" : "Close tab")
-                        .accessibilityLabel("Close \(name)")
-                } else if statusInOrb {
-                    AgentActivityGlyph(tabIDs: tab.surfaceIDs, connecting: connecting, size: metrics.activitySize).fixedSize()
-                } else {
-                    SpaceTabLabel.kind(tab, in: workspace).font(.system(size: metrics.nameSize - 1.5))
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name).font(Font(AppFont.native(size: metrics.nameSize, semibold: selected)))
-                        .tracking(selected ? AppFont.semiboldTracking(name, size: metrics.nameSize) : 0)
-                        .foregroundStyle(selected ? Chrome.ink : Chrome.palette.secondary)
-                        .lineLimit(2).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    SidebarKeycap(shortcut: shortcut, selected: selected, size: metrics.shortcutSize)
-                }
-                if activity.label != nil {
-                    SidebarStatusPill(activity: activity, surfaceIDs: tab.surfaceIDs, connecting: connecting, metrics: metrics,
-                                      label: activity.label, glyph: !statusInOrb)
-                }
-            }
+    /// As the strip tab's close: a window asks first if something runs there.
+    static func close(_ tab: SidebarTab, controller: AppDelegate) {
+        if tab.window { controller.closeWindow(tab.id) } else { controller.closeTab(tab.id) }
+    }
+
+    /// A tab dropped beside a tab lands in its pane; a window beside a window moves there on the server.
+    static func accepts(_ item: ReorderItem, beside tab: SidebarTab, in workspace: Workspace) -> Bool {
+        switch item {
+        case .tab(let id): return !tab.window && tab.pane.map { workspace.canMoveTab(id, to: $0) } == true
+        case .window(let id): return tab.window && workspace.canMoveWindow(id, beside: tab.id)
+        case .space, .host, .queued: return false
         }
-        .padding(.leading, 9).padding(.trailing, 11).padding(.vertical, 10)
-        .frame(minHeight: metrics.rowHeight)
-        .modifier(SidebarCardChrome(selected: selected, pending: SpaceSidebar.needsAttention(tab.surfaceIDs), host: host,
-                                    metrics: metrics))
-        .environment(\.pointerOver, hovered)
-        .overlay {
-            LocalReorder(item: tab.window ? .window(tab.id) : .tab(tab.id), edge: .vertical,
-                         leadingButtonWidth: hovered ? 9 + metrics.discSize : 0,
-                         spaceHover: SpaceTabLabel.hover(tab, name: name, host: host, in: workspace, space: space),
-                         hoverFontSize: metrics.nameSize, dragLabel: name, hovering: { hovered = $0 }, select: {
-                if tab.window { workspace.selectWindow(tab.id) } else { workspace.selectTab(tab.id) }
-            }, accepts: { item in
-                switch item {
-                case .tab(let id): return !tab.window && tab.pane.map { workspace.canMoveTab(id, to: $0) } == true
-                case .window(let id): return tab.window && workspace.canMoveWindow(id, beside: tab.id)
-                case .space, .host, .queued: return false
-                }
-            }) { item, after in
-                switch item {
-                case .tab(let id): if let pane = tab.pane { workspace.moveTab(id, to: pane, relativeTo: tab.id, after: after) }
-                case .window(let id): workspace.moveContainer(id, beside: tab.id, edge: nil, after: after)
-                case .space, .host, .queued: break
-                }
-            }
+    }
+
+    static func drop(_ item: ReorderItem, beside tab: SidebarTab, after: Bool, in workspace: Workspace) {
+        switch item {
+        case .tab(let id): if let pane = tab.pane { workspace.moveTab(id, to: pane, relativeTo: tab.id, after: after) }
+        case .window(let id): workspace.moveContainer(id, beside: tab.id, edge: nil, after: after)
+        case .space, .host, .queued: break
         }
-        .onHover { hovered = $0 }
-        .contextMenu { SpaceTabMenu(tab: tab, space: space, workspace: workspace, controller: controller, name: name) }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: "Close") {
-            if tab.window { controller.closeWindow(tab.id) } else { controller.closeTab(tab.id) }
-        }
-        .accessibilityIdentifier("sidebar-tab-\(tab.id)")
     }
 }
 

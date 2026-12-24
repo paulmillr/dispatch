@@ -1,10 +1,42 @@
+import DispatchCore
 import XCTest
 @testable import DispatchMobile
 
 /// M5d's model: a turn's patches as files with counts and numbered lines (the shared `ToolDocument` parsing), the whole
 /// file with the hunks inside it, and the states of reading it.
 @MainActor
-final class CodeDiffTests: XCTestCase {
+final class CodeDiffTests: RecordedCase {
+    func testTheSessionReadsFilesThroughItsHelper() async throws {
+        let route = try await TestSupport.open().route
+        let root = try await TestSupport.work() + "/files/session"
+        let session = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:1"), hostName: "mba2",
+                                        drafts: ChatDraftRepository(store: ChatDraftMemoryStore()),
+                                        outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        session.update(link: .connected, route: route)
+        defer { session.update(link: .disconnected, route: nil) }
+        let start = AppHelper.asked.withLock { $0.count }
+        let text = try await session.fileText(root + "/a.ts")
+        XCTAssertEqual(text, "let a = 1\n")
+        XCTAssertTrue(AppHelper.asked.withLock { Array($0.dropFirst(start)) }.contains {
+            if case .files(.read(let read)) = $0.command { return read.path == Array((root + "/a.ts").utf8) }
+            return false
+        })
+        do {
+            _ = try await session.fileText(root + "/gone.ts")
+            XCTFail("A missing file fails")
+        } catch let failure as HelperFailure {
+            XCTAssertEqual(failure.code, "not_found")
+        }
+        session.update(link: .disconnected, route: nil)
+        do {
+            _ = try await session.fileText(root + "/a.ts")
+            XCTFail("No helper, no file")
+        } catch {
+            let file = DiffFile(path: root + "/a.ts", title: "a.ts", base: nil, diff: "")
+            XCTAssertEqual(DiffViewModel.explain(error, file: file, host: "mba2"), "mba2 is not connected.")
+        }
+    }
+
     /// The recorded Claude thread (the real helper's `chat.page` replies): turn 2 edits two files.
     private func claudeTurns() throws -> [ChatTurn] {
         var transcript = MobileTranscript()
@@ -140,36 +172,6 @@ final class CodeDiffTests: XCTestCase {
         XCTAssertFalse(model.whole)
     }
 
-    func testTheSessionReadsFilesThroughItsHelper() async throws {
-        let helper = ScriptedHelper()
-        helper.script { request in
-            switch request.method {
-            case "chat.open": .open
-            case "files.text":
-                request.params["path"] as? String == "/work/app/a.ts" ? .result("let a = 1\n") : .error(code: "not_found", message: "")
-            default: .result([Any]())
-            }
-        }
-        let session = MobileChatSession.scripted(helper)
-        let text = try await session.fileText("/work/app/a.ts")
-        XCTAssertEqual(text, "let a = 1\n")
-        XCTAssertEqual(helper.requests("files.text").first?.params["plugin"] as? String, "files")
-        do {
-            _ = try await session.fileText("/work/app/gone.ts")
-            XCTFail("A missing file fails")
-        } catch let failure as HelperFailure {
-            XCTAssertEqual(failure.code, "not_found")
-        }
-        let offline = MobileChatSession.scripted(helper, connected: false)
-        do {
-            _ = try await offline.fileText("/work/app/a.ts")
-            XCTFail("No helper, no file")
-        } catch {
-            let file = DiffFile(path: "/work/app/a.ts", title: "a.ts", base: nil, diff: "")
-            XCTAssertEqual(DiffViewModel.explain(error, file: file, host: "mba2"), "mba2 is not connected.")
-        }
-    }
-
     func testPinchSizesStepByHalfPointsWithinBoundsAndPersist() {
         XCTAssertEqual(CodeFontSize.pinched(base: 12, scale: 1.3), 15.5)
         XCTAssertEqual(CodeFontSize.pinched(base: 12, scale: 0.1), 8)
@@ -185,5 +187,25 @@ final class CodeDiffTests: XCTestCase {
         XCTAssertEqual(DiffMetrics(size: 12).line, 20)
         XCTAssertEqual(DiffMetrics(size: 12).numberWidth, 34)
         XCTAssertEqual(DiffMetrics(size: 24).line, 40)
+    }
+    /// Hunk numbers and sizes a host chose at and past the integer limits never trap: a number past Int32.max (no
+    /// file has more lines) numbers nothing, a size past Int64 clamps. A too-large answer says so.
+    func testHostNumbersAndSizesPastTheLimitsNeverTrap() {
+        let top = Int(Int32.max)
+        let file = DiffFile(path: "/tmp/a.ts", title: "a.ts", base: nil, diff: "@@ -\(top),1 +\(top),2 @@\n same\n+new\n")
+        XCTAssertEqual(file.lines.map(\.number), [nil, top, top + 1])
+        _ = WholeFile(file: file, text: "same\nnew\n")
+        for number in [String(top + 1), String(Int.max), String(UInt64.max), "99999999999999999999999", "-1", ""] {
+            let past = DiffFile(path: "/tmp/a.ts", title: "a.ts", base: nil, diff: "@@ -\(number) +\(number),\(number) @@\n same\n-old\n+new\n")
+            XCTAssertEqual(past.lines.compactMap(\.number), [], number)
+            _ = WholeFile(file: past, text: "same\nnew\n")
+            _ = CommitFileRows.diff(GitDiff(path: "a.ts", text: past.diff), path: "a.ts")
+        }
+        for size in [UInt64.max, UInt64(Int64.max) + 1, UInt64(Int64.max)] {
+            let rows = CommitFileRows.diff(GitDiff(path: "a.bin", text: "", binary: true, oldSize: size, newSize: size), path: "a.bin")
+            guard case .note(let note)? = rows.first else { return XCTFail("\(rows)") }
+            XCTAssertTrue(note.hasPrefix("Binary file · "), note)
+        }
+        XCTAssertEqual(DiffViewModel.explain(HelperFailure.tooLarge, file: file, host: "mba2"), HelperFailure.tooLarge.message)
     }
 }

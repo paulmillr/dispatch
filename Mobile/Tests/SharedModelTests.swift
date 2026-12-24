@@ -1,10 +1,11 @@
+import DispatchCore
 import Foundation
 import XCTest
 @testable import DispatchMobile
 
 /// The shared Foundation sources behave on iOS as on the Mac.
-final class SharedModelTests: XCTestCase {
-    /// Needs you, then working, then an unseen result (docs/ios.md, attention).
+final class SharedModelTests: RecordedCase {
+    /// Needs you, then working, then an unseen result (docs/ios.md, Agents).
     func testPaneUrgencyPrecedence() {
         XCTAssertEqual(PaneUrgency(waiting: true, working: true, unread: true), .waiting)
         XCTAssertEqual(PaneUrgency(waiting: false, working: true, unread: true), .running)
@@ -21,15 +22,17 @@ final class SharedModelTests: XCTestCase {
         XCTAssertEqual(first.machine.count, 32)
     }
 
-    func testWorkspaceValueTypesRoundTrip() throws {
-        var tab = TerminalTab(directory: "/srv/app")
-        tab.customTitle = "deploy"
-        tab.terminal = 7
-        let pane = Pane(tabs: [tab, TerminalTab(directory: "/")])
-        let decoded = try JSONDecoder().decode(Pane.self, from: JSONEncoder().encode(pane))
-        XCTAssertEqual(decoded, pane)
-        XCTAssertEqual(decoded.tabs.first?.label, "deploy")
-        XCTAssertEqual(decoded.tabs.last?.title, "/")
+    func testTabNamingRules() {
+        XCTAssertEqual(TabNaming.shown("dispatch-helper", agent: "claude"), "claude")
+        XCTAssertEqual(TabNaming.shown("/usr/local/bin/dispatch-helper", agent: "codex"), "codex")
+        XCTAssertEqual(TabNaming.shown("⚑ 1 needs you · Antigravity CLI · Harbour plans", agent: nil), "Harbour plans")
+        XCTAssertEqual(TabNaming.shown("Antigravity CLI", agent: "agy"), "Antigravity CLI", "no conversation named yet")
+        XCTAssertFalse(TabNaming.named("claude", renamed: true, agent: "claude"))
+        XCTAssertTrue(TabNaming.named("deploy", renamed: true, agent: "claude"))
+        XCTAssertEqual(TabNaming.paneLabel("~/src/app", folder: "app", directory: "/srv/app", tab: "1", agent: nil), "app")
+        XCTAssertEqual(TabNaming.paneLabel("npm test", folder: "app", directory: "/srv/app", tab: "1", agent: nil), "npm test")
+        XCTAssertEqual(TabNaming.agent(named: [nil, "✳ Claude Code"]), "claude")
+        XCTAssertTrue(TabNaming.titleNamesDirectory("~/src/app", "/srv/app"))
     }
 
     func testEditToolBecomesAUnifiedDiff() {

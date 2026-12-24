@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
@@ -7,7 +8,7 @@ import XCTest
 /// header's row) over a fake source with the mockup's log, status and detail set directly (the git data layer is not
 /// under test): read back by OCR and accessibility, then clicked and scrolled.
 @MainActor
-final class GitCommitsPresentationTests: XCTestCase {
+final class GitCommitsPresentationTests: RecordedCase {
     /// The clock's now when the case starts (XCTest makes every case's instance before the run): the rows and the
     /// detail read their ages from the clock as they draw.
     private lazy var now = System.date()
@@ -81,10 +82,10 @@ final class GitCommitsPresentationTests: XCTestCase {
             .preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.orderOut(nil)
             window.contentView = nil
-        }
+        } }
         return window
     }
 
@@ -145,10 +146,11 @@ final class GitCommitsPresentationTests: XCTestCase {
     func testMockupHeaderRowsAndDetail() async throws {
         let session = mockupSession()
         let window = try window(session)
-        // OCR reads "↑2" as "12": the chip's label below says it.
+        // OCR reads "↑2" as "12": the chip's label below says it. The default list (35% of the window) cuts the
+        // feature branch's chip in its middle ("feat/webho…-signatures").
         try await read(["api", "main", "All branches"], in: window, named: "git-commits-header")
         try await read(["Uncommitted changes", "4 files", "Keep the retry queue bounded", "Bump stripe to 14.2",
-                        "Initial billing route", "feat/webhook-signatures", "v2.4.0"], in: window, named: "git-commits-rows")
+                        "Initial billing route", "feat/webho", "v2.4.0"], in: window, named: "git-commits-rows")
         try await read(["CHANGED FILES", "src/routes/billing.ts", "CHANGELOG.md", "Sam Example", "35 min ago"],
                        in: window, named: "git-commit-detail")
         try await says("Make webhook retries idempotent", "git-commit-subject", in: window)
@@ -198,17 +200,19 @@ final class GitCommitsPresentationTests: XCTestCase {
     /// row (HEAD's changes) gives way, as it does over the tagged commits of the checked-out branch.
     func testAFilteredLogNamesItsFilterWithoutTheUncommittedRow() async throws {
         let session = mockupSession()
-        session.gitRefs = [GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "c", count: 40), head: true),
+        session.gitRefs = [GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "c", count: 40), head: true,
+                                        ref: GitRef(name: "main", kind: .branch, current: true)),
                            GitRefRecord(refname: "refs/heads/feat/webhook-signatures", hash: String(repeating: "8", count: 40),
-                                        head: false)]
+                                        head: false, ref: GitRef(name: "feat/webhook-signatures", kind: .branch, current: false))]
         let window = try window(session)
         try await read(["Uncommitted changes"], in: window, named: "git-commits-unfiltered")
         session.showLog(scope: .branch, ref: "refs/heads/feat/webhook-signatures", tagged: true)
         let tagged = mockupCommits.filter { $0.refs.contains { $0.kind == .tag } }
         session.log = GitLog(commits: tagged, exhausted: true, scope: .branch, filter: "", loadedAt: now,
                              ref: "refs/heads/feat/webhook-signatures", tagged: true)
-        // OCR reads the footer's "·" as "•": the filter's own label below says it.
-        try await read(["feat/webhook-signatures", "v2.4.0", "1 loaded"], in: window, named: "git-commits-filtered")
+        // OCR reads the footer's "·" as "•": the filter's own label below says it. The tag chip's small "v" reads as either
+        // case, so its version stands for it.
+        try await read(["feat/webhook-signatures", "2.4.0", "1 loaded"], in: window, named: "git-commits-filtered")
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-commits-uncommitted", in: window).isEmpty,
                       "no uncommitted row over another branch's tags")
         XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-log-filter", in: window)
@@ -264,7 +268,7 @@ final class GitCommitsPresentationTests: XCTestCase {
         }
     }
 
-    func testClickingARowSelectsItAndTheUncommittedRowOpensChanges() async throws {
+    func testClickingARowSelectsItAndTheUncommittedRowShowsItsFiles() async throws {
         let session = mockupSession()
         let window = try window(session)
         let bump = mockupCommits[4]
@@ -278,9 +282,15 @@ final class GitCommitsPresentationTests: XCTestCase {
         ])
         try await TestSupport.eventually { session.commitFile == "package.json" }
 
-        // The uncommitted row opens the Review tab; the commit stays picked for when Commits shows again.
-        try await click("git-commits-uncommitted", in: window) { session.tab == .changes }
-        XCTAssertEqual(session.selectedCommit, bump.hash)
+        // The uncommitted row is chosen like a commit: Commits stays, its files show beside the log.
+        try await click("git-commits-uncommitted", in: window) { session.selectedCommit == FilesSession.uncommitted }
+        XCTAssertEqual(session.tab, .commits)
+        try await says("Uncommitted changes", "git-commit-subject", in: window)
+        _ = try await frame("git-change-unstaged-src/routes/billing.ts", in: window)
+        // The commit's detail fades out: no hash for what is not committed once it has.
+        try await TestSupport.eventually(diagnostic: "the commit's hash stayed") {
+            PresentationTestSupport.accessibilityFrames("git-commit-hash", in: window).isEmpty
+        }
     }
 
     /// Narrow and short, there is one column: a chosen commit's detail takes the log's place, the header's name turned
@@ -406,6 +416,58 @@ final class GitCommitsPresentationTests: XCTestCase {
         XCTAssertTrue(gpg.contains { $0.contains("GPG key ID: 0123456789ABCDEF") }, "\(gpg)")
     }
 
+    /// The line over the diff drags: the summary and files take the height chosen, the tab and every tab without one
+    /// keep it, and a double-click returns to the default (a third of the pane at most).
+    func testTheLineOverTheDiffDragsAndADoubleClickResetsIt() async throws {
+        let session = mockupSession()
+        let files = TerminalRuntime.shared.files
+        let remembered = files.lastDetailSummaryHeight
+        files.lastDetailSummaryHeight = nil
+        addTeardownBlock { @MainActor in try await AppReplay.retire { files.lastDetailSummaryHeight = remembered } }
+        let window = try window(session)
+        _ = try await frame("git-commit-hash", in: window)
+        let root = try XCTUnwrap(window.contentView)
+        func strip() -> GitDetailDividerView? {
+            root.layoutSubtreeIfNeeded()
+            return PresentationTestSupport.views(of: GitDetailDividerView.self, in: root).first
+        }
+        var found: GitDetailDividerView?
+        try await TestSupport.eventually(diagnostic: "no divider over the diff") {
+            found = strip()
+            return (found?.split?.top ?? 0) > 0
+        }
+        let divider = try XCTUnwrap(found)
+        let top = try XCTUnwrap(divider.split?.top)
+        let height = try XCTUnwrap(divider.split?.height)
+        XCTAssertLessThanOrEqual(top, max(height / 3, GitCommitDetailStack.defaultSummary).rounded(), "a third at most")
+        let line = divider.convert(divider.bounds, to: nil)
+        func lineY() -> CGFloat? { strip().map { $0.convert($0.bounds, to: nil).midY } }
+        func mouse(_ type: NSEvent.EventType, _ y: CGFloat, clicks: Int = 1) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: line.midX, y: y), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1))
+        }
+
+        // Up 60 pt (the window's y grows upward): the summary 60 pt shorter, the diff 60 pt taller.
+        let rise = min(60, top - GitCommitDetailStack.minimumSummary)
+        window.sendEvent(try mouse(.leftMouseDown, line.midY))
+        window.sendEvent(try mouse(.leftMouseDragged, line.midY + rise))
+        window.sendEvent(try mouse(.leftMouseUp, line.midY + rise))
+        XCTAssertEqual(session.detailSummaryHeight, top - rise)
+        XCTAssertEqual(files.lastDetailSummaryHeight, top - rise, "every tab without a height of its own")
+        try await TestSupport.eventually(diagnostic: "the line stayed at \(lineY() ?? 0)") {
+            abs((lineY() ?? 0) - (line.midY + rise)) < 1
+        }
+
+        // A double-click: the default again.
+        let moved = line.midY + rise
+        window.sendEvent(try mouse(.leftMouseDown, moved, clicks: 2))
+        window.sendEvent(try mouse(.leftMouseUp, moved, clicks: 2))
+        XCTAssertNil(session.detailSummaryHeight)
+        XCTAssertNil(files.lastDetailSummaryHeight)
+        try await TestSupport.eventually(diagnostic: "the line did not return") { abs((lineY() ?? 0) - line.midY) < 1 }
+    }
+
     /// A commit someone else committed, or committed later than it was written, says so under the author.
     func testACommitterOtherThanTheAuthorShowsUnderTheAuthor() async throws {
         let session = mockupSession()
@@ -413,6 +475,10 @@ final class GitCommitsPresentationTests: XCTestCase {
         session.log?.commits[0].committer = GitPerson(name: head.author, email: head.email, date: head.date, zone: "+0000")
         let window = try window(session)
         try await says("Make webhook retries idempotent", "git-commit-subject", in: window)
+        // The summary starts short: More shows the whole message, the refs and the committer.
+        let more = try await frame("git-commit-more", in: window)
+        try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: more.midX, y: more.midY))
+        try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("git-commit-more", in: window).isEmpty }
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-commit-committer", in: window).isEmpty)
         session.log?.commits[0].committer = GitPerson(name: "Robin Example", email: "robin@example.com",
                                                       date: head.date.addingTimeInterval(20 * 60), zone: "+0200")
@@ -438,15 +504,26 @@ final class GitCommitsPresentationTests: XCTestCase {
     /// Source shows the whole file as the commit left it, not only the lines its diff holds: git's patch of the file
     /// with all of it as context.
     func testSourceShowsTheFileAsTheCommitLeftIt() async throws {
+        // A real repository whose commit changed line 30 of 40: Source asks the helper for the file as the commit left it.
+        let repo = try await GitRepo.make(), path = "src/routes/billing.ts"
+        try await repo.write(path, (1...40).map { $0 == 30 ? "old line\n" : "unchanged line \($0)\n" }.joined())
+        try await repo.git("add", "-A")
+        try await repo.git("commit", "-q", "-m", "Initial billing route", at: 1_759_000_000)
+        try await repo.write(path, (1...40).map { $0 == 30 ? "changed line 30\n" : "unchanged line \($0)\n" }.joined())
+        try await repo.git("commit", "-q", "-a", "-m", "Make webhook retries idempotent", at: 1_760_000_000)
+        let hash = try await repo.git("rev-parse", "HEAD").trimmingCharacters(in: .newlines)
         let session = mockupSession()
-        let source = try XCTUnwrap(session.source as? FakeFilesSource)
-        let head = mockupCommits[0], path = "src/routes/billing.ts"
+        session.availability = .available(HelperFilesSource(endpoint: .local, home: System.home.path, hostLabel: nil))
+        session.git = .repository(GitRepository(root: repo.path))
+        let mockup = mockupCommits[0]
+        let head = GitCommit(hash: hash, parents: mockup.parents, subject: mockup.subject, body: mockup.body, author: mockup.author,
+                             email: mockup.email, date: mockup.date, refs: mockup.refs)
+        session.log = GitLog(commits: [head] + mockupCommits.dropFirst(), exhausted: true, scope: .all, filter: "", loadedAt: now)
+        session.selectedCommit = hash
+        session.commitDetail = GitCommitDetail(commit: head, files: [GitChange(path: path, kind: .modified, area: .staged, additions: 1, deletions: 1)])
         let header = "diff --git a/\(path) b/\(path)\n--- a/\(path)\n+++ b/\(path)\n"
-        let whole = (1...40).map { $0 == 30 ? "-old line\n+changed line 30\n" : " unchanged line \($0)\n" }.joined()
-        source.gitAnswers["show --format= -U\(GitChangesText.sourceLimit) \(head.hash) -- \(path)"] =
-            GitOutput(status: 0, output: header + "@@ -1,40 +1,40 @@\n" + whole, truncated: false)
         session.commitFile = path
-        session.commitDiff = GitDiffState(key: GitCommitsText.diffKey(hash: head.hash, path: path), diff: GitDiff(
+        session.commitDiff = GitDiffState(key: GitCommitsText.diffKey(hash: hash, path: path), diff: GitDiff(
             path: path, text: header + "@@ -27,7 +27,7 @@\n unchanged line 27\n unchanged line 28\n unchanged line 29\n"
                 + "-old line\n+changed line 30\n unchanged line 31\n unchanged line 32\n unchanged line 33\n"))
         let window = try window(session)

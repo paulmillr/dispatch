@@ -6,7 +6,7 @@ import XCTest
 #endif
 
 @MainActor
-final class ChatOperationsTests: XCTestCase {
+final class ChatOperationsTests: RecordedCase {
     func testCancelledActorCallRemainsPendingUntilItsLateCallbackReturns() async throws {
         let operations = ChatOperations(), session = System.uuid()
         var release: CheckedContinuation<Void, Never>?

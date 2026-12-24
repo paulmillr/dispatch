@@ -21,7 +21,8 @@ extension HostSessions: SpacesHostActions {
 
     func removeHost(_ host: UUID) { remove(host) }
 
-    /// One line per store whose last save failed, naming what stays unsaved (kept in memory until a save succeeds).
+    /// One line per store whose last save failed, naming what stays unsaved (kept in memory until a save succeeds), and
+    /// one when the Keychain kept secrets the user removed.
     var saveFailure: String? {
         var lines: [String] = []
         if let error = store.saveError {
@@ -32,6 +33,9 @@ extension HostSessions: SpacesHostActions {
             let names = keys.keys.filter { keys.unsaved.contains($0.id) }.map { "the key “\($0.label)”" }
             lines.append("\(Self.list(names, or: "Your keys").capitalizedFirst) \(names.count == 1 ? "isn't" : "aren't") saved on this \(MobileDevice.name): \(error)")
         }
+        if let error = keys.removalError {
+            lines.append("Some removed keys or passwords are still in the Keychain on this \(MobileDevice.name): \(error)")
+        }
         if let error = knownHosts.saveError {
             lines.append("Trusted host keys aren't saved on this \(MobileDevice.name): \(error)")
         }
@@ -41,6 +45,7 @@ extension HostSessions: SpacesHostActions {
     func retrySave() {
         if store.saveError != nil { store.retrySave() }
         if keys.saveError != nil { keys.retrySave() }
+        if keys.removalError != nil { keys.retryRemovals(hosts: store.hosts.map(\.id)) }
         if knownHosts.saveError != nil { knownHosts.retrySave() }
     }
 

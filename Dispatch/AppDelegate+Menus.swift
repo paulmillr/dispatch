@@ -73,7 +73,7 @@ extension AppDelegate {
             menu.addItem(item)
         }
         let app = menu("Dispatch")
-        add(app, "About Dispatch", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp)
+        add(app, "About Dispatch", #selector(showAbout), target: self)
         add(app, "Check for Updates…", #selector(checkForUpdates), target: self)
         app.addItem(.separator())
         add(app, "Settings…", #selector(showSettings), ",", target: self)
@@ -131,16 +131,14 @@ extension AppDelegate {
         add(view, "Switch Terminal / Chat", #selector(toggleChat), "C", [.command, .shift], target: self)
         add(view, "Switch Terminal / Files", #selector(toggleFiles), "F", [.command, .shift], target: self)
         // Files on a git tab from any mode (F5b); the tag is the FilesTab's index.
-        add(view, "Review Changes", #selector(openFilesTab(_:)), "U", [.command, .shift], target: self, tag: 1)
-        add(view, "Commits", #selector(openFilesTab(_:)), "L", [.command, .shift], target: self, tag: 2)
-        // ⌃⌘1…5: the tab's modes, as the mode button's menu lists them (Terminal, Chat, Files, Review, Commits), from any
-        // mode. Their keys yield to a Settings › Keyboard group that takes ⌃⌘ digits (applyKeyGroups). ⌃⌘4 and ⌃⌘5 reach
-        // what Review Changes and Commits above name, so the menu does not list them twice.
+        add(view, "Commits", #selector(openFilesTab(_:)), "L", [.command, .shift], target: self, tag: 1)
+        // ⌃⌘1…4: the tab's modes, as the mode button's menu lists them (Terminal, Chat, Files, Commits), from any mode.
+        // Their keys yield to a Settings › Keyboard group that takes ⌃⌘ digits (applyKeyGroups). ⌃⌘4 reaches what Commits
+        // above names, so the menu does not list it twice.
         add(view, "Terminal", #selector(showMode(_:)), "1", [.control, .command], target: self, tag: 0)
         add(view, "Chat", #selector(showMode(_:)), "2", [.control, .command], target: self, tag: 1)
         add(view, "Files", #selector(showMode(_:)), "3", [.control, .command], target: self, tag: 2)
-        add(view, "Review", #selector(showMode(_:)), "4", [.control, .command], target: self, tag: 3, hidden: true)
-        add(view, "Commits", #selector(showMode(_:)), "5", [.control, .command], target: self, tag: 4, hidden: true)
+        add(view, "Commits", #selector(showMode(_:)), "4", [.control, .command], target: self, tag: 3, hidden: true)
         // Its title follows the pane (validateMenuItem); ⌥⌘P reaches it only while files shows. ⇧⌘P is left alone: the
         // space search's test holds the menu to ⌘P only.
         add(view, "Show One View", #selector(togglePreview), "P", [.command, .option], target: self)

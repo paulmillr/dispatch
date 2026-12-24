@@ -1,0 +1,52 @@
+# The helper's parts reach the world only through recorded I/O: the engine's System (jobs, native queries, startup
+# facts), the files part's tape (source.rs `Io`), the link. A part touching the OS itself makes every capture through
+# it unreplayable: a replay then probes or writes the replay host instead of answering what was recorded (seen:
+# pane startup files, git's trust probe, the files cache root). Reading the environment is fine: a replay restores the
+# recorded launch environment. A Command built for the engine to spawn carries `// ast-grep-ignore: parts-direct-io`.
+id: parts-direct-io
+language: rust
+severity: error
+message: direct OS I/O in a part; go through System (a job, a native query) or the files part's Io
+files:
+  - bin/src/parts/**/*.rs
+ignores:
+  - "**/*.test.rs"
+  # The recorded boundaries themselves.
+  - helper/src/parts/files/source.rs
+  - helper/src/parts/files/source/observed/**
+  - helper/src/parts/helper.rs
+  # The files cache's work: its answers are recorded (files source.rs `Io::cache`), a replay works in its scratch.
+  - helper/src/parts/files/cache.rs
+  - helper/src/parts/files/cache/**
+  # The chat settings worker's checked writes: their completions come back over a captured socket, a replay never
+  # runs them (install_worker.rs).
+  - helper/src/parts/chat/write.rs
+  - helper/src/parts/chat/write_native.rs
+  - helper/src/parts/chat/install_worker.rs
+  # Not captured yet: each one is a replay gap to close, then remove from this list.
+  - helper/src/parts/ssh.rs
+  - helper/src/parts/permission/ssh.rs
+  - helper/src/parts/files/io.rs
+rule:
+  any:
+    - pattern: std::fs::$F($$$)
+    - pattern: fs::$F($$$)
+    - pattern: File::open($$$)
+    - pattern: File::options()
+    - pattern: OpenOptions::new()
+    - pattern: std::env::current_exe()
+    - pattern: $P.is_file()
+    - pattern: $P.is_dir()
+    - pattern: $P.exists()
+    - pattern: $P.try_exists()
+    - pattern: Command::new($$$)
+    - pattern: std::process::Command::new($$$)
+    - pattern: UnixStream::connect($$$)
+    - pattern: std::os::unix::net::UnixStream::connect($$$)
+    # A native query run here instead of submitted as a job (Job::Native) is not recorded either.
+    - pattern: core::system::native($$$)
+    # Clocks: a part's times come from its step's `now` (recorded) or System::wall (a recorded startup fact).
+    - pattern: SystemTime::now()
+    - pattern: std::time::SystemTime::now()
+    - pattern: Instant::now()
+    - pattern: std::time::Instant::now()

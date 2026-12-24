@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 @testable import SSHEngine
 
@@ -19,43 +20,20 @@ final class InteropSessionTests: XCTestCase {
     super.tearDown()
   }
 
-  /// The engines `SSHENGINE_INTEROP_ENGINES` names (default: every one the build has); naming one the build lacks
-  /// (`russh` without `DISPATCH_RUSSH=1`) fails the test rather than running nothing.
-  static func engines(file: StaticString = #filePath, line: UInt = #line) -> [SSHTransportEngine] {
-    guard let names = ProcessInfo.processInfo.environment["SSHENGINE_INTEROP_ENGINES"] else {
-      return SSHTransportEngine.allCases
-    }
-    return names.split(separator: ",").compactMap { name in
-      let engine = SSHTransportEngine(rawValue: String(name))
-      if engine == nil {
-        XCTFail("SSHENGINE_INTEROP_ENGINES names \(name), which this build lacks (russh needs DISPATCH_RUSSH=1)",
-                file: file, line: line)
-      }
-      return engine
-    }
-  }
-
-  /// Runs `body` on every server with each engine. The Swift engine's runs on a server its policy refuses check that
-  /// refusal instead.
-  /// `russhLimitation`: a case the russh engine is known to fail; its failure is recorded with that note, not failed.
+  /// Runs `body` on every server with the Swift engine. On a server its policy refuses, checks that refusal instead.
   /// `serverBug`: a server release's documented bug that the case can trigger (its note), recorded the same way.
   static func each(_ test: String, seconds: Double = 120, russhLimitation: String? = nil,
                    serverBug: @escaping @Sendable (InteropProfile.Server) -> String? = { _ in nil },
                    file: StaticString = #filePath, line: UInt = #line,
                    _ body: @escaping @Sendable (InteropProfile, InteropProfile.Server) async throws -> String) async throws {
     let profile = try InteropProfile.load()
-    let saved = SSHTransportEngine.preferred
-    defer { SSHTransportEngine.preferred = saved }
-    for engine in engines(file: file, line: line) {
-      SSHTransportEngine.preferred = engine
-      let bug: @Sendable (InteropProfile.Server) -> String? = { server in
-        serverBug(server) ?? (engine == .swift ? KnownServerBug.swiftEngine(server) : russhLimitation)
-      }
-      await forEachServer(profile, test, engine: engine.rawValue, seconds: seconds, serverBug: bug, file: file,
-                          line: line) { server in
-        if engine == .swift, let refusal = try await policyRefusal(profile, server) { return refusal }
-        return try await body(profile, server)
-      }
+    let bug: @Sendable (InteropProfile.Server) -> String? = { server in
+      serverBug(server) ?? KnownServerBug.swiftEngine(server)
+    }
+    await forEachServer(profile, test, engine: "swift", seconds: seconds, serverBug: bug, file: file,
+                        line: line) { server in
+      if let refusal = try await policyRefusal(profile, server) { return refusal }
+      return try await body(profile, server)
     }
   }
 
@@ -78,7 +56,7 @@ final class InteropSessionTests: XCTestCase {
   }
 
   /// Trusts the server's own host keys only.
-  final class ProfileTrust: MobileTransport.HostKeyTrust {
+  final class ProfileTrust: MobileTransportSupport.HostKeyTrust {
     let blobs: Set<String>
     init(_ server: InteropProfile.Server) { blobs = server.hostKeyBlobs }
     func evaluate(_ key: HostKeyInfo) async -> HostKeyDecision {

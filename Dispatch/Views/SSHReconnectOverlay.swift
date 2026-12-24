@@ -25,11 +25,10 @@ struct SSHReconnectOverlay: View {
                 // What the host's login asks, while this tab shows an attempt.
                 let login = SSHReconnectLoginPresentation(
                     prompt: state == nil ? nil : controller.prompts[host],
-                    asking: state != nil && controller.awaitingTerminal.contains(host),
                     focused: controller.sources[host] == surface || orphan != nil,
                     title: orphan == nil ? nil : "restoring " + hostName,
                     logShown: state != nil && !displayed.connected && !displayed.gone
-                        && (controller.logShown.contains(surface) || controller.awaitingTerminal.contains(host)),
+                        && controller.logShown.contains(surface),
                     answer: { controller.answer(host, $0); workspace.focusRequest = System.uuid() },
                     confirm: { controller.confirm(host, $0); workspace.focusRequest = System.uuid() },
                     toggleLog: { controller.toggleLog(surface) })
@@ -72,11 +71,10 @@ struct SSHReconnectOverlay: View {
     }
 }
 
-/// What a tab's strip shows of its host's login (`SSHReconnectController`): the prompt ssh asks, or that it asks on its
-/// terminal (the log then shows), whether the field takes the keyboard here, and the log.
+/// What a tab's strip shows of its host's login (`SSHReconnectController`): the prompt ssh asks,
+/// whether the field takes the keyboard here, and the log.
 struct SSHReconnectLoginPresentation {
     var prompt: SSHReconnectController.Prompt?
-    var asking = false
     /// The attempt was asked from this tab: its field takes the keyboard.
     var focused = false
     /// Which host asks, when this tab is not on it (`SSHReconnectController.orphan`).
@@ -85,11 +83,11 @@ struct SSHReconnectLoginPresentation {
     var answer: (String?) -> Void = { _ in }
     var confirm: (Bool) -> Void = { _ in }
     var toggleLog: () -> Void = {}
-    var prompting: Bool { prompt != nil || asking }
+    var prompting: Bool { prompt != nil }
 }
 
 /// ssh's prompt in the strip: a secure field for a password, passphrase or code (Show reveals it), Yes and No for a
-/// confirmation, a notice for a security key's touch; or, when ssh asks on its terminal, where to answer.
+/// confirmation, a notice for a security key's touch.
 struct SSHReconnectPromptContent: View {
     @Environment(\.appTypography) private var typography
     let login: SSHReconnectLoginPresentation
@@ -135,9 +133,6 @@ struct SSHReconnectPromptContent: View {
                 Text("Touch your security key").foregroundStyle(color).lineLimit(1).layoutPriority(2)
                 Text(prompt.text).foregroundStyle(theme.muted).lineLimit(1).truncationMode(.middle)
             }
-        } else if login.asking {
-            Text("ssh is asking in the log").foregroundStyle(color).lineLimit(1).layoutPriority(2)
-            Text("answer it there").foregroundStyle(theme.muted).lineLimit(1)
         }
     }
 
@@ -186,7 +181,7 @@ struct SSHReconnectFlatPromptRow: View {
             ReconnectIndicator(color: color, reconnecting: state.reconnecting).padding(.leading, 13)
             SSHReconnectPromptContent(login: login, color: color, cancel: cancel)
             Spacer(minLength: 0)
-            SSHReconnectLogButton(shown: login.logShown, lit: login.asking, color: color, action: login.toggleLog)
+            SSHReconnectLogButton(shown: login.logShown, color: color, action: login.toggleLog)
             Button(action: cancel) {
                 HStack(spacing: 5) { Image(systemName: "stop.fill"); Text("Cancel") }
                     .foregroundStyle(theme.muted).padding(.horizontal, 10).frame(maxHeight: .infinity)
@@ -205,11 +200,10 @@ struct SSHReconnectFlatPromptRow: View {
     }
 }
 
-/// Log, which shows or hides the host's reconnect log under the strip: lit while it shows, or while ssh asks there.
+/// Log, which shows or hides the host's reconnect log under the strip: lit while it shows.
 struct SSHReconnectLogButton: View {
     @Environment(\.appTypography) private var typography
     let shown: Bool
-    var lit = false
     let color: Color
     let action: () -> Void
     var body: some View {
@@ -219,9 +213,9 @@ struct SSHReconnectLogButton: View {
                 Text("Log")
                 Image(systemName: shown ? "chevron.up" : "chevron.down").font(.system(size: typography.tabSize - 3, weight: .semibold))
             }
-            .foregroundStyle(shown || lit ? color : theme.muted)
+            .foregroundStyle(shown ? color : theme.muted)
             .padding(.horizontal, 10).frame(maxHeight: .infinity)
-            .background { if shown || lit { Capsule().inset(by: 3).fill(color.opacity(0.14)) } }
+            .background { if shown { Capsule().inset(by: 3).fill(color.opacity(0.14)) } }
             .modifier(StripActionHover()).contentShape(Capsule())
         }
         .buttonStyle(.plain).focusable(false).fixedSize(horizontal: true, vertical: false)
@@ -231,15 +225,13 @@ struct SSHReconnectLogButton: View {
 }
 
 /// The host's reconnect log under the strip, in this pane only: the attempt's steps with their times, ssh's own output
-/// and its prompts, selectable, with Copy; a field types into the login's terminal while one runs, for an ssh that asks
-/// there. Drag its foot to resize it.
+/// and its prompts, selectable, with Copy. Drag its foot to resize it.
 struct SSHReconnectLogPanel: View {
     @Environment(\.appTypography) private var typography
     let host: HostID
     let hostName: String
     @State private var height: CGFloat = 170
     @State private var dragStart: CGFloat?
-    @State private var typed = ""
 
     var body: some View {
         let controller = TerminalRuntime.shared.hosts.reconnect
@@ -274,18 +266,6 @@ struct SSHReconnectLogPanel: View {
                     .textSelection(.enabled)
                 }
                 .onChange(of: lines.last?.id, initial: true) { _, last in if let last { proxy.scrollTo(last, anchor: .bottom) } }
-            }
-            if controller.loginsRunning.contains(host), controller.prompts[host] == nil {
-                HStack(spacing: 8) {
-                    Text("to ssh").foregroundStyle(theme.muted)
-                    SecureField("Type an answer, then Return", text: $typed)
-                        .textFieldStyle(.plain)
-                        .onSubmit { controller.type(host, typed); typed = "" }
-                        .accessibilityIdentifier("ssh-reconnect-log-input")
-                }
-                .font(typography, .caption)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border))
             }
             Capsule().fill(theme.muted.opacity(0.5)).frame(width: 36, height: 4).frame(maxWidth: .infinity)
                 .contentShape(Rectangle().inset(by: -6))
@@ -378,7 +358,7 @@ struct SSHReconnectGlassRow: View {
             }
             Spacer(minLength: 0)
             if !state.connected && !state.gone {
-                SSHReconnectLogButton(shown: login.logShown, lit: login.asking, color: color, action: login.toggleLog)
+                SSHReconnectLogButton(shown: login.logShown, color: color, action: login.toggleLog)
             }
             // Close tab, or Cancel while reconnecting, ends the row.
             if let detail {

@@ -7,13 +7,13 @@ import XCTest
 /// bundle (`xcrun xcresulttool export attachments`) for comparison with the mockups; and the composer's height in the
 /// same update as a fence that opens or closes.
 @MainActor
-final class CodeRenderingTests: XCTestCase {
+final class CodeRenderingTests: RecordedCase {
     private var window: UIWindow?
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         window?.isHidden = true
         window = nil
-    }
+    } }
 
     private func show<V: View>(_ view: V) -> UIWindow {
         let scene = TestSupport.windowScene()!
@@ -137,7 +137,7 @@ final class CodeRenderingTests: XCTestCase {
 /// Holds M5d or M5e full screen for `xcrun simctl io <device> screenshot` (TEST_RUNNER_DISPATCH_CODE_SHOT=M5d|M5d-file|M5e,
 /// TEST_RUNNER_DISPATCH_CODE_SHOT_DIR for its ready and release files). Skipped otherwise.
 @MainActor
-final class CodeScreenshotTests: XCTestCase {
+final class CodeScreenshotTests: RecordedCase {
     func testShowForScreenshot() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let shot = environment["DISPATCH_CODE_SHOT"], let directory = environment["DISPATCH_CODE_SHOT_DIR"] else {
@@ -145,11 +145,9 @@ final class CodeScreenshotTests: XCTestCase {
         }
         let scene = (await TestSupport.windowScene())!
         let window = UIWindow(windowScene: scene)
-        var peer: ChatDemo.Peer?
         switch shot {
         case "M5e":
-            let (conversations, demo) = ChatDemo.conversations(screen: "M4a")
-            peer = demo
+            let conversations = ChatDemo.conversations(screen: "M4a")
             let session = conversations.session(for: ChatConversationKey(host: ChatDemo.host, node: "tmux:s:$0:%0"))
             try await TestSupport.eventually { !session.transcript.isEmpty }
             session.drafts.edit(text: CodeDemo.draft)
@@ -166,7 +164,7 @@ final class CodeScreenshotTests: XCTestCase {
             }.preferredColorScheme(.dark))
         }
         window.makeKeyAndVisible()
-        defer { window.isHidden = true; _ = peer }
+        defer { window.isHidden = true }
         try await Task.sleep(for: .seconds(1))
         let ready = URL(fileURLWithPath: directory).appendingPathComponent("ready")
         let release = URL(fileURLWithPath: directory).appendingPathComponent("release")

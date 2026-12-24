@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -13,10 +14,6 @@ enum System {
         .appendingPathComponent("../../../../../Dispatch/Resources/Fonts").standardizedFileURL
 }
 
-enum TerminalFontCatalog {
-    static let defaultFamily = "Source Code Pro"
-}
-
 /// Settings.swift's: the app's own text (tabs, the sidebar, Files, Git and Settings).
 enum InterfaceFont: String, Codable, CaseIterable {
     case system = "San Francisco"
@@ -25,7 +22,7 @@ enum InterfaceFont: String, Codable, CaseIterable {
 
 /// Settings.swift's bold of a face kept in another family (Latin Modern Mono's): none in the mockups' terminal font,
 /// Source Code Pro, which bolds within its own.
-enum ChatFont {
+extension ChatFontChoice {
     static func boldPostScriptName(_ name: String) -> String? { nil }
 }
 

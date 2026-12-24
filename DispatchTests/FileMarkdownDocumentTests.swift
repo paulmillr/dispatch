@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import XCTest
 @testable import DispatchApp
@@ -121,7 +122,7 @@ final class FileMarkdownDocumentTests: XCTestCase {
         let text = "```swift\nlet a = 1\n  let b = 2\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n---\n"
         XCTAssertEqual(blocks(text), [
             block(.code("swift"), "let a = 1\n  let b = 2"),
-            block(.table([["A", "B"], ["1", "2"]])),
+            ChatMarkdownBlock(kind: .table([["A", "B"], ["1", "2"]]), text: "", alignments: [.unstated, .unstated]),
             block(.rule),
         ])
     }

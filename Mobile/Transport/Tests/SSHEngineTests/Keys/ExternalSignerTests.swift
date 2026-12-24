@@ -62,6 +62,25 @@ final class ExternalSignerTests: XCTestCase {
                    Raw.string("ecdsa-sha2-nistp256") + Raw.string(Raw.string([5]) + Raw.string([0, 0x80] + [UInt8](repeating: 0, count: 31))))
   }
 
+  func testMLDSASignatureFraming() throws {
+    for (algorithm, size) in [(SignatureAlgorithm.mldsa65, 3309), (.mldsa87, 4627)] {
+      let raw = [UInt8](repeating: 1, count: size)
+      XCTAssertEqual(try ExternalSignature.blob(raw: raw, algorithm: algorithm),
+                     Raw.string(algorithm.rawValue) + Raw.string(raw))
+      XCTAssertThrowsError(try ExternalSignature.blob(raw: Array(raw.dropLast()), algorithm: algorithm))
+      XCTAssertThrowsError(try ExternalSignature.blob(raw: raw + [0], algorithm: algorithm))
+    }
+    let pq = [UInt8](repeating: 1, count: 4627)
+    let scalar = Raw.string([0] + [UInt8](repeating: 0x80, count: 48))
+    let complete = pq + scalar + scalar
+    let blob = try ExternalSignature.blob(raw: complete, algorithm: .mldsa87P384)
+    XCTAssertEqual(blob.count, Limits.signatureBlobBytes)
+    XCTAssertEqual(try SignatureBlob(decoding: blob).signature, complete)
+    for malformed in [pq, pq + scalar, pq + scalar + Raw.string([0]), complete + [0]] {
+      XCTAssertThrowsError(try ExternalSignature.blob(raw: malformed, algorithm: .mldsa87P384))
+    }
+  }
+
   func testSignerFailures() async throws {
     let key = Curve25519.Signing.PrivateKey(), other = Curve25519.Signing.PrivateKey()
     let blob = Raw.string("ssh-ed25519") + Raw.string(Array(key.publicKey.rawRepresentation))

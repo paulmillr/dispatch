@@ -6,11 +6,11 @@ extension ChatStep.Kind {
     /// Deeper in light so the 11 pt word reads on its faint tint (asset catalog).
     var tint: Color {
         switch self {
-        case .read, .search, .web: Color("StepRead")
-        case .think: Color("StepThink")
-        case .run: Color("StepRun")
+        case .read, .search, .web: Color(uiColor: .dispatch("StepRead"))
+        case .think: Color(uiColor: .dispatch("StepThink"))
+        case .run: Color(uiColor: .dispatch("StepRun"))
         case .patch: .added
-        case .tool: Color("StepTool")
+        case .tool: Color(uiColor: .dispatch("StepTool"))
         }
     }
 }

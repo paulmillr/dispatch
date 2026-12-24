@@ -131,11 +131,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatDiscoveryTests/testOpenFileReplacementCannotChangeDiscoveredMetadata",
-      "seconds": 0.017563939094543457,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatDiscoveryTests/testPreviouslyOpenedEmptyChatRemainsReachableAfterAttachmentEnds",
       "seconds": 0.002745985984802246,
       "outcome": "Passed"
@@ -161,12 +156,7 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatDiscoveryTests/testVerifiedReconnectKeepsReplacementSavedDraftSelected",
-      "seconds": 0.001659989356994629,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testAtomicJSONRoundTripAndRestartNeverQueuesSnapshots",
+      "identifier": "DispatchTests/ChatDraftTests/testStoredRoundTripAndRestartNeverQueuesSnapshots",
       "seconds": 0.007133960723876953,
       "outcome": "Passed"
     },
@@ -176,68 +166,13 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatDraftTests/testConversationDiscoveryKeepsNewWorkingTextVisibleAlongsideRetainedDrafts",
-      "seconds": 0.004526019096374512,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatDraftTests/testDebounceAndCoordinatorClosureFlush",
       "seconds": 0.4196360111236572,
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatDraftTests/testDeliveryCompletionAfterConversationSwitchPreservesEditedSelectionAndFailedSnapshot",
-      "seconds": 0.004521012306213379,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testDeliveryFailureTargetsOriginalRevisionAndConversation",
-      "seconds": 0.0026830434799194336,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testFailedDeliveryDoesNotDuplicateUnchangedSavedDraftAfterSelectionChanges",
-      "seconds": 0.0022939443588256836,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testFailedDeliveryRestoredToWorkingBufferHasDistinctIdentityFromEditedSavedDraft",
-      "seconds": 0.0017930269241333008,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testIsolationMigrationReconnectAndRecoveryMenu",
-      "seconds": 0.0017490386962890625,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testKeepSwitchEditRenameDeleteAndStickyMultiline",
-      "seconds": 0.002339005470275879,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testManualRecoveryDeduplicatesPendingVersionsWithoutReplacingDestinationDraft",
-      "seconds": 0.0021419525146484375,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testPendingDeliveryFollowsProvisionalReconnectAndDiscoveryWithoutReplacingNewTyping",
-      "seconds": 0.003123044967651367,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatDraftTests/testProvisionalDeliveryMigratesAndCompletesInIdentifiedConversation",
       "seconds": 0.0025870800018310547,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testProvisionalReconnectPreservesSelectedReplacementDraftWithEmptyWorkingBuffer",
-      "seconds": 0.001752018928527832,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testRepeatedFailedDeliveriesRestoreOneRevisionInActiveAndInactiveConversation",
-      "seconds": 0.0019080638885498047,
       "outcome": "Passed"
     },
     {
@@ -248,21 +183,6 @@
     {
       "identifier": "DispatchTests/ChatDraftTests/testRetryAfterReadFailurePreservesDiskDraftsAlongsideNewTyping",
       "seconds": 0.003565073013305664,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testSuccessfulCommandConsumesItsSavedRevisionAfterSwitchingDrafts",
-      "seconds": 0.0011769533157348633,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testUndoDeletionAfterEditingFailedDeliverySnapshotKeepsBothVersionsSelectable",
-      "seconds": 0.0013620853424072266,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatDraftTests/testUndoDeletionAfterFailedDeliveryDoesNotDuplicateRestoredDraft",
-      "seconds": 0.0013689994812011719,
       "outcome": "Passed"
     },
     {
@@ -416,23 +336,8 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatHistoricalMergeTests/testEarlierBatchDoesNotChangeLiveSettingsOrConsumeAnOptimisticPrompt",
-      "seconds": 0.001096963882446289,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatHistoricalMergeTests/testInitialHistoricalBatchKeepsPromptActivityAndSettingsEventOrder",
-      "seconds": 0.0013599395751953125,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatHistoricalMergeTests/testTextMatchingUsesTheFirstDisplayedMatchAndPreservesPiIdentitiesAndFinalContent",
       "seconds": 0.001434922218322754,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatHistoricalMergeTests/testTimestampCorrectionsRetainThePreviousStableTieOrder",
-      "seconds": 0.0013849735260009766,
       "outcome": "Passed"
     },
     {
@@ -531,11 +436,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatModelChoicesCacheTests/testCachedEffortSelectionRevalidatesLiveRowsAndConfirmsOnce",
-      "seconds": 0.1817929744720459,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatModelChoicesCacheTests/testCachedModelAndEffortBrowsingSendsNoInputAndUpdatesCheckmarks",
       "seconds": 0.001986980438232422,
       "outcome": "Passed"
@@ -561,33 +461,13 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatModelChoicesCacheTests/testRemovedEffortInvalidatesCacheWithoutApplyingAnotherChoice",
-      "seconds": 0.0996849536895752,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatModelChoicesCacheTests/testTTLIsOneDayWithoutSlidingAndClockReversalExpires",
       "seconds": 0.004163980484008789,
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatModelPickerTests/testCancellationDoesNotReplayOpeningCommandOrConfirm",
-      "seconds": 0.12300801277160645,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatModelPickerTests/testLiveMenuParsingAndMalformedScreens",
-      "seconds": 0.014622092247009277,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatModelPickerTests/testPickerAvailabilityRequiresIdleAttachedSession",
       "seconds": 0.0034269094467163086,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatModelPickerTests/testQuickModelsRemainAvailableAfterBrowsingFullList",
-      "seconds": 0.3850339651107788,
       "outcome": "Passed"
     },
     {
@@ -661,23 +541,8 @@
       "outcome": "Failed"
     },
     {
-      "identifier": "DispatchTests/ChatModelPickerTests/testUnverifiedAgentFailurePreservesSelectionAndDoesNotRetry",
-      "seconds": 0.032498955726623535,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatPatchTests/testAddedDeletedAndInterruptedPatches",
-      "seconds": 0.0014770030975341797,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatPatchTests/testCommandWrappersAndTheirOutputsAppearOnlyOnce",
       "seconds": 0.003242969512939453,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ChatPatchTests/testDelayedExecutionsUseProcessIdentityAndReplaceEmptyPolling",
-      "seconds": 0.0019739866256713867,
       "outcome": "Passed"
     },
     {
@@ -1066,11 +931,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ChatSideConversationTests/testReviewAndCoordinatorStopCloseSideOwnership",
-      "seconds": 0.001332998275756836,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ChatSideQuestionTests/testAnswersUseIDsAndRequireExplicitCompleteInput",
       "seconds": 0.0009679794311523438,
       "outcome": "Passed"
@@ -1346,26 +1206,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ClaudeModelMenuTests/testCatalogWalkStopsAfterWrapAndStillHandlesClampedLists",
-      "seconds": 2.561851978302002,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ClaudeModelMenuTests/testParsesLiveChoicesWithoutFixedModelCatalog",
-      "seconds": 0.002631068229675293,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ClaudeModelMenuTests/testRecognizesOnlyCurrentConfirmationAndEmptyComposer",
-      "seconds": 0.0023109912872314453,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/ClaudeModelMenuTests/testRejectsAmbiguousOrIncompleteMenusAndOldOutput",
-      "seconds": 0.003769993782043457,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ClaudeQuestionTests/testAnswersPreserveQuestionsAndRejectInvalidOrStaleReplies",
       "seconds": 0.003608107566833496,
       "outcome": "Passed"
@@ -1531,11 +1371,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/ComposerEditingTests/testSaveShortcutKeepsDraftAndOpensFreshBuffer",
-      "seconds": 0.00521695613861084,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/ComposerEditingTests/testTabIndentsSelectionAndNeverQueues",
       "seconds": 0.005594015121459961,
       "outcome": "Passed"
@@ -1556,16 +1391,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/HerdrLaunchLifecycleTests/testFailedStartupCleansPartialGenerationAndCanRetry",
-      "seconds": 0.01321101188659668,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLaunchLifecycleTests/testRestartIsolatesLateWritersAndWaitsForRetiredControlCleanup",
-      "seconds": 0.18170905113220215,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/HerdrLaunchLifecycleTests/testRuntimeRetryClearsErrorAndRealSSHUsesEachRestartedMailbox",
       "seconds": 3.158729076385498,
       "outcome": "Passed"
@@ -1578,11 +1403,6 @@
     {
       "identifier": "DispatchTests/HerdrLayoutTests/testSplitPathsAndPreviewCoordinates",
       "seconds": 0.0008820295333862305,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HerdrLocalLayoutTests/testPreciseWheelDeltasAccumulateAndReverseWithoutLeakingIntoKeys",
-      "seconds": 0.0006630420684814453,
       "outcome": "Passed"
     },
     {
@@ -1801,11 +1621,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/HostPerformanceTests/testBackgroundWatcherBatchCost",
-      "seconds": 0.08345901966094971,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/HostPerformanceTests/testHostSidebarPresentationAndScaling",
       "seconds": 4.039610028266907,
       "outcome": "Passed"
@@ -1923,11 +1738,6 @@
     {
       "identifier": "DispatchTests/HostStatisticsStoreTests/testAllHistoryAppendPathsAreBounded",
       "seconds": 0.6617629528045654,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/HostStatisticsStoreTests/testChartsBreakAtMissingSamplesAndAdvancePastDisconnectedHistory",
-      "seconds": 0.0009309053421020508,
       "outcome": "Passed"
     },
     {
@@ -2068,46 +1878,6 @@
     {
       "identifier": "DispatchTests/NativeChatCommandTests/testTranscriptUserShellCommandUsesStructuredIdentity",
       "seconds": 0.0008569955825805664,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testCommandWrappersPreserveArgumentsInShimsAndInteractiveFunctions",
-      "seconds": 0.8804099559783936,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testExecutableLookupHonorsPATHAndSkipsCurrentAndRetiredShims",
-      "seconds": 0.009464025497436523,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testNativeBashImportsPrivateSSHFunction",
-      "seconds": 0.08261406421661377,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testNativeBashRetainsExportedUserFunctionsThroughTmux",
-      "seconds": 0.10031890869140625,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testNativeTerminalLeavesSudoUnwrapped",
-      "seconds": 0.20388007164001465,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testNativeZshRetainsUserStartupAndWrapsSSH",
-      "seconds": 0.09620893001556396,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testSSHLauncherUsesPATHAndRetainsExplicitExecutable",
-      "seconds": 0.194646954536438,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/NativeSSHEnvironmentTests/testWrappersPreserveUserFunctionsAndAliases",
-      "seconds": 1.1333889961242676,
       "outcome": "Passed"
     },
     {
@@ -2408,31 +2178,6 @@
     {
       "identifier": "DispatchTests/SSHBootstrapPolicyTests/testDeadlineReapsAnAuxiliaryCommandIgnoringTermination",
       "seconds": 0.400750994682312,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHBootstrapPolicyTests/testFailureRunsOriginalCommandOnceWithExactQuotingAndStatus",
-      "seconds": 0.3046020269393921,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHBootstrapPolicyTests/testOrdinaryAndUnmarkedBundlesNeverStartAnAuxiliaryCommand",
-      "seconds": 0.0030928850173950195,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHBootstrapPolicyTests/testPrivateCacheRejectsSymlinksAndUnsafeModesWithoutChangingThem",
-      "seconds": 0.20891809463500977,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHBootstrapPolicyTests/testStartedHelperFailureNeverReplaysCommandAndPublicSessionHasNoCredential",
-      "seconds": 0.46627604961395264,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHBootstrapPolicyTests/testUnverifiedBinaryAndPlantedReadyLinkAreNeverExecuted",
-      "seconds": 0.7526379823684692,
       "outcome": "Passed"
     },
     {
@@ -3036,18 +2781,8 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHProtocolV2Tests/testBackendHandlesCannotCrossConnections",
-      "seconds": 0.12439501285552979,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHProtocolV2Tests/testFileReadRejectsMetadataIdentityMismatch",
       "seconds": 0.045533061027526855,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHProtocolV2Tests/testHerdrOperationCodecRejectsGenericControlsAndUnknownFields",
-      "seconds": 0.0010271072387695312,
       "outcome": "Passed"
     },
     {
@@ -3206,11 +2941,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHReconnectTests/testNormalSSHExitIsDistinctFromTransportLossAndLegacyNotices",
-      "seconds": 0.0014450550079345703,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHReconnectTests/testOfflineBarFullWidthPresentation",
       "seconds": 0.02717304229736328,
       "outcome": "Passed"
@@ -3316,11 +3046,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHStatisticsStoreTests/testLatencyRefreshesImmediatelyOnOpenSharesPollingAndSlowsAfterClose",
-      "seconds": 0.32780396938323975,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHStatisticsStoreTests/testOlderHelperAndBlockedProcessesKeepAggregateSampling",
       "seconds": 0.15074598789215088,
       "outcome": "Passed"
@@ -3338,36 +3063,6 @@
     {
       "identifier": "DispatchTests/SSHStatisticsStoreTests/testReconnectDiscardsLateProbeAndPrefersThePopupConnection",
       "seconds": 0.16217398643493652,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHStatisticsTests/testFirstSampleUnknownAndRatesUseRemoteTime",
-      "seconds": 0.0037620067596435547,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHStatisticsTests/testInterfaceChangesAndUnavailableFieldsStayUnknown",
-      "seconds": 0.002270936965942383,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHStatisticsTests/testProcessBaselinesResetForIdentityClockCounterAndMissingObservations",
-      "seconds": 0.0023540258407592773,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHStatisticsTests/testProcessRatesMemoryImmediatelyAndMulticore",
-      "seconds": 0.0014600753784179688,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHStatisticsTests/testProcessWireValidationAndInvalidSamplesResetRates",
-      "seconds": 0.0023839473724365234,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHStatisticsTests/testReconnectionRebootClockAndCounterResets",
-      "seconds": 0.002507925033569336,
       "outcome": "Passed"
     },
     {
@@ -3401,31 +3096,6 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHTransportTests/testBootstrapCancellationAndUnsupportedPlatformLeaveNoLiveChannel",
-      "seconds": 0.9078810214996338,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHTransportTests/testBootstrapConcurrentUploadsRepairCorruptCacheAndRecoverFromPartialUpload",
-      "seconds": 4.187582015991211,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHTransportTests/testBootstrapRequiresChecksumsAndRejectsLinkedCachePaths",
-      "seconds": 2.2854679822921753,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHTransportTests/testBootstrapUsesAuthenticatedMasterAndNeverRedialsAfterLoss",
-      "seconds": 1.4075770378112793,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHTransportTests/testFramesSurviveEverySplitAndRejectInvalidLengths",
-      "seconds": 0.0025559663772583008,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHTransportTests/testGreetingCancellationAndLateCallbacksStayWithTheirConnection",
       "seconds": 0.6688059568405151,
       "outcome": "Passed"
@@ -3436,23 +3106,8 @@
       "outcome": "Passed"
     },
     {
-      "identifier": "DispatchTests/SSHTransportTests/testMasterCommandPreservesSSHChildIdentityWithShellExitTrap",
-      "seconds": 0.04567301273345947,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHTransportTests/testQueuedFramesPreserveOrderAcrossPartialDrainsAndReuse",
-      "seconds": 0.023806095123291016,
-      "outcome": "Passed"
-    },
-    {
       "identifier": "DispatchTests/SSHTransportTests/testRemoteTranscriptPagingMatchesLocalAndDetectsReplacement",
       "seconds": 0.38900303840637207,
-      "outcome": "Passed"
-    },
-    {
-      "identifier": "DispatchTests/SSHTransportTests/testResolvedConfigurationHonorsUserOverrides",
-      "seconds": 0.012387990951538086,
       "outcome": "Passed"
     },
     {

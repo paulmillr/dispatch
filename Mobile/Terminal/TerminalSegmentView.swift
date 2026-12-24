@@ -34,8 +34,8 @@ struct TerminalSegmentView: View {
     }
 
     /// A feed's terminal through a presence of its own (previews, a tab without Chat).
-    init(feed: any TerminalFeed, scrollback: TerminalScrollback = .unknown) {
-        make = { TerminalController(feed: feed, scrollback: scrollback) }
+    init(feed: any TerminalFeed) {
+        make = { TerminalController(feed: feed) }
     }
 
     init(controller: TerminalController) { make = { controller } }
@@ -49,6 +49,8 @@ struct TerminalSegmentView: View {
 
     var body: some View {
         let controller = controller
+        // What floats over the terminal takes its side, whatever the app's: dark, but over a light scheme.
+        let over: ColorScheme = controller.presence.isDark ? .dark : .light
         // A shell that ended: its last screen stays, the card offers what is next, and the keys have nothing to reach.
         let ended = endedCard.flatMap { card in card.ended || controller.ended != nil ? card : nil }
         // On a phone's side the capsule rides a docked keyboard only: at rest the rail's button stands for it.
@@ -68,8 +70,7 @@ struct TerminalSegmentView: View {
                     }
                 }
                 .padding(.bottom, 12)
-                // Over the terminal, which keeps its own (dark) theme in either appearance.
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, over)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let ended {
@@ -77,19 +78,20 @@ struct TerminalSegmentView: View {
                         .frame(maxWidth: TerminalAdaptation.capsuleMaxWidth(idiom: controller.idiom))
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
+                        .environment(\.colorScheme, over)
                 } else if searching {
                     TerminalSearchBar(controller: controller)
                         .frame(maxWidth: TerminalAdaptation.capsuleMaxWidth(idiom: controller.idiom))
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
-                        .environment(\.colorScheme, .dark)
+                        .environment(\.colorScheme, over)
                 } else if full {
                     TerminalKeyCapsule(controller: controller)
                         .frame(maxWidth: TerminalAdaptation.capsuleMaxWidth(idiom: controller.idiom))
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
                         .environment(\.terminalMenuScheme, scheme)
-                        .environment(\.colorScheme, .dark)
+                        .environment(\.colorScheme, over)
                 }
             }
             // SwiftUI keeps a keyboard inset for a floating (or split) keyboard too, lifting the capsule under it; the
@@ -102,7 +104,7 @@ struct TerminalSegmentView: View {
                         let place = TerminalDPadCluster.place(over: proxy[anchor], in: proxy.size)
                         TerminalDPadCluster(controller: controller)
                             .position(place)
-                            .environment(\.colorScheme, .dark)
+                            .environment(\.colorScheme, over)
                     }
                 }
             }
@@ -175,8 +177,6 @@ struct TerminalEndedCardView: View {
         .padding(14)
         .frame(maxWidth: .infinity)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24))
-        // Over the terminal, which keeps its own (dark) theme in either appearance.
-        .environment(\.colorScheme, .dark)
     }
 }
 

@@ -1,3 +1,4 @@
+import DispatchCore
 import AVFoundation
 import SwiftUI
 import UIKit
@@ -7,10 +8,10 @@ import XCTest
 /// Settings' look (G1 to G3): the terminal's font, scheme, contrast, cursor and bold colours reaching the terminals,
 /// chat's font and size, and the screens that set them.
 @MainActor
-final class SettingsStyleTests: XCTestCase {
+final class SettingsStyleTests: RecordedCase {
     private func defaults() -> UserDefaults {
         let name = "settings-style-\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        addTeardownBlock { try await AppReplay.retire { UserDefaults.standard.removePersistentDomain(forName: name) } }
         return UserDefaults(suiteName: name)!
     }
 
@@ -29,9 +30,9 @@ final class SettingsStyleTests: XCTestCase {
         XCTAssertEqual(settings.chatTextSize, .standard)
         XCTAssertTrue(settings.notifyNeedsYou && settings.notifyFinished && settings.notifyFailed)
         XCTAssertEqual(settings.notificationSound, .standard)
-        XCTAssertTrue(settings.notificationText)
+        XCTAssertFalse(settings.notificationText)
         XCTAssertTrue(settings.alertPolicy.badge, "the badge always counts who waits")
-        XCTAssertEqual(settings.notificationSummary, "Sound, text", "G1's Notifications row")
+        XCTAssertEqual(settings.notificationSummary, "Sound", "G1's Notifications row")
     }
 
     func testEveryChoiceIsSavedAndReadBack() {
@@ -157,7 +158,7 @@ final class SettingsStyleTests: XCTestCase {
         XCTAssertTrue(text.contains("cursor-style-blink = false"))
         XCTAssertTrue(text.contains("adjust-cell-height = -6%"))
         XCTAssertTrue(text.contains("minimum-contrast = 4.5"))
-        XCTAssertTrue(text.contains("/themes/Nord"), "Ghostty's themes folder: \(text)")
+        XCTAssertTrue(text.contains("theme = Nord\n"), "by its name in the pack: \(text)")
         let config = configuration.config()
         XCTAssertEqual(config.fontFamily, ["Fira Code"])
         XCTAssertEqual(config.cursorStyle, .bar)
@@ -170,7 +171,7 @@ final class SettingsStyleTests: XCTestCase {
         XCTAssertTrue(plain.contains("font-family = Source Code Pro"))
         XCTAssertFalse(plain.contains("cursor-style-blink"))
         XCTAssertFalse(plain.contains("adjust-cell-height"), "Normal keeps the font's own rows")
-        XCTAssertTrue(plain.contains("ghostty/dispatch-black"))
+        XCTAssertTrue(plain.contains("theme = dispatch-black\n"))
         XCTAssertNil(TerminalConfiguration().config().cursorBlink)
         // JetBrains Mono is TermApple's own face: no family.
         var jetBrains = TerminalStyle()
@@ -183,7 +184,8 @@ final class SettingsStyleTests: XCTestCase {
         let store = defaults()
         var start = TerminalConfiguration()
         start.fontSize = 17
-        let presence = TerminalPresence(feed: ScriptedTerminalFeed(output: Data("$ ".utf8)), configuration: start)
+        let terminal = try await TestSupport.fixtureTerminal(Data("$ ".utf8))
+        let presence = TerminalPresence(feed: terminal.feed, configuration: start)
         XCTAssertFalse(presence.session.drawsBoldBright)
         let settings = MobileSettings(defaults: store)
         settings.boldIsBright = true
@@ -201,9 +203,10 @@ final class SettingsStyleTests: XCTestCase {
     }
 
     /// A colour scheme from Settings reaches the open terminal's view: the background around the grid follows at once.
-    func testASchemeChangeRepaintsTheViewsBackground() throws {
+    func testASchemeChangeRepaintsTheViewsBackground() async throws {
         let store = defaults()
-        let presence = TerminalPresence(feed: ScriptedTerminalFeed(output: Data("$ ".utf8)), configuration: TerminalConfiguration())
+        let terminal = try await TestSupport.fixtureTerminal(Data("$ ".utf8))
+        let presence = TerminalPresence(feed: terminal.feed, configuration: TerminalConfiguration())
         let view = TerminalHostView(presence: presence)
         func rgb(_ color: UIColor?) -> [Int] {
             var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
@@ -238,12 +241,15 @@ final class SettingsStyleTests: XCTestCase {
         let schemes = TerminalSchemes.all()
         XCTAssertEqual(schemes.prefix(3).map(\.title), ["Dispatch", "Dispatch Night", "Dispatch Darkroom"])
         XCTAssertFalse(schemes.contains { $0.file == "dispatch" }, "Dispatch Gray is the Mac's only")
-        XCTAssertGreaterThan(schemes.count, 80, "Ghostty's bundled themes")
+        let themes = System.checkout.appendingPathComponent("Vendor/Term/Resources/ghostty/themes")
+        let files = try FileManager.default.contentsOfDirectory(atPath: themes.path)
+        XCTAssertEqual(schemes.map(\.file).sorted(), (["dispatch-black", "dispatch-night", "dispatch-darkroom"] + files).sorted(), "Every bundled theme")
         let nord = try XCTUnwrap(schemes.first { $0.file == "Nord" })
         XCTAssertTrue(nord.isDark)
         XCTAssertEqual(nord.accents.count, 6)
         XCTAssertTrue(schemes.contains { !$0.isDark }, "light schemes too")
-        XCTAssertNil(TerminalSchemes.url("../Info.plist"), "file names only")
+        XCTAssertNil(TerminalSchemes.text("../Info.plist"), "bundled names only")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("themes").path), "no file per theme")
 
         let parsed = TerminalSchemes.parse("background = #102030\nforeground=#ffffff\npalette = 1=#ff0000\npalette = 9=#00ff00\n# x = y\n",
                                            file: "Test")
@@ -302,7 +308,7 @@ final class SettingsStyleTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
         window.rootViewController = UIHostingController(rootView: Color.canvas.mobileAppearance(defaults: store))
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         try await TestSupport.eventually { window.overrideUserInterfaceStyle == .unspecified }
         // The window takes the tint once the root's probe is in it.
         let accent = UIColor.dispatch("AccentColor").resolvedColor(with: window.traitCollection)
@@ -311,6 +317,56 @@ final class SettingsStyleTests: XCTestCase {
         try await TestSupport.eventually { window.overrideUserInterfaceStyle == .light }
         store.set("dark", forKey: MobileAppearance.key)
         try await TestSupport.eventually { window.overrideUserInterfaceStyle == .dark }
+    }
+
+    /// Choosing a scheme repaints what is open in its colours and back (`SchemeColors`), without making the screens anew:
+    /// Settings, where it is chosen, is one of them.
+    func testChoosingASchemeRepaintsTheOpenScreens() async throws {
+        final class Seen { var appeared = 0 }
+        struct Screen: View {
+            let seen: Seen
+            var body: some View {
+                List { Group { Text("Row") }.schemeRows() }
+                    .schemeForm()
+                    .overlay { Color.canvas.onAppear { seen.appeared += 1 } }
+            }
+        }
+        let store = defaults(), seen = Seen()
+        store.set("dark", forKey: MobileAppearance.key)
+        let found = await TestSupport.windowScene()
+        let window = UIWindow(windowScene: try XCTUnwrap(found))
+        window.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        window.rootViewController = UIHostingController(rootView: Screen(seen: seen).mobileAppearance(defaults: store))
+        window.isHidden = false
+        defer { AppReplay.retire { window.isHidden = true } }
+        /// The middle of the window as drawn, 0...255.
+        func drawn() -> [Int] {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.translateBy(x: -100, y: -100)
+            UIGraphicsPushContext(context)
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            UIGraphicsPopContext()
+            return pixel.prefix(3).map(Int.init)
+        }
+        func near(_ color: [Int]) -> Bool { zip(drawn(), color).allSatisfy { abs($0 - $1) <= 2 } }
+        try await TestSupport.eventually { near([0, 0, 0]) }
+        store.set("Nord", forKey: MobileSettings.terminalSchemeKey)
+        try await TestSupport.eventually { near([0x2e, 0x34, 0x40]) }
+        XCTAssertEqual(window.traitCollection.drawnScheme?.file, "Nord")
+        // Turned light, the light side's scheme, for the terminals too.
+        store.set("iTerm2 Solarized Light", forKey: MobileSettings.terminalSchemeLightKey)
+        let restyled = expectation(forNotification: TerminalStyle.changed, object: store)
+        store.set("light", forKey: MobileAppearance.key)
+        try await TestSupport.eventually { near([0xfd, 0xf6, 0xe3]) }
+        await fulfillment(of: [restyled], timeout: 5)
+        XCTAssertEqual(TerminalStyle(store).scheme, "iTerm2 Solarized Light")
+        store.set("dark", forKey: MobileAppearance.key)
+        store.set("dispatch-night", forKey: MobileSettings.terminalSchemeKey)
+        try await TestSupport.eventually { near([0, 0, 0]) }
+        XCTAssertNil(window.traitCollection.drawnScheme)
+        XCTAssertEqual(seen.appeared, 1, "the same screen throughout")
     }
 
     // MARK: Chat
@@ -337,7 +393,7 @@ final class SettingsStyleTests: XCTestCase {
         XCTAssertEqual(ChatTypography(font: .newYork).body, Font.system(.callout, design: .serif))
         XCTAssertEqual(ChatTypography(font: .system).body, Font.system(.callout, design: .rounded))
         XCTAssertEqual(ChatTextSize.allCases.map(\.points), [15, 16, 17])
-        XCTAssertEqual(MobileChatFont.sameAsCode.sample(terminalFont: "Fira Code", size: 15), "Fira Code 15, as the terminal.")
+        XCTAssertEqual(ChatFontChoice.sameAsCode.sample(terminalFont: "Fira Code", size: 15), "Fira Code 15, as the terminal.")
     }
 
     /// Latin Modern Roman is bundled, drawn by PostScript name at the Mac's size, bolding in its own family.
@@ -352,7 +408,7 @@ final class SettingsStyleTests: XCTestCase {
 
     /// A bubble draws in the environment's size: Larger is taller than Default, Default than Smaller.
     func testBubblesFollowTheChatTextSize() {
-        func height(_ size: ChatTextSize, _ font: MobileChatFont = .system) -> CGFloat {
+        func height(_ size: ChatTextSize, _ font: ChatFontChoice = .system) -> CGFloat {
             let text = "The migration plan is ready: run it on staging first, then production, and watch the logs."
             let bubble = ChatBubble(side: .agent) { Text(text) }
                 .environment(\.chatTypography, ChatTypography(font: font, size: size))
@@ -392,7 +448,7 @@ final class SettingsStyleTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: height)
         window.rootViewController = UIHostingController(rootView: view)
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         var labels: [String] = []
         try await TestSupport.eventually(diagnostic: "Elements: \(labels)") {
             labels = AccessibilityLabelTests.elements(in: window).compactMap { $0.accessibilityLabel }
@@ -403,11 +459,11 @@ final class SettingsStyleTests: XCTestCase {
 
     /// G1: the rows the mockup draws, with the values they show.
     func testSettingsShowsTheNewRows() async throws {
-        let composition = ResilienceFixture.composition(ResilienceFixture.sessions([ResilienceFixture.host("studio")]))
+        let composition = ResilienceFixture.composition(try await TestSupport.fixtureSessions([ResilienceFixture.host("studio")], active: true))
         composition.settings.terminalFont = "Fira Code"
         composition.settings.chatFont = .comicSans
         let expected = ["Line spacing, Normal", "Font, Fira Code", "Color scheme, Dispatch", "Improve text contrast, Light themes",
-                        "Font, Comic Sans", "Dictation, Apple", "Notifications, Sound, text", "Background refresh", "Color-code hosts",
+                        "Font, Comic Sans", "Dictation, Apple", "Notifications, Sound", "Background refresh", "Color-code hosts",
                         "Remove all data"]
         _ = try await labels(SettingsView(composition: composition).environment(composition.hosts), height: 2400, expected: expected)
     }
@@ -423,7 +479,7 @@ final class SettingsStyleTests: XCTestCase {
     func testChatFontScreen() async throws {
         let settings = MobileSettings(defaults: defaults())
         _ = try await labels(NavigationStack { ChatFontSettingsView(settings: settings) },
-                             expected: MobileChatFont.allCases.map(\.rawValue) + ["Larger"])
+                             expected: ChatFontChoice.allCases.map(\.rawValue) + ["Larger"])
     }
 
     /// G5: the three events, the sound and the text (the badge always counts: no switch).
@@ -459,7 +515,7 @@ extension SettingsStyleTests {
         let emphasis = try XCTUnwrap(ChatTypography(font: .system).emphasis)
         XCTAssertEqual(emphasis, Font.system(.callout, design: .default).italic())
         XCTAssertNil(ChatTypography(font: .newYork).emphasis)
-        XCTAssertFalse(MobileChatFont.allCases.map(\.rawValue).contains("SF Rounded"), "San Francisco is the rounded choice")
+        XCTAssertFalse(ChatFontChoice.allCases.map(\.rawValue).contains("SF Rounded"), "San Francisco is the rounded choice")
         let code = Font.custom("Fira Code", size: 13)
         let value = MobileChatMarkdown.text("*soft* **firm** ***both*** `*code*`", code: code, emphasis: emphasis)
         let fonts = Dictionary(value.runs.map { (String(value[$0.range].characters), $0.font) }, uniquingKeysWith: { first, _ in first })

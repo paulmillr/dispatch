@@ -32,6 +32,7 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         MobileDevice.start()
+        PrivacyCover.shared.start()
         // The bundled terminal fonts, off the main thread; a terminal or chat that needs one first waits for it.
         MobileFonts.registerInBackground()
         // The terminal renderer's shaders and fonts, off the main thread, so the first terminal or chat does not make
@@ -67,4 +68,11 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
     }
+}
+
+/// A diagnostic line on stdout, in a debug build only: a release build prints none.
+func diagnostic(_ items: Any...) {
+    #if DEBUG
+    print(items.map { "\($0)" }.joined(separator: " "))
+    #endif
 }

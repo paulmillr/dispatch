@@ -3,6 +3,7 @@
 import CryptoKit
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// Direct public key logins (`SSHCredential.directKey`) against OpenSSH's sshd: the signed request without the query.

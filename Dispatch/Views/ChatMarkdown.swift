@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 enum ChatSearchHighlight: EnvironmentKey {
@@ -121,6 +122,9 @@ struct ChatMarkdown: View {
             value[run.range].foregroundColor = theme.blue
             value[run.range].underlineStyle = .single
         }
+        // Math (`ChatInlineMath`) in italic: the emphasis the text view draws in the chat font's own italic.
+        let math = value.runs.compactMap { run in run[ChatMathAttribute.self] == true ? (run.range, run.inlinePresentationIntent) : nil }
+        for (range, intent) in math { value[range].inlinePresentationIntent = (intent ?? []).union(.emphasized) }
         for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
             value[run.range].foregroundColor = theme.blue
             value[run.range].backgroundColor = theme.ink.opacity(0.05)
@@ -144,6 +148,8 @@ struct ChatMarkdown: View {
     }
     private static var documents = ChatTextCache<String, Document>(limit: .init(count: documentLimit.count, bytes: documentLimit.bytes))
     private static var inlines = ChatTextCache<String, AttributedString>(limit: .init(count: inlineLimit.count, bytes: inlineLimit.bytes))
+    /// Latest incremental parse, allowing growing streaming replies to reuse sealed blocks in O(tail) time.
+    private static var lastIncremental: IncrementalMarkdownDocument?
     /// Parses done, for tests.
     private(set) static var documentParses = 0
     private(set) static var inlineParses = 0
@@ -154,8 +160,9 @@ struct ChatMarkdown: View {
     static func document(_ text: String) -> Document {
         if let cached = documents[text] { return cached }
         documentParses += 1
-        let rendered = TextRendering.rich(text)
-        let document = Document(blocks: ChatMarkdownBlock.parse(rendered.text), truncated: rendered.truncated)
+        let parsed = IncrementalMarkdownDocument.parse(text, previous: lastIncremental)
+        lastIncremental = parsed
+        let document = Document(blocks: parsed.blocks, truncated: parsed.truncated)
         documents.insert(document, for: text, source: text)
         return document
     }
@@ -307,9 +314,9 @@ struct ChatSelectableText: NSViewRepresentable {
             if intent?.contains(.stronglyEmphasized) == true { font = font.bold() }
             if intent?.contains(.emphasized) == true { font = font.italic() }
             var resolved = font.resolve(in: fontContext).ctFont
-            if intent?.contains(.emphasized) == true, let italic = ChatFont.italic(for: resolved) { resolved = italic }
+            if intent?.contains(.emphasized) == true, let italic = ChatFontChoice.italic(for: resolved) { resolved = italic }
             if intent?.contains(.stronglyEmphasized) == true,
-               let bold = ChatFont.boldPostScriptName(CTFontCopyPostScriptName(resolved) as String) {
+               let bold = ChatFontChoice.boldPostScriptName(CTFontCopyPostScriptName(resolved) as String) {
                 resolved = CTFontCreateWithName(bold as CFString, CTFontGetSize(resolved), nil)
             }
             text.addAttribute(.font, value: resolved, range: range)
@@ -374,22 +381,34 @@ struct ChatSelectableText: NSViewRepresentable {
         }
         func typingCaretRect(after offset: Int) -> NSRect? { caretRect(after: offset) }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        /// The message's actions (`ChatMessageMenu`) above the text's own items (Copy of a selection, Look Up, Services).
+        /// The message's actions (`ChatMessageMenu`: Copy Message, Reply, Info, Extend or Collapse Message), then Cut, Copy and Paste for the selection
+        /// and nothing else: none of the text view's own items (Look Up, Translate, Search With, Share, Font, Spelling,
+        /// Substitutions, Speech, Services). Cut and Paste stay, greyed out, as the system validates them for read-only text.
         var messageMenu: ChatMessageMenu?
         var theme: ChatTheme?
         override func menu(for event: NSEvent) -> NSMenu? {
-            let menu = super.menu(for: event) ?? NSMenu()
-            guard let message = messageMenu else { return menu }
-            let point = convert(event.locationInWindow, from: nil)
-            var items = [ChatMenuAction("Copy Message") { message.copy() }]
-            if let reply = message.reply { items.append(ChatMenuAction("Reply", reply)) }
-            if let info = message.info, let theme {
-                items.append(ChatMenuAction("Info") { [weak self] in
-                    guard let self, window != nil else { return }
-                    ChatMessageInfoPopover.show(info, theme: theme, at: point, in: self)
-                })
+            let menu = NSMenu()
+            menu.allowsContextMenuPlugIns = false
+            if let message = messageMenu {
+                let point = convert(event.locationInWindow, from: nil)
+                menu.addItem(ChatMenuAction("Copy Message") { message.copy() })
+                if let reply = message.reply { menu.addItem(ChatMenuAction("Reply", reply)) }
+                if let info = message.info, let theme {
+                    menu.addItem(ChatMenuAction("Info") { [weak self] in
+                        guard let self, window != nil else { return }
+                        ChatMessageInfoPopover.show(info, theme: theme, at: point, in: self)
+                    })
+                }
+                if let fullWidth = message.fullWidth {
+                    menu.addItem(ChatMenuAction(ChatMessageMenu.fullWidthTitle(fullWidth.on)) { fullWidth.set(!fullWidth.on) })
+                }
+                menu.addItem(.separator())
             }
-            for (index, item) in (items + [.separator()]).enumerated() { menu.insertItem(item, at: index) }
+            for (title, action) in [("Cut", #selector(NSText.cut(_:))), ("Copy", #selector(NSText.copy(_:))), ("Paste", #selector(NSText.paste(_:)))] {
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = self
+                menu.addItem(item)
+            }
             return menu
         }
         override func draw(_ dirtyRect: NSRect) {
@@ -679,6 +698,9 @@ private struct ChatMessageMenuFallback: ViewModifier {
             content.contextMenu {
                 Button("Copy Message") { menu.copy() }
                 if let reply = menu.reply { Button("Reply", action: reply) }
+                if let fullWidth = menu.fullWidth {
+                    Button(ChatMessageMenu.fullWidthTitle(fullWidth.on)) { fullWidth.set(!fullWidth.on) }
+                }
             }
         } else {
             content

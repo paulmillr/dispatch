@@ -12,20 +12,21 @@ struct ModelFixtureBarrier {
     @MainActor
     func accepted() async throws {
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Endpoint did not accept barrier " + id) {
-            System.exists(directory.appendingPathComponent("accepted.json"))
+            await System.exists(directory.appendingPathComponent("accepted.json"))
         }
     }
 
-    func release() throws { try System.write(Data(), to: directory.appendingPathComponent("release")) }
-    func cancel() { try? System.write(Data(), to: directory.appendingPathComponent("cancel")) }
+    func release() async throws { try await System.write(Data(), to: directory.appendingPathComponent("release")) }
+    func cancel() async { try? await System.write(Data(), to: directory.appendingPathComponent("cancel")) }
 
     @MainActor
     func completed() async throws {
         let path = directory.appendingPathComponent("completed.json")
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "Endpoint did not complete barrier " + id) {
-            System.exists(path)
+            await System.exists(path)
         }
-        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(path)) as? [String: Any])
+        let got = try await System.read(path)
+        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: got) as? [String: Any])
         XCTAssertEqual(record["id"] as? String, id)
         XCTAssertEqual(record["outcome"] as? String, "delivered")
         XCTAssertEqual(record["released"] as? Bool, true)

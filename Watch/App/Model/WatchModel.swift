@@ -21,9 +21,6 @@ enum WatchNotice: Equatable {
     case waiting
     /// The phone is out of reach; the lists are its last snapshot (from `since`).
     case unreachable(since: Date)
-    /// The phone is locked and says its hosts cannot log in (`WatchHostBlock.phoneLocked`): only a phone build from
-    /// before passwords read after first unlock sends that; now a locked phone alone shows nothing.
-    case phoneLocked
     /// The phone needs its screen (the trusted host keys are unreadable).
     case openPhone
     /// The phone has no network.
@@ -68,17 +65,6 @@ final class WatchModel {
     @ObservationIgnored private var greeting = false
     /// Hosts with a Connect on its way (K6b's button shows progress).
     private(set) var connecting: Set<String> = []
-    /// The review card on screen (K8): the newest review event that arrived while its Undo was open, until dismissed.
-    private(set) var review: WatchReviewSent?
-    /// The review on screen was taken back on the phone (its event left the snapshot before its deadline): the card
-    /// says so for `withdrawnFor`, then closes.
-    private(set) var reviewWithdrawn = false
-    @ObservationIgnored var withdrawnFor: Duration = .seconds(2)
-    /// Reviews already shown (or arrived too late), among those the snapshot still lists: a later snapshot repeating
-    /// one never shows it again, and the set never outgrows the phone's list.
-    @ObservationIgnored private(set) var seenReviews: Set<String> = []
-    /// Reviews this watch is undoing: their leaving the snapshot is this watch's doing, not the phone's.
-    @ObservationIgnored private var undoing: Set<String> = []
     /// Called with every snapshot the model takes (the complications' writers, `WatchComplicationWriter` and
     /// `HostWidgetWriter`).
     @ObservationIgnored let snapshotChanged: ((WatchSnapshot) -> Void)?
@@ -100,10 +86,7 @@ final class WatchModel {
         snapshot = link.snapshot
         reachable = link.reachable
         link.changed = { [weak self] in self?.linkChanged() }
-        if let snapshot {
-            snapshotChanged?(snapshot)
-            noteReviews(snapshot)
-        }
+        if let snapshot { snapshotChanged?(snapshot) }
     }
 
     // MARK: Lists
@@ -164,7 +147,6 @@ final class WatchModel {
     func notice(at date: Date) -> WatchNotice? {
         guard let snapshot else { return reachable ? nil : .waiting }
         if !reachable { return .unreachable(since: snapshot.generated) }
-        if snapshot.phone.locked, snapshot.hosts.contains(where: { $0.blocked == .phoneLocked }) { return .phoneLocked }
         if snapshot.phone.knownHostsUnreadable { return .openPhone }
         if snapshot.phone.offline { return .phoneOffline }
         if snapshot.hosts.isEmpty { return .noHosts }
@@ -175,7 +157,6 @@ final class WatchModel {
     /// What a host's rows say instead of acting, when only the phone can bring it back.
     static func blockedMessage(_ host: WatchHost) -> String? {
         switch host.blocked {
-        case .phoneLocked?: WatchFailure.phoneLocked.message
         case .faceID?, .trustHostKey?, .hostKeyChanged?, .login?, .unknown?: WatchFailure.openPhone(host: host.name).message
         case nil: nil
         }
@@ -253,7 +234,6 @@ final class WatchModel {
         if !hapticsQuiet, let event = WatchHaptic.event(from: previous, to: next, ignoring: stoppedHere) { haptic?(event) }
         // A stopped turn that ended (or a row that went) is no longer the user's to ignore.
         stoppedHere = stoppedHere.filter { key in next.conversations.contains { $0.key == key && $0.busy } }
-        noteReviews(next)
         // Pages of conversations the phone no longer lists (as a row or a tab's agent) go, unless on screen.
         let listed = Set(next.conversations.map(\.key) + next.tabs.compactMap(\.conversationKey))
         for key in threads.keys where !listed.contains(key) && !visible.contains(key) && acting[key] == nil {
@@ -275,54 +255,6 @@ final class WatchModel {
     static func page(_ page: WatchThread, shows row: WatchConversation) -> Bool {
         page.needsYou == row.needsYou && page.working == row.busy && page.lastActivity == row.lastActivity
             && row.stale == (page.phase != .live)
-    }
-
-    /// A review the phone sent shows once, if it arrives while Undo still takes it back. One on screen that leaves the
-    /// snapshot was taken back on the phone (before its deadline: said briefly) or is read (after it: the card closes).
-    private func noteReviews(_ next: WatchSnapshot) {
-        let date = now()
-        let listed = Set(next.reviews.map(\.id))
-        if let current = review, !listed.contains(current.id), !undoing.contains(current.id) {
-            if current.undoable(at: date) { withdraw(current) } else { dismissReview() }
-        }
-        for event in next.reviews where seenReviews.insert(event.id).inserted && event.undoable(at: date) {
-            review = event
-            reviewWithdrawn = false
-        }
-        seenReviews.formIntersection(listed)
-    }
-
-    private func withdraw(_ event: WatchReviewSent) {
-        reviewWithdrawn = true
-        let delay = withdrawnFor
-        Task {
-            try? await Task.sleep(for: delay)
-            if review?.id == event.id, reviewWithdrawn { dismissReview() }
-        }
-    }
-
-    /// The review card was closed.
-    func dismissReview() {
-        review = nil
-        reviewWithdrawn = false
-    }
-
-    /// Undo of the review on screen: the phone takes it back before the agent reads it. Nil when it did, else why not.
-    func undoReview(_ event: WatchReviewSent) async -> WatchFailure? {
-        guard event.undoable(at: now()) else { return WatchFailure(.requestEnded, Self.tooLate(event)) }
-        undoing.insert(event.id)
-        defer { undoing.remove(event.id) }
-        switch await perform(.undoReview(id: event.id)) {
-        case .success:
-            if review?.id == event.id { dismissReview() }
-            return nil
-        case .failure(let failure):
-            return failure
-        }
-    }
-
-    static func tooLate(_ event: WatchReviewSent) -> String {
-        "Too late to undo: \(event.agent ?? "the agent") has it."
     }
 
     /// Connect (K6b): the phone connects the host now (`refresh` with the host: `HostSession.connectByUser`, which lifts

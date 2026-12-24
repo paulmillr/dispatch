@@ -2,6 +2,22 @@
 // renderer/cell.zig constraintWidth): Nerd Font icons and other symbols are scaled and aligned
 // into the cell box; plain text glyphs are left alone.
 
+/// The Nerd Font glyph attributes, read once from the generated table.
+private let glyphConstraints: [(start: UInt32, count: UInt32, constraint: GlyphConstraint)] = glyphConstraintTable.utf8.split(separator: 0x0A).map { line in
+    let f = line.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+    let hex: (String) -> Double = { Double(bitPattern: UInt64($0, radix: 16)!) }
+    var c = GlyphConstraint()
+    c.size = GlyphConstraint.Size(rawValue: f[2])!
+    c.alignVertical = GlyphConstraint.Align(rawValue: f[3])!
+    c.alignHorizontal = GlyphConstraint.Align(rawValue: f[4])!
+    c.padTop = hex(f[5]); c.padLeft = hex(f[6]); c.padRight = hex(f[7]); c.padBottom = hex(f[8])
+    c.relativeWidth = hex(f[9]); c.relativeHeight = hex(f[10]); c.relativeX = hex(f[11]); c.relativeY = hex(f[12])
+    c.maxXYRatio = f[13] == "-" ? nil : hex(f[13])
+    c.maxConstraintWidth = Int(f[14])!
+    c.iconHeight = f[15] == "1"
+    return (UInt32(f[0])!, UInt32(f[1])!, c)
+}
+
 public struct GlyphConstraint: Equatable, Sendable {
     public enum Size: String, Sendable { case none, fit, cover, fitCover1 = "fit_cover1", stretch }
     public enum Align: String, Sendable { case none, start, end, center, center1 }

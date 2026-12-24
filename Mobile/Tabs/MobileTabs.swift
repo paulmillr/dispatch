@@ -1,16 +1,16 @@
+import DispatchCore
+import DispatchWire
 import Foundation
 import Observation
 
-/// One host as the Tabs area takes it from its host session (docs/ios.md, Areas and seams): identity, the connected client
-/// (nil while not connected), the latest topology, the host's multiplexer override, and for plain SSH its shell tabs.
+/// One host as the Tabs area takes it from its host session (docs/ios.md, Areas and seams): identity, the host's route
+/// (nil while not connected), the latest tree, the host's multiplexer override, and for plain SSH its shell tabs.
 struct TabsHostInput {
     var host: TabsHost
-    var client: HelperClient?
-    var topology: HelperTopology?
+    var route: UInt64?
+    var topology: Mux.Tree?
     /// "herdr" or "tmux" when the host's record overrides the preference.
     var multiplexer: String? = nil
-    /// The helper features the hello accepted (`projects.recent`, `multiplexers.versions`, …).
-    var features: Set<String> = []
     /// How the host is reached: the connection's mode (`HostSession.mode`), or plain while not connected when the host's
     /// Helper switch is off (it will be plain again). `.plain` lists the Shell space instead of a topology's spaces.
     var mode: HostSession.Mode? = nil
@@ -19,7 +19,7 @@ struct TabsHostInput {
 }
 
 /// Every host's workspace for the Tabs section, plus what other areas inject: per-terminal urgency (Chat owns it) and
-/// the line a chat row shows ("fable-5.1 · thinking 48s").
+/// the line a chat row shows ("fable 5.1 · thinking 48s").
 @MainActor @Observable
 final class MobileTabs {
     private(set) var workspaces: [MobileWorkspace] = []
@@ -59,8 +59,8 @@ final class MobileTabs {
     /// The pane's conversation is still held with its transcript (`ChatConversations.sessions`): after its agent
     /// exits, its thread stays readable on the Chat segment instead of giving way to "No agent".
     @ObservationIgnored var keepsTranscript: @MainActor (UUID, String) -> Bool = { _, _ in false }
-    /// A tab showing Files → what it shows as its name (`FilesTab.tabName`: the open file, the folder, Review or the
-    /// commit), as the Mac names it. The composition sets it from the Files screens' state.
+    /// A tab showing Files → what it shows as its name (`FilesTab.tabName`: the open file, the folder, the commit or
+    /// the uncommitted changes), as the Mac names it. The composition sets it from the Files screens' state.
     @ObservationIgnored var filesName: @MainActor (MobileTab, FilesMode) -> String? = { _, _ in nil }
     /// (host, terminal) → when an agent's conversation last moved (its newest record, the time Agents shows). Chat sets
     /// it; a chat tab's time is the later of this and the last change the phone saw in the tab.
@@ -74,9 +74,6 @@ final class MobileTabs {
     /// (host, multiplexer name) → the host follows that multiplexer from now on (its saved preference, as Edit host
     /// sets it): New space on another multiplexer than the one shown. The composition sets it.
     @ObservationIgnored var follow: @MainActor (UUID, String) -> Void = { _, _ in }
-    /// host → New space's `backends.create` answered, so a multiplexer server runs there now: the host session looks
-    /// for it at once (`HostSession.rediscover`). The composition sets it.
-    @ObservationIgnored var serverStarted: @MainActor (UUID) -> Void = { _ in }
     /// host → its shell tabs (`HostSession.shells`), for New tab, Close tab and Close space in a Shell space. The
     /// composition sets it.
     @ObservationIgnored var shellSessions: @MainActor (UUID) -> ShellSessions? = { _ in nil }
@@ -86,7 +83,7 @@ final class MobileTabs {
     /// The per-host values (recent space, collapsed sections, space order), out of UserDefaults and backups.
     @ObservationIgnored let deviceState: SpacesDeviceState
     @ObservationIgnored private var detecting: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var topologies: [UUID: HelperTopology] = [:]
+    @ObservationIgnored private var topologies: [UUID: Mux.Tree] = [:]
     /// The multiplexer each host's detection last ran for (a new choice detects again).
     @ObservationIgnored private var detected: [UUID: String?] = [:]
 
@@ -109,16 +106,15 @@ final class MobileTabs {
     }
 
     /// The integration point: called whenever a host session changes. Workspaces keep their identity per host; a
-    /// connected client is (re)detected for the multiplexer choice.
+    /// connected route is (re)detected for the multiplexer choice.
     func sync(_ hosts: [TabsHostInput]) {
         var next: [MobileWorkspace] = []
         for input in hosts {
             let workspace = workspaces.first { $0.id == input.host.id }
-                ?? MobileWorkspace(host: input.host, client: nil, activity: activity)
+                ?? MobileWorkspace(host: input.host, activity: activity)
             workspace.update(host: input.host)
-            if workspace.features != input.features { workspace.features = input.features }
-            let reconnected = workspace.client !== input.client
-            workspace.connect(input.client)
+            let reconnected = workspace.route != input.route
+            workspace.connect(input.route)
             workspace.update(mode: input.mode, shells: input.shells)
             if workspace.isPlain {
                 // No helper: the next helper connection's snapshot is applied afresh, even one equal to the last.
@@ -131,12 +127,12 @@ final class MobileTabs {
                 // old backend (another multiplexer's) goes after.
                 workspace.apply(topology)
                 if let previous, previous.backend != topology.backend { workspace.remove(backend: previous.backend) }
-            } else if input.topology == nil, input.client != nil, let previous = topologies.removeValue(forKey: input.host.id) {
+            } else if input.topology == nil, input.route != nil, let previous = topologies.removeValue(forKey: input.host.id) {
                 // Connected without a snapshot: the followed multiplexer changed to one with no server yet.
                 workspace.remove(backend: previous.backend)
             }
             let multiplexerChanged = detected[input.host.id].map { $0 != input.multiplexer } ?? false
-            if reconnected || multiplexerChanged, input.client != nil {
+            if reconnected || multiplexerChanged, input.route != nil {
                 detected[input.host.id] = .some(input.multiplexer)
                 detecting[input.host.id]?.cancel()
                 let override = input.multiplexer
@@ -287,9 +283,8 @@ final class MobileTabs {
         guard let workspace = workspace(host) else { throw TabsFailure.disconnected }
         // Not detected yet (just connected): where the host's spaces are, as `sync` would detect it.
         if workspace.choice == nil { try await workspace.detect(override: detected[host] ?? nil) }
-        let follow = follow, started = serverStarted
-        return try await workspace.createSpace(name: name, directory: directory, on: multiplexer, follow: { follow(host, $0) },
-                                               started: { started(host) })
+        let follow = follow
+        return try await workspace.createSpace(name: name, directory: directory, on: multiplexer, follow: { follow(host, $0) })
     }
 
     /// Adds a workspace directly (previews, tests).
@@ -307,11 +302,9 @@ final class MobileTabs {
     func agent(of tab: MobileTab) -> String? {
         guard let pane = tab.agentPane else { return nil }
         if let key = agentKey(tab.ref.host, pane.id) { return key }
-        return TerminalTab.agent(named: [pane.agent?.executable.map { URL(fileURLWithPath: $0).lastPathComponent }, pane.name, tab.name])
+        return TabNaming.agent(named: [pane.agent?.app, pane.name, tab.name])
     }
 
-    /// Every pane runs an agent whose turn is over (idle, or a result not seen yet): Close ends the tab without asking.
-    /// An agent working or waiting for the user, a state not known live, or a pane without an agent asks first.
     func agentsFinished(_ tab: MobileTab) -> Bool {
         !tab.panes.isEmpty && tab.panes.allSatisfy { pane in
             guard pane.agent != nil, let state = agentState(tab.ref.host, pane.id) else { return false }
@@ -338,7 +331,7 @@ final class MobileTabs {
     /// own transcript; for a terminal, or a chat whose agent has written nothing yet, the last change the phone saw in it
     /// live (`MobileTab.activity`: a command starting or ending, a new folder). Nil until one is known.
     func activity(of tab: MobileTab) -> Date? {
-        tab.panes.filter { $0.agent != nil }.compactMap { agentActivity(tab.ref.host, $0.id) }.max() ?? tab.activity
+        tab.panes.filter { $0.chat != nil }.compactMap { agentActivity(tab.ref.host, $0.id) }.max() ?? tab.activity
     }
     func activity(of space: MobileSpace) -> Date? { space.tabs.compactMap { activity(of: $0) }.max() }
 
@@ -445,7 +438,7 @@ final class MobileTabs {
     var segments: [TabRef: TabSegment] = [:] {
         didSet { modeChanged?() }
     }
-    /// The Files segment's mode (Files, Review, Commits) each tab showed last in this run.
+    /// The Files segment's mode (Files, Commits) each tab showed last in this run.
     var filesModes: [TabRef: FilesMode] = [:] {
         didSet { modeChanged?() }
     }
@@ -455,7 +448,7 @@ final class MobileTabs {
     /// split memory (`SpacesNavigator.rememberRepository`), so a launch's strip and mode are right from the first frame.
     /// Keyed by `repositoryKey`.
     @ObservationIgnored var knownRepositories: [String: Bool] = [:]
-    /// The iPad's Review and Commits panes (`PadListPane`): the change or commit each tab's list shows beside it.
+    /// The iPad's Commits pane (`PadListPane`): the commit (or the uncommitted changes) each tab's log shows beside it.
     var paneRoutes: [TabRef: [FilesMode: FilesRoute]] = [:]
     /// The segment shown before Files, for Files' "Not now" (S1, S2).
     @ObservationIgnored var segmentsBeforeFiles: [TabRef: TabSegment] = [:]
@@ -468,10 +461,13 @@ final class MobileTabs {
         return open.max { a, b in (activity(of: a) ?? .distantPast) < (activity(of: b) ?? .distantPast) }
     }
 
-    /// New tab in a plain host's Shell space: a new shell (`ShellSessions.newTab`), its tab listed at once.
-    func newShell(on host: UUID) throws -> MobileTab {
-        guard let workspace = workspace(host), workspace.opensShells, let shells = shellSessions(host),
-              let shell = shells.newTab() else { throw TabsFailure.disconnected }
+    /// Whether New tab opens a shell on `host` now (plain-connected): known before any I/O, so a refusal says so at once.
+    func opensShells(_ host: UUID) -> Bool { workspace(host)?.opensShells == true && shellSessions(host)?.opener() != nil }
+
+    /// New tab in a plain host's Shell space: a new shell (`ShellSessions.newTab`), its tab listed once it opened.
+    func newShell(on host: UUID) async throws -> MobileTab {
+        guard opensShells(host), let workspace = workspace(host), let shells = shellSessions(host),
+              let shell = try await shells.newTab() else { throw TabsFailure.disconnected }
         workspace.update(mode: workspace.mode, shells: shells.tabs)
         guard let tab = workspace.tab(shell.key) else { throw TabsFailure.disconnected }
         return tab
@@ -500,6 +496,7 @@ final class MobileTabs {
     /// Settings' Remove all data: the per-host values go (the filter and the OFFLINE group's state stay, as appearance does).
     func removeDeviceState() {
         deviceState.removeAll()
+        activity.removeAll()
         for key in SpacesDeviceState.legacyKeys { defaults.removeObject(forKey: key) }
         recent = nil
         collapsed = []

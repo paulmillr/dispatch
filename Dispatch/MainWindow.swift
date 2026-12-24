@@ -13,6 +13,47 @@ final class MainWindow: NSWindow {
     /// AppKit has laid it out again and its current x is native.
     private var nativeControlX: [NSWindow.ButtonType: CGFloat] = [:]
     private var appliedControlX: [NSWindow.ButtonType: CGFloat] = [:]
+    /// A launcher handing its typing to herdr's pane (HelperWorkspace release): until that pane's view has the keyboard,
+    /// a key that reaches no view (the launcher hidden, the pane not focused yet) goes through the launcher, which
+    /// forwards it; input is never dropped (spec "Mosh").
+    weak var handingOff: TerminalView?
+    /// Keys typed while the selected tab still shows as connecting (a server's new window, Cmd-T: no terminal yet, the
+    /// keyboard still with the terminal it came from), in order, for that tab: its terminal types them once it has a
+    /// pane. They never go to the old terminal nor are dropped (spec "Mosh").
+    private(set) var waiting: [(tab: UUID, event: NSEvent)] = []
+    override func sendEvent(_ event: NSEvent) {
+        let key = event.type == .keyDown || event.type == .keyUp
+        if key, firstResponder === self, let launcher = handingOff,
+           launcher.heldTarget != nil, !event.modifierFlags.contains(.command) {
+            event.type == .keyDown ? launcher.keyDown(with: event) : launcher.keyUp(with: event)
+            return
+        }
+        if key, !event.modifierFlags.contains(.command), firstResponder === self || firstResponder is TerminalView,
+           let workspace = TerminalRuntime.shared.workspace, let tab = workspace.activeTab,
+           let target = tab.isConnecting ? tab.id : Self.paneless(firstResponder as? TerminalView ?? TerminalRuntime.shared.views[tab.id]) {
+            let tabs = workspace.allTabIDs
+            waiting.removeAll { !tabs.contains($0.tab) }
+            waiting.append((target, event))
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    /// The terminal a key typed now waits for: one that has no pane yet (its tab stopped showing as connecting, its
+    /// pane's first state is not here), which could not send the key and would drop it. Not one that is offline or gone
+    /// (`inputParked`): nothing typed there is sent later.
+    private static func paneless(_ terminal: TerminalView?) -> UUID? {
+        guard let terminal, terminal.surface == nil, !terminal.inputParked else { return nil }
+        return terminal.id
+    }
+
+    /// Types what was held for `terminal`'s tab while it connected (`waiting`), now that it has a pane.
+    func typeWaiting(into terminal: TerminalView) {
+        let events = waiting.filter { $0.tab == terminal.id }.map(\.event)
+        guard !events.isEmpty else { return }
+        waiting.removeAll { $0.tab == terminal.id }
+        for event in events { event.type == .keyDown ? terminal.keyDown(with: event) : terminal.keyUp(with: event) }
+    }
     override func displayIfNeeded() {
         contentView?.superview?.layoutSubtreeIfNeeded()
         alignWindowControls()
@@ -94,11 +135,21 @@ final class WindowState {
     var sidebarWidth: CGFloat = WindowState.savedSidebarWidth {
         didSet { if abs(sidebarWidth - oldValue) >= 1 { UserDefaults.app?.set(Double(sidebarWidth), forKey: Self.widthKey) } }
     }
+    /// The sidebar dragged under half its minimum snaps to the rail of spaces (SpaceSidebar's rail, mockups/Mac R1),
+    /// and dragged out past that point back to the column; the column's width is kept meanwhile. Kept across launches.
+    var sidebarRail: Bool = WindowState.savedSidebarRail {
+        didSet { if sidebarRail != oldValue { UserDefaults.app?.set(sidebarRail, forKey: Self.railKey) } }
+    }
+    /// The rail's width at the current text size (`SpaceSidebar.railWidth`), which MainView keeps: the strip leading
+    /// the window starts that much sooner beside it (TabBarPlacement.leading).
+    var railWidth: CGFloat = 52
     var spaceSearchFocusRequest: UUID?
     /// The ⌘/ sheet outside chat: on the sidebar, or the content area when it is hidden.
     var shortcutsPresented = false
 
     private static let widthKey = "Dispatch.Local.SidebarWidth", shownKey = "Dispatch.Local.SidebarShown"
+    private static let railKey = "Dispatch.Local.SidebarRail"
+    private static var savedSidebarRail: Bool { UserDefaults.app?.object(forKey: railKey) as? Bool ?? false }
     private static var savedSidebarWidth: CGFloat {
         (UserDefaults.app?.object(forKey: widthKey) as? Double).map { CGFloat(min(max($0, 160), 800)) } ?? 264
     }

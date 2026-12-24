@@ -1,50 +1,52 @@
-# Dispatch: summary for humans, and humans with agents
+# Dispatch docs
 
-Dispatch: a macOS terminal (Swift/SwiftUI), a dependency-free Rust helper (`helper/`) that runs locally and on SSH
-hosts, an iPhone client (`Mobile/`) and a Watch companion (`Watch/`). The docs are the specs: read the one for an area
-before changing it, and change it along with the behaviour.
+For people and agents. The docs are the specs: read the one for an area before changing it, and change it along with
+the behaviour.
 
 | Area | Read |
 | --- | --- |
-| Build, run, release overview | `README.md`, `docs/releasing.md` |
-| Ownership and invariants (app) | `docs/architecture.md` |
-| tmux, herdr, SSH, agent chat lifecycles | `docs/integrations.md` |
-| What runs, is read or written on each machine | `docs/security.md` |
-| Helper wire protocol | `helper/PROTOCOL.md` |
-| Tests: runners, suites, worktrees, troubleshooting | `test/README.md` |
-| Recordings, replay, migrations, scrubbing | `docs/replay.md` |
-| Test VMs (macOS, Linux) | `docs/vm_testing.md` |
-| iPhone/iPad, Watch, dictation | `docs/ios.md`, `docs/watch.md`, `docs/dictation.md` |
-| Benchmarks and profiling recipes | `docs/benchmarks.md` |
+| Build and run | [README](../README.md) |
+| Mac app: ownership and invariants | [architecture](architecture.md) |
+| Mac app: what the interface shows and does | [mac_ui](mac_ui.md) |
+| tmux, herdr, SSH, reconnect, agent chat | [integrations](integrations.md) |
+| What runs, is read, written, stored or sent on each machine | [security](security.md) |
+| iPhone and iPad, Watch, dictation | [ios](ios.md), [watch](watch.md), [dictation](dictation.md) |
+| Rust helper, its wire protocol | [helper/bin](../helper/bin/README.md), [protocol](../helper/protocol/messages/README.md) |
+| Tests: runners, suites, worktrees, troubleshooting | [test](../test/README.md) |
+| Recordings, replay, migrations, scrubbing | [replay](replay.md) |
+| Test VMs (macOS, Linux) | [vm_testing](vm_testing.md) |
+| Benchmarks and profiling recipes | [benchmarks](benchmarks.md) |
+| Releases | [releasing](releasing.md) |
+| Design mockups | [mockups](../mockups/README.md) |
 
 ## Commands
 
 ```sh
-./build.sh                                 # Debug build (also replays the helper corpus, below)
-python3 scripts/generate-project.py        # after adding/moving source files; commit both project.pbxproj
-bash test/run.sh [Class[/testCase] ...]    # XCTest; no selector = fast suite
-python3 test/xcode.py --capture DispatchTests/Class/testX   # record one test; then --replay it
-python3 test/vm.py test Class              # desktop tests in the macOS VM (preferred over the host)
-test/run.sh --platform ios [Class]         # iPhone tests in the simulator
-cd helper && cargo test --offline --features dispatch-helper/capture
+./build.sh                                 # Debug build; --run also launches, --release optimizes
+python3 scripts/generate-project.py        # after adding or moving source files; commit both project.pbxproj
+bash test/run.sh [Class[/testCase] ...]    # XCTest; no selector = fast suite; --platform ios for the simulator
+python3 test/vm.py test Class              # desktop tests in the macOS VM (preferred: the host run takes focus)
+python3 test/xcode.py --capture DispatchTests/Class/testX   # record one test; then run it with --replay
+(cd helper && PATH="$PWD/../build/rust/bin:$PATH" CARGO_HOME="$PWD/../build/cargo" \
+  cargo test --offline --features dispatch-helper/capture)
 ```
 
 ## Rules that are expensive to break
 
-- **Debug builds validate the helper recordings in `replays/`** and fail on any mismatch. They apply pending replay
-  migrations first and reuse a passing result only while its helper and corpus are unchanged. A missing corpus emits
-  a warning and leaves the helper unchecked. Replay intentional changes before migrating or re-recording the affected
-  cases ([replay](replay.md)); `replays/` is its own git repository.
-- **Replay first, record last.** After a change, replay the affected classes; the failures are exactly what changed.
-  Record again only tests you changed on purpose and understand. Never re-record everything to make failures go away.
-- **`helper/core/src/wire/registry.txt` is append-only**: never reorder or delete lines.
-- **All I/O and machine facts go through `System`** (`Dispatch/Helper/System.swift`), waits through
-  `TestSupport.eventually`, ids from `System.uuid()`; `test/xcode.py` refuses direct environment, home and bundle reads.
+- **Recordings.** A Debug build replays the helper recordings in `replays/`, a git repository of its own, and fails on a
+  mismatch. Replay first, record last: re-record only tests you changed on purpose and understand
+  ([replay](replay.md)).
+- **Published protocol versions are frozen** (`helper/protocol/messages/api/<N>.json`): a change is a new, complete
+  `<N+1>.json` that only appends.
+- **App I/O and machine facts go through `System`** (`Dispatch/Helper/System.swift`), ids through `System.uuid()`, test
+  waits through `TestSupport.eventually`; otherwise tests cannot replay.
+- **State is sent as its newest value**, never once per change; events are never merged or dropped
+  ([architecture](architecture.md#what-crosses-the-link)).
 - **tmux always gets `-S <private socket>`** under `env -u TMUX`: agent shells inherit the user's `$TMUX`. Never run a
   bare `tmux kill-server`, and never `pkill` tmux, herdr, ssh or sshd.
 - **Test data is fictional**: no real names, emails, hosts or keys.
-- **Chat composers stay `ChatCaretTextView`/`ChatEditorTextView`**, never a SwiftUI `TextField` (120 Hz performance).
-- **Shared sources from `Dispatch/` also compile into the iPhone app**: `project-mobile.yml` lists them explicitly
-  ([shared sources](ios.md#shared-sources)); guard Mac-only code with `#if canImport(AppKit)` and check with
-  `python3 test/ios.py`.
-- `build/` holds every tool and artifact, `tmp/` is scratch; setup never needs sudo or Homebrew.
+- **Chat composers stay `ChatCaretTextView`/`ChatEditorTextView`**, never a SwiftUI `TextField`.
+- **Files shared with the iPhone** guard Mac-only code with `#if canImport(AppKit)`; `python3 test/ios.py` checks.
+- **`Dictionary(uniqueKeysWithValues:)` traps on a repeated key**: use `uniquingKeysWith:`.
+- **Others work in the same checkout.** Leave their changes alone, and serialize what shares `build/`
+  ([worktrees](../test/README.md#worktrees)). `tmp/` is scratch; setup needs neither sudo nor Homebrew.

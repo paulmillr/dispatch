@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
@@ -6,7 +7,7 @@ import XCTest
 /// The strip's mode button in each of its states, hosted as a strip hosts it: what
 /// VoiceOver reads, where a click goes, and a capture of each for review.
 @MainActor
-final class FilesModePresentationTests: XCTestCase {
+final class FilesModePresentationTests: RecordedCase {
     func testModeButtonNamesTheNextStepInEveryMode() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -15,10 +16,10 @@ final class FilesModePresentationTests: XCTestCase {
         chat.pairedFiles = files
         let agent = chat.session(for: System.uuid()), shell = chat.session(for: System.uuid())
         agent.sessionID = "files-presentation"; agent.active = true
-        defer { chat.close(agent.id); chat.close(shell.id) }
+        defer { AppReplay.retire { chat.close(agent.id); chat.close(shell.id) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: HStack(spacing: 12) {
             ChatModeSwitch(session: agent, coordinator: chat).fixedSize()
             ChatModeSwitch(session: shell, coordinator: chat).fixedSize()
@@ -115,8 +116,8 @@ final class FilesModePresentationTests: XCTestCase {
         XCTAssertLessThan(distance(idle, left), 0.005, "and goes back as it leaves")
     }
 
-    /// The menu a hold (or a right-click) opens lists the modes and the three files tabs, the shown one checked; Changes
-    /// and Commits are enabled only where the View menu's ⇧⌘U and ⇧⌘L are (F1a).
+    /// The menu a hold (or a right-click) opens lists the modes and the two files tabs, the shown one checked; Commits is
+    /// enabled only where the View menu's ⇧⌘L is (F1a).
     func testModeMenuListsTheFilesTabsInsideARepository() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -125,10 +126,10 @@ final class FilesModePresentationTests: XCTestCase {
         chat.pairedFiles = files
         let agent = chat.session(for: System.uuid())
         agent.sessionID = "files-presentation"; agent.active = true
-        defer { chat.close(agent.id) }
+        defer { AppReplay.retire { chat.close(agent.id) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatModeSwitch(session: agent, coordinator: chat).fixedSize()
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(Chrome.window).preferredColorScheme(.dark))
         NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
@@ -147,7 +148,7 @@ final class FilesModePresentationTests: XCTestCase {
         XCTAssertTrue(tracker.modesMenu().items.allSatisfy { $0.image != nil })
         func checked() -> [String] { menu().filter(\.on).map(\.title) }
         func enabled() -> [String] { menu().filter(\.enabled).map(\.title) }
-        let all = ["Terminal", "Chat", "Files", "Review", "Commits"]
+        let all = ["Terminal", "Chat", "Files", "Commits"]
         // The tracker's menu reads the switch's state as SwiftUI last drew it, so a change shows after the next update.
         func expect(_ on: [String], enabled expected: [String] = all, file: StaticString = #filePath,
                     line: UInt = #line) async throws {
@@ -168,11 +169,11 @@ final class FilesModePresentationTests: XCTestCase {
 
         session.git = .repository(GitRepository(root: "/Users/ivan/src/api"))
         try await expect(["Terminal"])
-        // Choosing from the menu: Review opens files on its tab from the terminal; the button lights.
-        try choose("Review")
+        // Choosing from the menu: Commits opens files on its tab from the terminal; the button lights.
+        try choose("Commits")
         XCTAssertEqual(files.mode(for: agent.id), .files)
-        XCTAssertEqual(session.tab, .changes)
-        try await expect(["Review"])
+        XCTAssertEqual(session.tab, .commits)
+        try await expect(["Commits"])
         try await TestSupport.eventually(diagnostic: "the switch does not offer the terminal") {
             !PresentationTestSupport.accessibilityFrames("chat-mode-switch", label: "Show Terminal", in: window).isEmpty
         }

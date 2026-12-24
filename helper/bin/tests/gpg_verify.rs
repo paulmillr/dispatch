@@ -5,10 +5,8 @@
 //!
 //! Needs git and gpg (2.1 or later); skipped without them. Throwaway GnuPG homes, a fictional signer.
 //! cargo test -p dispatch-helper --test gpg_verify
-use dispatch_helper_core::{
-    json::Data,
-    wire::{self, Collector, Header, Kind, Received, body},
-};
+use messages::api::{self, Call, Envelope, EnvelopeCall, Notify, Outcome, commands, notify};
+use dispatch_helper::{io, surface::envelopes};
 use std::{
     io::{Read, Write},
     os::unix::fs::PermissionsExt,
@@ -64,70 +62,73 @@ fn run(command: &mut Command) -> String {
 
 /// One `files.git` request to a stdio helper whose environment is `PATH`, `HOME` and `GNUPGHOME`; its result's status
 /// and output.
-fn verify(scene: &Scene, path: &str, gnupg: &Path, repository: &Path, hash: &str) -> (i64, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dispatch-helper"))
-        .args(["--stdio", "--capabilities", "git.read"])
-        .env_clear()
-        .env("PATH", path)
-        .env("HOME", scene.root.join("home"))
-        .env("DISPATCH_TEST_ROOT", scene.root.join("state"))
-        .env("GNUPGHOME", gnupg)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap();
-    let (mut input, mut output) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    let mut call = |id: u64, method: &str, params: Data<'_>| {
-        let body = body::encode(&Data::Object(vec![("method", Data::String(method)), ("params", params)])).unwrap();
-        input.write_all(&wire::packet(Kind::Request, id, &body).unwrap()).unwrap();
-        let mut collector = Collector::new(id, wire::LIMIT as usize);
-        loop {
-            let mut head = [0; 13];
-            output.read_exact(&mut head).unwrap();
-            let header = Header::decode(&head, wire::LIMIT).unwrap();
-            let mut bytes = vec![0; header.len as usize];
-            output.read_exact(&mut bytes).unwrap();
-            if header.id != id || header.kind != Kind::Response {
-                continue;
-            }
-            if let Some(Received::Value(value)) = collector.push(header, &bytes).unwrap() {
-                return value;
+fn verify(scene: &Scene, path: &str, gnupg: &Path, repository: &Path, hash: &str) -> api::GitSignatureCheck {
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
+    struct Owned(std::process::Child);
+    impl Drop for Owned {
+        fn drop(&mut self) { if !matches!(self.0.try_wait(), Ok(Some(_))) { let _ = self.0.kill(); } let _ = self.0.wait(); }
+    }
+    let mut child = Owned(Command::new(env!("CARGO_BIN_EXE_dispatch-helper"))
+        .arg("local").env_clear().env("PATH", path).env("HOME", scene.root.join("home"))
+        .env("DISPATCH_TEST_ROOT", scene.root.join("state")).env("GNUPGHOME", gnupg)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
+    let (mut input, mut output) = (child.0.stdin.take().unwrap(), child.0.stdout.take().unwrap());
+    io::nonblocking(output.as_raw_fd()).unwrap();
+    let params = api::GitOpenParams { object: 1, key: api::GitKey {
+        root: repository.as_os_str().as_encoded_bytes().to_vec(),
+        item: api::GitItem::Signature(api::GitItemSignature { hash: hash.into() }),
+    }};
+    let mut bytes = Vec::new();
+    messages::wire::sized(&mut bytes, |out| Envelope::Call(EnvelopeCall {
+        route: 0, call: 1, part: commands::GitOpen::PART, command: commands::GitOpen::ID, params: params.encoded()
+    }).write(out));
+    input.write_all(&bytes).unwrap();
+    let start = Instant::now();
+    let mut buffer = Vec::new();
+    let check = loop {
+        assert!(start.elapsed() < Duration::from_secs(30), "the signature check never finished");
+        if !io::wait(&[(output.as_raw_fd(), false)], Some(100))[0].0 { continue; }
+        let mut bytes = [0; 8192];
+        let n = match output.read(&mut bytes) {
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => continue,
+            result => result.unwrap(),
+        };
+        assert!(n > 0, "the helper ended before checking the signature");
+        buffer.extend_from_slice(&bytes[..n]);
+        let mut check = None;
+        for envelope in envelopes(&mut buffer).unwrap() {
+            match envelope {
+                Envelope::Notify(n) => if let Some(Notify::Git(notify::Git::State(state))) = Notify::read(n.part, n.notify, &n.data) {
+                    assert!(state.error.is_none(), "{state:?}");
+                    if let Some(api::GitState::Signature(value)) = state.state { check = Some(value); }
+                },
+                Envelope::Result(result) => assert!(matches!(result.outcome, Outcome::Ok(_)), "{result:?}"),
+                _ => {}
             }
         }
+        if let Some(check) = check { break check; }
     };
-    call(1, "hello", Data::Object(Vec::new()));
-    let args = Data::Array(vec![Data::String("verify-commit"), Data::String("--raw"), Data::String(hash)]);
-    let repository = repository.to_str().unwrap();
-    let answer = call(
-        2,
-        "files.git",
-        Data::Object(vec![
-            ("plugin", Data::String("files")),
-            ("path", Data::String(repository)),
-            ("args", args),
-            ("limit", Data::Unsigned(0)),
-        ]),
-    );
-    let root = answer.root();
-    let error = root.get("error").and_then(|error| error.get("message")).and_then(Data::string).map(str::to_owned);
-    let result = root.get("result").unwrap_or_else(|| panic!("files.git failed: {error:?}"));
-    let status = result.get("status").and_then(Data::signed).unwrap();
-    let text = result.get("output").and_then(Data::string).unwrap().to_owned();
     drop(input);
-    assert!(child.wait().unwrap().success());
-    (status, text)
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.0.try_wait().unwrap() { assert!(status.success()); break; }
+        assert!(Instant::now() < end, "the helper did not end after its input closed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    check
 }
 
 #[test]
 fn an_unknown_signer_stays_unknown_and_nothing_reaches_for_the_network() {
+    if isolation::isolated() { return; }
     let (Some(git), Some(gpg)) = (found("git"), found("gpg")) else {
         eprintln!("skipped: needs git and gpg");
         return;
     };
     let gpgconf = gpg.parent().map(|directory| directory.join("gpgconf")).filter(|path| path.is_file());
     // Short: gpg's socket names must fit in sockaddr_un.
-    let root = PathBuf::from(format!("/tmp/dg-{}", std::process::id()));
+    let root = isolation::sockets().join(format!("dg-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("home")).unwrap();
     std::fs::create_dir_all(root.join("state")).unwrap();
@@ -189,10 +190,9 @@ fn an_unknown_signer_stays_unknown_and_nothing_reaches_for_the_network() {
     let mut path = std::env::join_paths([git.parent().unwrap(), gpg.parent().unwrap()]).unwrap();
     path.push(":/usr/bin:/bin");
     let path = path.into_string().unwrap();
-    let (status, output) = verify(&scene, &path, &user, &repository, &hash);
-    assert_ne!(status, 0, "{output}");
-    assert!(output.contains("[GNUPG:] NO_PUBKEY") || output.contains("[GNUPG:] ERRSIG"), "{output}");
-    assert!(!output.contains("GOODSIG"), "{output}");
+    let check = verify(&scene, &path, &user, &repository, &hash);
+    assert_eq!(check.verdict, api::GitVerdict::UNKNOWN_KEY, "{check:?}");
+    assert_ne!(check.verdict, api::GitVerdict::GOOD, "{check:?}");
     assert!(!mark.exists(), "dirmngr started: {}", std::fs::read_to_string(&mark).unwrap_or_default());
     // Nothing was imported: the keyring is as empty as before.
     let keys = Command::new(&gpg).env("GNUPGHOME", &user).args(["--batch", "--list-keys", "--with-colons"]).output().unwrap();
@@ -204,9 +204,10 @@ fn an_unknown_signer_stays_unknown_and_nothing_reaches_for_the_network() {
     let mut import = gpg_in(&known).arg("--import").stdin(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     import.stdin.take().unwrap().write_all(public.as_bytes()).unwrap();
     assert!(import.wait().unwrap().success());
-    let (status, output) = verify(&scene, &path, &known, &repository, &hash);
-    assert!(output.contains(&format!("[GNUPG:] GOODSIG {} {SIGNER}", &fingerprint[24..])), "{output}");
-    assert_eq!(status, 0, "{output}");
+    let check = verify(&scene, &path, &known, &repository, &hash);
+    assert_eq!(check.verdict, api::GitVerdict::GOOD, "{check:?}");
+    assert_eq!(check.signer.as_deref(), Some(SIGNER), "{check:?}");
+    assert_eq!(check.key.as_deref(), Some(fingerprint.as_str()), "{check:?}");
     assert!(!mark.exists(), "dirmngr started");
 }
 

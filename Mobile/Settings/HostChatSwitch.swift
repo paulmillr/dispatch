@@ -1,21 +1,18 @@
+import DispatchWire
 import Foundation
 
-extension HelperTopology {
-    /// The snapshot without agent bindings: what Spaces and Agents see of a host with Chat off (its agents are
-    /// terminals only). Nodes keep every other field as the helper sent it.
-    func withoutAgents() -> HelperTopology {
-        guard nodes.contains(where: { $0.agent != nil }),
-              let data = try? JSONEncoder().encode(self),
-              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let nodes = object["nodes"] as? [[String: Any]] else { return self }
-        object["nodes"] = nodes.map { node in
-            var node = node
-            node.removeValue(forKey: "agent")
-            return node
+extension Mux.Tree {
+    /// The tree without agents: what Spaces and Agents see of a host with Chat off (its agents are terminals only).
+    /// Every other field stays as the helper sent it.
+    func withoutAgents() -> Mux.Tree {
+        guard panes.values.contains(where: { $0.chat != nil || $0.agent != nil }) else { return self }
+        var tree = self.tree
+        func strip(_ window: inout Api.MuxWindow) {
+            for p in window.panes.indices { (window.panes[p].chat, window.panes[p].agent) = (nil, nil) }
         }
-        guard let stripped = try? JSONSerialization.data(withJSONObject: object),
-              let topology = try? JSONDecoder().decode(HelperTopology.self, from: stripped) else { return self }
-        return topology
+        for s in tree.sessions.indices { for w in tree.sessions[s].windows.indices { strip(&tree.sessions[s].windows[w]) } }
+        for w in tree.detached.indices { strip(&tree.detached[w]) }
+        return Mux.Tree(tree, backend: UInt16(backend))
     }
 }
 
@@ -25,9 +22,9 @@ extension HelperTopology {
 /// costs nothing.
 @MainActor
 final class HostTopologies {
-    private var stripped: [UUID: (source: HelperTopology, result: HelperTopology)] = [:]
+    private var stripped: [UUID: (source: Mux.Tree, result: Mux.Tree)] = [:]
 
-    func topology(_ session: HostSession) -> HelperTopology? {
+    func topology(_ session: HostSession) -> Mux.Tree? {
         guard !session.plainSSH, let topology = session.topology else {
             stripped[session.id] = nil
             return nil

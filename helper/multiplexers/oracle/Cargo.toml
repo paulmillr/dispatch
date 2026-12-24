@@ -1,0 +1,26 @@
+[package]
+name = "dispatch-protocol-mux-oracle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Independent native protocol references on the same recorded streams: tmux control/snapshots and Herdr
+# frames/topology. Reference parsers never call protocol-mux's parsers or model.
+[dependencies]
+dispatch-protocol-mux = { path = ".." }
+messages = { package="dispatch-protocol-messages",path="../../protocol/messages" }
+codegen = { package="dispatch-protocol-codegen",path="../../protocol/codegen" }
+
+[workspace]
+
+# Symbols for perf; otherwise the default release profile.
+[profile.release]
+debug = true
+
+# Native deployment optimization, applied to both sides of the comparison.
+[profile.ship]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+panic = "abort"

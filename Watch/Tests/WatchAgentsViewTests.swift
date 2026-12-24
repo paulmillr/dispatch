@@ -237,7 +237,7 @@ final class WatchAgentsViewTests: XCTestCase {
     }
 
     func testTheHeaderSaysWhyInputWaits() {
-        var thread = WatchThread(key: WatchFixtures.approval, generated: now, title: "t", agent: "Claude Code", model: "opus-5.5")
+        var thread = WatchThread(key: WatchFixtures.approval, generated: now, title: "t", agent: "Claude Code", model: "opus 5.5")
         XCTAssertNil(ThreadHeader.status(thread))
         thread.phase = .opening
         XCTAssertEqual(ThreadHeader.status(thread), "Attaching…")
@@ -556,28 +556,7 @@ final class WatchAgentsViewTests: XCTestCase {
         XCTAssertEqual(split.sending.map(\.text), ["two"])
     }
 
-    // MARK: Review sent (K8)
-
-    func testTheReviewCardSaysWhatWentAndForHowLongUndoHolds() {
-        let review = WatchReviewSent(id: "r", host: WatchFixtures.studio, node: "n", agent: "claude", title: "Sidebar theme toggle",
-                                     comments: 3, files: 2, sent: now, undoUntil: now.addingTimeInterval(8))
-        XCTAssertEqual(ReviewSentScreen.counts(review), "3 comments · 2 files")
-        XCTAssertEqual(ReviewSentScreen.line(review, now: now.addingTimeInterval(3)), "Sent from your iPhone. Undo for 8 s, then claude reads it.")
-        XCTAssertEqual(ReviewSentScreen.line(review, now: now.addingTimeInterval(9)), "Sent from your iPhone. claude has it.")
-        var one = review
-        one.comments = 1
-        one.files = 1
-        one.agent = nil
-        XCTAssertEqual(ReviewSentScreen.counts(one), "1 comment · 1 file")
-        XCTAssertEqual(ReviewSentScreen.line(one, now: now.addingTimeInterval(9)), "Sent from your iPhone. the agent has it.")
-        XCTAssertTrue(review.undoable(at: now.addingTimeInterval(7.9)))
-        XCTAssertFalse(review.undoable(at: now.addingTimeInterval(8)))
-    }
-
-    func testTheReviewAndReplyScreensRender() {
-        let model = WatchModel(link: ScriptedWatchLink(scenario: .mockupReview, now: { [now] in now }), now: { [now] in now })
-        let review = model.snapshot!.reviews[0]
-        XCTAssertNotNil(ImageRenderer(content: ReviewSentContent(model: model, review: review).frame(width: 205, height: 251)).cgImage)
+    func testTheReplyScreensRender() {
         let working = WatchThread(key: WatchFixtures.working, generated: now, title: "t", working: true, route: .queue)
         for actions in [ThreadComposer.actions(working), ThreadComposer.actions(nil)] {
             let reply = ReplyConfirmContent(draft: ReplyDraft(text: "Use the sidebar header", actions: actions), actions: actions) { _ in }

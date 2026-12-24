@@ -1,25 +1,25 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
 /// The frame rate the thread's looping motion (the thinking row, the reconnect banner's dots) asks the compositor for:
 /// the Mac's `MotionRate` (Dispatch/Views/MotionRate.swift) for the phone. The screen's own rate (120 Hz on ProMotion,
 /// `CADisableMinimumFrameDurationOnPhone`), 30 in Low Power Mode; in the background nothing runs at all
-/// (`CompositorView`). A loop asks for less (`glow`, `orbit`, `sweep`), and so do the typed reveal (`typing`) and a
-/// terminal's output (`terminalOutput`): what a frame moves it by decides what its rate buys. Low Power Mode also stills the loops that only decorate (`decorates`). A change posts `changed`, so a running
-/// loop restarts at the new rate, or stops.
+/// (`CompositorView`). The loops ask for less (`loops`), and so do the typed reveal (`typing`) and a terminal's output
+/// (`terminalOutput`): what a frame moves it by decides what its rate buys. Low Power Mode also stills
+/// the loops that only decorate (`decorates`). Low Power Mode is `Frugal`'s and the limits are `PowerBudget`'s, as on
+/// the Mac. A change posts `changed`, so a running loop restarts at the new rate, or stops.
 @MainActor
 enum MotionRate {
     static let changed = Notification.Name("yachts.dispatch.mobile.motion-rate-changed")
 
-    /// The slow loops, by what one frame moves them. The ◆'s breathing (1.6 s, opacity and ±8% scale) changes about 3% a
-    /// frame at 30 Hz, the waiting dots' 2 pt lift a fifth of a point: no rate above shows a difference.
-    static let glow = 30
-    /// The orbiting dot (8 pt radius, 1.4 s a turn) moves 36 pt/s: about a Retina pixel a frame at 60 Hz, two at 30,
-    /// where a small sharp dot ticks; at 120 it moves under a pixel a frame, which shows nothing more.
-    static let orbit = 60
-    /// The hairline's glint and the light on "thinking" (`ChatThinkingSweep`) cross the row at up to about 400 pt/s, a
-    /// soft band 30% of the row wide: at 60 Hz a few points a frame inside a band a hundred wide.
-    static let sweep = 60
+    /// Every loop (`CompositorView.loop`): the ◆'s breathing and its orbiting dot, the waiting dots, the hairline's glint
+    /// and the light on "thinking". Normally one rate, since the render server composites the screen as often as the fastest
+    /// loop on it moves. At 60 the dot (36 pt/s) and the glint moved more finely, and a working chat or a list of
+    /// working agents cost about 1.7 times the CPU: 30 is the user's choice (December 2026).
+    static let loops = 30
+    /// After ten quiet seconds in Low Power Mode, only the working diamond and its dot are still moving.
+    static let quietOrbit = 15
     /// The typed reveal (`ChatTypingLink`): the Mac's rate on battery, where the phone nearly always is. Characters
     /// appear and fade in place, a few a frame, and every frame lays the growing reply out again: the screen's 120
     /// doubled that work for nothing that travels.
@@ -37,44 +37,42 @@ enum MotionRate {
     }
 
     /// The policy's ceiling now, before the screen's own and a loop's cap.
-    static var limit: Int { lowPower ? 30 : .max }
+    static var limit: Int { budget.motionFrameLimit }
+
+    /// `PowerBudget` for motion: Low Power Mode alone. The phone is nearly always on battery, which would hold the Mac
+    /// at 60: here the screen's own rate stays.
+    private static var budget: PowerBudget { PowerBudget(PowerCondition(isLowPowerMode: lowPower)) }
 
     /// Low Power Mode now, watched from the first ask.
-    static var lowPower: Bool {
-        observe()
-        return lowPowerNow
-    }
+    static var lowPower: Bool { power.active }
 
     /// Whether loops that only decorate run: the hairline's glint and the light on the label. Low Power Mode stills
-    /// them, as the Mac's `MotionRate.decorates`, and keeps the ◆'s pulse, its satellite and the waiting dots, at 30
-    /// frames a second.
-    static var decorates: Bool { !lowPower }
+    /// them, as the Mac's `MotionRate.decorates`, and keeps the ◆'s pulse, its satellite and the waiting dots.
+    static var decorates: Bool { budget.allowsDecorativeMotion }
 
     /// Tests: Low Power Mode as given, nil for the phone's own.
     static func pin(lowPower: Bool?) {
-        observe()
         pinned = lowPower
         update()
     }
 
-    private static var observing = false
-    private static var lowPowerNow = false
     private static var pinned: Bool?
 
-    /// Starts watching Low Power Mode once.
-    private static func observe() {
-        guard !observing else { return }
-        observing = true
-        lowPowerNow = System.lowPowerMode
-        NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
+    // SwiftUI reads this directly. UIKit's animations and display links follow the same change by notification.
+    @MainActor @Observable fileprivate final class Power {
+        var active = Frugal.lowPowerMode
+    }
+    private static let power: Power = {
+        NotificationCenter.default.addObserver(forName: Frugal.changed, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { update() }
         }
-    }
+        return Power()
+    }()
 
     private static func update() {
-        let now = pinned ?? System.lowPowerMode
-        guard now != lowPowerNow else { return }
-        lowPowerNow = now
+        let now = pinned ?? Frugal.lowPowerMode
+        guard now != power.active else { return }
+        power.active = now
         NotificationCenter.default.post(name: changed, object: nil)
     }
 }
@@ -141,10 +139,11 @@ class CompositorView: UIView {
     /// Adds the loops; called whenever motion (re)starts, in a window.
     func start() {}
 
-    /// Repeats `animation` (linear between its values) at MotionRate's rate, at most `cap` frames a second, phase-aligned
-    /// to the media clock; `lag` delays it within its period (the waiting dots rise in turn). A `decorative` loop stays
-    /// off while MotionRate stills decoration (Low Power Mode): its layer keeps the still artwork.
-    func loop(_ animation: CAAnimation, on layer: CALayer, upTo cap: Int, lag: TimeInterval = 0, decorative: Bool = false) {
+    /// Repeats `animation` (linear between its values) at `rate`, phase-aligned to the media clock; `lag`
+    /// delays it within its period (the waiting dots rise in turn). A `decorative` loop stays off while MotionRate
+    /// stills decoration (Low Power Mode): its layer keeps the still artwork.
+    func loop(_ animation: CAAnimation, on layer: CALayer, lag: TimeInterval = 0, decorative: Bool = false,
+              rate: Int = MotionRate.loops) {
         guard !decorative || MotionRate.decorates else { return }
         let period = animation.duration
         animation.repeatCount = .infinity
@@ -159,7 +158,7 @@ class CompositorView: UIView {
             animation.beginTime = layer.convertTime(now - now.truncatingRemainder(dividingBy: period), from: nil)
             animation.timeOffset = Self.phase(-lag, period: period)
         }
-        animation.preferredFrameRateRange = MotionRate.range(for: window?.windowScene?.screen, upTo: cap)
+        animation.preferredFrameRateRange = MotionRate.range(for: window?.windowScene?.screen, upTo: rate)
         layer.add(animation, forKey: Self.animationKey)
         looping.append(layer)
     }
@@ -224,7 +223,7 @@ extension View {
         } action: { visible.wrappedValue = $0 }
     }
 
-    /// While `covered` (a sheet over this content), the compositor's loops below stand still (`loopsCovered`).
+    /// While `covered` (a sheet over this content), its loops and typed reveal pause (`loopsCovered`).
     func coversLoops(_ covered: Bool) -> some View {
         transformEnvironment(\.loopsCovered) { $0 = $0 || covered }
     }
@@ -236,11 +235,13 @@ extension View {
 struct ChatOrbitLoop: UIViewRepresentable {
     let size: CGFloat
     let moving: Bool
+    let quiet: Bool
 
     func makeUIView(context: Context) -> OrbitView { OrbitView() }
 
     func updateUIView(_ view: OrbitView, context: Context) {
-        view.style = .init(size: size, accent: Color.dispatchPink.resolve(in: context.environment), scale: context.environment.displayScale)
+        view.style = .init(size: size, accent: Color.chatAccent.resolve(in: context.environment), scale: context.environment.displayScale)
+        view.quiet = quiet
         view.frozen = context.environment.animationLoopsFrozen
         view.moving = moving && !context.environment.loopsCovered
     }
@@ -257,6 +258,7 @@ struct ChatOrbitLoop: UIViewRepresentable {
         }
         var style = Style() { didSet { if style != oldValue { redraw() } } }
         let diamond = CALayer(), orbit = CALayer(), dot = CALayer()
+        var quiet = false { didSet { if quiet != oldValue { updateAnimations() } } }
 
         override init() {
             super.init()
@@ -305,12 +307,13 @@ struct ChatOrbitLoop: UIViewRepresentable {
                 Self.keyframes("transform.scale", period: ChatThinkingMotion.pulsePeriod) { 0.92 + 0.16 * ChatThinkingMotion.pulse($0) },
             ]
             pulse.duration = ChatThinkingMotion.pulsePeriod
-            loop(pulse, on: diamond, upTo: MotionRate.glow)
+            let rate = quiet && MotionRate.lowPower ? MotionRate.quietOrbit : MotionRate.loops
+            loop(pulse, on: diamond, rate: rate)
             let circle = CABasicAnimation(keyPath: "transform.rotation.z")
             circle.fromValue = 0
             circle.toValue = 2 * Double.pi
             circle.duration = ChatThinkingMotion.orbitPeriod
-            loop(circle, on: orbit, upTo: MotionRate.orbit)
+            loop(circle, on: orbit, rate: rate)
         }
     }
 }
@@ -324,7 +327,7 @@ struct ChatScanLoop: UIViewRepresentable {
     func makeUIView(context: Context) -> ScanView { ScanView() }
 
     func updateUIView(_ view: ScanView, context: Context) {
-        view.accent = Color.dispatchPink.resolve(in: context.environment)
+        view.accent = Color.chatAccent.resolve(in: context.environment)
         view.frozen = context.environment.animationLoopsFrozen
         view.moving = moving && !context.environment.loopsCovered
     }
@@ -370,7 +373,7 @@ struct ChatScanLoop: UIViewRepresentable {
             let width = bounds.width
             loop(Self.keyframes("position.x", period: ChatThinkingSweep.period) {
                 Double(ChatSweepTrack.glint(lineWidth: width, progress: ChatThinkingSweep.progress(phase: $0)).center)
-            }, on: band, upTo: MotionRate.sweep, decorative: true)
+            }, on: band, decorative: true)
         }
     }
 }
@@ -471,7 +474,7 @@ struct ChatShimmerLoop: UIViewRepresentable {
             guard light(progress: 0) != nil else { return }
             loop(Self.keyframes("position.x", period: ChatThinkingSweep.period) {
                 Double(light(progress: ChatThinkingSweep.progress(phase: $0))?.center ?? 0)
-            }, on: band, upTo: MotionRate.sweep, decorative: true)
+            }, on: band, decorative: true)
         }
     }
 }
@@ -544,7 +547,7 @@ struct ChatDotsLoop: UIViewRepresentable {
                 let group = CAAnimationGroup()
                 group.animations = [opacity, rise]
                 group.duration = ChatWaitingDots.period
-                loop(group, on: dot, upTo: MotionRate.glow, lag: Double(index) * ChatWaitingDots.lag)
+                loop(group, on: dot, lag: Double(index) * ChatWaitingDots.lag)
             }
         }
     }

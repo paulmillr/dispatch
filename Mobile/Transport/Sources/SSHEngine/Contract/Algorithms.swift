@@ -2,10 +2,12 @@
 /// Diffie-Hellman, no `ssh-rsa` (SHA-1) signatures, no DSA, no certificates, no CBC, no SHA-1 MACs, no compression.
 /// The order offered is `AlgorithmPolicy`'s.
 
-/// Key exchange methods. Each hashes with SHA-256 except the NIST curves above P-256.
+/// Key exchange methods. The three ML-KEM hybrids are defined by RFC 10042.
 public enum KeyExchangeAlgorithm: String, Sendable, Hashable, CaseIterable {
-  /// ML-KEM-768 with X25519 (draft-ietf-sshm-mlkem-hybrid-kex). CryptoKit's ML-KEM needs iOS 26 / macOS 26.
+  /// ML-KEM-768 with X25519 (RFC 10042). CryptoKit's ML-KEM needs iOS 26 / macOS 26.
   case mlkem768x25519 = "mlkem768x25519-sha256"
+  case mlkem1024P384 = "mlkem1024nistp384-sha384"
+  case mlkem768P256 = "mlkem768nistp256-sha256"
   case curve25519 = "curve25519-sha256"
   /// The same method under its pre-RFC 8731 name.
   case curve25519LibSSH = "curve25519-sha256@libssh.org"
@@ -16,8 +18,8 @@ public enum KeyExchangeAlgorithm: String, Sendable, Hashable, CaseIterable {
   /// The exchange hash and key derivation hash (RFC 5656 §6.2.1, RFC 8731 §3).
   public var hash: HashAlgorithm {
     switch self {
-    case .mlkem768x25519, .curve25519, .curve25519LibSSH, .ecdhP256: .sha256
-    case .ecdhP384: .sha384
+    case .mlkem768x25519, .mlkem768P256, .curve25519, .curve25519LibSSH, .ecdhP256: .sha256
+    case .mlkem1024P384, .ecdhP384: .sha384
     case .ecdhP521: .sha512
     }
   }
@@ -45,10 +47,14 @@ public enum SignatureAlgorithm: String, Sendable, Hashable, CaseIterable {
   case rsaSHA512 = "rsa-sha2-512"
   case rsaSHA256 = "rsa-sha2-256"
 
+  case mldsa87P384 = "ssh-mldsa87-p384"
+  case mldsa87 = "ssh-mldsa-87"
+  case mldsa65 = "ssh-mldsa-65"
+
   /// The type name of the public key blob this algorithm signs with.
   public var keyType: String {
     switch self {
-    case .ed25519: "ssh-ed25519"
+    case .ed25519, .mldsa87P384, .mldsa87, .mldsa65: rawValue
     case .ecdsaP256: ECDSACurve.p256.keyType
     case .ecdsaP384: ECDSACurve.p384.keyType
     case .ecdsaP521: ECDSACurve.p521.keyType

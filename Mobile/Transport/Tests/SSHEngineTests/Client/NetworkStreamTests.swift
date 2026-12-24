@@ -21,6 +21,17 @@ final class NetworkStreamTests: XCTestCase {
     XCTAssertTrue(released, "the attempt was still alive 2 s later")
   }
 
+  /// A host given by name: the stream says which of its addresses it reached (local change: the
+  /// linked helper's UDP to a named host needs the address).
+  func testAStreamToANameSaysTheAddressItReached() async throws {
+    let listener = try SilentListener()
+    defer { withExtendedLifetime(listener) {} }
+    let stream = try await NetworkStreamConnector().connect(host: "localhost", port: UInt16(listener.port),
+                                                              deadline: .now + .seconds(120))
+    XCTAssertEqual(stream.peerAddress, "127.0.0.1")
+    await stream.close()
+  }
+
   /// A refused connect releases its attempt too.
   func testARefusedAttemptIsReleased() async throws {
     let port = UInt16(try SilentListener.closedPort())

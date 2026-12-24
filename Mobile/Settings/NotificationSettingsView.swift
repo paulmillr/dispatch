@@ -35,7 +35,7 @@ struct NotificationSettingsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Approvals and questions always notify.")
                         if !settings.backgroundRefresh {
-                            Text("With Background refresh off, Dispatch notifies only while it is open.")
+                            Text("Background refresh is off: Dispatch notifies only while open.")
                         }
                     }
                 }
@@ -45,13 +45,13 @@ struct NotificationSettingsView: View {
                     }
                     Toggle("Show message text", isOn: $settings.notificationText)
                 } footer: {
-                    Text("Off, banners say only which conversation needs you. The badge counts conversations waiting for you across hosts.")
+                    Text("Message text adds the tab, host and message to banners. The badge counts conversations waiting for you.")
                 }
                 if let watch = composition.watch {
                     Section {
                         LabeledContent("Apple Watch") { Text(Self.watchLabel(watch.status.pairing)) }
                     } footer: {
-                        Text("iOS shows the same notifications on your watch while this iPhone is locked and the watch is on your wrist.")
+                        Text("Notifications go to the watch on your wrist while this iPhone is locked.")
                     }
                 }
             }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The iPad split's sidebar (I1–I5, the Mac's): Spaces' tree or the Agents list on its own stack, no tab bar. Its bar
-/// row holds the pink sidebar toggle and the title, which switches between Spaces and Agents (⌘1, ⌘2; the needs-you
-/// count beside it while Spaces shows); with Spaces the filter menu (All · Needs you · Agents, pink while one filters,
+/// row holds the pink sidebar button (`PadSidebarButton`: it folds the column to `PadRail`) and the title, which
+/// switches between Spaces and Agents (⌘1, ⌘2; the needs-you count beside it while Spaces shows); with Spaces the filter menu (All · Needs you · Agents, pink while one filters,
 /// the needs-you count on it) and Edit, and New space ⌘N as its footer; with Agents New chat. A space's row, or an
 /// agent's, shows the tab in the detail column and is marked while it shows; a host's glyph shows its stats in a
 /// popover. The tree and the list are the phone's own (`SpacesRoot`, `AgentsScreen`): this is a wrapper around them.
@@ -29,6 +29,10 @@ struct PadSidebar: View {
     /// it the bar keeps its controls out of an overflow menu down to the sidebar's 280 beside the window controls.
     static func showsTitle(width: CGFloat, controls: CGFloat) -> Bool { width - controls >= 290 }
 
+    /// Beside the window controls a sidebar under 313 points has no room for the bar's usual gaps and the switch's
+    /// chevron: with them the bar folded the filter and Edit into an overflow menu (iPadOS 27.2).
+    static func tight(width: CGFloat, controls: CGFloat) -> Bool { width - controls < 247 }
+
     var body: some View {
         NavigationStack(path: Binding(get: { navigator.splitPath.sidebar }, set: { navigator.setSidebar($0) })) {
             Group {
@@ -51,10 +55,15 @@ struct PadSidebar: View {
                 .toolbar { toolbar }
                 .safeAreaBar(edge: .bottom) {
                     if !model.workspaces.isEmpty, !navigator.editing {
-                        switch section {
-                        case .spaces: PadNewSpaceButton(navigator: navigator)
-                        case .agents: PadNewChatButton(action: newChat)
+                        // A new button for a new width: a button kept in the bar was drawn at the new width, but its
+                        // accessibility frame stayed the old one (iPadOS 27.2).
+                        Group {
+                            switch section {
+                            case .spaces: PadNewSpaceButton(navigator: navigator)
+                            case .agents: PadNewChatButton(action: newChat)
+                            }
                         }
+                        .id(width)
                     }
                 }
                 .navigationDestination(for: TabsRoute.self) { route in
@@ -66,30 +75,19 @@ struct PadSidebar: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        let tight = Self.tight(width: width, controls: controls)
         ToolbarItem(placement: .topBarLeading) {
-            HStack(spacing: 10) {
-                Button { navigator.toggleSidebar() } label: {
-                    Image(systemName: "sidebar.leading")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Color.dispatchPink)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .contentShape(.hoverEffect, Circle())
-                .hoverEffect(.highlight)
-                .disabled(!navigator.canToggleSidebar)
-                .accessibilityLabel("Hide sidebar")
+            HStack(spacing: tight ? 4 : 10) {
+                PadSidebarButton(navigator: navigator, rail: false)
                 PadSectionSwitch(section: $section, needsYou: needsYou,
-                                 titled: Self.showsTitle(width: width, controls: controls))
+                                 titled: Self.showsTitle(width: width, controls: controls), chevron: !tight)
             }
         }
         .sharedBackgroundVisibility(.hidden)
         if section == .spaces, !model.workspaces.isEmpty {
             // One item: as two, the bar folded them into its overflow menu beside the window controls.
             ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 8) {
+                HStack(spacing: tight ? 4 : 8) {
                 PadFilterMenu(model: model)
                 Button { navigator.editing.toggle() } label: {
                     Image(systemName: navigator.editing ? "checkmark" : "pencil")
@@ -172,9 +170,7 @@ struct PadNewSpaceButton: View {
     let navigator: SpacesNavigator
 
     var body: some View {
-        Button {
-            navigator.newSpace = NewSpaceRequest(host: navigator.shownSpace?.host ?? navigator.model.recentSpace?.ref.host)
-        } label: {
+        Button { navigator.newSpaceFromSidebar() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "plus").font(.body.weight(.semibold)).accessibilityHidden(true)
                 Text("New space").font(.body.weight(.semibold)).lineLimit(1)
@@ -204,6 +200,8 @@ struct PadSectionSwitch: View {
     @Binding var section: MobileSection
     let needsYou: Int
     let titled: Bool
+    /// Off in the narrowest bar (`PadSidebar.tight`).
+    var chevron = true
 
     var body: some View {
         Menu {
@@ -223,10 +221,13 @@ struct PadSectionSwitch: View {
                 } else {
                     Image(systemName: section.symbol).font(.title3.weight(.semibold))
                 }
-                Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(.secondary)
-                if section == .spaces, needsYou > 0 {
+                if chevron {
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                // Without the title the filter's badge beside it has the count, and the bar no room for two.
+                if titled, section == .spaces, needsYou > 0 {
                     Text("\(needsYou)")
                         .font(.caption2.weight(.bold))
                         .monospacedDigit()

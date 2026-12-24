@@ -67,7 +67,7 @@ enum KeyFileCipher: String, CaseIterable {
     var cryptor: CCCryptorRef?
     let status = CCCryptorCreateWithMode(
       CCOperation(kCCDecrypt), CCMode(mode), CCAlgorithm(kCCAlgorithmAES), CCPadding(ccNoPadding), iv.baseAddress,
-      key.baseAddress, key.count, nil, 0, 0, CCModeOptions(0), &cryptor)
+      key.baseAddress, key.count, nil, 0, 0, CCModeOptions(mode == kCCModeCTR ? kCCModeOptionCTR_BE : 0), &cryptor)
     guard status == kCCSuccess, let cryptor else { throw KeyFileProblem.damaged.error }
     defer { CCCryptorRelease(cryptor) }
     // A throw from inside the initializer leaves the buffer to SecretBytes' deinit, which wipes and frees it.

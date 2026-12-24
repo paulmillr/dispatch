@@ -2,7 +2,7 @@ import SwiftUI
 
 // The redesign's shared pieces (mockups/Sources/Chrome.swift): the round glass bar button, the agents' marks, the
 // hairline, the counted section header, the +n −m counts, the git status letter and a changed file's row. Files,
-// Review, Commits, Spaces and the iPad strip draw with these, so one look holds across them.
+// Commits, Spaces and the iPad strip draw with these, so one look holds across them.
 
 /// A round 34 point glass button for a mode's bar (search, the "…" menu, the filter): the symbol in the primary
 /// label, or dark on the app tint when `tinted` (an active filter).
@@ -80,14 +80,14 @@ struct MobileHairline: View {
 
     var body: some View {
         Rectangle()
-            .fill(Color(uiColor: .separator))
+            .fill(Color.separatorLine)
             .frame(height: 0.5)
             .padding(.leading, inset)
             .accessibilityHidden(true)
     }
 }
 
-/// A list section's header with its count, as Review's STAGED 2 and the Spaces tree's groups draw it: the title in
+/// A list section's header with its count, as the uncommitted changes' STAGED 2 and the Spaces tree's groups draw it: the title in
 /// secondary capitals and the count in tertiary, outside any card (16 in, 18 above, 6 below).
 struct MobileCountedSectionHeader: View {
     let title: String
@@ -171,8 +171,8 @@ struct GitStatusBadge: View {
     }
 }
 
-/// A changed file's row (Review, a commit's files): the status letter, the folder dimmed and truncated from its head
-/// before the file name, the review comments' count, the +n −m counts and a chevron. `selected` lights it with the lens
+/// A changed file's row (a commit's files, the uncommitted ones): the status letter, the folder dimmed and truncated
+/// from its head before the file name, the +n −m counts and a chevron. `selected` lights it with the lens
 /// (the row open beside the list, iPad). The caller puts it in a card and wraps it in its link or button.
 struct MobileChangeRow: View {
     let status: String
@@ -180,8 +180,6 @@ struct MobileChangeRow: View {
     let path: String
     var added = 0
     var deleted = 0
-    /// Review comments on the file; zero draws none.
-    var comments = 0
     var last = false
     var selected = false
 
@@ -202,7 +200,6 @@ struct MobileChangeRow: View {
                 }
                 .font(.subheadline)
                 Spacer(minLength: 8)
-                if comments > 0 { MobileCommentBadge(count: comments) }
                 MobileCounts(added: added, deleted: deleted, font: .system(.caption, design: .monospaced))
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -216,30 +213,12 @@ struct MobileChangeRow: View {
             if !last { MobileHairline(inset: 48) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(status: status, path: path, added: added, deleted: deleted, comments: comments))
+        .accessibilityLabel(Self.accessibilityLabel(status: status, path: path, added: added, deleted: deleted))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    static func accessibilityLabel(status: String, path: String, added: Int, deleted: Int, comments: Int) -> String {
+    static func accessibilityLabel(status: String, path: String, added: Int, deleted: Int) -> String {
         let counts = MobileCounts.spoken(added: added, deleted: deleted)
-        let notes = comments > 0 ? "\(comments) \(comments == 1 ? "comment" : "comments")" : ""
-        return [path, GitStatusBadge.spoken(status), counts, notes].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-}
-
-/// The review comments' count on a row: a bubble and the number, white on the unread blue.
-struct MobileCommentBadge: View {
-    let count: Int
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "text.bubble").font(.caption2)
-            Text("\(count)").font(.caption.weight(.semibold)).monospacedDigit()
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 6)
-        .frame(minHeight: 18)
-        .background(Color.stateUnread, in: Capsule())
-        .accessibilityLabel("\(count) \(count == 1 ? "comment" : "comments")")
+        return [path, GitStatusBadge.spoken(status), counts].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

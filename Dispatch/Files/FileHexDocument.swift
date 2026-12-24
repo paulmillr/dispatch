@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// A binary file as the hex view reads it: the head the loader already has, then 64 KB pages read as rows come into

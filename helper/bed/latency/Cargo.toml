@@ -1,0 +1,17 @@
+[package]
+name = "dispatch-protocol-bed-latency"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+captures = { package = "dispatch-protocol-captures", path = "../../captures", default-features = false, features = ["reader"] }
+codegen = { package = "dispatch-protocol-codegen", path = "../../protocol/codegen" }
+helper = { package = "dispatch-helper", path = "../../bin", default-features = false }
+messages = { package = "dispatch-protocol-messages", path = "../../protocol/messages" }
+term = { package = "dispatch-protocol-term", path = "../../term" }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "deny"

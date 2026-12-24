@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
@@ -6,7 +7,7 @@ import XCTest
 /// The files view as the mockups draw it, hosted in a window and read back by
 /// OCR: the header and its tabs, rows, the footer and each unavailable state.
 @MainActor
-final class FilesPresentationTests: XCTestCase {
+final class FilesPresentationTests: RecordedCase {
     private let root = "/Users/ivan/src/api"
     /// The clock's now when the case starts (XCTest makes every case's instance before the run): the list measures its
     /// ages from the clock, so the mockup's tree is dated from it.
@@ -45,10 +46,10 @@ final class FilesPresentationTests: XCTestCase {
             .environment(\.appTypography, AppTypography())
             .preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
-        addTeardownBlock { @MainActor in
+        addTeardownBlock { @MainActor in try await AppReplay.retire {
             window.orderOut(nil)
             window.contentView = nil
-        }
+        } }
         return window
     }
 
@@ -116,12 +117,23 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertEqual(outline.level(forRow: 7), 2)
         // 24 points at the 12.5 design base, growing with the text.
         XCTAssertEqual(outline.rowHeight, FilesColumns.rowHeight(AppTypography()), accuracy: 0.5)
-        try await read(["Files", "src", "api", "Name", "Modified", "Size"], in: window, named: "files-header")
+        // The default list (35% of 1,180 pt: 413 pt) leaves Size to the sort menu; the narrow-columns test covers it.
+        try await read(["Files", "src", "api", "Name", "Modified"], in: window, named: "files-header")
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("files-search", in: window).isEmpty, "search shows as its glyph")
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-hidden-toggle", in: window).isEmpty,
-                      "hidden files have no button: ⇧⌘. and Settings")
+                      "no stray hidden-files button: the eye is files-show-hidden")
+        // With Size hidden the outline fits the clip: AppKit kept its old width, which put Modified past the edge.
+        let clip = try XCTUnwrap(outline.enclosingScrollView?.contentSize.width)
+        XCTAssertEqual(outline.frame.width, clip, accuracy: 0.5)
+        let modified = try XCTUnwrap(outline.tableColumns.firstIndex { $0.identifier.rawValue == "modified" })
+        XCTAssertLessThanOrEqual(outline.rect(ofColumn: modified).maxX, clip + 0.5, "Modified inside the list")
         try await read(["billing.ts", "health.ts", "pnpm-lock.yaml", "35m"], in: window, named: "files-rows")
-        // Sizes hold zeros, which OCR misreads in the UI font: the size column's cell says what it draws.
+        // Sizes hold zeros, which OCR misreads in the UI font: the size column's cell says what it draws. The default
+        // list hides Size; a narrower preview brings it back.
+        session.previewWidth = 560
+        try await TestSupport.eventually(diagnostic: "Size did not show at a 620 pt list") {
+            outline.tableColumns.first { $0.identifier.rawValue == "size" }?.isHidden == false
+        }
         let lock = try XCTUnwrap((0..<outline.numberOfRows).first {
             (outline.view(atColumn: 0, row: $0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue == "pnpm-lock.yaml"
         })
@@ -142,12 +154,12 @@ final class FilesPresentationTests: XCTestCase {
         try XCTSkipUnless(LiquidGlassStore.supported, "Liquid Glass needs macOS 26")
         let original = LiquidGlassStore.shared.enabled
         LiquidGlassStore.shared.enabled = true
-        defer { LiquidGlassStore.shared.enabled = original }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = original } }
         let (session, _) = try await mockupSession()
         repository(session)
         let window = window(session)
         _ = try await outlineView(in: window)
-        for tab in [FilesTab.files, .changes, .commits] {
+        for tab in FilesTab.allCases {
             session.tab = tab
             try await TestSupport.eventually(diagnostic: "the glass header did not settle on \(tab)") {
                 let title = PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first
@@ -156,6 +168,9 @@ final class FilesPresentationTests: XCTestCase {
                 let search = PresentationTestSupport.accessibilityFrames("files-search", in: window).first
                 let pane = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
                 guard let title, let place, let search, let pane else { return false }
+                // The Files tab's hidden-files eye leads the pill; the other tabs have none.
+                let eye = PresentationTestSupport.accessibilityFrames("files-show-hidden", in: window).first
+                guard tab == .files ? eye.map({ place.maxX < $0.minX && $0.maxX <= search.minX }) == true : eye == nil else { return false }
                 return title.maxX < place.minX && place.maxX < search.minX && search.maxX <= pane.minX
                     && pane.maxX <= 1_180 - 12 + 0.5
             }
@@ -238,7 +253,7 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertLessThan(follow.maxX, crumbs.maxX + 40, "the link sits beside the path")
         XCTAssertLessThan(follow.maxX, search.minX, "the link is not among the trailing controls")
         // The same place on every tab: the name first, the search and the toggle at the trailing end.
-        for (tab, name) in [(FilesTab.files, "Files"), (.changes, "Review"), (.commits, "Commits")] {
+        for (tab, name) in [(FilesTab.files, "Files"), (.commits, "Commits")] {
             session.tab = tab
             try await says(name, "files-tab-title", in: window)
             try await TestSupport.eventually(diagnostic: "the header did not settle on \(tab)") {
@@ -401,6 +416,48 @@ final class FilesPresentationTests: XCTestCase {
         _ = try await PresentationTestSupport.capture(window, named: "files-header-repository-narrow", in: "files-audit")
     }
 
+    /// A split's unfocused Files pane: a mouse-down anywhere over it focuses the pane though the view under it (here
+    /// one that takes the click, as Files' outline and Git's commits do) never passes the click on, and the click still
+    /// lands there. Clicks outside the pane, or once it is focused, focus nothing.
+    func testAClickInAnUnfocusedFilesPaneFocusesIt() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        final class Taker: NSView {
+            var clicks = 0
+            override func mouseDown(with event: NSEvent) { clicks += 1 }
+            // As Files' outline does (FilesView): a click lands while the app is not active too, as in the test VMs.
+            override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let pane = PaneClickFocusView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
+        let taker = Taker(frame: pane.frame)
+        container.addSubview(pane); container.addSubview(taker)
+        window.contentView = container
+        defer { pane.active = false; window.orderOut(nil); window.contentView = nil; window.close() }
+        var focused = 0
+        pane.focus = { focused += 1 }
+        pane.active = true
+        try await TestSupport.eventually(diagnostic: "the test window did not become key") {
+            NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+            return NSApp.keyWindow === window
+        }
+        // Through the app's queue, as a real click comes: local monitors see it there, not in window.sendEvent.
+        func click(_ point: NSPoint) throws {
+            NSApp.postEvent(try PresentationTestSupport.mouseEvent(.leftMouseDown, in: window, at: point), atStart: false)
+            NSApp.postEvent(try PresentationTestSupport.mouseEvent(.leftMouseUp, in: window, at: point), atStart: false)
+        }
+        try click(NSPoint(x: 300, y: 150))
+        try click(NSPoint(x: 100, y: 150))
+        try await TestSupport.eventually(diagnostic: "clicks \(taker.clicks), focused \(focused), active \(NSApp.isActive), key \(NSApp.keyWindow === window)") { taker.clicks == 1 }
+        XCTAssertEqual(focused, 1, "the click over the pane focused it, the one beside it did not")
+        pane.active = false
+        try click(NSPoint(x: 100, y: 150))
+        try await TestSupport.eventually(diagnostic: "clicks \(taker.clicks)") { taker.clicks == 2 }
+        XCTAssertEqual(focused, 1, "a focused pane's clicks focus nothing")
+    }
+
     func testControlCommandDigitsAndShiftCommandLettersSwitchTheTabs() async throws {
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
@@ -410,10 +467,10 @@ final class FilesPresentationTests: XCTestCase {
         workspace.selectedSpace = workspace.spaces.first?.id
         runtime.workspace = workspace
         let menus = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu)
-        defer {
+        defer { AppReplay.retire {
             runtime.files.forget(tab.id); runtime.chat.close(tab.id); runtime.workspace = previous
             NSApp.mainMenu = menus.0; NSApp.windowsMenu = menus.1; NSApp.helpMenu = menus.2
-        }
+        } }
         // The runtime's session, as the menus reach it. Its loader idles: no TerminalContentView presents it.
         let (session, _) = try await mockupSession(runtime.files.session(for: tab.id))
         repository(session)
@@ -434,40 +491,38 @@ final class FilesPresentationTests: XCTestCase {
             window.contentView.map { !PresentationTestSupport.views(of: FilesOutlineView.self, in: $0).isEmpty } ?? false
         }
 
-        // ⌃⌘4: Review, the list and its footer gone with the Files tab.
+        // ⌃⌘4: Commits, the list and its footer gone with the Files tab.
         XCTAssertTrue(press(21, "4", [.control, .command]))
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertEqual(session.tab, .commits)
         try await TestSupport.eventually(diagnostic: "the Files tab's list stayed") {
             !outlineShows() && PresentationTestSupport.accessibilityFrames("files-footer", in: window).isEmpty
         }
-        // Where you are on Review: the repository and its branch, no host, no path.
+        // Where you are on Commits: the repository and its branch, no host, no path.
         try await says("api · main · up to date with origin/main", "files-location", in: window)
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).isEmpty,
                       "following the shell is the Files tab's")
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("files-search", in: window).isEmpty,
                        "every tab searches from the same place")
-        _ = try await PresentationTestSupport.capture(window, named: "files-tab-changes", in: "files-audit")
-        // ⌃⌘5: Commits; ⌃⌘3: Files again, the list back.
-        XCTAssertTrue(press(23, "5", [.control, .command]))
+        _ = try await PresentationTestSupport.capture(window, named: "files-tab-commits", in: "files-audit")
+        // ⌃⌘5 is no mode any more; ⌃⌘3: Files again, the list back.
+        XCTAssertFalse(press(23, "5", [.control, .command]))
         XCTAssertEqual(session.tab, .commits)
         XCTAssertTrue(press(20, "3", [.control, .command]))
         XCTAssertEqual(session.tab, .files)
         try await TestSupport.eventually(diagnostic: "the list did not come back") { outlineShows() }
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-branch", in: window).isEmpty, "no git on Files")
 
-        // ⌃⌘1: the terminal; ⌃⌘4 from there opens files on Review, as ⇧⌘U does.
+        // ⌃⌘1: the terminal; ⌃⌘4 from there opens files on Commits, as ⇧⌘L does.
         XCTAssertTrue(press(18, "1", [.control, .command]))
         XCTAssertEqual(runtime.files.mode(for: tab.id), .terminal)
         XCTAssertTrue(press(21, "4", [.control, .command]))
         XCTAssertEqual(runtime.files.mode(for: tab.id), .files)
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertEqual(session.tab, .commits)
 
-        // ⇧⌘U and ⇧⌘L open files on their tab from the terminal.
+        // ⇧⌘L opens files on Commits from the terminal; ⇧⌘U is nothing any more.
         runtime.files.switchMode(tab.id, to: .terminal)
-        XCTAssertTrue(press(32, "U", [.command, .shift]))
-        XCTAssertEqual(runtime.files.mode(for: tab.id), .files)
-        XCTAssertEqual(session.tab, .changes)
-        runtime.files.switchMode(tab.id, to: .terminal)
+        XCTAssertFalse(press(32, "U", [.command, .shift]))
+        XCTAssertEqual(runtime.files.mode(for: tab.id), .terminal)
         XCTAssertTrue(press(37, "L", [.command, .shift]))
         XCTAssertEqual(runtime.files.mode(for: tab.id), .files)
         XCTAssertEqual(session.tab, .commits)
@@ -475,7 +530,7 @@ final class FilesPresentationTests: XCTestCase {
         // The shell left the repository: back on Files, and the git keys do nothing.
         session.git = .none
         XCTAssertEqual(session.tab, .files)
-        _ = press(21, "4", [.control, .command]); _ = press(32, "U", [.command, .shift])
+        _ = press(21, "4", [.control, .command]); _ = press(37, "L", [.command, .shift])
         XCTAssertEqual(session.tab, .files)
         try await TestSupport.eventually(diagnostic: "the list did not come back") { outlineShows() }
     }
@@ -547,12 +602,12 @@ final class FilesPresentationTests: XCTestCase {
         let (session, _) = try await mockupSession()
         let files = TerminalRuntime.shared.files
         let remembered = files.lastPreviewWidth
-        addTeardownBlock { @MainActor in files.lastPreviewWidth = remembered }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { files.lastPreviewWidth = remembered } }
         let window = window(session)
         let outline = try await outlineView(in: window)
-        // 1,180 pt: the default 560 pt preview, its line at the list's trailing edge.
-        try await dividerSits(at: 620.5, in: window)
-        XCTAssertEqual(listWidth(outline), 620, accuracy: 1)
+        // 1,180 pt: the default 413 pt list (35%), the preview the rest, its line at the list's trailing edge.
+        try await dividerSits(at: 413.5, in: window)
+        XCTAssertEqual(listWidth(outline), 413, accuracy: 1)
         let strip = try XCTUnwrap(divider(in: window)).view
         XCTAssertEqual(strip.bounds.width, FilesPreviewDividerView.hitWidth)
         // Counted once the window has settled (its first frames and key status update the outline).
@@ -613,7 +668,7 @@ final class FilesPresentationTests: XCTestCase {
         window.sendEvent(try mouse(.leftMouseUp, at: line, in: window, clicks: 2))
         XCTAssertNil(session.previewWidth)
         XCTAssertNil(files.lastPreviewWidth)
-        try await dividerSits(at: 620.5, in: window)
+        try await dividerSits(at: 413.5, in: window)
     }
 
     /// One view in a wide window: the list spans the view, the preview is not mounted and a selection loads nothing
@@ -624,7 +679,7 @@ final class FilesPresentationTests: XCTestCase {
         session.showPreview(billing, entry: nil)
         let window = window(session)
         let outline = try await outlineView(in: window)
-        try await dividerSits(at: 620.5, in: window)
+        try await dividerSits(at: 413.5, in: window)
         try await says("Show one view", "files-views-toggle", in: window)
         try await TestSupport.eventually { source.calls.contains("read \(billing)") }
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("file-preview", in: window).isEmpty)
@@ -667,7 +722,7 @@ final class FilesPresentationTests: XCTestCase {
         try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: again.midX, y: again.midY))
         try await TestSupport.eventually { session.oneView == false }
         try await says("Show one view", "files-views-toggle", in: window)
-        try await dividerSits(at: 620.5, in: window)
+        try await dividerSits(at: 413.5, in: window)
         try await TestSupport.eventually { source.calls.contains("read \(health)") }
         try await read(["health", "ok"], in: window, named: "files-preview-shown-again")
     }
@@ -699,7 +754,7 @@ final class FilesPresentationTests: XCTestCase {
         // switch takes.
         let inset: CGFloat = 70
         let window = window(session, width: 900, inset: inset)
-        try await dividerSits(at: 450.5, in: window)
+        try await dividerSits(at: 320.5, in: window)
         try await says("Show one view", "files-views-toggle", in: window)
         let toggle = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
         let follow = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).first)

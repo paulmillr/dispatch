@@ -55,7 +55,7 @@ public enum KeyDerivation {
   }
 }
 
-/// The exchange hash every supported method computes (RFC 5656 §4, RFC 8731 §3.1, draft-ietf-sshm-mlkem-hybrid-kex
+/// The exchange hash every supported method computes (RFC 5656 §4, RFC 8731 §3.1, RFC 10042
 /// §2.4): `HASH(string V_C, string V_S, string I_C, string I_S, string K_S, string Q_C, string Q_S, K)`. The methods
 /// differ only in what their two values are (an X25519 or EC point, or ML-KEM's concatenations) and in how K is encoded
 /// (`KeyExchangeOutput.encodedSharedSecret`, already framed).

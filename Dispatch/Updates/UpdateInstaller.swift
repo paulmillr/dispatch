@@ -27,9 +27,9 @@ actor UpdateInstaller {
         var app: URL { directory.appendingPathComponent("Dispatch.app") }
     }
 
-    func context() throws -> Context {
+    func context() async throws -> Context {
         let resolved = System.resolve(System.bundle)
-        return try System.observe("update.context", System.bundle.path) {
+        return try await System.observe("update.context", System.bundle.path) {
             let target = System.bundle
             let files = FileManager.default
             guard target.pathExtension == "app", target == resolved,
@@ -71,17 +71,17 @@ actor UpdateInstaller {
     /// Off the actor: the request must not wait behind `context()`'s signature check, which runs meanwhile.
     nonisolated func latest() async throws -> UpdateRelease {
         let file = System.temporary.appendingPathComponent("dispatch-update-" + System.uuid().uuidString)
-        defer { try? System.remove(file) }
+        defer { Task { try? await System.remove(file) } }
         try await System.updateDownload(UpdateRelease.feed, to: file, limit: 64 * 1024)
-        return try UpdateRelease(cask: String(decoding: System.read(file), as: UTF8.self))
+        return try UpdateRelease(cask: String(decoding: try await System.read(file), as: UTF8.self))
     }
 
     /// The release's notes (`UpdateNotes`), from GitHub's API; off the actor, beside the download.
     nonisolated func notes(_ release: UpdateRelease) async throws -> UpdateNotes {
         let file = System.temporary.appendingPathComponent("dispatch-update-notes-" + System.uuid().uuidString)
-        defer { try? System.remove(file) }
+        defer { Task { try? await System.remove(file) } }
         try await System.updateDownload(UpdateNotes.api(release.version), to: file, limit: UpdateNotes.sizeLimit)
-        return try UpdateNotes(version: release.version, release: System.read(file))
+        return try UpdateNotes(version: release.version, release: await System.read(file))
     }
 
     func prepare(_ release: UpdateRelease, context: Context, step: @escaping @Sendable (Step) -> Void = { _ in }) async throws -> Prepared {
@@ -91,32 +91,32 @@ actor UpdateInstaller {
         let directory = context.target.deletingLastPathComponent().appendingPathComponent(".Dispatch-update-" + System.uuid().uuidString)
         let prepared = Prepared(context: context, release: release, directory: directory)
         let disk = directory.appendingPathComponent("update.dmg"), mount = directory.appendingPathComponent("mount")
-        try System.updateDirectory(directory)
+        try await System.updateDirectory(directory)
         var mounting = false
         do {
             try await System.updateDownload(release.url, to: disk, limit: 512 * 1024 * 1024) { step(.downloading($0)) }
             step(.verifying)
-            guard try System.updateDigest(disk) == release.sha256 else { throw UpdateFailure("The update’s checksum does not match Homebrew’s release.") }
+            guard try await System.updateDigest(disk) == release.sha256 else { throw UpdateFailure("The update’s checksum does not match Homebrew’s release.") }
             try Task.checkCancellation()
-            try System.directory(mount)
+            try await System.directory(mount)
             mounting = true
             try await command("/usr/bin/hdiutil", ["attach", disk.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path])
             try await command("/usr/bin/ditto", [mount.appendingPathComponent("Dispatch.app").path, prepared.app.path])
             guard await detach(mount) else { throw UpdateFailure("Could not unmount the update disk image. Eject it in Finder and try again.") }
             mounting = false
-            try System.remove(disk)
+            try await System.remove(disk)
             try await validate(prepared)
             try Task.checkCancellation()
             return prepared
         } catch {
             // Never traverse a still-mounted image during cleanup.
             let unmounted = mounting ? await detach(mount) : true
-            if unmounted { try? System.remove(directory) }
+            if unmounted { try? await System.remove(directory) }
             throw error
         }
     }
 
-    func discard(_ prepared: Prepared) { try? System.remove(prepared.directory) }
+    func discard(_ prepared: Prepared) async { try? await System.remove(prepared.directory) }
 
     /// Folders older than this beside the app are an interrupted update's: a download, its staged app, or the backup an
     /// interrupted relaunch kept. Younger ones may be another running copy's download (at most `updateDownload`'s six
@@ -126,14 +126,14 @@ actor UpdateInstaller {
     /// Removes interrupted updates' folders beside the app, ejecting a disk image still mounted in one first; a folder
     /// whose image will not eject stays.
     func sweep(in parent: URL = System.bundle.deletingLastPathComponent()) async {
-        guard let names = try? System.list(parent) else { return }
+        guard let names = try? await System.list(parent) else { return }
         for name in names where name.hasPrefix(".Dispatch-update-") {
             let directory = parent.appendingPathComponent(name)
-            guard let modified = System.updateModified(directory),
+            guard let modified = await System.updateModified(directory),
                   System.date().timeIntervalSince(modified) > Self.leftoverAge else { continue }
             let mount = directory.appendingPathComponent("mount")
-            if System.updateMounted(mount), await !detach(mount) { continue }
-            try? System.remove(directory)
+            if await System.updateMounted(mount), await !detach(mount) { continue }
+            try? await System.remove(directory)
         }
     }
 
@@ -155,7 +155,7 @@ actor UpdateInstaller {
     }
 
     private func validate(_ prepared: Prepared) async throws {
-        try System.updateValidate(prepared)
+        try await System.updateValidate(prepared)
         // Gatekeeper verifies notarization too. The ticket is stapled to the release app; never clear quarantine.
         try await command("/usr/sbin/spctl", ["--assess", "--type", "execute", prepared.app.path])
         #if arch(arm64)
@@ -168,16 +168,16 @@ actor UpdateInstaller {
     /// Called only after normal quit confirmation and runtime cleanup. Both bundles are on the same volume:
     /// rename's atomic exchange always leaves a complete app at the launch path, even if power is lost.
     func install(_ prepared: Prepared) async throws {
-        let current = try context()
+        let current = try await context()
         guard current.target == prepared.context.target, current.version == prepared.context.version,
               current.build == prepared.context.build, current.identities == prepared.context.identities else {
             throw UpdateFailure("Dispatch changed on disk while the update was downloading. Check for updates again.")
         }
         try await validate(prepared)
-        try System.updateExchange(current.target, prepared.app)
-        do { try System.updateRelaunch(current.target, cleanup: prepared.directory) }
+        try await System.updateExchange(current.target, prepared.app)
+        do { try await System.updateRelaunch(current.target, cleanup: prepared.directory) }
         catch {
-            try System.updateExchange(current.target, prepared.app)
+            try await System.updateExchange(current.target, prepared.app)
             throw error
         }
     }
@@ -185,8 +185,8 @@ actor UpdateInstaller {
 
 extension System {
     /// A folder's last change, nil when it is not a folder.
-    static func updateModified(_ url: URL) -> Date? {
-        try? observe("update.modified", url.path) {
+    static func updateModified(_ url: URL) async -> Date? {
+        try? await observe("update.modified", url.path) {
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey])
             guard values.isDirectory == true, values.isSymbolicLink != true, let date = values.contentModificationDate else {
                 throw UpdateFailure("Not a folder.")
@@ -196,23 +196,23 @@ extension System {
     }
 
     /// Whether a volume is mounted at `url`: a different device than its parent folder.
-    static func updateMounted(_ url: URL) -> Bool {
-        (try? observe("update.mounted", url.path) {
+    static func updateMounted(_ url: URL) async -> Bool {
+        (try? await observe("update.mounted", url.path) {
             var mount = stat(), parent = stat()
             guard lstat(url.path, &mount) == 0, lstat(url.deletingLastPathComponent().path, &parent) == 0 else { return false }
             return mount.st_dev != parent.st_dev
         }) ?? false
     }
 
-    static func updateDirectory(_ url: URL) throws {
-        _ = try act("update.directory", url.path) {
+    static func updateDirectory(_ url: URL) async throws {
+        _ = try await act("update.directory", url.path) {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             return true
         }
     }
 
-    static func updateDigest(_ url: URL) throws -> String {
-        try observe("update.digest", url.path) {
+    static func updateDigest(_ url: URL) async throws -> String {
+        try await observe("update.digest", url.path) {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
             var hash = SHA256()
@@ -221,10 +221,10 @@ extension System {
         }
     }
 
-    static func updateValidate(_ prepared: UpdateInstaller.Prepared) throws {
+    static func updateValidate(_ prepared: UpdateInstaller.Prepared) async throws {
         let requirement = try UpdateIdentity.requirement(prepared.context.identities)
         let resolved = resolve(prepared.app)
-        _ = try observe("update.validate", [prepared.app.path, requirement, prepared.release.version]) {
+        _ = try await observe("update.validate", [prepared.app.path, requirement, prepared.release.version]) {
             let app = prepared.app
             let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")), format: nil) as? [String: Any] ?? [:]
             guard app == resolved,
@@ -244,8 +244,8 @@ extension System {
         }
     }
 
-    static func updateExchange(_ installed: URL, _ staged: URL) throws {
-        _ = try act("update.exchange", [installed.path, staged.path]) {
+    static func updateExchange(_ installed: URL, _ staged: URL) async throws {
+        _ = try await act("update.exchange", [installed.path, staged.path]) {
             guard renamex_np(installed.path, staged.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw UpdateFailure("Could not replace Dispatch: " + String(cString: strerror(errno)))
             }
@@ -265,9 +265,9 @@ extension System {
     /usr/bin/open -n "$2" && /bin/rm -rf "$3"
     """#
 
-    static func updateRelaunch(_ app: URL, cleanup: URL) throws {
+    static func updateRelaunch(_ app: URL, cleanup: URL) async throws {
         let parent = String(pid)
-        _ = try act("update.relaunch", [app.path, cleanup.path]) {
+        _ = try await act("update.relaunch", [app.path, cleanup.path]) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", updateRelaunchScript, "dispatch-update", parent, app.path, cleanup.path]

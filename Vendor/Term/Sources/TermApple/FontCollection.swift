@@ -15,11 +15,14 @@ public final class FontCollection {
     static let bundle = Bundle(for: FontCollection.self)
     #endif
     /// The bundled fonts' folder in it. An iOS app bundle is flat: Dispatch for iPhone copies them to
-    /// TermFonts, since a top-level Resources folder makes codesign read the app as a macOS-style bundle.
+    /// TermFonts, since a top-level Resources folder makes codesign read the app as a macOS-style bundle. Dispatch for
+    /// Mac has them in Fonts, with its own.
     #if os(iOS)
     static let fontFolder = "TermFonts"
-    #else
+    #elseif SWIFT_PACKAGE
     static let fontFolder = "Resources"
+    #else
+    static let fontFolder = "Fonts"
     #endif
 
     public enum Style: Int, CaseIterable { case regular, bold, italic, boldItalic }

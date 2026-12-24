@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 @testable import SSHEngine
 
@@ -67,7 +68,7 @@ final class ParityServer: @unchecked Sendable {
   /// The `index`-th connection's log.
   func log(_ index: Int = 0) async throws -> Watched<ServerLog> { try await server.connection(index).log }
 
-  func connect(_ credentials: [SSHCredential], trust: (any MobileTransport.HostKeyTrust)? = nil, timeout: Duration = .seconds(10))
+  func connect(_ credentials: [SSHCredential], trust: (any MobileTransportSupport.HostKeyTrust)? = nil, timeout: Duration = .seconds(10))
     async throws -> SSHConnection
   {
     try await SSHConnection.connect(to: endpoint, credentials: credentials, trust: trust ?? self.trust, timeout: timeout)
@@ -78,7 +79,7 @@ final class ParityServer: @unchecked Sendable {
 }
 
 /// Trusts the server's key (anything else is a mismatch, or `decision` when set) and records every question.
-final class RecordingTrust: MobileTransport.HostKeyTrust, @unchecked Sendable {
+final class RecordingTrust: MobileTransportSupport.HostKeyTrust, @unchecked Sendable {
   let expected: String
   let decision: HostKeyDecision?
   let asked = Watched<[HostKeyInfo]>([])

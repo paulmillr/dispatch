@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 struct ToolDocument: Identifiable, Hashable, Codable, Sendable {
@@ -133,8 +134,10 @@ struct ToolDocument: Identifiable, Hashable, Codable, Sendable {
             if line.hasPrefix("@@ ") {
                 let fields = line.split(separator: " ")
                 if fields.count >= 3 {
-                    old = fields[1].dropFirst().split(separator: ",").first.flatMap { Int($0) }
-                    new = fields[2].dropFirst().split(separator: ",").first.flatMap { Int($0) }
+                    // A number no file has (a hostile or broken patch's) numbers nothing: counting on would overflow.
+                    let number = { (field: Substring) in field.dropFirst().split(separator: ",").first.flatMap { Int($0) }.flatMap { (0...Int(Int32.max)).contains($0) ? $0 : nil } }
+                    old = number(fields[1])
+                    new = number(fields[2])
                 }
                 return nil
             }
@@ -154,17 +157,9 @@ struct ToolDocument: Identifiable, Hashable, Codable, Sendable {
             $0.hasPrefix("/") ? $0 : URL(fileURLWithPath: directory).appendingPathComponent($0).path
         } ?? directory
         let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : URL(fileURLWithPath: base).appendingPathComponent(path)
-        // The helper reads it on the directory's machine (UTF-8 text up to its preview limit).
-        let connection = try await HelperApp.shared.connection(endpoint)
-        do {
-            return try await connection.request("files.text", params: ["path": url.path])
-        } catch let failure as HelperFailure where failure.code == "unsupported" {
-            throw SourceError.unsupported
-        }
+        let files: FilesEndpoint = endpoint.connection.map(FilesEndpoint.remote) ?? .local
+        guard let route = files.route else { throw HelperFailure(code: "unavailable", message: "The host is not connected.") }
+        return try await FilesLink.text(route, path: url.path, limit: 2_000_000)
     }
     #endif
-    enum SourceError: LocalizedError {
-        case unsupported
-        var errorDescription: String? { "Source preview supports UTF-8 text files up to 2 MB." }
-    }
 }

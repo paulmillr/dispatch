@@ -14,10 +14,71 @@ enum ToolOrchestration {
         guard !parsed.isEmpty else { return nil }
         var chars = Array(source)
         for request in parsed.reversed() { chars.replaceSubrange(request.range, with: Array("REQUEST")) }
-        let remainder = String(chars).replacingOccurrences(of: #"(?s)/\*.*?\*/|//[^\r\n]*"#, with: "", options: .regularExpression)
-        let pattern = #"\A(?:\s*(?:text\s*\(\s*)?await\s+REQUEST\s*\)?\s*;?\s*)+\z"#
-        guard remainder.range(of: pattern, options: .regularExpression) != nil || isPrintedBatch(remainder) else { return nil }
+        let remainder = stripComments(chars)
+        guard isSequentialStatements(remainder) || isPrintedBatch(remainder) else { return nil }
         return parsed.map(\.item)
+    }
+
+    private static func stripComments(_ chars: [Character]) -> String {
+        var out: [Character] = []
+        out.reserveCapacity(chars.count)
+        var noBlockCommentClose = false
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "/", i + 1 < chars.count {
+                if chars[i + 1] == "/" {
+                    i += 2
+                    // Any line terminator ends it: a CR LF pair is one Character, equal to neither "\n" nor "\r", and
+                    // JavaScript also ends a line at U+2028 and U+2029. Ending early (at NEL, VT, FF) judges more as code.
+                    while i < chars.count && !chars[i].isNewline { i += 1 }
+                    continue
+                }
+                if !noBlockCommentClose, chars[i + 1] == "*" {
+                    var j = i + 2
+                    while j + 1 < chars.count && !(chars[j] == "*" && chars[j + 1] == "/") { j += 1 }
+                    if j + 1 < chars.count { i = j + 2; continue }
+                    noBlockCommentClose = true
+                }
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return String(out)
+    }
+
+    /// Linear-time matcher for one or more `(text()? await REQUEST )? ;?` statements.
+    private static func isSequentialStatements(_ remainder: String) -> Bool {
+        let chars = Array(remainder)
+        var i = 0, count = 0
+        func skipWhitespace() { while i < chars.count && chars[i].isWhitespace { i += 1 } }
+        func consume(_ literal: String) -> Bool {
+            let target = Array(literal)
+            guard i + target.count <= chars.count else { return false }
+            for offset in 0..<target.count where chars[i + offset] != target[offset] { return false }
+            i += target.count
+            return true
+        }
+        skipWhitespace()
+        while i < chars.count {
+            let saved = i
+            if consume("text") {
+                skipWhitespace()
+                if i < chars.count, chars[i] == "(" {
+                    i += 1; skipWhitespace()
+                } else {
+                    i = saved
+                }
+            }
+            guard consume("await") else { return false }
+            let beforeSpace = i
+            skipWhitespace()
+            guard i > beforeSpace, consume("REQUEST") else { return false }
+            skipWhitespace()
+            if i < chars.count, chars[i] == ")" { i += 1; skipWhitespace() }
+            if i < chars.count, chars[i] == ";" { i += 1; skipWhitespace() }
+            count += 1
+        }
+        return count > 0
     }
 
     private static func isPrintedBatch(_ source: String) -> Bool {
@@ -61,7 +122,7 @@ enum ToolOrchestration {
             if char == "\"" || char == "'" { guard quoted() else { return [] }; continue }
             if char == "/" {
                 if index + 1 < chars.count && chars[index + 1] == "/" {
-                    while index < chars.count && chars[index] != "\n" { index += 1 }
+                    while index < chars.count && !chars[index].isNewline { index += 1 }
                     continue
                 }
                 if index + 1 < chars.count && chars[index + 1] == "*" {
@@ -148,13 +209,9 @@ extension ToolOrchestration {
             var matched: Set<Int> = []
             let executions = requests.enumerated().map { ordinal, request -> Int? in
                 let envelope = outputs.flatMap { ordinal < $0.count ? ToolPresentation.json($0[ordinal]) as? [String: Any] : nil }
-                let processID = envelope?["session_id"].map(TranscriptParser.printable)
-                // Long-running commands can finish after later wrappers. Their
-                // returned process handle gives an exact link to that event.
-                let limit = processID == nil ? end : items.count
-                let match = ((index + 1)..<limit).first {
+                guard envelope?["session_id"] == nil else { return nil }
+                let match = ((index + 1)..<end).first {
                     !consumed.contains($0) && !matched.contains($0) && matches(request, items[$0])
-                        && (processID == nil || items[$0].processID == processID)
                 }
                 if let match { matched.insert(match) }
                 return match
@@ -165,17 +222,6 @@ extension ToolOrchestration {
             guard outputs != nil || executions.allSatisfy({ $0 != nil }) else { result.append(wrapper); continue }
             for (ordinal, request) in requests.enumerated() {
                 let match = executions[ordinal]
-                if request.title == "write_stdin", let input = ToolPresentation.json(request.text) as? [String: Any],
-                   (input["chars"] as? String ?? "").isEmpty,
-                   let processID = input["session_id"].map(TranscriptParser.printable),
-                   let outputs, ordinal < outputs.count,
-                   let envelope = ToolPresentation.json(outputs[ordinal]) as? [String: Any], envelope["output"] is String,
-                   envelope["session_id"] != nil || envelope["exit_code"] is Int,
-                   items.contains(where: { $0.processID == processID && $0.completed && (envelope["exit_code"] as? Int ?? $0.exitCode) == $0.exitCode }) {
-                    // Empty polling only repeats chunks of the command's final
-                    // aggregated output. The original polling records remain.
-                    continue
-                }
                 var item: ChatItem
                 if let match {
                     item = items[match]; consumed.insert(match)
@@ -190,9 +236,11 @@ extension ToolOrchestration {
                         item.completed = envelope?["session_id"] == nil || envelope?["exit_code"] is Int
                     }
                 }
-                // Preserve the mounted wrapper row while its execution arrives.
+                // Preserve the mounted wrapper row while its execution arrives. A later request's row has "/" where an
+                // item's row (ChatTranscriptRow: "<count>:<turn>:<item>") has ":", so no record id names the same row;
+                // request ids ("request-<offset>") have no ":".
                 item.rowID = ordinal == 0 ? (wrapper.rowID ?? "\(turnID.utf8.count):\(turnID):\(wrapper.id)")
-                    : "\(turnID.utf8.count):\(turnID):\(wrapper.id):\(request.id)"
+                    : "\(turnID.utf8.count):\(turnID)/\(wrapper.id):\(request.id)"
                 result.append(item)
             }
         }

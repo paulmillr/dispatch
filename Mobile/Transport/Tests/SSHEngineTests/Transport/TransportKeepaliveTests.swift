@@ -2,7 +2,7 @@ import XCTest
 @testable import SSHEngine
 
 /// Keepalives (`ConnectOptions.keepaliveCountMax`): one falls due after each interval of silence; one falling due
-/// while `keepaliveCountMax` are unanswered ends the connection instead; any packet resets the count. The answers a
+/// while `keepaliveCountMax` are unanswered ends the connection instead; IGNORE and DEBUG during rekey do not reset the count. The answers a
 /// server gives: REQUEST_FAILURE or _SUCCESS, or UNIMPLEMENTED naming the keepalive's sequence number. None goes before
 /// the connection phase (RFC 4252 §6), so `harness` starts in it.
 final class TransportKeepaliveTests: XCTestCase {
@@ -136,10 +136,37 @@ final class TransportKeepaliveTests: XCTestCase {
     harness.drain()
     harness.client.timerFired(.rekey)
     harness.client.timerFired(.keepalive)
-    XCTAssertTrue(harness.pump().contains(.rekeyed))
+    harness.client.timerFired(.keepalive)
+    let events = harness.pump()
+    XCTAssertTrue(events.contains(.rekeyed))
+    XCTAssertTrue(events.contains(.timer(.cancel(.rekeyDeadline))))
+    XCTAssertEqual(harness.serverReceived([80]).count, 1)
     XCTAssertNil(harness.endReason())
     let numbers = harness.server.received.map { $0.first ?? 0 }
     XCTAssertGreaterThan(try XCTUnwrap(numbers.lastIndex(of: 80)), try XCTUnwrap(numbers.lastIndex(of: 21)))
+  }
+
+  func testReexchangeDeadlineWithoutKeepalives() throws {
+    let harness = try Self.harness(answer: .none, interval: nil)
+    harness.client.timerFired(.rekey)
+    harness.drain()
+    XCTAssertTrue(harness.events.contains(.timer(.schedule(.rekeyDeadline, after: .seconds(15)))))
+    harness.client.timerFired(.rekeyDeadline)
+    harness.drain()
+    XCTAssertEqual(harness.endReason(), .timedOut(.handshake))
+  }
+
+  func testReexchangeNoiseDoesNotResetKeepalives() throws {
+    let harness = try Self.harness(answer: .none, count: 1)
+    harness.client.timerFired(.rekey)
+    harness.client.timerFired(.keepalive)
+    harness.server.send([MessageNumber.ignore.rawValue] + Raw.string(""))
+    harness.server.send([MessageNumber.debug.rawValue, 0] + Raw.string("") + Raw.string(""))
+    harness.deliver(harness.server.takeOutbound())
+    harness.drain()
+    harness.client.timerFired(.keepalive)
+    harness.drain()
+    XCTAssertEqual(harness.endReason(), .timedOut(.keepalive))
   }
 
   func testNoKeepaliveBeforeTheFirstExchange() throws {

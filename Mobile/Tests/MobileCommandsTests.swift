@@ -7,7 +7,7 @@ import XCTest
 /// the stack and in the split, and the moves they make, on the Spaces sample (`TabsSample`: three connected hosts, two
 /// tabs that need the user and an unseen result). The menu bar's own cases run on an iPad only.
 @MainActor
-final class MobileCommandsTests: XCTestCase {
+final class MobileCommandsTests: RecordedCase {
     private let mba2 = TabsSample.mba2.id, studio = TabsSample.studio.id, ai = TabsSample.ai.id
 
     private func navigator() -> SpacesNavigator { SpacesNavigator(model: TabsSample.model()) }
@@ -18,7 +18,7 @@ final class MobileCommandsTests: XCTestCase {
     /// terminal keeps Esc, Tab, Control, Option, arrows and function keys, and the app keeps ⌘.
     func testEveryChordHasCommandAndTheTerminalKeepsTheRest() throws {
         let chords = MobileCommand.allCases.compactMap(\.shortcut)
-        XCTAssertEqual(chords.count, 30)
+        XCTAssertEqual(chords.count, 29)
         for chord in chords { XCTAssertTrue(chord.modifiers.contains(.command), "\(chord.key.character)") }
         let names = MobileCommand.allCases.compactMap(\.chord)
         XCTAssertEqual(Set(names).count, names.count, "\(names)")
@@ -30,7 +30,6 @@ final class MobileCommandsTests: XCTestCase {
         XCTAssertEqual(MobileCommand.findPrevious.chord, "⇧⌘G")
         XCTAssertEqual(MobileCommand.toggleSidebar.chord, "⌃⌘S", "The Mac's")
         XCTAssertEqual(MobileCommand.switchFiles.chord, "⇧⌘F", "The Mac's Switch Terminal / Files")
-        XCTAssertEqual(MobileCommand.reviewChanges.chord, "⇧⌘U", "The Mac's Review Changes")
         XCTAssertEqual(MobileCommand.commits.chord, "⇧⌘L", "The Mac's Commits")
         XCTAssertEqual(MobileCommand.splitRight.chord, "⌘D", "The Mac's Split Right")
         XCTAssertEqual(MobileCommand.splitDown.chord, "⇧⌘D", "The Mac's Split Down")
@@ -39,7 +38,7 @@ final class MobileCommandsTests: XCTestCase {
         XCTAssertEqual(MobileCommand.toggleSidebarAlias.key, "\\")
         XCTAssertEqual(MobileCommand.toggleSidebarAlias.modifiers, .command)
 
-        let controller = TerminalController(feed: ScriptedTerminalFeed(output: Data()), configuration: TerminalConfiguration())
+        let controller = TerminalController.testing(feed: ScriptedTerminalFeed(output: Data()), configuration: TerminalConfiguration())
         let terminal = try XCTUnwrap(controller.hostView.keyCommands)
         XCTAssertGreaterThan(terminal.count, 100)
         XCTAssertTrue(terminal.allSatisfy { !$0.modifierFlags.contains(.command) }, "The terminal claims no ⌘ chord")
@@ -56,8 +55,7 @@ final class MobileCommandsTests: XCTestCase {
         XCTAssertEqual(MobileCommand.groups(.view).joined().map(\.title),
                        ["Increase Font Size", "Decrease Font Size", "Reset Font Size", "Toggle Sidebar", "Split Right",
                         "Split Down", "Merge Panes", "Single", "Side by Side", "Stacked", "Two Above One", "Grid",
-                        "Switch Terminal / Chat", "Switch Terminal / Files", "Review Changes",
-                        "Commits"])
+                        "Switch Terminal / Chat", "Switch Terminal / Files", "Commits"])
         XCTAssertEqual(MobileCommand.groups(.navigate).joined().map(\.title),
                        ["Spaces", "Agents", "Next Attention", "Previous Attention", "Previous Tab", "Next Tab",
                         "Previous Pane", "Next Pane"])
@@ -135,7 +133,7 @@ final class MobileCommandsTests: XCTestCase {
     func testADisconnectedHostAndALoneTab() {
         let model = TabsSample.model()
         let navigator = SpacesNavigator(model: model)
-        let offline = MobileWorkspace(host: TabsFixtures.host, client: nil, activity: TabActivityStore(url: nil))
+        let offline = MobileWorkspace(host: TabsFixtures.host, activity: TabActivityStore())
         offline.apply(TabsFixtures.app().topology)
         model.insert(offline)
         let shown = tab(TabsFixtures.host.id, "herdr:docs:1")
@@ -231,23 +229,25 @@ final class MobileCommandsTests: XCTestCase {
         XCTAssertFalse(navigator.sidebarIsHidden)
     }
 
-    /// The View menu's modes, as the strip offers them: Switch Terminal / Files where the host serves Files, Review Changes
-    /// and Commits inside a repository; none on a host without the Files & git grant.
+    /// The View menu's modes, as the strip offers them: Switch Terminal / Files where the host serves Files, Commits
+    /// inside a repository; none on a host without the Files & git grant. No command shows Review (gone), and ⇧⌘U is
+    /// no one's.
     func testTheModesApplyWhereTheStripOffersThem() {
         let navigator = navigator()
         let facts = SpaceGitFacts()
         navigator.gitFacts = facts
         let claude = tab(mba2, "herdr:app:1")
         navigator.path = [.tab(claude)]
-        let modes: Set<MobileCommand> = [.switchFiles, .reviewChanges, .commits]
+        let modes: Set<MobileCommand> = [.switchFiles, .commits]
+        XCTAssertFalse(MobileCommand.allCases.contains { $0.chord == "⇧⌘U" })
         XCTAssertEqual(navigator.enabledCommands(presenting: false).intersection(modes), [.switchFiles], "Not known as a repository")
         TabsSample.gitFacts(facts, model: navigator.model)
         XCTAssertEqual(navigator.enabledCommands(presenting: false).intersection(modes), modes, "Inside ~/src/app")
         navigator.model.setMode(.commits, for: claude)
         XCTAssertEqual(navigator.shownSegment(navigator.model.tab(claude)!), .files)
 
-        let denied = MobileWorkspace(host: { var host = TabsFixtures.host; host.files = false; return host }(), client: nil,
-                                     activity: TabActivityStore(url: nil))
+        let denied = MobileWorkspace(host: { var host = TabsFixtures.host; host.files = false; return host }(),
+                                     activity: TabActivityStore())
         denied.apply(TabsFixtures.app().topology)
         navigator.model.insert(denied)
         navigator.path = [.tab(tab(TabsFixtures.host.id, "herdr:docs:1"))]

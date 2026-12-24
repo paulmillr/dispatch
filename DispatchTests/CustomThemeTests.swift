@@ -1,3 +1,4 @@
+import DispatchCore
 import XCTest
 import Term
 import TermApple
@@ -5,14 +6,14 @@ import TermApple
 
 /// The user's own color schemes: Ghostty theme files Dispatch reads, writes, resolves for the terminal, and exports.
 @MainActor
-final class CustomThemeTests: XCTestCase {
-    override func setUp() async throws {
+final class CustomThemeTests: RecordedCase {
+    override func setUpCase() async throws {
         try? FileManager.default.removeItem(at: CustomThemes.directory)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         try? FileManager.default.removeItem(at: CustomThemes.directory)
-    }
+    } }
 
     private func sample() -> TerminalTheme {
         var theme = TerminalTheme()
@@ -115,8 +116,7 @@ final class CustomThemeTests: XCTestCase {
     func testColorblindModesListOnlyTheirSchemes() throws {
         try CustomThemes.save(sample(), named: "Harbor Night")
         try CustomThemes.save(ThemeGenerator.make(ThemeRecipe.standard.with(vision: .redGreen)), named: "Dusk Colorblind")
-        let directory = System.resources.appendingPathComponent("ghostty/themes")
-        let all = ColorSchemes(directory: directory)
+        let all = ColorSchemes(bundled: BundledThemes.texts)
         let colorblind = Set(ColorSchemes.colorblind.values.flatMap { $0.light + $0.dark })
         let typical = all.filtered(for: .typical)
         XCTAssertTrue(colorblind.isDisjoint(with: typical.light + typical.dark + typical.either))
@@ -130,7 +130,7 @@ final class CustomThemeTests: XCTestCase {
             XCTAssertTrue(listed.either.isEmpty)
             XCTAssertEqual(listed.custom.map(\.name), vision == .redGreen ? ["Dusk Colorblind"] : [], "\(vision)")
             for name in own.light + own.dark {
-                XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path), name)
+                XCTAssertNotNil(BundledThemes.texts[name], name)
                 XCTAssertEqual(ColorSchemes.vision(of: name), vision, name)
             }
         }
@@ -188,7 +188,7 @@ final class CustomThemeTests: XCTestCase {
             XCTAssertTrue(config.contains(line + "\n"), "\(line) in:\n\(config)")
         }
         let folder = System.home.appendingPathComponent("Exported Settings", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: folder) } }
         XCTAssertEqual(try SettingsExport.write(preferences, to: folder), ["dispatch-black", "Harbor Night"])
         XCTAssertNotNil(ColorSchemeGallery.theme(from: folder.appendingPathComponent("themes/Harbor Night")))
 
@@ -228,7 +228,7 @@ final class CustomThemeTests: XCTestCase {
         exported.fontSize = 16
         exported.theme = "Harbor Night"
         exported.startupCommand = "tmux new -A -s main"
-        exported.autoApproveUnsafePastes = false
+        exported.autoApproveUnsafePastes = true
         exported.setupShown = true
         exported.automaticUpdates = true
         try CustomThemes.save(sample(), named: "Harbor Night")

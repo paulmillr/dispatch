@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import Quartz
 import SwiftUI
@@ -6,6 +7,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     let workspace: Workspace = Workspace()
     let settings: SettingsStore
+    let runtime: TerminalRuntime
     #if DEBUG
     /// `DISPATCH_UPDATE_DEMO=0.1.7` plays that release against the real feed (`UpdateDemo`).
     let updater = AppUpdater(operations: UpdateDemo.operations() ?? .live())
@@ -37,7 +39,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Nothing is saved on the way out, so nothing comes back.
     var resetOnQuit = false
     let hostSessionStore: HostSessionStore?
-    private var closingNativeTabs: Set<UUID> = []
     private var savedHostSession = false
 
     private func saveHostSession() {
@@ -48,10 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Terminal output is saved only as the app quits, so a crash or kill never leaves it on disk.
     func persistHostSession(quitting: Bool = false) {
-        guard !TerminalRuntime.shared.isResettingSSH, let hostSessionStore else { return }
+        guard !runtime.isResettingSSH, let hostSessionStore else { return }
         do {
             if settings.values.rememberHosts {
-                try hostSessionStore.save(runtime: TerminalRuntime.shared, history: quitting && settings.values.restoreTerminalOutput)
+                try hostSessionStore.save(runtime: runtime, history: quitting && settings.values.restoreTerminalOutput)
             } else { try hostSessionStore.clear() }
         } catch { settings.error = "Could not update saved hosts: \(error.localizedDescription)" }
     }
@@ -59,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func resetSSHState() async throws {
         // Fail visibly before disconnecting if the saved state cannot be removed.
         try hostSessionStore?.clear()
-        try await TerminalRuntime.shared.resetSSHState()
+        try await runtime.resetSSHState()
         try hostSessionStore?.clear()
     }
 
@@ -72,34 +73,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             persistHostSession()
             return false
         }
-        guard hostSessionStore?.restore(runtime: TerminalRuntime.shared) == true else { return false }
+        guard hostSessionStore?.restore(runtime: runtime) == true else { return false }
         if settings.values.restoreTerminalOutput {
             let surfaces = workspace.allSurfaceIDs
-            TerminalRuntime.shared.restoredHistory = history.filter { surfaces.contains($0.key) }
+            runtime.restoredHistory = history.filter { surfaces.contains($0.key) }
             // A local multiplexer's tabs are not back yet: their chats wait for them (`FilesCoordinator.restoreViews`).
-            TerminalRuntime.shared.chat.savedChats = chats
-            TerminalRuntime.shared.chat.restoreSaved(present: surfaces)
+            runtime.chat.savedChats = chats
+            runtime.chat.restoreSaved(present: surfaces)
         }
         return true
     }
 
     init(settings: SettingsStore = SettingsStore(),
-         hostSessionStore: HostSessionStore? = System.testing ? nil : .standard) {
+         hostSessionStore: HostSessionStore? = System.testing ? nil : .standard,
+         runtime: TerminalRuntime = .shared) {
         self.settings = settings
         self.hostSessionStore = hostSessionStore
+        self.runtime = runtime
         super.init()
-        HelperSession.outputWindow = settings.values.outputWindow
-        ChatModelPicker.tracksEnabled = settings.values.modelTracks
+        let timeout = settings.values.moshServerNetworkTimeout
+        runtime.helper.updateSettings { $0.moshServerNetworkTimeout = timeout }
         settings.onSave = { [weak self] preferences in
             self?.updater.setAutomaticUpdates(preferences.automaticUpdates == true)
             ChatViewportTrace.shared.setEnabled(preferences.enableDiagnostics)
-            HelperSession.outputWindow = preferences.outputWindow
-            ChatModelPicker.tracksEnabled = preferences.modelTracks
+            let timeout = preferences.moshServerNetworkTimeout
+            self?.runtime.helper.updateSettings { $0.moshServerNetworkTimeout = timeout }
             self?.applyKeyGroups(preferences.keyGroups)
             if !preferences.rememberHosts { self?.persistHostSession() }
             if !preferences.restoreTerminalOutput {
-                TerminalRuntime.shared.restoredHistory = [:]
-                TerminalRuntime.shared.chat.savedChats = [:]
+                self?.runtime.restoredHistory = [:]
+                self?.runtime.chat.savedChats = [:]
                 do {
                     try self?.hostSessionStore?.terminalHistory.remove()
                     try self?.hostSessionStore?.savedChats.remove()
@@ -141,28 +144,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var sidebarVisible: Bool {
         windowState.sidebarVisibilityOverride ?? automaticSidebarVisible
     }
+    /// The sidebar shown as its column, not the rail: beside the rail the content lays out as with the sidebar hidden
+    /// (the strip leading the window carries the sidebar toggle), only narrower.
+    var sidebarExpanded: Bool { sidebarVisible && !windowState.sidebarRail }
+    /// The sidebar shown as the rail of spaces.
+    var sidebarRail: Bool { sidebarVisible && windowState.sidebarRail }
 
     @objc func toggleSidebar() {
         let visible = !sidebarVisible
         // Returning to the automatic state releases the manual exception, so
         // adding/removing spaces can control visibility again.
         windowState.chooseSidebar(visible == automaticSidebarVisible ? nil : visible)
-        DispatchQueue.main.async { TerminalRuntime.shared.focusActive() }
+        DispatchQueue.main.async { [runtime] in runtime.focusActive() }
     }
 
-    /// Chat's sheet when the active pane shows chat; otherwise the workspace sheet.
+    /// Shows the sidebar as ⌘\ would (the column or the rail, whichever it was), and leaves it shown if it is: the host
+    /// mark's click, the mark showing only while the sidebar is hidden.
+    func showSidebar() {
+        if !sidebarVisible { toggleSidebar() }
+    }
+
+    /// The keyboard sheet, the sidebar's, from any pane (Chat included: its Send and Steer are rows there).
     @objc func showKeyboardShortcuts() {
-        if let id = workspace.activeSurfaceID, let session = TerminalRuntime.shared.chat.sessions[id],
-           TerminalRuntime.shared.files.mode(for: id) == .chat, session.hasConversation {
-            windowState.shortcutsPresented = false
-            session.shortcutsPresented.toggle()
-        } else {
-            windowState.shortcutsPresented.toggle()
-        }
+        windowState.shortcutsPresented.toggle()
     }
 
     @objc func focusSpaceSearch() {
         windowState.sidebarVisibilityOverride = true
+        // The rail has no search field: the column opens for it.
+        windowState.sidebarRail = false
         windowState.spaceSearchFocusRequest = System.uuid()
     }
 
@@ -174,19 +184,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !System.testing else { return }
         HostStats.shared.startBackgroundHistory()
-        let runtime = TerminalRuntime.shared
+        let runtime = self.runtime
         runtime.workspace = workspace
         runtime.start(preferences: settings.values)
         appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async {
-                TerminalRuntime.shared.systemAppearanceDidChange()
+                self?.runtime.systemAppearanceDidChange()
                 if let self { self.applySidebarTheme(self.settings.values.resolvedSidebarTheme) }
             }
         }
         workspace.defaultDirectory = settings.values.startingFolder
         workspace.spaceOrder = settings.values.spaceOrder
         workspace.verticalTabs = settings.values.verticalTabs
-        workspace.onCloseTabs = { TerminalRuntime.shared.close($0) }
+        workspace.onCloseTabs = { [runtime] in runtime.close($0) }
         if restoreHostSession() {
             // Keep restored offline hosts visible; local-only sessions follow the usual sidebar rules.
             if workspace.spaces.contains(where: { $0.hostID != .local }) { windowState.sidebarVisibilityOverride = true }
@@ -206,7 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.center()
         LocalAgentsConsent.noteLaunch(frame: "Dispatch.Local.MainWindow")
         window.setFrameAutosaveName("Dispatch.Local.MainWindow")
-        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: settings, controller: self))
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: settings, controller: self)
+            .environment(\.terminalRuntime, runtime))
         buildMenus()
         dictationShortcut = DictationShortcut { [weak self] in self?.dictationTarget() }
         VoiceNavigation.shared.startTracking()
@@ -230,14 +241,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             await LocalAgentsConsent.start(over: window, chat: runtime.chat, settings: settings)
             updater.setAutomaticUpdates(settings.values.automaticUpdates == true)
         }
+        // The removed Review tab's comments, which quoted the user's code: nothing reads them any more.
+        Task { try? await System.remove(Home.support.appendingPathComponent("reviews.json")) }
     }
 
     /// What the voice key shortcut dictates into: the main window's active pane's chat while it shows, else
     /// "Dispatch, …" commands (with Navigate by voice on).
     private func dictationTarget() -> DictationShortcut.Target? {
         guard NSApp.keyWindow === window else { return nil }
-        if let id = workspace.activeSurfaceID, !TerminalRuntime.shared.files.isShowing(id),
-           let session = TerminalRuntime.shared.chat.sessions[id], session.showChat {
+        if let id = workspace.activeSurfaceID, !runtime.files.isShowing(id),
+           let session = runtime.chat.sessions[id], session.showChat {
             return session.waitingForAnswer ? nil : .chat(session)
         }
         return DictationStore.shared.navigation ? .commands : nil
@@ -245,21 +258,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidBecomeActive(_ notification: Notification) {
         SecureKeyboardEntry.active = true
-        TerminalRuntime.shared.setActive(true)
+        runtime.setActive(true)
     }
     func applicationDidResignActive(_ notification: Notification) {
         SecureKeyboardEntry.active = false
-        TerminalRuntime.shared.setActive(false)
+        runtime.setActive(false)
     }
     func windowDidBecomeKey(_ notification: Notification) {
-        TerminalRuntime.shared.setActive(true)
+        runtime.setActive(true)
     }
 
-    func windowDidResignKey(_ notification: Notification) { TerminalRuntime.shared.setActive(false) }
+    func windowDidResignKey(_ notification: Notification) { runtime.setActive(false) }
     func windowWillEnterFullScreen(_ notification: Notification) { windowState.isFullScreen = true }
     func windowDidExitFullScreen(_ notification: Notification) {
         windowState.isFullScreen = false
-        DispatchQueue.main.async { TerminalRuntime.shared.focusActive() }
+        DispatchQueue.main.async { [runtime] in runtime.focusActive() }
     }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) { windowState.isFullScreen = false }
     // Full-screen transitions use temporary AppKit windows. Only an explicit
@@ -276,6 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if terminationGranted { return .terminateNow }
         if Self.systemQuit {
             saveHostSession()
+            ChatDraftRepository.shared.flush()
+            AppLocalStores.checkpointAndClose()
             return .terminateNow
         }
         let reply = requestTermination { [weak self] allowed in
@@ -304,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if resetOnQuit {
             // Nothing may install this Mac's hooks again while Dispatch quits; Reset removes them after.
-            let chat = TerminalRuntime.shared.chat
+            let chat = runtime.chat
             for launch in chat.listedLaunches { chat.setLocalHooks(launch.key, allowed: false) }
         }
         saveHostSession()
@@ -312,15 +327,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // alive until private SSH masters and their mailbox paths are released.
         window?.orderOut(nil); window?.contentView = nil
         settingsWindow?.close()
-        let cleanup = TerminalRuntime.shared.stop()
+        let cleanup = runtime.stop(final: true)
         // Quit waits for the cleanup, not forever: a release that never finishes must not keep the
         // app open in AppKit's terminate loop (a test host stayed there).
         let (finished, finish) = AsyncStream<Void>.makeStream()
         var cleanupCompleted = false
+        let runtime = self.runtime
         let deadline = Task {
             try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled else { return }
-            let part = TerminalRuntime.shared.stopping ?? "unknown"
+            let part = runtime.stopping ?? "unknown"
             FileHandle.standardError.write(Data("Quit: runtime cleanup still running after 10 s (\(part))\n".utf8))
             finish.finish()
         }
@@ -340,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
             await updater.stop()
+            await SafetyHistory.shared.flush()
             // Dispatch's helpers here have stopped, so the removal is not refused or undone.
             if resetOnQuit { await DispatchRemoval.resetLocal() }
             else if let data = removalOnQuit { await DispatchRemoval.finishLocal(data: data) }
@@ -351,8 +368,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveHostSession()
         attention.stop()
         HostStats.shared.stop()
-        TerminalRuntime.shared.stop()
-        if !resetOnQuit { ReviewRepository.flushShared() }
+        runtime.stop(final: true)
+        ChatDraftRepository.shared.flush()
+        AppLocalStores.checkpointAndClose()
         ChatAttachmentPreview.shared.removeAll()
         FilesClipboardFolder.removeAll()
     }
@@ -459,7 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// has no active SSH channel to interrupt; the renderer still sees the launcher
     /// as a foreground command, so its generic process check is insufficient.
     func runningPrograms(_ ids: [UUID], detaching: Bool = false) -> [String]? {
-        let runtime = TerminalRuntime.shared
+        let runtime = self.runtime
         let kept = Set(workspace.spaces.filter(\.structured).flatMap(\.tabs).map(\.id))
         let tabs = workspace.spaces.flatMap(\.tabs)
         var busy = false, names: [String] = []
@@ -500,12 +518,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func closeTab(_ id: UUID) {
         guard let tab = workspace.spaces.flatMap(\.tabs).first(where: { $0.id == id }) else { return }
         if let helper = workspace.helper(containing: id), let terminal = tab.terminal {
-            if Self.agentsFinished(tab.surfaceIDs) { return workspace.closeTab(id, policy: .terminate) }
+            if Self.agentsFinished(tab.surfaceIDs, chat: runtime.chat) { return workspace.closeTab(id, policy: .terminate) }
             if helper.serverNode(terminal) {
                 closeServerTab(helper, node: terminal, name: workspace.liveTab(id)?.label ?? tab.label, terminals: tab.surfaceIDs)
                 return
             }
-            workspace.closeTab(id, policy: .prompt)
+            // A parked helper launcher is the login, not running work (spec "Server over server", "helper interfaces"). Match
+            // runningPrograms: only skip the helper's busy check when every surface is waiting for reconnect.
+            let parked = tab.surfaceIDs.allSatisfy { runtime.hosts.reconnect.state(for: $0) != nil }
+            workspace.closeTab(id, policy: parked ? nil : .prompt)
             return
         }
         detachTab(id)
@@ -520,9 +541,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let container = workspace.spaces.flatMap(\.containers).first(where: { $0.id == id }),
               let helper = workspace.helper(containing: id) else { return }
         let terminals = container.terminals.flatMap(\.surfaceIDs), node = container.node
-        if Self.agentsFinished(terminals) { helper.close(node, policy: .terminate); return }
+        if Self.agentsFinished(terminals, chat: runtime.chat) { helper.close(node, policy: .terminate); return }
         if helper.serverNode(node) {
-            let name = TerminalRuntime.shared.label(for: container, automatic: settings.values.automaticTabNames)
+            let name = runtime.label(for: container, automatic: settings.values.automaticTabNames)
             closeServerTab(helper, node: node, name: name, terminals: terminals)
             return
         }
@@ -530,14 +551,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// A server's tab, as the phone's Close. It goes at once, as every close; then the helper checks it without closing
-    /// anything (`close.request` `check`): verified idle, it closes through `prompt` (which detaches instead should work
+    /// anything (`mux.dismiss` with `check`): verified idle, it closes through `prompt` (which detaches instead should work
     /// have started since); busy, or not known (a host out of reach), it asks "Close “name”?" naming what runs, with
     /// Terminate, Detach and Cancel (which shows the tab again).
     private func closeServerTab(_ helper: HelperWorkspace, node: UInt64, name: String, terminals: [UUID]) {
         helper.close(node, policy: .prompt, deciding: { [weak self, weak helper] in
             guard let helper else { return nil }
             if await helper.idle(node) == true { return .prompt }
-            let sessions = terminals.compactMap { TerminalRuntime.shared.chat.sessions[$0] }.filter { $0.active && !$0.agentExited }
+            let sessions = terminals.compactMap { self?.runtime.chat.sessions[$0] }.filter { $0.active && !$0.agentExited }
             let message = Self.closeQuestion(
                 agent: sessions.first.map { $0.helperTitle ?? "The agent" }, working: sessions.contains(where: \.busy),
                 waiting: sessions.contains { $0.waitingForAnswer || $0.approvals.contains(where: \.pending) })
@@ -552,8 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Every one of these terminals runs an agent whose turn is over (Chat knows it live: attached, not working, no
     /// approval or question waiting for you), so Close ends them without asking, as the phone's does. A terminal
     /// without an agent, or an agent working or waiting, leaves it to the helper's check.
-    static func agentsFinished(_ terminals: [UUID]) -> Bool {
-        let chat = TerminalRuntime.shared.chat
+    static func agentsFinished(_ terminals: [UUID], chat: ChatCoordinator = TerminalRuntime.shared.chat) -> Bool {
         return !terminals.isEmpty && terminals.allSatisfy { id in
             guard let session = chat.sessions[id], session.active, !session.agentExited else { return false }
             return !session.busy && !session.approvals.contains { $0.pending } && !session.waitingForAnswer
@@ -649,7 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = input
         if alert.runModal() == .alertFirstButtonReturn { apply(input.stringValue) }
-        TerminalRuntime.shared.focusActive()
+        runtime.focusActive()
     }
 
     @objc func newSpace() { workspace.newSpace() }
@@ -701,48 +721,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc func toggleChat() {
         guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return }
-        TerminalRuntime.shared.files.toggleChat(id)
+        runtime.files.toggleChat(id)
     }
     @objc func toggleFiles() {
         guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return }
-        TerminalRuntime.shared.files.toggleFiles(id)
+        runtime.files.toggleFiles(id)
     }
     /// ⇧⌘F and ⌃⌘3 work on any tab but a plain SSH login (whose files no helper lists), and leave a files view shown.
     func filesMenuEnabled(_ tab: TerminalTab?) -> Bool {
         guard let id = tab?.focusedSurfaceID else { return false }
-        let files = TerminalRuntime.shared.files
+        let files = runtime.files
         return files.isShowing(id) || files.canShowFiles(id)
     }
     /// ⌥⌘P: files one view at a time, or the list with its detail (`FilesSession.toggleViews`).
     @objc func togglePreview() {
         guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID,
-              let files = TerminalRuntime.shared.files.existing(id), files.visible else { return }
+              let files = runtime.files.existing(id), files.visible else { return }
         files.toggleViews()
     }
-    /// ⌃⌘1…5 from any mode: the terminal, chat (where an agent runs or ran), then files on its Files, Review or Commits
-    /// tab (`modeTab`).
+    /// ⌃⌘1…4 from any mode: the terminal, chat (where an agent runs or ran), then files on its Files or Commits tab
+    /// (`modeTab`).
     @objc func showMode(_ sender: NSMenuItem) {
         guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return }
-        let files = TerminalRuntime.shared.files
+        let files = runtime.files
         switch sender.tag {
         case 0: if files.mode(for: id) != .terminal { files.switchMode(id, to: .terminal) }
         case 1: if files.mode(for: id) != .chat { files.switchMode(id, to: .chat) }
         default: if let tab = Self.modeTab(sender.tag) { files.showFiles(id, tab: tab) }
         }
     }
-    /// ⇧⌘U and ⇧⌘L: files on the Review or Commits tab, from any mode.
+    /// ⇧⌘L: files on the Commits tab from any mode, and from it back to the terminal or chat (`toggleCommits`).
     @objc func openFilesTab(_ sender: NSMenuItem) {
-        guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID, let tab = Self.filesTab(sender.tag) else { return }
-        TerminalRuntime.shared.files.showFiles(id, tab: tab)
+        guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID, Self.filesTab(sender.tag) == .commits else { return }
+        runtime.files.toggleCommits(id)
     }
-    /// The files tab of ⌃⌘3…5 (`showMode`'s tags 2…4).
+    /// The files tab of ⌃⌘3…4 (`showMode`'s tags 2…3).
     static func modeTab(_ tag: Int) -> FilesTab? { tag >= 2 ? filesTab(tag - 2) : nil }
     static func filesTab(_ tag: Int) -> FilesTab? { FilesTab.allCases.indices.contains(tag) ? FilesTab.allCases[tag] : nil }
-    /// ⇧⌘U / ⇧⌘L and ⌃⌘4 / ⌃⌘5, from any mode: a tab that can show files, on a folder not known to be outside a
+    /// ⇧⌘L and ⌃⌘4, from any mode: a tab that can show files, on a folder not known to be outside a
     /// repository (one never shown in files has not been resolved, and falls back to Files if it is).
     func filesTabMenuEnabled(_ tab: TerminalTab?, _ filesTab: FilesTab) -> Bool {
         guard let id = tab?.focusedSurfaceID else { return false }
-        return TerminalRuntime.shared.files.canShowFiles(id, tab: filesTab)
+        return runtime.files.canShowFiles(id, tab: filesTab)
     }
     @objc func applyLayout(_ sender: NSMenuItem) {
         guard LayoutPreset.allCases.indices.contains(sender.tag) else { return }
@@ -756,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Translucent terminals show the desktop: the main window stops covering it, and MainView paints the window
         // color everywhere else.
-        if let window, TerminalRuntime.shared.preferences.terminalOpacity < 1 {
+        if let window, runtime.preferences.terminalOpacity < 1 {
             window.isOpaque = false
             window.backgroundColor = .clear
         } else {
@@ -799,9 +819,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// Dispatch › About Dispatch: the standard panel, its build number followed by the commit a local build came from
+    /// (project.yml, Stamp the build's commit; `-dirty` when the tree had changes). Shipping releases have no stamp.
+    @objc func showAbout() {
+        let info = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        let commit = updater.commit ?? ""
+        let options: [NSApplication.AboutPanelOptionKey: Any] = commit.isEmpty ? [:] : [.version: info.isEmpty ? commit : "\(info) · \(commit)"]
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+
     /// Dispatch › Check for Updates…: checks, in the updater's sheet over the main window (`UpdateSheet`), which follows
     /// it to up to date or through the download to Restart and install, the release's notes in it. Without the window,
-    /// or while another sheet is over it, Settings › General › Updates checks instead.
+    /// or while another sheet is over it, Settings › General's Dispatch card checks instead.
     @objc func checkForUpdates() {
         updater.check()
         if let window, window.isVisible, termination == nil, window.attachedSheet == nil || window.attachedSheet is UpdateSheet.Panel {
@@ -832,7 +861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             return
         }
-        // The release's notes in it; Later leaves the update in Settings › General › Updates.
+        // The release's notes in it; Later leaves the update in Settings › General's Dispatch card.
         UpdateSheet.present(over: window, updater: updater)
     }
 
@@ -852,12 +881,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(clearScreen):
             guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return false }
             // Not while a full-screen program shows, nor in a tmux or herdr tab (`TerminalView.canClearScreen`).
-            return TerminalRuntime.shared.files.mode(for: id) == .terminal && TerminalRuntime.shared.views[id]?.canClearScreen == true
+            return runtime.files.mode(for: id) == .terminal && runtime.views[id]?.canClearScreen == true
         case #selector(findInContent), #selector(findNext), #selector(findPrevious):
             guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID else { return false }
             // Files filters its list (or finds in its preview) on ⌘F; ⌘G has nothing to step through there.
-            if TerminalRuntime.shared.files.isShowing(id) { return item.action == #selector(findInContent) }
-            guard let session = TerminalRuntime.shared.chat.sessions[id] else { return false }
+            if runtime.files.isShowing(id) { return item.action == #selector(findInContent) }
+            guard let session = runtime.chat.sessions[id] else { return false }
             return item.action == #selector(findInContent) || (session.showChat ? session.search : session.terminalSearch).visible
         case #selector(closeCurrentTab), #selector(closeCurrentSpace):
             let isSpace = item.action == #selector(closeCurrentSpace)
@@ -889,7 +918,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return workspace.current?.structured == true || (workspace.current?.tabs.count ?? 0) >= preset.count
         case #selector(toggleChat):
             guard NSApp.keyWindow === window, let tab = workspace.activeTab else { return false }
-            let chat = TerminalRuntime.shared.chat
+            let chat = runtime.chat
             let session = chat.session(for: tab.focusedSurfaceID)
             return session.showChat || chat.canEnterChat(session)
         case #selector(toggleFiles):
@@ -899,7 +928,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             switch item.tag {
             case 0: return true
             case 1:
-                let chat = TerminalRuntime.shared.chat, session = chat.session(for: tab.focusedSurfaceID)
+                let chat = runtime.chat, session = chat.session(for: tab.focusedSurfaceID)
                 return session.showChat || chat.canEnterChat(session)
             case 2: return filesMenuEnabled(tab)
             default: return Self.modeTab(item.tag).map { filesTabMenuEnabled(tab, $0) } ?? false
@@ -908,7 +937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard NSApp.keyWindow === window, let tab = Self.filesTab(item.tag) else { return false }
             return filesTabMenuEnabled(workspace.activeTab, tab)
         case #selector(togglePreview):
-            let files = workspace.activeSurfaceID.flatMap { TerminalRuntime.shared.files.existing($0) }
+            let files = workspace.activeSurfaceID.flatMap { runtime.files.existing($0) }
             item.title = files?.splitNarrow == true ? "Show List and Detail" : "Show One View"
             return NSApp.keyWindow === window && files?.visible == true && files?.canShowBoth == true
         case #selector(nextPane), #selector(previousPane):
@@ -936,4 +965,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         default: return true
         }
     }
+}
+
+/// A diagnostic line on stdout, in a debug build only: a release build prints none.
+func diagnostic(_ items: Any...) {
+    #if DEBUG
+    print(items.map { "\($0)" }.joined(separator: " "))
+    #endif
 }

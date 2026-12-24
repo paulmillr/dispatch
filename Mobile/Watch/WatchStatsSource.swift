@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where the watch snapshot's host statistics come from (docs/watch.md, Field sources: `WatchHost.stats`): the phone's
+/// Where the watch snapshot's host statistics come from (docs/watch.md, Seams: `WatchHost.stats`): the phone's
 /// own stores through `WatchHostStatsFeed` (each host's `HostStatistics`, at most one change of numbers per 15 s), with
 /// the sample below where a host has none in Debug's scripted modes. `WatchSnapshotBuilder` reads it inside its
 /// observation tracking, so an `@Observable` source pushes a new snapshot when its numbers change (the bridge's 1 s
@@ -11,6 +11,7 @@ protocol WatchStatsSource: AnyObject {
     func stats(for host: UUID) -> WatchHostStats?
 }
 
+#if DEBUG
 /// Fixed statistics for tests and the phone's scripted hosts: every host gets plausible numbers derived from its id,
 /// the same each time, with a 15-minute CPU series that has a gap and a peak.
 @MainActor
@@ -51,3 +52,4 @@ final class WatchSampleStats: WatchStatsSource {
         return values
     }
 }
+#endif

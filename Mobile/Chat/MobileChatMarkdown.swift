@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import SwiftUI
 
@@ -9,6 +10,9 @@ enum MobileChatMarkdown {
     /// (`ChatTypography.emphasis`); nil lets the text's font italicize.
     static func text(_ text: String, code: Font? = nil, emphasis: Font? = nil) -> AttributedString {
         var value = ChatMarkdownPolicy.inline(text)
+        // Math (`ChatInlineMath`) in italic, as emphasis draws: the chat font's italic below, or the text's own.
+        let math = value.runs.compactMap { run in run[ChatMathAttribute.self] == true ? (run.range, run.inlinePresentationIntent) : nil }
+        for (range, intent) in math { value[range].inlinePresentationIntent = (intent ?? []).union(.emphasized) }
         if let emphasis {
             let spans = value.runs.compactMap { run -> (Range<AttributedString.Index>, Bool)? in
                 guard let intent = run.inlinePresentationIntent, intent.contains(.emphasized), !intent.contains(.code) else { return nil }
@@ -62,32 +66,43 @@ struct MobileChatMarkdownView: View {
     enum Content {
         case text(ChatMarkdownBlock.Kind, AttributedString)
         case code(lines: [AttributedString], truncated: Bool)
-        case table([[AttributedString]])
+        case table([[AttributedString]], [ChatMarkdownBlock.TableAlignment])
         case rule
     }
 
     /// The blocks' runs of text in drawing order, each passed through `marker` (which counts and highlights matches);
     /// `code` is inline code's font and `emphasis` emphasized text's in the chat font (`MobileChatMarkdown.text`); tables
     /// and the first two heading levels draw in system styles, which italicize themselves.
+    private static func renderBlock(
+        _ block: ChatMarkdownBlock,
+        code: Font?,
+        emphasis: Font?,
+        syntax: CodeSyntax.Colors,
+        marker: inout ChatSearchMarker
+    ) -> Content {
+        switch block.kind {
+        case .code(let language):
+            let preview = TextRendering.prefix(block.text, scalars: 32_768)
+            return .code(lines: CodeSyntax.lines(preview.text, language: language, colors: syntax).map { marker.mark($0) },
+                         truncated: preview.truncated)
+        case .rule:
+            return .rule
+        case .table(let rows):
+            return .table(rows.map { row in row.map { marker.mark(MobileChatMarkdown.text($0, code: code)) } },
+                          ChatMarkdownBlock.columnAlignments(rows, declared: block.alignments, columns: rows.map(\.count).max() ?? 0))
+        case .heading(let level):
+            let emphasis = level > 2 ? emphasis?.weight(.semibold) : nil
+            return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
+        default:
+            return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
+        }
+    }
+
     static func contents(_ text: String, code: Font? = nil, emphasis: Font? = nil, syntax: CodeSyntax.Colors = .standard,
                          marker: inout ChatSearchMarker) -> (blocks: [Content], truncated: Bool) {
         let rendered = TextRendering.rich(text)
-        let blocks = ChatMarkdownBlock.parse(rendered.text).map { block -> Content in
-            switch block.kind {
-            case .code(let language):
-                let preview = TextRendering.prefix(block.text, scalars: 32_768)
-                return .code(lines: CodeSyntax.lines(preview.text, language: language, colors: syntax).map { marker.mark($0) },
-                             truncated: preview.truncated)
-            case .rule:
-                return .rule
-            case .table(let rows):
-                return .table(rows.map { row in row.map { marker.mark(MobileChatMarkdown.text($0, code: code)) } })
-            case .heading(let level):
-                let emphasis = level > 2 ? emphasis?.weight(.semibold) : nil
-                return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
-            default:
-                return .text(block.kind, marker.mark(MobileChatMarkdown.text(block.text, code: code, emphasis: emphasis)))
-            }
+        let blocks = ChatMarkdownBlock.parse(rendered.text).map {
+            renderBlock($0, code: code, emphasis: emphasis, syntax: syntax, marker: &marker)
         }
         return (blocks, rendered.truncated)
     }
@@ -96,19 +111,51 @@ struct MobileChatMarkdownView: View {
     /// the rows around it change, and parsing, the link checks and highlighting were most of what a bubble cost.
     /// `partial`: text that may still grow (a streaming reply, the part of one typed so far) is kept apart, a few
     /// parses at most, so a stream's parse per update never fills the finished bubbles' cache and starts it over.
+    /// Sealed blocks above the streaming tail are reused directly instead of re-highlighting and re-parsing them.
     static func contents(_ text: String, code: Font?, emphasis: Font?, syntax: CodeSyntax.Colors = .standard,
                          partial: Bool = false) -> (blocks: [Content], truncated: Bool) {
         let key = Parsed(text: text, code: code, emphasis: emphasis, syntax: syntax.id)
         if let parsed = (partial ? partials[key] : parsed[key]) { return parsed }
         var none = ChatSearchMarker(query: "", current: nil)
-        let contents = contents(text, code: code, emphasis: emphasis, syntax: syntax, marker: &none)
-        // Each cache starts over once full rather than tracking use.
-        if partial { partials.insert(contents, for: key, source: text) } else { parsed.insert(contents, for: key, source: text) }
-        return contents
+        let result: (blocks: [Content], truncated: Bool)
+        if partial {
+            let style = StreamStyle(code: code, emphasis: emphasis, syntax: syntax.id)
+            let previous = (lastPartialStream?.style == style) ? lastPartialStream : nil
+            let doc = IncrementalMarkdownDocument.parse(text, previous: previous?.document)
+            let reusedCount: Int
+            if let previous,
+               previous.document.sealedCount > 0,
+               previous.rendered.count >= previous.document.sealedCount,
+               doc.sealedCount >= previous.document.sealedCount,
+               doc.blocks.prefix(previous.document.sealedCount).elementsEqual(previous.document.blocks.prefix(previous.document.sealedCount)) {
+                reusedCount = previous.document.sealedCount
+            } else {
+                reusedCount = 0
+            }
+            var renderedBlocks: [Content] = reusedCount > 0 ? Array(previous!.rendered.prefix(reusedCount)) : []
+            renderedBlocks.reserveCapacity(doc.blocks.count)
+            for block in doc.blocks.dropFirst(reusedCount) {
+                renderedBlocks.append(renderBlock(block, code: code, emphasis: emphasis, syntax: syntax, marker: &none))
+            }
+            lastPartialStream = (style: style, document: doc, rendered: renderedBlocks)
+            result = (renderedBlocks, doc.truncated)
+            partials.insert(result, for: key, source: text)
+        } else {
+            result = contents(text, code: code, emphasis: emphasis, syntax: syntax, marker: &none)
+            parsed.insert(result, for: key, source: text)
+        }
+        return result
     }
 
     /// How many parses each cache holds (checks).
     static var cached: (finished: Int, partial: Int) { (parsed.count, partials.count) }
+
+    private struct StreamStyle: Hashable {
+        let code: Font?
+        let emphasis: Font?
+        let syntax: String
+    }
+    private static var lastPartialStream: (style: StreamStyle, document: IncrementalMarkdownDocument, rendered: [Content])?
 
     private struct Parsed: Hashable {
         let text: String
@@ -220,7 +267,7 @@ struct MobileChatMarkdownView: View {
     static func cut(_ content: Content, _ cut: ChatTypingCut) -> Content {
         switch content {
         case .code(let lines, let truncated): .code(lines: Array(lines.prefix(cut.shown)), truncated: truncated && cut.shown >= lines.count)
-        case .table(let rows): .table(Array(rows.prefix(cut.shown)))
+        case .table(let rows, let alignments): .table(Array(rows.prefix(cut.shown)), alignments)
         case .text, .rule: content
         }
     }
@@ -230,7 +277,7 @@ struct MobileChatMarkdownView: View {
     static func typed(_ text: AttributedString, _ cut: ChatTypingCut) -> some View {
         let parts = ChatTypingLayout.split(text, shown: cut.shown, hidden: cut.hidden)
         return (Text(parts.shown) + Text(ChatTypingLayout.hidden(parts.tail)).customAttribute(ChatTypingHidden()))
-            .textRenderer(ChatTypingRenderer(caret: cut.caret ?? 0, color: .dispatchPink))
+            .textRenderer(ChatTypingRenderer(caret: cut.caret ?? 0, color: .chatAccent))
             .accessibilityLabel(Text(parts.shown))
     }
 }
@@ -273,7 +320,7 @@ private struct MobileTypingTail: View {
 /// The caret alone on a line, before any of a typing reply shows.
 private struct MobileTypingCaret: View {
     let reveal: ChatTypingReveal
-    var body: some View { ChatTypingCaretLine(caret: reveal.current.caret, color: .dispatchPink) }
+    var body: some View { ChatTypingCaretLine(caret: reveal.current.caret, color: .chatAccent) }
 }
 
 /// A typing block SwiftUI cuts on every frame: a code block by line, a table by row, text a typing paragraph does not
@@ -366,20 +413,8 @@ struct MobileMarkdownBlock: View {
             }
         case .rule:
             Rectangle().fill(palette.hairline).frame(height: 1)
-        case .table(let rows):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(cell).fontWeight(index == 0 ? .semibold : nil).fixedSize()
-                            }
-                        }
-                        if index == 0 { Rectangle().fill(palette.hairline).frame(height: 1).gridCellUnsizedAxes(.horizontal) }
-                    }
-                }
-                .font(.footnote)
-            }
+        case .table(let rows, let alignments):
+            ChatInlineTable(rows: rows, alignments: alignments)
         }
     }
 }
@@ -413,6 +448,7 @@ struct ChatTypingRenderer: TextRenderer {
 /// view tree, and its reveal would type for no one. Scrolled back, it shows what arrived and types on from there.
 struct MobileTypedMarkdown: View {
     @ReduceMotion private var reduceMotion
+    @Environment(\.loopsCovered) private var covered
     let text: String
     var corner: ChatCorner?
     let rowID: String
@@ -425,14 +461,51 @@ struct MobileTypedMarkdown: View {
     @State private var shown: ChatTypingReveal?
     @State private var appeared = false
     @State private var onScreen = true
+    /// Once the live reply switches to batches, keep them through its final presentation.
+    @State private var batchedRow: String?
+
+    /// Code and tables rebuild SwiftUI views for every line or row on each frame. Keep short examples animated.
+    static func batches(_ layout: ChatTypingLayout) -> Bool {
+        layout.blocks.contains { block in
+            switch block.kind {
+            case .code, .table: block.units >= 12
+            default: false
+            }
+        }
+    }
+
+    /// Show only complete Markdown while bypassing the reveal, just as its clock would when caught up.
+    private var arrived: String {
+        guard live, !ended, !posts else { return text }
+        let bounded = TextRendering.rich(text)
+        guard !bounded.truncated else { return text }
+        return String(bounded.text[..<ChatTypingLayout.stableEnd(bounded.text)])
+    }
+
     var body: some View {
-        let typing = reveals.reveal(rowID, text: text, live: live, ended: ended, posts: posts, reduceMotion: reduceMotion)
-        MobileChatMarkdownView(text: text, corner: corner, typing: typing, partial: live && !ended)
+        let adaptive = live && !ended && !posts && MotionRate.lowPower
+        let batching = adaptive && batchedRow == rowID
+        let candidate = covered || batching ? nil : reveals.reveal(
+            rowID, text: text, live: live, ended: ended, posts: posts, reduceMotion: reduceMotion)
+        let batch = batching || (adaptive && candidate.map { Self.batches($0.layout) } == true)
+        let direct = covered || batch
+        let typing = direct ? nil : candidate
+        let visible = onScreen ? typing : nil
+        MobileChatMarkdownView(text: direct ? candidate?.layout.source ?? arrived : text, corner: corner,
+                               typing: typing, partial: live && !ended)
             .onScreen($onScreen)
-            .onAppear { appeared = true; show(onScreen ? typing : nil) }
+            .onAppear { appeared = true; show(visible) }
             .onDisappear { appeared = false; show(nil) }
-            .onChange(of: typing.map(ObjectIdentifier.init)) { _, _ in if appeared { show(onScreen ? typing : nil) } }
-            .onChange(of: onScreen) { _, visible in if appeared { show(visible ? typing : nil) } }
+            .onChange(of: visible.map(ObjectIdentifier.init)) { _, _ in if appeared { show(visible) } }
+            .onChange(of: direct, initial: true) { _, direct in
+                if direct {
+                    show(nil)
+                    reveals.presentedDirectly(rowID)
+                }
+            }
+            .onChange(of: batch, initial: true) { _, batch in
+                batchedRow = batch ? rowID : nil
+            }
     }
     private func show(_ reveal: ChatTypingReveal?) {
         guard shown !== reveal else { return }

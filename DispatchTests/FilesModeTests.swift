@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import XCTest
 @testable import DispatchApp
@@ -5,7 +6,7 @@ import XCTest
 /// A tab's mode (terminal, chat, files) as the strip button, the menus and chat's own switches change it.
 /// Window-less: coordinators only, no views.
 @MainActor
-final class FilesModeTests: XCTestCase {
+final class FilesModeTests: RecordedCase {
     @MainActor private struct Fixture {
         let chat: ChatCoordinator
         let files: FilesCoordinator
@@ -23,7 +24,7 @@ final class FilesModeTests: XCTestCase {
             let session = chat.session(for: id)
             session.helper = HelperChat(terminal: 0); session.sessionID = "files-mode"; session.active = true
         }
-        addTeardownBlock { @MainActor in chat.close(id) }
+        addTeardownBlock { @MainActor in try await AppReplay.retire { chat.close(id) } }
         return Fixture(chat: chat, files: files, id: id)
     }
 
@@ -84,6 +85,46 @@ final class FilesModeTests: XCTestCase {
         files.toggleFiles(id)
         XCTAssertEqual(files.mode(for: id), .files, "Chat → files")
         XCTAssertFalse(fixture.session.showChat)
+        assertExclusive(fixture)
+    }
+
+    func testToggleFilesAlwaysOpensTheFilesTab() {
+        let fixture = fixture(agent: true), files = fixture.files, id = fixture.id
+        files.session(for: id).git = .loading
+        files.showFiles(id, tab: .commits)
+        files.toggleFiles(id)
+        XCTAssertEqual(files.mode(for: id), .files, "Commits → files")
+        XCTAssertEqual(files.session(for: id).tab, .files, "Commits → the Files tab, not the terminal")
+        files.showFiles(id, tab: .commits)
+        files.switchMode(id, to: .terminal)
+        files.toggleFiles(id)
+        XCTAssertEqual(files.session(for: id).tab, .files, "Terminal → the Files tab, though the tab last showed Commits")
+        files.toggleFiles(id)
+        XCTAssertEqual(files.mode(for: id), .terminal, "The Files tab → terminal")
+    }
+
+    func testFilesAndCommitsKeysGoBackToChatWhenEnteredFromChat() {
+        let fixture = fixture(agent: true), files = fixture.files, id = fixture.id
+        files.session(for: id).git = .loading
+        files.switchMode(id, to: .chat)
+        files.toggleFiles(id)
+        XCTAssertEqual(files.mode(for: id), .files, "Chat → files")
+        files.toggleFiles(id)
+        XCTAssertEqual(files.mode(for: id), .chat, "⇧⌘F goes back to chat, where files was entered from")
+        XCTAssertTrue(fixture.session.showChat)
+        files.toggleCommits(id)
+        XCTAssertEqual(files.session(for: id).tab, .commits, "Chat → Commits")
+        files.toggleCommits(id)
+        XCTAssertEqual(files.mode(for: id), .chat, "⇧⌘L goes back to chat too")
+        files.toggleFiles(id)
+        files.toggleCommits(id)
+        XCTAssertEqual(files.session(for: id).tab, .commits, "The Files tab → Commits, still in files")
+        files.toggleCommits(id)
+        XCTAssertEqual(files.mode(for: id), .chat, "Switching tabs inside files keeps where it was entered from")
+        files.switchMode(id, to: .terminal)
+        files.toggleCommits(id)
+        files.toggleCommits(id)
+        XCTAssertEqual(files.mode(for: id), .terminal, "Entered from the terminal, back to the terminal")
         assertExclusive(fixture)
     }
 
@@ -176,7 +217,6 @@ final class FilesModeTests: XCTestCase {
         files.switchMode(id, to: .terminal)
         XCTAssertEqual(decision, .terminal, "Chat's requests give way to the terminal, as chat → terminal does")
         XCTAssertNil(session.submissionFailure)
-        XCTAssertNil(session.nativePrompt)
 
         chat.receiveHelper(.state(state()), session: session)
         XCTAssertEqual(files.mode(for: id), .terminal, "The agent's next state must not reopen chat over the terminal")
@@ -254,17 +294,17 @@ final class FilesModeTests: XCTestCase {
     func testGitTabsFallBackToFilesWhenTheRepositoryGoesAway() {
         let fixture = fixture(agent: false), files = fixture.files, id = fixture.id
         let session = files.session(for: id)
-        // A tab that never showed files has not resolved its repository: ⇧⌘U goes ahead and waits for the answer.
+        // A tab that never showed files has not resolved its repository: ⇧⌘L goes ahead and waits for the answer.
         XCTAssertEqual(session.git, .loading)
-        XCTAssertTrue(files.canShowFiles(id, tab: .changes))
-        files.showFiles(id, tab: .changes)
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertTrue(files.canShowFiles(id, tab: .commits))
+        files.showFiles(id, tab: .commits)
+        XCTAssertEqual(session.tab, .commits)
         XCTAssertTrue(session.showsGitTabs, "the segments show while the tab waits")
         session.git = .repository(GitRepository(root: "/Users/ivan/src/api"))
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertEqual(session.tab, .commits)
         // A root moving inside the repository resolves again: the tab keeps its intent meanwhile.
         session.git = .loading
-        XCTAssertEqual(session.tab, .changes)
+        XCTAssertEqual(session.tab, .commits)
         session.git = .none
         XCTAssertEqual(session.tab, .files, "outside a repository the tab falls back to Files")
         XCTAssertFalse(session.showsGitTabs)
@@ -273,12 +313,12 @@ final class FilesModeTests: XCTestCase {
         // Outside one the git tabs refuse, from files and from the terminal alike.
         files.showFiles(id, tab: .commits)
         XCTAssertEqual(session.tab, .files)
-        session.select(.changes)
+        session.select(.commits)
         XCTAssertEqual(session.tab, .files)
         files.switchMode(id, to: .terminal)
-        files.showFiles(id, tab: .changes)
+        files.showFiles(id, tab: .commits)
         XCTAssertEqual(files.mode(for: id), .terminal, "nothing changes outside a repository")
-        XCTAssertFalse(files.canShowFiles(id, tab: .changes))
+        XCTAssertFalse(files.canShowFiles(id, tab: .commits))
         XCTAssertTrue(files.canShowFiles(id, tab: .files))
 
         // git missing on the host (or refusing the folder): the git tabs stay, to say why.
@@ -287,38 +327,38 @@ final class FilesModeTests: XCTestCase {
         session.git = .unavailable("git is not installed on homelab")
         XCTAssertEqual(session.tab, .commits)
         XCTAssertEqual(session.gitUnavailable, "git is not installed on homelab")
-        XCTAssertTrue(files.canShowFiles(id, tab: .changes))
+        XCTAssertTrue(files.canShowFiles(id, tab: .commits))
         XCTAssertNil(session.changedCount)
     }
 
     func testGitTabMenusNeedARepository() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let workspace = Workspace()
         var plain = TerminalTab(directory: "/tmp"); plain.machine = .ssh(SSHShell(destination: "nightly"))
         let local = TerminalTab(directory: "/tmp")
         workspace.spaces = [Space(name: "nightly", tab: plain), Space(name: "local", tab: local)]
         runtime.workspace = workspace
         let files = runtime.files
-        defer { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) }
+        defer { AppReplay.retire { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) } }
         let controller = AppDelegate()
 
-        // ⇧⌘U / ⇧⌘L (and ⌃⌘4 / ⌃⌘5) from the terminal: a tab never shown in files has not been resolved, so they may go.
+        // ⇧⌘L (and ⌃⌘4) from the terminal: a tab never shown in files has not been resolved, so they may go.
         XCTAssertNil(files.existing(local.id))
-        XCTAssertTrue(controller.filesTabMenuEnabled(local, .changes))
         XCTAssertTrue(controller.filesTabMenuEnabled(local, .commits))
-        XCTAssertFalse(controller.filesTabMenuEnabled(plain, .changes), "no files on a plain SSH login")
-        XCTAssertFalse(controller.filesTabMenuEnabled(nil, .changes))
+        XCTAssertTrue(controller.filesTabMenuEnabled(local, .commits))
+        XCTAssertFalse(controller.filesTabMenuEnabled(plain, .commits), "no files on a plain SSH login")
+        XCTAssertFalse(controller.filesTabMenuEnabled(nil, .commits))
 
         let session = files.session(for: local.id)
         session.git = .none
-        XCTAssertFalse(controller.filesTabMenuEnabled(local, .changes), "outside a repository")
+        XCTAssertFalse(controller.filesTabMenuEnabled(local, .commits), "outside a repository")
         XCTAssertFalse(controller.filesTabMenuEnabled(local, .commits))
         XCTAssertTrue(controller.filesMenuEnabled(local), "⇧⌘F and ⌃⌘3 do not need one")
         files.switchMode(local.id, to: .files)
-        XCTAssertFalse(controller.filesTabMenuEnabled(local, .changes))
+        XCTAssertFalse(controller.filesTabMenuEnabled(local, .commits))
         session.git = .repository(GitRepository(root: "/tmp"))
-        XCTAssertTrue(controller.filesTabMenuEnabled(local, .changes))
+        XCTAssertTrue(controller.filesTabMenuEnabled(local, .commits))
         XCTAssertTrue(controller.filesTabMenuEnabled(local, .commits))
         files.switchMode(local.id, to: .terminal)
         XCTAssertTrue(controller.filesTabMenuEnabled(local, .commits), "from any mode")
@@ -332,9 +372,8 @@ final class FilesModeTests: XCTestCase {
         }
         func checked() -> [String] { items().filter(\.checked).map(\.title) }
         func enabled() -> [String] { items().filter(\.enabled).map(\.title) }
-        let all = ["Terminal", "Chat", "Files", "Review", "Commits"]
-        // F1a: the menu always lists the modes and the three files tabs; Review and Commits are enabled as the View
-        // menu's ⇧⌘U and ⇧⌘L are.
+        let all = ["Terminal", "Chat", "Files", "Commits"]
+        // F1a: the menu always lists the modes and the two files tabs; Commits is enabled as the View menu's ⇧⌘L is.
         XCTAssertEqual(items().map(\.title), all)
         XCTAssertEqual(enabled(), all, "no files session yet: nothing resolved, so the git tabs may open")
         XCTAssertEqual(checked(), ["Terminal"])
@@ -342,7 +381,7 @@ final class FilesModeTests: XCTestCase {
         session.git = .none
         XCTAssertEqual(items().map(\.title), all)
         XCTAssertEqual(enabled(), ["Terminal", "Chat", "Files"], "outside a repository")
-        for tab in [FilesTab.changes, .commits] {
+        for tab in [FilesTab.commits] {
             XCTAssertEqual(items().first { $0.target == .files(tab) }?.enabled, files.canShowFiles(id, tab: tab),
                            "the View menu's rule")
         }
@@ -351,8 +390,8 @@ final class FilesModeTests: XCTestCase {
         session.git = .repository(GitRepository(root: "/Users/ivan/src/api"))
         XCTAssertEqual(enabled(), all)
         XCTAssertEqual(checked(), ["Terminal"], "the git tabs are checked only while files shows them")
-        files.showFiles(id, tab: .changes)
-        XCTAssertEqual(checked(), ["Review"])
+        files.showFiles(id, tab: .commits)
+        XCTAssertEqual(checked(), ["Commits"])
         files.showFiles(id, tab: .files)
         XCTAssertEqual(checked(), ["Files"])
         files.switchMode(id, to: .chat)
@@ -368,7 +407,7 @@ final class FilesModeTests: XCTestCase {
     func testFilesOffOffersNoFilesAndLeavesTheTabsShowingThem() {
         let fixture = fixture(agent: true), files = fixture.files, id = fixture.id, runtime = TerminalRuntime.shared
         let preferences = runtime.preferences
-        defer { runtime.preferences = preferences }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         files.switchMode(id, to: .files)
         XCTAssertTrue(files.isShowing(id))
 
@@ -393,49 +432,50 @@ final class FilesModeTests: XCTestCase {
 
     func testGitTabKeysAreBoundAndYieldToAKeysGroup() throws {
         let controller = AppDelegate(), old = (NSApp.mainMenu, NSApp.windowsMenu, NSApp.helpMenu)
-        defer { NSApp.mainMenu = old.0; NSApp.windowsMenu = old.1; NSApp.helpMenu = old.2 }
+        defer { AppReplay.retire { NSApp.mainMenu = old.0; NSApp.windowsMenu = old.1; NSApp.helpMenu = old.2 } }
         controller.buildMenus()
         let items = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
         func item(_ action: Selector, tag: Int) throws -> NSMenuItem {
             try XCTUnwrap(items.first { $0.action == action && $0.tag == tag })
         }
-        let changes = try item(#selector(AppDelegate.openFilesTab(_:)), tag: 1)
-        let commits = try item(#selector(AppDelegate.openFilesTab(_:)), tag: 2)
-        XCTAssertEqual([changes.title, changes.keyEquivalent], ["Review Changes", "U"])
+        let commits = try item(#selector(AppDelegate.openFilesTab(_:)), tag: 1)
         XCTAssertEqual([commits.title, commits.keyEquivalent], ["Commits", "L"])
-        XCTAssertEqual(changes.keyEquivalentModifierMask, [.command, .shift])
-        XCTAssertFalse(changes.isHidden)
-        // No other item takes ⇧⌘U or ⇧⌘L.
-        for (key, owner) in [("u", changes), ("l", commits)] {
-            XCTAssertEqual(items.filter { $0.keyEquivalent.lowercased() == key
-                && $0.keyEquivalentModifierMask.intersection(KeyGroups.modifierMask) == [.command, .shift] }, [owner])
-        }
-        // ⌃⌘1…5: Terminal, Chat, Files, Review, Commits.
-        let digits = try (0..<5).map { try item(#selector(AppDelegate.showMode(_:)), tag: $0) }
-        XCTAssertEqual(digits.map(\.keyEquivalent), ["1", "2", "3", "4", "5"])
-        XCTAssertEqual(digits.map(\.title), ["Terminal", "Chat", "Files", "Review", "Commits"])
+        XCTAssertEqual(commits.keyEquivalentModifierMask, [.command, .shift])
+        XCTAssertFalse(commits.isHidden)
+        XCTAssertNil(items.first { $0.action == #selector(AppDelegate.openFilesTab(_:)) && $0.tag == 2 }, "no Review Changes")
+        // No other item takes ⇧⌘L, and nothing takes ⇧⌘U.
+        XCTAssertEqual(items.filter { $0.keyEquivalent.lowercased() == "l"
+            && $0.keyEquivalentModifierMask.intersection(KeyGroups.modifierMask) == [.command, .shift] }, [commits])
+        XCTAssertTrue(items.filter { $0.keyEquivalent.lowercased() == "u"
+            && $0.keyEquivalentModifierMask.intersection(KeyGroups.modifierMask) == [.command, .shift] }.isEmpty)
+        // ⌃⌘1…4: Terminal, Chat, Files, Commits.
+        let digits = try (0..<4).map { try item(#selector(AppDelegate.showMode(_:)), tag: $0) }
+        XCTAssertNil(items.first { $0.action == #selector(AppDelegate.showMode(_:)) && $0.tag == 4 })
+        XCTAssertEqual(digits.map(\.keyEquivalent), ["1", "2", "3", "4"])
+        XCTAssertEqual(digits.map(\.title), ["Terminal", "Chat", "Files", "Commits"])
         XCTAssertTrue(digits.allSatisfy { $0.keyEquivalentModifierMask == [.control, .command] })
-        XCTAssertEqual(digits.map(\.isHidden), [false, false, false, true, true], "⌃⌘4 and ⌃⌘5 reach what Review Changes and Commits name")
+        XCTAssertEqual(digits.map(\.isHidden), [false, false, false, true], "⌃⌘4 reaches what Commits names")
         XCTAssertTrue(digits[3].allowsKeyEquivalentWhenHidden)
-        XCTAssertEqual((2..<5).map { AppDelegate.modeTab($0) }, [.files, .changes, .commits])
+        XCTAssertEqual((2..<4).map { AppDelegate.modeTab($0) }, [.files, .commits])
+        XCTAssertNil(AppDelegate.modeTab(4))
         XCTAssertNil(AppDelegate.modeTab(1))
         var keys = KeyGroups()
         keys.tabs = [.control, .command]
         controller.applyKeyGroups(keys)
-        XCTAssertEqual(digits.map(\.keyEquivalent), ["", "", "", "", ""], "a Keys group on ⌃⌘ digits takes all five")
-        XCTAssertEqual(changes.keyEquivalent, "U", "⇧⌘U is not a digit")
+        XCTAssertEqual(digits.map(\.keyEquivalent), ["", "", "", ""], "a Keys group on ⌃⌘ digits takes all four")
+        XCTAssertEqual(commits.keyEquivalent, "L", "⇧⌘L is not a digit")
     }
 
     func testPlainSSHTabCannotShowFilesAndDisablesTheMenu() throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let workspace = Workspace()
         var plain = TerminalTab(directory: "/tmp"); plain.machine = .ssh(SSHShell(destination: "nightly"))
         let local = TerminalTab(directory: "/tmp")
         workspace.spaces = [Space(name: "nightly", tab: plain), Space(name: "local", tab: local)]
         runtime.workspace = workspace
         let files = runtime.files
-        defer { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) }
+        defer { AppReplay.retire { files.forget(plain.id); files.forget(local.id); runtime.chat.close(plain.id); runtime.chat.close(local.id) } }
 
         XCTAssertFalse(files.canShowFiles(plain.id))
         XCTAssertEqual(files.plainSSHHost(plain.id), "nightly")
@@ -458,14 +498,14 @@ final class FilesModeTests: XCTestCase {
 
     func testFocusActiveGivesFilesTheKeyboardWhileItShows() {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
-        defer { runtime.workspace = previous }
+        defer { AppReplay.retire { runtime.workspace = previous } }
         let workspace = Workspace()
         let tab = TerminalTab(directory: "/tmp")
         workspace.spaces = [Space(name: "files", tab: tab)]
         workspace.selectedSpace = workspace.spaces.first?.id
         runtime.workspace = workspace
         let id = tab.id
-        defer { runtime.files.forget(id); runtime.chat.close(id) }
+        defer { AppReplay.retire { runtime.files.forget(id); runtime.chat.close(id) } }
         XCTAssertEqual(workspace.activeTab?.id, id)
         XCTAssertTrue(runtime.terminalTakesKeyboard(id))
         runtime.files.switchMode(id, to: .files)
@@ -506,7 +546,7 @@ final class FilesModeTests: XCTestCase {
         XCTAssertEqual(terminalFiles.glyph, "folder"); XCTAssertFalse(terminalFiles.lit)
         XCTAssertEqual(terminalFiles.label, "Show Files")
         XCTAssertEqual(terminalFiles.help(chatHint: ""), "Terminal or Files · ⇧⌘F")
-        let shellFiles = State(mode: .files, chat: false, files: true, host: nil, tab: .changes)
+        let shellFiles = State(mode: .files, chat: false, files: true, host: nil, tab: .commits)
         XCTAssertEqual(shellFiles.help(chatHint: ""), "Terminal or Files · ⇧⌘F")
         let nowhere = State(mode: .terminal, chat: false, files: false, host: "box")
         XCTAssertEqual(nowhere.help(chatHint: ""), "Files need dispatch-helper on box", "with nowhere to go, why")
@@ -524,14 +564,12 @@ final class FilesModeTests: XCTestCase {
         XCTAssertEqual(files.help(chatHint: ""), "Terminal, Chat or Files · ⇧⌘C ⇧⌘F")
         // In files mode the button names the files tab shown (the header no longer does); in the terminal, where a
         // click goes.
-        let review = State(mode: .files, chat: true, files: true, host: nil, tab: .changes)
-        XCTAssertEqual(review.glyph, "pencil.and.list.clipboard"); XCTAssertEqual(review.value, "Review selected")
         let commits = State(mode: .files, chat: false, files: true, host: nil, tab: .commits)
         XCTAssertEqual(commits.glyph, "clock.arrow.circlepath"); XCTAssertEqual(commits.value, "Commits selected")
         XCTAssertEqual(State(mode: .terminal, chat: false, files: true, host: nil, tab: .commits).glyph, "folder")
         // The button lays out every glyph it can show (one width, a cross-fade): each state's is among them.
         for mode in [TabMode.terminal, .chat, .files] {
-            for tab in [FilesTab.files, .changes, .commits] {
+            for tab in [FilesTab.files, .commits] {
                 for chat in [false, true] {
                     let glyph = State(mode: mode, chat: chat, files: true, host: nil, tab: tab).glyph
                     XCTAssertTrue(State.glyphs.contains(glyph), "\(glyph) is not laid out")
@@ -558,12 +596,12 @@ final class FilesModeTests: XCTestCase {
     func testModeKeysYieldToAKeysGroupUsingControlCommand() {
         var keys = KeyGroups()
         XCTAssertEqual(AppDelegate.modeModifiers(keys), [.control, .command])
-        XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⌃⌘1…5" })
-        XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⇧⌘U / ⇧⌘L" })
+        XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⌃⌘1…4" })
+        XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⇧⌘L" })
         keys.splits = [.control, .command]
         XCTAssertNil(AppDelegate.modeModifiers(keys))
-        XCTAssertFalse(ShortcutRow.windowRows(keys).contains { $0.key == "⌃⌘1…5" })
-        XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⇧⌘U / ⇧⌘L" }, "the git tabs' letters are not digits")
+        XCTAssertFalse(ShortcutRow.windowRows(keys).contains { $0.key == "⌃⌘1…4" })
+        XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⇧⌘L" }, "Commits' letter is not a digit")
         XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⌥⌘P" }, "the preview's chord is not a digit")
     }
 
@@ -603,11 +641,15 @@ final class FilesModeTests: XCTestCase {
         let session = FilesSession(id: System.uuid())
         session.tab = .commits
         session.gitRefs = [
-            GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "a", count: 40), head: true),
-            GitRefRecord(refname: "refs/heads/feat/webhook", hash: String(repeating: "b", count: 40), head: false),
+            GitRefRecord(refname: "refs/heads/main", hash: String(repeating: "a", count: 40), head: true,
+                         ref: GitRef(name: "main", kind: .branch, current: true)),
+            GitRefRecord(refname: "refs/heads/feat/webhook", hash: String(repeating: "b", count: 40), head: false,
+                         ref: GitRef(name: "feat/webhook", kind: .branch, current: false)),
             GitRefRecord(refname: "refs/remotes/origin/HEAD", hash: String(repeating: "a", count: 40), head: false),
-            GitRefRecord(refname: "refs/remotes/origin/main", hash: String(repeating: "a", count: 40), head: false),
-            GitRefRecord(refname: "refs/tags/v1", hash: String(repeating: "a", count: 40), head: false),
+            GitRefRecord(refname: "refs/remotes/origin/main", hash: String(repeating: "a", count: 40), head: false,
+                         ref: GitRef(name: "origin/main", kind: .remote, current: false)),
+            GitRefRecord(refname: "refs/tags/v1", hash: String(repeating: "a", count: 40), head: false,
+                         ref: GitRef(name: "v1", kind: .tag, current: false)),
         ]
         let branches = GitLogFilterText.branches(session.gitRefs)
         XCTAssertEqual(branches.local.map(\.refname), ["refs/heads/feat/webhook"], "not the checked-out one")
@@ -619,7 +661,7 @@ final class FilesModeTests: XCTestCase {
         session.logWanted = 600
         session.showLog(scope: .branch, ref: "refs/heads/feat/webhook")
         XCTAssertEqual(session.logRef, "refs/heads/feat/webhook")
-        XCTAssertEqual(session.logWanted, GitLoader.page)
+        XCTAssertEqual(session.logWanted, GitLink.page)
         XCTAssertTrue(session.logFiltered)
         XCTAssertEqual(GitLogFilterText.title(session, short: false), "feat/webhook")
         session.showLog(scope: session.logScope, ref: session.logRef, tagged: true)
@@ -665,6 +707,11 @@ final class FilesModeTests: XCTestCase {
         view.apply(to: older)
         XCTAssertNil(older.logRef)
         XCTAssertFalse(older.logTagged)
+
+        // A tab saved on the removed Review tab comes back on Commits.
+        object["tab"] = "changes"
+        view = try JSONDecoder().decode(RetainedTabView.Files.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(view.tab, .commits)
     }
 
     /// Restore of a detached tab brings back what it showed: Files on Commits with its commit and pinned folder, and the
@@ -757,7 +804,7 @@ final class FilesModeTests: XCTestCase {
     }
 
     /// A tab showing files is named by what it shows (the phone uses the same rule): Files the open file with its
-    /// folder, else the folder; Review the branch; Commits the open commit's subject, else the branch.
+    /// folder, else the folder; Commits the open commit's subject, else the branch.
     func testFilesNamesTheTabByWhatItShows() {
         let home = "/home/dev"
         func files(_ file: String?, _ folder: String?) -> String? {
@@ -771,9 +818,7 @@ final class FilesModeTests: XCTestCase {
         XCTAssertEqual(files(nil, home), "~")
         XCTAssertEqual(files(nil, "/"), "/")
         XCTAssertNil(files(nil, nil), "nothing known: the tab keeps its usual name")
-        XCTAssertEqual(FilesTab.changes.tabName(file: "/work/api/a.ts", folder: nil, home: home, branch: "feat/login", commit: nil),
-                       "Review feat/login")
-        XCTAssertEqual(FilesTab.changes.tabName(file: nil, folder: nil, home: home, branch: nil, commit: nil), "Review")
+        XCTAssertEqual(FilesTab(saved: "changes"), .commits, "a saved Review tab comes back as Commits")
         XCTAssertEqual(FilesTab.commits.tabName(file: nil, folder: nil, home: home, branch: "main", commit: "Fix token refresh\n"),
                        "Fix token refresh")
         XCTAssertEqual(FilesTab.commits.tabName(file: nil, folder: nil, home: home, branch: "main", commit: nil), "Commits main")
@@ -796,8 +841,8 @@ final class FilesModeTests: XCTestCase {
         XCTAssertEqual(runtime.label(for: tab, automatic: true), "api")
         XCTAssertEqual(runtime.label(for: tab, automatic: false), "zsh")
         session.git = .loading
-        session.tab = .changes
-        XCTAssertEqual(runtime.label(for: tab, automatic: true), "Review")
+        session.tab = .commits
+        XCTAssertEqual(runtime.label(for: tab, automatic: true), "Commits")
         tab.customTitle = "mine"
         XCTAssertEqual(runtime.label(for: tab, automatic: true), "mine")
     }

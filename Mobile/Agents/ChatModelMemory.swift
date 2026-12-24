@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -53,15 +54,23 @@ import Observation
         }
     }
 
-    static let shared = ChatModelMemory(url: Home.support.appendingPathComponent("chat-models.json"))
+    static let shared = ChatModelMemory(store: AppLocalStores.shared?.cache,
+                                        legacyURL: Home.support.appendingPathComponent("chat-models.json"))
     private(set) var document = Document()
-    @ObservationIgnored private let url: URL?
+    @ObservationIgnored private let store: SQLiteKeyValueStore?
 
-    /// `url` nil keeps everything in memory (tests, previews).
-    init(url: URL?) {
-        self.url = url
-        if let url, let data = try? Data(contentsOf: url), let document = try? JSONDecoder().decode(Document.self, from: data) {
-            self.document = document
+    /// `store` nil keeps everything in memory (tests, previews). `legacyURL`: an older build's file to move in.
+    init(store: SQLiteKeyValueStore? = nil, legacyURL: URL? = nil) {
+        self.store = store
+        guard let store else { return }
+        if let legacyURL {
+            _ = try? store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.chatModels, legacyURL: legacyURL) { raw in
+                guard (try? JSONDecoder().decode(Document.self, from: raw)) != nil else { return [:] }
+                return ["document": raw]
+            }
+        }
+        if let saved = try? store.loadJSON(Document.self, namespace: LocalStores.Namespace.chatModels, key: "document") {
+            self.document = saved
         }
     }
 
@@ -84,14 +93,13 @@ import Observation
         save()
     }
 
-    /// Settings' Remove all data: forgets every choice and deletes the file.
+    /// Settings' Remove all data: forgets every choice, also stored.
     func removeAll() {
         document = Document()
-        if let url { try? FileManager.default.removeItem(at: url) }
+        try? store?.removeAll(namespace: LocalStores.Namespace.chatModels)
     }
 
     private func save() {
-        guard let url, let data = try? JSONEncoder().encode(document) else { return }
-        try? PrivateFile.write(data, to: url, excludedFromBackup: true)
+        try? store?.saveJSON(document, namespace: LocalStores.Namespace.chatModels, key: "document")
     }
 }

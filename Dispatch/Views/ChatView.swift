@@ -80,14 +80,12 @@ struct ChatView: View {
             })
         .onTapGesture { (workspace ?? TerminalRuntime.shared.workspace)?.selectSurface(session.id) }
         .onChange(of: session.showChat) { _, visible in
-            if !visible { session.modelPicker?.abandon(); session.modelPicker = nil; session.shortcutsPresented = false }
+            if !visible { session.modelPicker?.abandon(); session.modelPicker = nil }
         }
-        .onChange(of: focused) { _, focused in if !focused { session.shortcutsPresented = false } }
         .onAppear { activity.bind(session) }
         .onChange(of: session.search.visible) { _, visible in
             if !visible, focused { session.focusRequest = System.uuid() }
         }
-        .onChange(of: session.shortcutsPresented) { _, shown in if !shown { session.focusRequest = System.uuid() } }
         .onChange(of: session.queuedMessages.count) { old, count in
             if count > old && !coordinator.queueTipShown { queueTipPresented = true; coordinator.queueTipShown = true }
         }
@@ -126,8 +124,8 @@ struct ChatView: View {
                 && (session.queuedMessages.count < 50 || session.editingQueuedID != nil)
         }
         return session.active && session.submissionID == nil && session.modelPicker == nil && session.command == nil
-            && !session.nativeInputInFlight && session.nativePrompt == nil && session.commandEditor == nil && !session.inputBlocked && !session.loadingHistory
-            && session.activityCheck == nil && (!session.busy || session.drafts.shape.commandAllowsBusy) && session.drafts.shape.hasText
+            && !session.nativeInputInFlight && !session.inputBlocked && !session.loadingHistory
+            && (!session.busy || session.drafts.shape.commandAllowsBusy) && session.drafts.shape.hasText
             && !session.drafts.shape.hasAttachments && !session.approvals.contains(where: \.pending)
     }
 
@@ -150,7 +148,7 @@ struct ChatView: View {
 
     private var inputContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if session.sideConversation == nil && (!session.questions.isEmpty || session.command != nil || session.commandEditor != nil || session.nativePrompt != nil || session.commandResult != nil) {
+            if session.sideConversation == nil && (!session.questions.isEmpty || session.command != nil || session.commandResult != nil) {
                 // Usually inserted with its first content (a result, a running command), which then can't make its
                 // own entrance: the controls make it.
                 ChatCommandControls(session: session, coordinator: coordinator)
@@ -255,7 +253,7 @@ struct ChatView: View {
                                 case "edit": coordinator.editQueued(id, in: session)
                                 default: coordinator.removeQueued(id, from: session)
                                 }
-                            }, alternateSendChanged: { alternateSendHeld = $0 }, showShortcuts: { session.shortcutsPresented.toggle() },
+                            }, alternateSendChanged: { alternateSendHeld = $0 },
                             canAttach: { coordinator.canAttach(session) }, attach: { coordinator.attach($0, to: session) },
                             chooseAttachments: { ChatAttachButton.choose(session: session, coordinator: coordinator, window: $0) })
                             .background(ChatFlightAnchor(place: .composer, frames: session.flightFrames))
@@ -422,7 +420,6 @@ struct ChatView: View {
                     stopControls
                 }
                 HStack(spacing: 12) {
-                    savedDraftControls(.compact).focusedOnly(focused)
                     Spacer(minLength: 0)
                     trailingControls(.compact)
                 }
@@ -442,28 +439,20 @@ struct ChatView: View {
                         stopControls
                     }.fixedSize()
                 }
-                savedDraftControls(density).focusedOnly(focused)
             }
             Spacer(minLength: 12)
             trailingControls(density)
         }
     }
 
-    /// The paperclip, microphone and ⌘/ squares pad their glyphs already, so they sit closer than the row's items.
+    /// The paperclip and microphone squares pad their glyphs already, so they sit closer than the row's items.
     private func trailingControls(_ density: FooterDensity) -> some View {
         HStack(spacing: 8) {
             HStack(spacing: 2) {
                 attachControl
                 dictationControl
-                if density == .full { shortcutsControl.focusedOnly(focused) }
             }
             replyButton(showsKey: density == .full)
-                .background(alignment: .leading) {
-                    // Hidden, the chip still anchors the sheet ⌘/ opens.
-                    if density == .compact {
-                        shortcutsControl.opacity(0).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
                 .focusedOnly(focused)
         }
     }
@@ -487,12 +476,6 @@ struct ChatView: View {
         if DictationStore.shared.enabled {
             ChatDictationButton(session: session)
                 .focusedOnly(focused || dictation.active(session.id) || dictation.error(for: session.id) != nil)
-        }
-    }
-
-    @ViewBuilder private func savedDraftControls(_ density: FooterDensity) -> some View {
-        if session.drafts.shape.hasSaved || !session.drafts.recoverable.isEmpty {
-            ChatDraftControls(session: session, compact: density == .compact)
         }
     }
 
@@ -520,7 +503,7 @@ struct ChatView: View {
 
     /// Outside the two-row footer's scrolling strip, so neither can scroll out of reach.
     @ViewBuilder private var stopControls: some View {
-        if agentWorking, session.stopArmedAt != nil {
+        if session.busy, session.stopArmedAt != nil {
             // Esc twice: the first press only arms the stop.
             Text("⎋ again to stop").font(theme.typography.detail).foregroundStyle(theme.muted)
                 .accessibilityIdentifier("chat-stop-armed")
@@ -528,8 +511,9 @@ struct ChatView: View {
         composerStop
     }
 
+    /// While a turn runs: subagents running alone have no turn to stop (the activity says "working" then).
     @ViewBuilder private var composerStop: some View {
-        if agentWorking {
+        if session.busy {
             Button { coordinator.interrupt(session) } label: {
                 Image(systemName: "stop.fill").font(.system(size: 7))
                     .frame(width: 18, height: 18)
@@ -543,11 +527,6 @@ struct ChatView: View {
                 .accessibilityHint(coordinator.interruptBlockReason(session) ?? "")
                 .accessibilityLabel(theme.radioLog ? "All stop" : "Stop agent").accessibilityIdentifier("chat-stop")
         }
-    }
-
-    private var shortcutsControl: some View {
-        ChatComposerShortcuts(session: session, steers: coordinator.sendWhileWorking == .steer,
-                              presented: $session.shortcutsPresented)
     }
 
     /// Why the button's steer would be refused now (a pending request, the model picker, …): it is disabled and says so.
@@ -568,8 +547,7 @@ struct ChatView: View {
 
     @ViewBuilder private var composerDetails: some View {
         if session.drafts.repository.error != nil || session.collaborationMode == "plan"
-            || session.serviceTier == "priority"
-            || (session.activityCheck != nil && session.status == nil) {
+            || session.serviceTier == "priority" {
             VStack(alignment: .leading, spacing: 8) {
                 if let error = session.drafts.repository.error {
                     HStack {
@@ -587,7 +565,6 @@ struct ChatView: View {
         HStack(spacing: 8) {
             if session.collaborationMode == "plan" { Text("Plan mode").foregroundStyle(theme.blue) }
             if session.serviceTier == "priority" { Text("Fast").foregroundStyle(theme.blue) }
-            if session.activityCheck != nil && session.status == nil { Text("Checking \(session.agentTitle) activity…") }
         }
     }
 

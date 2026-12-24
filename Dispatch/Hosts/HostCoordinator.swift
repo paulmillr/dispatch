@@ -1,5 +1,6 @@
+import DispatchCore
 import AppKit
-import Darwin
+import DispatchWire
 
 /// Connection recipes and live process ownership stay outside presentation
 /// metadata. Background discovery never depends on Chat being enabled.
@@ -8,60 +9,19 @@ final class HostCoordinator {
     struct Binding {
         let generation: UUID
         let shell: SSHShell
-        let process: AgentProcess?
         let integrated: Bool
-        var launch: SSHLaunchRequest? = nil
-    }
-    private func owner(_ tab: UUID) -> HelperWorkspace? {
-        let space = runtime?.workspace?.spaces.first(where: { $0.tabs.contains { $0.id == tab } })
-        // A mux hides its original terminal while retaining that terminal's launch capability.
-        // Observing an SSH login does not confer ownership of its originating terminal.
-        let owners = runtime?.helpers.values.filter { $0.controls(tab) } ?? []
-        return space.flatMap { runtime?.helpers[$0.remote.map(HelperWorkspace.Endpoint.remote) ?? .local] }
-            ?? (owners.count == 1 ? owners.first : nil)
-    }
-
-    func consent(_ request: SSHConsentRequest, reply: URL) {
-        guard runtime?.isResettingSSH != true else { return }
-        let epoch = epoch
-        Task { [weak self] in
-            await self?.created()
-            guard let self, self.epoch == epoch else { return }
-            // An unanswered consent leaves the user's ssh waiting: say why.
-            guard let tab = await watcher.locate(request.origin, in: targets()), self.epoch == epoch,
-                  await watcher.locate(request.origin, in: targets()) == tab, self.epoch == epoch
-            else { return print("SSH consent unanswered: no single terminal runs its origin") }
-            let attributed = SSHConsentRequest(id: request.id, tabID: tab, token: request.token,
-                                               scope: request.scope, origin: request.origin)
-            runtime?.ssh.consent(attributed, reply: reply)
-        }
-    }
-
-    func closed(_ id: SSHConnectionID, notice: SSHCloseNotice) {
-        runtime?.ssh.channelClosed(id, notice: notice)
-    }
-
-    private func launch(_ request: SSHLaunchRequest, connectingOnly: Bool) {
-        if connectingOnly { connecting(request) }
-        else { runtime?.ssh.launch(request) }
+        var scope: HostIntegrationScope? = nil
+        var identity: Api.SshProcess? = nil
     }
 
     private weak var runtime: TerminalRuntime?
-    private let watcher = HostProcessWatcher()
     lazy var reconnect = SSHReconnectController(runtime: runtime!)
-    private var task: Task<Void, Never>?
-    /// Probes wait half a second while Dispatch is active and a window shows, ten seconds otherwise; activation or a
-    /// window's occlusion change ends the wait.
-    private var nap: Task<Void, Never>?
-    private var activation: [NSObjectProtocol] = []
-    private var cursor = 0
-    private var epoch = System.uuid()
     private var bindings: [UUID: Binding] = [:]
     private struct PendingHost {
         let generation: UUID
         let destination: String
         let seed: HostID?
-        let scope: SSHIntegrationScope?
+        let scope: HostIntegrationScope?
         var state: HostConnectionState
         let deadline: ContinuousClock.Instant
         var task: Task<Void, Never>?
@@ -74,48 +34,19 @@ final class HostCoordinator {
         self.identityGracePeriod = identityGracePeriod
     }
 
-    func start() {
-        guard task == nil else { return }
-        // Activation and a window coming out from under others end a long nap at once.
-        for name in [NSApplication.didBecomeActiveNotification, NSWindow.didChangeOcclusionStateNotification] {
-            activation.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.nap?.cancel() }
-            })
-        }
-        task = Task { [weak self] in
-            while !Task.isCancelled, let self {
-                await self.poll()
-                await self.wait()
-            }
-        }
-    }
-
-    /// Twice a second while the user can see a terminal; every 10 s while another app is active or every Dispatch
-    /// window is covered (AppPresence: a terminal's process is only shown, never acted on, from here).
-    private func wait() async {
-        let interval: Duration = AppPresence.shown ? .milliseconds(500) : .seconds(10)
-        let nap = Task { _ = try? await System.sleep(for: interval, "poll", woken: true) }
-        self.nap = nap
-        await nap.value
-    }
-
     func stop() {
-        epoch = System.uuid()
-        task?.cancel(); task = nil
-        nap?.cancel(); nap = nil
-        activation.forEach(NotificationCenter.default.removeObserver); activation = []
         reconnect.stop()
         for pending in pendingHosts.values { pending.task?.cancel() }
         pendingHosts.removeAll()
-        bindings.removeAll(); cursor = 0
+        bindings.removeAll()
         runtime?.workspace?.hosts.clear()
         runtime?.workspace?.hostMoveMotion.connecting.removeAll()
         runtime?.workspace?.hostPlacements.removeAll()
     }
 
     var hasActiveSSHConnections: Bool {
-        !pendingHosts.isEmpty || bindings.values.sorted { $0.generation.uuidString < $1.generation.uuidString }.contains { HostProcessWatcher.alive($0.process) }
-            || reconnect.states.values.contains { $0.reconnecting }
+        // A login a pane's helper only observed (not integrated) has no process of the app's to end: it never counted.
+        !pendingHosts.isEmpty || reconnect.states.values.contains { $0.reconnecting }
     }
 
     var remoteSurfaces: Set<UUID> {
@@ -123,23 +54,16 @@ final class HostCoordinator {
             .union(reconnect.recipes.values.flatMap(\.surfaces))
     }
 
-    var pendingLaunches: [SSHLaunchRequest] {
-        bindings.values.filter { !$0.integrated }.compactMap(\.launch)
-    }
-
     /// Called before dropping bindings, so ordinary SSH also relinquishes its
     /// verified process. Enhanced connections are retired by SSHCoordinator.
     func disconnectOrdinarySSH() {
         for (terminal, binding) in bindings.sorted(by: { $0.value.generation.uuidString < $1.value.generation.uuidString }) where !binding.integrated {
-            runtime?.helpers.values.forEach { $0.disconnect(terminal) }
-            HostProcessWatcher.terminate(binding.process)
+            runtime?.helpers.values.forEach { $0.disconnect(terminal, process: binding.identity) }
         }
     }
 
-    func resetDiscoveryCache() async { await watcher.reset() }
-
     func restore(_ recipe: SSHReconnectController.Recipe) {
-        bindings[recipe.origin] = Binding(generation: recipe.connection.rawValue, shell: recipe.shell, process: nil, integrated: true)
+        bindings[recipe.origin] = Binding(generation: recipe.connection.rawValue, shell: recipe.shell, integrated: true)
         runtime?.workspace?.hosts.associate(recipe.origin, context: .init(host: recipe.host, generation: recipe.connection.rawValue,
                                                                         state: .disconnected, authenticated: false))
         reconnect.retain(recipe)
@@ -203,11 +127,8 @@ final class HostCoordinator {
         guard canReset(host), let runtime, let workspace = runtime.workspace else { return }
         let generations = generations(for: host)
         let surfaces = Set(workspace.hosts.terminals.filter { $0.value.host == host }.map(\.key))
-        let pending = bindings.values.filter { generations.contains($0.generation) && !$0.integrated }.compactMap(\.launch)
-        // Invalidate discoveries suspended before the reset started.
-        epoch = System.uuid()
         disconnect(host)
-        runtime.ssh.resetHost(host, generations: generations, surfaces: surfaces, pending: pending)
+        runtime.ssh.resetHost(host, generations: generations, surfaces: surfaces)
         removePresentation(host, runtime: runtime, workspace: workspace)
         runtime.close(Array(surfaces.subtracting(workspace.allSurfaceIDs)))
         for generation in generations { reconnect.forget(SSHConnectionID(generation)) }
@@ -235,61 +156,26 @@ final class HostCoordinator {
         guard !generations.isEmpty, let runtime else { return }
         reconnect.cancel(hostID: host)
         for (terminal, binding) in bindings.sorted(by: { $0.value.generation.uuidString < $1.value.generation.uuidString }) where !binding.integrated && generations.contains(binding.generation) {
-            for helper in runtime.helpers.values { helper.disconnect(terminal) }
-            HostProcessWatcher.terminate(binding.process)
+            for helper in runtime.helpers.values { helper.disconnect(terminal, process: binding.identity) }
         }
         runtime.ssh.disconnect(generations: generations)
-    }
-
-    /// The mailbox capability authorizes a launch but does not identify its
-    /// pane. Match the live originating PTY, including inherited capabilities.
-    func accept(_ request: SSHLaunchRequest, connectingOnly: Bool = false) {
-        guard runtime?.isResettingSSH != true else { return }
-        let epoch = epoch
-        Task { [weak self] in
-            // A launch this refuses leaves the user's ssh waiting: always say why.
-            let refuse = { (reason: String) in print("SSH launch refused (\(connectingOnly ? "connecting" : "request")): " + reason) }
-            guard let self, self.epoch == epoch else { return }
-            await created()
-            guard await watcher.validate(request) else { return refuse("its processes are not this terminal's ssh") }
-            guard let origin = request.origin, let tab = await watcher.locate(origin, in: targets()) else {
-                return refuse("no terminal runs its origin")
-            }
-            let targets = targets().filter { $0.terminal == tab }
-            for start in stride(from: 0, to: targets.count, by: 16) {
-                guard self.epoch == epoch else { return }
-                let observations: [HostProcessObservation]
-                observations = await watcher.probe(Array(targets[start..<min(start + 16, targets.count)]))
-                let matches = observations.filter { $0.device == request.terminalDevice && $0.process == request.sshProcess }
-                guard let match = matches.first, matches.count == 1 else { continue }
-                guard await watcher.validate(request), self.epoch == epoch else { return refuse("its processes changed while probing") }
-                guard runtime?.workspace?.allSurfaceIDs.contains(match.terminal) == true else { return refuse("its terminal is gone") }
-                var attributed = request; attributed.tabID = match.terminal
-                attributed.presentationScope = match.scope
-                launch(attributed, connectingOnly: connectingOnly)
-                return
-            }
-            refuse("no single ssh of its terminal is the one it names")
-        }
-    }
-
-    func connecting(_ request: SSHLaunchRequest) {
-        // Progress can be delivered after the ready request. Never restart a
-        // connection indicator once this generation has advanced to bootstrap.
-        guard bindings[request.tabID]?.generation != request.connectionID.rawValue else { return }
-        // Authentication can exit without a ready request or managed close
-        // notice. Let the process watcher clean up this provisional binding.
-        began(request, integrated: false)
     }
 
     func began(_ request: SSHLaunchRequest, integrated: Bool = true) {
         guard let workspace = runtime?.workspace else { return }
         let seed = workspace.hosts.terminals[request.tabID]?.host
-        let deadline = bindings[request.tabID]?.process == request.sshProcess ? pendingHosts[request.tabID]?.deadline : nil
+        if bindings[request.tabID]?.generation != request.connectionID.rawValue {
+            // A typed login changes the directory's host. Retire the local pane's cwd;
+            // only the remote shell's subsequent OSC 7 may replace its greeting home.
+            workspace.updateLayout { next in
+                if let s = next.spaces.firstIndex(where: { $0.tabs.first?.id == request.tabID }) { next.spaces[s].keepFolderName() }
+            }
+            workspace.updateTab(request.tabID, directory: "")
+        }
         bindings[request.tabID] = Binding(generation: request.connectionID.rawValue, shell: request.shell,
-                                          process: request.sshProcess, integrated: integrated, launch: request)
+                                          integrated: integrated)
         queueHost(request.tabID, generation: request.connectionID.rawValue, destination: request.shell.destination,
-                  seed: seed, scope: request.presentationScope, state: .connecting, deadline: deadline)
+                  seed: seed, scope: request.presentationScope, state: .connecting)
     }
 
     func authenticated(_ request: SSHLaunchRequest, greeting: SSHGreeting) {
@@ -328,7 +214,7 @@ final class HostCoordinator {
             workspace.hosts.learn(accounts: [host: account])
         }
         if bindings[request.tabID]?.generation == old {
-            bindings[request.tabID] = Binding(generation: request.connectionID.rawValue, shell: request.shell, process: nil, integrated: true)
+            bindings[request.tabID] = Binding(generation: request.connectionID.rawValue, shell: request.shell, integrated: true)
         }
         synchronize()
     }
@@ -358,13 +244,12 @@ final class HostCoordinator {
 
     /// Routing is already live in bindings; only provisional host presentation waits.
     private func queueHost(_ terminal: UUID, generation: UUID, destination: String, seed: HostID? = nil,
-                           scope: SSHIntegrationScope?, state: HostConnectionState,
-                           deadline: ContinuousClock.Instant? = nil) {
+                           scope: HostIntegrationScope?, state: HostConnectionState) {
         guard let workspace = runtime?.workspace else { return }
         pendingHosts.removeValue(forKey: terminal)?.task?.cancel()
         if state == .connecting { workspace.hostMoveMotion.connecting.insert(terminal) }
         else { workspace.hostMoveMotion.connecting.remove(terminal) }
-        let deadline = deadline ?? ContinuousClock.now.advanced(by: identityGracePeriod)
+        let deadline = ContinuousClock.now.advanced(by: identityGracePeriod)
         pendingHosts[terminal] = PendingHost(generation: generation, destination: destination, seed: seed,
                                              scope: scope, state: state, deadline: deadline)
         if let seed, workspace.hosts.record(seed).system != nil {
@@ -404,77 +289,28 @@ final class HostCoordinator {
         workspace.regroupHosts()
     }
 
-    /// A request from a new terminal can be read before the reply that gives its tab the terminal is handled (replay
-    /// hands both over at once): attribution waits for the creations in flight, or no target has the process's tty.
-    /// Only this Mac's helper's: targets are its terminals alone, and a remote helper's creation (a silent link) must
-    /// not hold every local ssh.
-    private func created() async {
-        await runtime?.helpers[.local]?.created()
-    }
-
-    private func targets() -> [HostProcessTarget] {
-        guard let runtime, let workspace = runtime.workspace else { return [] }
-        var targets: [HostProcessTarget] = []
-        let visible = workspace.spaces.flatMap(\.tabs).map(\.id)
-        let retained = runtime.views.keys.filter { !visible.contains($0) }.sorted { $0.uuidString < $1.uuidString }
-        for tab in visible + retained {
-            // Workspace views relay helper terminals; their renderer is not the shell.
-            // Remote device numbers cannot identify a PTY on this Mac.
-            guard let helper = owner(tab), helper.endpoint == .local, !helper.stopped,
-                  let terminal = helper.terminal(of: tab), let tty = helper.node(terminal)?.tty,
-                  let device = UInt32(exactly: tty) else { continue }
-            targets.append(.init(terminal: tab, source: .device(device), tracking: bindings[tab]?.process))
+    /// A pane's SSH login as its helper tells it: connecting while a typed route authenticates, otherwise unverified.
+    /// Its end (nil) ends that provisional binding. A login the app made (integrated) stays its own.
+    /// Only this Mac's helper (route 0) tells a login run here: a host's values never make a binding, so never the
+    /// command a new space runs (`machine(for:)`) or a saved recipe.
+    func observed(_ terminal: UInt64, route: UInt64, ssh: Api.SshDestination?, process: Api.SshProcess? = nil, state: HostConnectionState = .unverified) {
+        guard route == 0, let runtime, let tab = runtime.tab(of: terminal, route: route) else { return }
+        let shell = ssh.map { SSHShell(destination: $0.destination, options: $0.options, executable: $0.executable) }
+        let scope = ssh.flatMap { ssh in
+            ssh.account.flatMap { account in
+                ssh.configurationFingerprint.map { HostIntegrationScope(executable: ssh.executable, destination: ssh.destination, configurationFingerprint: $0, account: account) }
+            }
         }
-        return targets
-    }
-
-    private func apply(_ observation: HostProcessObservation, generation: UUID?, next: UUID) {
-        let terminal = observation.terminal
-        guard runtime?.workspace?.allSurfaceIDs.contains(terminal) == true || owner(terminal)?.controls(terminal) == true,
-              bindings[terminal]?.generation == generation else { return }
-        // An observation started before a newer accepted login cannot retire it.
-        if let old = bindings[terminal] {
-            if old.integrated || old.process == nil || observation.trackedAlive { return }
-            ended(terminal, generation: old.generation)
+        if let old = bindings[tab] {
+            guard !old.integrated, old.shell != shell || old.scope != scope || old.identity != process
+                || (pendingHosts[tab]?.state != state && runtime.workspace?.hosts.terminals[tab]?.state != state) else { return }
+            ended(tab, generation: old.generation)
         }
-        guard let process = observation.process, let shell = observation.shell else { return }
-        reconnect.shellAuthenticated(terminal)
-        bindings[terminal] = Binding(generation: next, shell: shell, process: process, integrated: false)
-        queueHost(terminal, generation: next, destination: shell.destination, scope: observation.scope, state: .unverified)
-    }
-
-    func poll() async {
-        guard runtime?.isResettingSSH != true, let workspace = runtime?.workspace else { return }
-        let epoch = epoch
-        let all = targets()
-        guard !all.isEmpty else { return }
-        let count = min(16, all.count)
-        let batch = (0..<count).map { all[(cursor + $0) % all.count] }
-        cursor = (cursor + count) % all.count
-        let owners = Dictionary(uniqueKeysWithValues: batch.compactMap { target in
-            owner(target.terminal).map { (target.terminal, $0) }
-        })
-        let terminals = Dictionary(uniqueKeysWithValues: batch.compactMap { target in
-            owners[target.terminal]?.terminal(of: target.terminal).map { (target.terminal, $0) }
-        })
-        let generations = Dictionary(uniqueKeysWithValues: batch.compactMap { target in
-            bindings[target.terminal].map { (target.terminal, $0.generation) }
-        })
-        let probed = await watcher.probe(batch)
-        guard !Task.isCancelled, self.epoch == epoch, runtime?.workspace === workspace else { return }
-        let current = targets()
-        let observations = probed.filter { observation in
-            owners[observation.terminal] === owner(observation.terminal)
-                && terminals[observation.terminal] == owner(observation.terminal)?.terminal(of: observation.terminal)
-                && current.contains { target in
-                    target.terminal == observation.terminal
-                        && batch.contains { $0.terminal == target.terminal && $0.source == target.source }
-                }
-        }
-        let next = Dictionary(uniqueKeysWithValues: observations.map { ($0.terminal, System.uuid()) })
-        for observation in observations {
-            apply(observation, generation: generations[observation.terminal], next: next[observation.terminal]!)
-        }
+        guard let ssh, let shell else { return synchronize() }
+        let next = System.uuid()
+        if state != .connecting { reconnect.shellAuthenticated(tab) }
+        bindings[tab] = Binding(generation: next, shell: shell, integrated: false, scope: scope, identity: process)
+        queueHost(tab, generation: next, destination: ssh.destination, scope: scope, state: state)
         synchronize()
     }
 }

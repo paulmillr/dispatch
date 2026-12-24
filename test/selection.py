@@ -65,6 +65,12 @@ def scan(root=ROOT):
     cases, files = [], {}
     tokens = re.compile(r'//[^\n]*|/\*|(?P<raw>\#*)(?P<quote>"""|")(?:\\(?P=raw).|(?!(?P=quote)(?P=raw)).)*(?P=quote)(?P=raw)', re.S)
     comments = re.compile(r'/\*|\*/')
+    classes = re.compile(r'\s*(?:@\w+\s+)*(?:final\s+)?class\s+(\w+)\s*:\s*(\w+)')
+    # XCTestCase and its subclasses, a shared base's too (DispatchTests/AppCase.swift's RecordedCase)
+    bases = dict(classes.findall('\n'.join(path.read_text() for path in (root / 'DispatchTests').rglob('*.swift'))))
+    tests = {'XCTestCase'}
+    for _ in bases:
+        tests |= {name for name, base in bases.items() if base in tests}
     for path in sorted((root / 'DispatchTests').rglob('*.swift')):
         source = path.read_text()
         parts, offset, depth = [], 0, 0
@@ -81,7 +87,7 @@ def scan(root=ROOT):
         parts.append(source[offset:])
         owner = None
         for line in ''.join(parts).splitlines():
-            declaration = re.match(r'\s*(?:@\w+\s+)*(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b', line)
+            declaration = (found := classes.match(line)) and found[2] in tests and found
             extension = re.match(r'\s*extension\s+(\w+Tests)\b', line)
             if declaration or extension:
                 owner = (declaration or extension)[1]

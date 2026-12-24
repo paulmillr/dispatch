@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 @_spi(Test) import Term
 @_spi(Test) import TermApple
@@ -12,6 +13,35 @@ final class SurfaceSessionCoreTests: XCTestCase {
 
     private func feed(_ surface: Surface, _ text: String) {
         Array(text.utf8).withUnsafeBufferPointer { surface.feed($0) }
+    }
+
+    func testSnapshotSearchRefreshSchedulesTheFinalOutputOnce() throws {
+        let terminal = surface()
+        feed(terminal, "alpha")
+        XCTAssertTrue(terminal.bindingAction(Array("search:alpha".utf8)))
+        XCTAssertTrue(terminal.bindingAction(Array("navigate_search:next".utf8)))
+        var cells = try SurfaceSessionCore.cells(Config(), 1)
+        var coordinator = SurfaceSnapshotCoordinator(), state = RenderState()
+        func frame(_ milliseconds: UInt64) -> SurfaceSnapshotCoordinator.Snapshot {
+            let snapshot = coordinator.capture(terminal, cells: &cells, look: DrawConfig(), blinkVisible: true,
+                                               state: &state, now: milliseconds * 1_000_000)
+            _ = cells.contents(preedit: snapshot.preedit, state: &state)
+            state.dirty = .false
+            return snapshot
+        }
+        XCTAssertNil(frame(0).searchRefreshDelay)
+        XCTAssertEqual(state.highlights[0].filter { !$0.selected }.map(\.x), [0...4])
+        feed(terminal, " alpha")
+        XCTAssertEqual(frame(8).searchRefreshDelay, 16_000_000)
+        XCTAssertEqual(state.highlights[0].filter { !$0.selected }.count, 1, "The second match waits for the search interval")
+        XCTAssertNil(frame(16).searchRefreshDelay, "An outstanding wakeup is shared by successive frames")
+        coordinator.searchRefreshFired()
+        XCTAssertNil(frame(24).searchRefreshDelay)
+        XCTAssertEqual(state.highlights[0].filter { !$0.selected }.map(\.x).sorted { $0.lowerBound < $1.lowerBound }, [0...4, 6...10])
+        XCTAssertEqual(state.highlights[0].filter(\.selected).map(\.x), [0...4], "The selected match keeps its location")
+        XCTAssertTrue(terminal.bindingAction(Array("end_search".utf8)))
+        _ = frame(25)
+        XCTAssertTrue(state.highlights.allSatisfy(\.isEmpty), "Ending search clears copied highlights even without new output")
     }
 
     func testFontFeaturesInvalidateTheRendererAndColoursReuseIt() {
@@ -51,49 +81,6 @@ final class SurfaceSessionCoreTests: XCTestCase {
         }
         XCTAssertNotEqual(try atlas(initial), try atlas(disabled), "JetBrains Mono's ligatures must change the actual glyphs")
         XCTAssertEqual(SurfaceSessionCore.padding(initial, 2).left, SurfaceSessionCore.padding(disabled, 2).left)
-    }
-
-    func testSnapshotSearchRefreshSchedulesTheFinalOutputOnce() throws {
-        let terminal = surface()
-        feed(terminal, "alpha")
-        XCTAssertTrue(terminal.bindingAction(Array("search:alpha".utf8)))
-        XCTAssertTrue(terminal.bindingAction(Array("navigate_search:next".utf8)))
-        var cells = try SurfaceSessionCore.cells(Config(), 1)
-        var coordinator = SurfaceSnapshotCoordinator(), state = RenderState()
-        func frame(_ milliseconds: UInt64) -> SurfaceSnapshotCoordinator.Snapshot {
-            let snapshot = coordinator.capture(terminal, cells: &cells, look: DrawConfig(), blinkVisible: true,
-                                               state: &state, now: milliseconds * 1_000_000)
-            _ = cells.contents(preedit: snapshot.preedit, state: &state)
-            state.dirty = .false
-            return snapshot
-        }
-        XCTAssertNil(frame(0).searchRefreshDelay)
-        XCTAssertEqual(state.highlights[0].filter { !$0.selected }.map(\.x), [0...4])
-        feed(terminal, " alpha")
-        XCTAssertEqual(frame(8).searchRefreshDelay, 16_000_000)
-        XCTAssertEqual(state.highlights[0].filter { !$0.selected }.count, 1, "The second match waits for the search interval")
-        XCTAssertNil(frame(16).searchRefreshDelay, "An outstanding wakeup is shared by successive frames")
-        coordinator.searchRefreshFired()
-        XCTAssertNil(frame(24).searchRefreshDelay)
-        XCTAssertEqual(state.highlights[0].filter { !$0.selected }.map(\.x).sorted { $0.lowerBound < $1.lowerBound }, [0...4, 6...10])
-        XCTAssertEqual(state.highlights[0].filter(\.selected).map(\.x), [0...4], "The selected match keeps its location")
-        XCTAssertTrue(terminal.bindingAction(Array("end_search".utf8)))
-        _ = frame(25)
-        XCTAssertTrue(state.highlights.allSatisfy(\.isEmpty), "Ending search clears copied highlights even without new output")
-    }
-
-    func testPumpDrainsRepliesProducedByAHostCallbackInOrder() {
-        let terminal = surface(), host = DenyingClipboardHost()
-        host.surface = terminal
-        terminal.host = host
-        feed(terminal, "\u{1B}[6n\u{1B}]52;c;?\u{07}")
-        var replies: [UInt8] = []
-        SurfaceSessionCore.pump(terminal, reply: { replies += $0 })
-        XCTAssertEqual(host.reads, 1)
-        XCTAssertEqual(String(decoding: replies, as: UTF8.self), "\u{1B}[1;1R\u{1B}]52;c;\u{1B}\\")
-        var later: [UInt8] = []
-        SurfaceSessionCore.pump(terminal, reply: { later += $0 })
-        XCTAssertTrue(later.isEmpty, "The host's synchronous reply left in the same pump")
     }
 
     func testFrameDemandPausesCoalescesAndRestoresHiddenFrames() {
@@ -179,18 +166,60 @@ final class SurfaceSessionCoreTests: XCTestCase {
         XCTAssertTrue(demand.show(true))
         XCTAssertTrue(demand.frame())
     }
-}
 
-private final class DenyingClipboardHost: SurfaceHost {
-    weak var surface: Surface?
-    var reads = 0
-    func perform(_ action: SurfaceAction) -> Bool { true }
-    func setClipboard(_ location: SurfaceMessage.Clipboard, _ contents: [ClipboardContent], confirm: Bool) {}
-    func clipboardRequest(_ location: SurfaceMessage.Clipboard, _ request: ClipboardRequest, mimes: [[UInt8]], list: Bool) -> ClipboardReadResult {
-        reads += 1
-        surface?.denyClipboard(request)
-        return .started
+    func testMetalSurfaceSessionConfigureScaleAndVisibility() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let core = try MetalSurfaceSession(device: device, config: Config(), scale: 1)
+        core.applyConfig { look, _ in look.bold = .bright }
+        XCTAssertNotNil(core.look.bold)
+        XCTAssertEqual(core.state.dirty, .full)
+
+        let initialCell = core.withDrawLock { core.cellSize }
+        var bigger = core.config
+        bigger.load(Array("font-size = 24".utf8))
+        core.configure(bigger)
+        XCTAssertEqual(core.config.fontSize, 24)
+        XCTAssertGreaterThan(core.withDrawLock { core.cellSize.height }, initialCell.height)
+
+        var observedScale: Double?
+        XCTAssertFalse(core.setScale(1) { observedScale = $0 })
+        XCTAssertNil(observedScale)
+        XCTAssertTrue(core.setScale(2) { observedScale = $0 })
+        XCTAssertEqual(observedScale, 2)
+        XCTAssertEqual(core.scale, 2)
+
+        var releasedPolicy: HiddenResources.Policy?
+        core.onReleaseResources = { releasedPolicy = $0 }
+        XCTAssertFalse(core.setVisible(false, release: .onMemoryPressure))
+        XCTAssertEqual(core.hiddenResources.hiddenPolicy, .onMemoryPressure)
+        core.hiddenResources.releaseNow()
+        XCTAssertEqual(releasedPolicy, .onMemoryPressure)
+        XCTAssertTrue(core.setVisible(true))
+        XCTAssertEqual(core.state.dirty, .full)
     }
-    func open(_ kind: SurfaceAction.OpenKind, _ url: [UInt8]) throws {}
-    func exists(_ path: [UInt8]) -> Bool { false }
+
+    func testMetalSurfaceSessionSnapshotPrepareAndDraw() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let core = try MetalSurfaceSession(device: device, config: Config(), scale: 1)
+        core.applyConfig()
+        core.locked {
+            core.surface.setSize(width: 200, height: 80)
+            feed(core.surface, "hello\r\n")
+            core.drainMessages()
+        }
+
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: core.metal.pixelFormat, width: 200, height: 80, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = (.renderTarget, .shared)
+        let target = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+
+        let commands = core.withDrawLock { () -> MTLCommandBuffer? in
+            let snapshot = core.locked { core.captureSnapshot(blinkVisible: true, now: 0) }
+            let frame = core.prepareFrame(from: snapshot)
+            XCTAssertEqual(core.state.dirty, .false)
+            return core.draw(frame, into: target)
+        }
+        let committed = try XCTUnwrap(commands)
+        committed.waitUntilCompleted()
+        XCTAssertEqual(committed.status, .completed)
+    }
 }

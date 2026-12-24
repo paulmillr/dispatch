@@ -9,7 +9,7 @@ import UIKit
 enum MobileCommand: String, CaseIterable, Identifiable {
     case newTab, newSpace, newChat, newHost
     case renameTab, renameSpace, closeTab, closeSpace, detachSpace
-    case find, findNext, findPrevious, clearScreen, attach, toggleSidebar, switchSegment, switchFiles, reviewChanges, commits
+    case find, findNext, findPrevious, clearScreen, attach, toggleSidebar, switchSegment, switchFiles, commits
     case splitRight, splitDown, mergePanes
     case layoutSingle, layoutColumns, layoutRows, layoutTwoAbove, layoutGrid
     case increaseFontSize, decreaseFontSize, resetFontSize
@@ -36,7 +36,7 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         switch self {
         case .newTab, .newSpace, .newChat, .newHost, .renameTab, .renameSpace, .closeTab, .closeSpace, .detachSpace: .file
         case .find, .findNext, .findPrevious, .clearScreen, .attach: .edit
-        case .toggleSidebar, .switchSegment, .switchFiles, .reviewChanges, .commits, .increaseFontSize, .decreaseFontSize,
+        case .toggleSidebar, .switchSegment, .switchFiles, .commits, .increaseFontSize, .decreaseFontSize,
              .resetFontSize, .splitRight, .splitDown, .mergePanes, .layoutSingle, .layoutColumns, .layoutRows, .layoutTwoAbove,
              .layoutGrid: .view
         case .spaces, .agents, .previousTab, .nextTab, .nextAttention, .previousAttention, .previousPane, .nextPane: .navigate
@@ -65,7 +65,6 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .toggleSidebar: "Toggle Sidebar"
         case .switchSegment: "Switch Terminal / Chat"
         case .switchFiles: "Switch Terminal / Files"
-        case .reviewChanges: "Review Changes"
         case .commits: "Commits"
         case .splitRight: "Split Right"
         case .splitDown: "Split Down"
@@ -105,7 +104,6 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .toggleSidebar: "sidebar.leading"
         case .switchSegment: "arrow.left.arrow.right"
         case .switchFiles: FilesMode.files.symbol
-        case .reviewChanges: FilesMode.review.symbol
         case .commits: FilesMode.commits.symbol
         case .splitRight: "rectangle.split.2x1"
         case .splitDown: "rectangle.split.1x2"
@@ -146,7 +144,6 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .toggleSidebar: KeyboardShortcut("s", modifiers: [.command, .control])
         case .switchSegment: KeyboardShortcut("c", modifiers: [.command, .shift])
         case .switchFiles: KeyboardShortcut("f", modifiers: [.command, .shift])
-        case .reviewChanges: KeyboardShortcut("u", modifiers: [.command, .shift])
         case .commits: KeyboardShortcut("l", modifiers: [.command, .shift])
         case .increaseFontSize: KeyboardShortcut("+")
         case .decreaseFontSize: KeyboardShortcut("-")
@@ -210,7 +207,7 @@ enum MobileCommand: String, CaseIterable, Identifiable {
         case .edit: [[.find, .findNext, .findPrevious], [.clearScreen], [.attach]]
         case .view: [[.increaseFontSize, .decreaseFontSize, .resetFontSize],
                      [.toggleSidebar, .splitRight, .splitDown, .mergePanes, .layoutSingle, .layoutColumns, .layoutRows,
-                      .layoutTwoAbove, .layoutGrid, .switchSegment, .switchFiles, .reviewChanges, .commits]]
+                      .layoutTwoAbove, .layoutGrid, .switchSegment, .switchFiles, .commits]]
         case .navigate: [[.spaces, .agents], [.nextAttention, .previousAttention], [.previousTab, .nextTab],
                          [.previousPane, .nextPane]]
         case .help: [[.shortcuts]]
@@ -324,6 +321,7 @@ private struct MobileCommandHost: ViewModifier {
             } message: { _ in
                 Text(SpaceCloseCopy.message)
             }
+            .keyMetadata(composition.hosts.keys)
             .sheet(isPresented: $shortcuts) {
                 MobileShortcutsSheet().tint(.dispatchPink)
             }
@@ -344,7 +342,7 @@ private struct MobileCommandHost: ViewModifier {
         case .newTab: navigator.newTabHere()
         case .newSpace: navigator.newSpace = NewSpaceRequest(host: navigator.shownSpace?.host ?? navigator.model.recentSpace?.ref.host)
         case .newChat: sheet = .newChat
-        case .newHost: sheet = .newHost
+        case .newHost: composition.hosts.keys.prepare { sheet = .newHost }
         case .renameTab: if let tab = navigator.shownTab { navigator.actions.rename(.tab(tab)) }
         case .renameSpace: if let space = navigator.shownSpace { navigator.actions.rename(.space(space)) }
         case .closeTab: if let tab = navigator.closableTab { navigator.actions.close(.tab(tab), .close) }
@@ -358,7 +356,7 @@ private struct MobileCommandHost: ViewModifier {
         case .detachSpace: if let space = navigator.shownSpace { navigator.actions.close(.space(space), .detach) }
         case .toggleSidebar: navigator.toggleSidebar()
         case .switchSegment: if let tab = navigator.shownTab { TabSegment.requestSwitch(tab) }
-        // The Mac's View menu: Files toggles with Terminal; Review and Commits show their mode.
+        // The Mac's View menu: Files toggles with Terminal; Commits shows its mode.
         case .switchFiles:
             if let ref = navigator.shownTab, let tab = navigator.model.tab(ref) {
                 if navigator.shownSegment(tab) == .files {
@@ -367,7 +365,6 @@ private struct MobileCommandHost: ViewModifier {
                     TabSegment.requestSwitch(ref, to: FilesMode.files)
                 }
             }
-        case .reviewChanges: if let tab = navigator.shownTab { TabSegment.requestSwitch(tab, to: FilesMode.review) }
         case .commits: if let tab = navigator.shownTab { TabSegment.requestSwitch(tab, to: FilesMode.commits) }
         // The chat composer on screen opens its file picker (when its helper takes attachments).
         case .attach: NotificationCenter.default.post(name: CodeComposer.attachRequested, object: nil)
@@ -379,7 +376,7 @@ private struct MobileCommandHost: ViewModifier {
         case .spaces, .agents:
             // The tab bar's section, or on an iPad the sidebar's (`PadSectionSwitch`).
             section = command == .spaces ? .spaces : .agents
-            navigator.showRoot()
+            navigator.showRoot(whole: command == .agents)
         case .previousTab: navigator.stepTab(-1)
         case .nextTab: navigator.stepTab(1)
         case .splitRight: navigator.splitPane(.columns)
@@ -423,23 +420,27 @@ struct MobileShortcutsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(MobileCommand.Menu.allCases.filter { $0 != .app && $0 != .help }, id: \.self) { menu in
-                    Section(menu.title) {
-                        ForEach(MobileCommand.groups(menu).joined().filter(Self.listed)) { row($0.title, $0.chord ?? "") }
+                Group {
+                    ForEach(MobileCommand.Menu.allCases.filter { $0 != .app && $0 != .help }, id: \.self) { menu in
+                        Section(menu.title) {
+                            ForEach(MobileCommand.groups(menu).joined().filter(Self.listed)) { row($0.title, $0.chord ?? "") }
+                        }
+                    }
+                    Section("App") {
+                        row(MobileCommand.settings.title, MobileCommand.settings.chord ?? "")
+                        row(MobileCommand.shortcuts.title, MobileCommand.shortcuts.chord ?? "")
+                    }
+                    Section {
+                        row("Copy, Paste", "⌘C ⌘V")
+                    } header: {
+                        Text("In the terminal")
+                    } footer: {
+                        Text("A terminal keeps every key without ⌘: Esc, Tab, Control and Option chords, the arrows and the function keys go to the program running in it.")
                     }
                 }
-                Section("App") {
-                    row(MobileCommand.settings.title, MobileCommand.settings.chord ?? "")
-                    row(MobileCommand.shortcuts.title, MobileCommand.shortcuts.chord ?? "")
-                }
-                Section {
-                    row("Copy, Paste", "⌘C ⌘V")
-                } header: {
-                    Text("In the terminal")
-                } footer: {
-                    Text("A terminal keeps every key without ⌘: Esc, Tab, Control and Option chords, the arrows and the function keys go to the program running in it.")
-                }
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle("Keyboard Shortcuts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

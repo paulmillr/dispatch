@@ -1,0 +1,6 @@
+# The codex-herdr target: no first-run onboarding (it takes the keys); herdr's first pane runs Codex (codex.sh)
+# instead of a shell.
+onboarding = false
+
+[terminal]
+default_shell = "/tmp/dispatch-protocol-test/helper/bed/herdr/codex.sh"

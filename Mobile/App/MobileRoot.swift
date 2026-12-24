@@ -103,7 +103,7 @@ struct MobileRoot: View {
     /// New: in Spaces New space (or New host while there is no host), in Agents New chat.
     private func new() {
         switch section {
-        case .spaces where noHosts: sheet = .newHost
+        case .spaces where noHosts: composition.hosts.keys.prepare { sheet = .newHost }
         case .spaces: navigator.newSpaceFromBar()
         case .agents: sheet = .newChat
         }
@@ -180,8 +180,8 @@ struct MobileRoot: View {
             // Folded or unfolded: the vertical bar follows the screen (`MobileVerticalBar`).
             MobileVerticalBar.refresh()
         }
-        // A section chosen while the sidebar is hidden (⌘1, ⌘2) shows it.
-        .onChange(of: section) { navigator.showSidebar() }
+        // A section chosen while the sidebar is hidden (⌘1, ⌘2) shows it; Agents needs the column.
+        .onChange(of: section) { navigator.showSidebar(whole: section == .agents) }
         .spacesPresentations(navigator, hostViews: composition.hostViews)
         // A tab's menu (its host disc) acts through the Tabs actions and opens the host's stats over the stack.
         .environment(\.tabsNavigator, navigator)
@@ -207,51 +207,50 @@ struct MobileRoot: View {
     }
 
     /// The phone's stack, tab bar and all, in the sidebar; the tab its rows open beside it, past the fold. On an iPad
-    /// the sidebar can give the tab the whole window (`SpacesNavigator.toggleSidebar`): it slides off the leading edge
-    /// at its own width, still alive (its stack, scroll position and tab bar stay), and comes back the same way. As
-    /// the Mac's split slides its sidebar (`NativeSplit`), the tab keeps the wider of its two widths for the whole
-    /// slide and only moves, the window's edge clipping the overhang: its terminal and chat lay out once a slide, not
-    /// on every frame (which resized the terminal's grid, and the server's window, sixty times a second).
+    /// the sidebar gives way to the tab (`PadSidebarForm`): folded, the rail of spaces takes its place
+    /// (`SpacesNavigator.foldSidebar`); hidden, it slides off the leading edge (`toggleSidebar`). Either way the column
+    /// stays alive at its own width (its stack and scroll position stay), under the tab. As the Mac's split slides its
+    /// sidebar (`NativeSplit`), the tab keeps the widest of its widths for the whole slide and only moves, the window's
+    /// edge clipping the overhang: its terminal and chat lay out once a slide, not on every frame (which resized the
+    /// terminal's grid, and the server's window, sixty times a second).
     private var splitView: some View {
         let columns = columns
-        let hidden = device == .pad && navigator.sidebarShownHidden
-        let leading = columns.sidebar + columns.gap
-        let wide = hidden || (device == .pad && navigator.sidebarSliding)
+        let form = device == .pad ? navigator.sidebarShownForm : .full
+        let hidden = form == .hidden
+        let leading = columns.leading(form)
+        // What the tab's width leaves before it: during a slide, the least any of its forms takes.
+        let taken = device == .pad && navigator.sidebarSliding
+            ? navigator.sidebarSlideForms.map(columns.leading).min() ?? leading : leading
+        let tab = columns.sidebar + columns.gap + columns.tab - taken
         return ZStack(alignment: .topLeading) {
-            HStack(spacing: 0) {
-                Group {
-                    if device == .pad {
-                        // The iPad's: Spaces' tree or Agents, its bar row and New space or New chat (I1–I5); no tab bar.
-                        PadSidebar(navigator: navigator, section: $section, agents: AnyView(agents),
-                                   newChat: { sheet = .newChat }, needsYou: conversations.needsYouCount,
-                                   hostActions: composition.hosts, hostViews: composition.hostViews,
-                                   content: composition.content, addHost: { sheet = .newHost }, settings: { sheet = .settings },
-                                   width: columns.sidebar)
-                    } else {
-                        stack(path: Binding(get: { navigator.splitPath.sidebar }, set: { navigator.setSidebar($0) }),
-                              titleInBar: true)
-                    }
+            if device == .pad {
+                padSidebar(columns: columns, form: form)
+            } else {
+                HStack(spacing: 0) {
+                    stack(path: Binding(get: { navigator.splitPath.sidebar }, set: { navigator.setSidebar($0) }),
+                          titleInBar: true)
+                        .frame(width: columns.sidebar)
+                        .environment(\.tabsColumnWidth, columns.sidebar)
+                        .environment(\.tabsSelectTab, { navigator.select($0) })
+                    // The hairline between the sidebar and the tab.
+                    Rectangle()
+                        .fill(Color.hairline)
+                        .frame(width: 0.5)
+                        .frame(width: columns.gap)
+                        .ignoresSafeArea()
                 }
-                    .frame(width: columns.sidebar)
-                    .mobileCompactWidth(device == .pad)
-                    .environment(\.tabsColumnWidth, columns.sidebar)
-                    .environment(\.tabsSelectTab, { navigator.select($0) })
-                // The hairline between the sidebar and the tab.
-                Rectangle()
-                    .fill(Color.hairline)
-                    .frame(width: 0.5)
-                    .frame(width: columns.gap)
-                    .ignoresSafeArea()
             }
-            .offset(x: hidden ? -leading : 0)
-            .allowsHitTesting(!hidden)
-            .accessibilityHidden(hidden)
-            detail(columns: columns, leading: leading, hidden: hidden, wide: wide)
-                .environment(\.tabsColumnWidth, wide ? columns.sidebar + columns.gap + columns.tab : columns.tab)
+            detail(leading: leading, width: tab, hidden: hidden)
+                .environment(\.tabsColumnWidth, tab)
                 .environment(\.tabsSelectTab, { navigator.select($0) })
                 .environment(\.tabsSidebarToggle, device == .pad && navigator.canToggleSidebar
                     ? TabsSidebarToggle(hidden: hidden, toggle: { navigator.toggleSidebar() }) : nil)
+            if device == .pad, navigator.canToggleSidebar, !hidden {
+                PadSidebarEdge(navigator: navigator, columns: columns)
+                    .offset(x: leading - columns.gap / 2 - PadPaneDivider.reach)
+            }
         }
+        .coordinateSpace(.named(PadSidebarEdge.space))
         .background {
             MobileFoldReader { size, fold in
                 splitSpace = size
@@ -262,19 +261,63 @@ struct MobileRoot: View {
         .modifier(ShellSheets(apply: device == .pad, sheet: $sheet, afterSheet: $afterSheet, composition: composition))
     }
 
+    /// The iPad's sidebar: the column, and over its leading edge the rail while it is folded or folding, one fading into
+    /// the other as the tab slides over the column.
+    private func padSidebar(columns: MobileSplit.Columns, form: PadSidebarForm) -> some View {
+        // Hidden, the form it left and comes back in.
+        let rail = form == .rail || (form == .hidden && navigator.sidebarRail)
+        let width = columns.leading(rail ? .rail : .full)
+        return ZStack(alignment: .topLeading) {
+            // Spaces' tree or Agents, its bar row and New space or New chat (I1–I5); no tab bar.
+            PadSidebar(navigator: navigator, section: $section, agents: AnyView(agents),
+                       newChat: { sheet = .newChat }, needsYou: conversations.needsYouCount,
+                       hostActions: composition.hosts, hostViews: composition.hostViews,
+                       content: composition.content, addHost: { composition.hosts.keys.prepare { sheet = .newHost } }, settings: { sheet = .settings },
+                       width: columns.sidebar)
+                .frame(width: columns.sidebar)
+                .mobileCompactWidth(true)
+                .environment(\.tabsColumnWidth, columns.sidebar)
+                .environment(\.tabsSelectTab, { navigator.select($0) })
+                .opacity(rail ? 0 : 1)
+                .allowsHitTesting(!rail)
+                .accessibilityHidden(rail)
+            if rail || navigator.sidebarSlideForms.contains(.rail) && navigator.sidebarSliding {
+                PadRail(navigator: navigator, showAgents: {
+                    section = .agents
+                    navigator.showSidebar(whole: true)
+                }, needsYou: conversations.needsYouCount)
+                    .frame(width: MobileSplit.padRail)
+                    .mobileCompactWidth(true)
+                    .opacity(rail ? 1 : 0)
+                    .allowsHitTesting(rail)
+                    .accessibilityHidden(!rail)
+                    .transition(.identity)
+            }
+            // The hairline between the sidebar and the tab. The rail's starts under the status bar, whose clock is wider
+            // than the rail.
+            Rectangle()
+                .fill(Color.hairline)
+                .frame(width: 0.5)
+                .ignoresSafeArea(edges: rail ? .bottom : .all)
+                .offset(x: width - columns.gap)
+        }
+        .offset(x: form == .hidden ? -width : 0)
+        .allowsHitTesting(form != .hidden)
+        .accessibilityHidden(form == .hidden)
+    }
+
     /// The detail column: on an iPad a set width, which changes only outside the slide's animation (the slide moves
-    /// it, `SpacesNavigator.toggleSidebar`); on the Duo the rest of the split's space.
-    @ViewBuilder private func detail(columns: MobileSplit.Columns, leading: CGFloat, hidden: Bool, wide: Bool) -> some View {
+    /// it, `SpacesNavigator.slideSidebar`); on the Duo the rest of the split's space.
+    @ViewBuilder private func detail(leading: CGFloat, width: CGFloat, hidden: Bool) -> some View {
         if device == .pad {
             // The strip above the tab (I1–I8) instead of the phone's header and capsule.
-            let detail = PadSplitDetail(navigator: navigator, content: composition.content, hostViews: composition.hostViews,
-                                        sidebarHidden: hidden)
-            // Across the window whatever its width: a narrower stack centred the columns.
-            detail
+            PadSplitDetail(navigator: navigator, content: composition.content, hostViews: composition.hostViews,
+                           sidebarHidden: hidden)
                 .environment(\.tabsRootTitle, section.title)
-                .frame(width: wide ? leading + columns.tab : columns.tab)
+                // Across the window whatever its width: a narrower stack centred the columns.
+                .frame(width: width)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .offset(x: hidden ? 0 : leading)
+                .offset(x: leading)
         } else {
             // The rest, not a set width: the probe measures what the columns are given, and a total wider than that
             // centred the row and clipped the sidebar's leading edge.
@@ -339,7 +382,7 @@ struct MobileRoot: View {
                     Group {
                         switch item {
                         case .spaces:
-                            SpacesRoot(navigator: navigator, hostActions: composition.hosts, addHost: { sheet = .newHost },
+                            SpacesRoot(navigator: navigator, hostActions: composition.hosts, addHost: { composition.hosts.keys.prepare { sheet = .newHost } },
                                        settings: { sheet = .settings })
                         case .agents:
                             agents
@@ -424,10 +467,12 @@ private struct ShellSheets: ViewModifier {
     @Binding var sheet: MobileSheet?
     @Binding var afterSheet: (() -> Void)?
     let composition: MobileComposition
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         if apply {
             content
+                .keyMetadata(composition.hosts.keys)
                 .coversLoops(sheet != nil)
                 .sheet(item: $sheet, onDismiss: {
                     let action = afterSheet
@@ -448,6 +493,9 @@ private struct ShellSheets: ViewModifier {
                         }
                     }
                     .tint(.dispatchPink)
+                    // The app's side as it changes: an open sheet keeps the one it was presented on, and Settings, where
+                    // Appearance is chosen, is one.
+                    .preferredColorScheme(colorScheme)
                 }
                 // Host key questions show over the app; a sheet that registers later (New host) takes them over.
                 .hostTrustPrompt()
@@ -489,7 +537,7 @@ extension View {
 
 #Preview("Spaces, first run") {
     let hosts = HostSessions.demo(empty: true)
-    MobileRoot(composition: MobileComposition(hosts: hosts, tabs: MobileTabs(activity: TabActivityStore(url: nil),
+    MobileRoot(composition: MobileComposition(hosts: hosts, tabs: MobileTabs(activity: TabActivityStore(),
                                                                              defaults: UserDefaults(suiteName: "preview")!)))
         .environment(hosts)
 }

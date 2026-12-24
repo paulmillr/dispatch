@@ -1,0 +1,21 @@
+[package]
+name = "dispatch-protocol-ssp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+observe = []
+
+[[bench]]
+name = "bench"
+path = "benches/bench.rs"
+harness = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

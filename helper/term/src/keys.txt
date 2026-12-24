@@ -1,0 +1,1275 @@
+fkey arrow_up 1 1 any any any %1B[1;2A -
+fkey arrow_up 4 1 any any any %1B[1;3A -
+fkey arrow_up 5 1 any any any %1B[1;4A -
+fkey arrow_up 2 1 any any any %1B[1;5A -
+fkey arrow_up 3 1 any any any %1B[1;6A -
+fkey arrow_up 6 1 any any any %1B[1;7A -
+fkey arrow_up 7 1 any any any %1B[1;8A -
+fkey arrow_up 8 1 any any any %1B[1;9A -
+fkey arrow_up 9 1 any any any %1B[1;10A -
+fkey arrow_up 12 1 any any any %1B[1;11A -
+fkey arrow_up 13 1 any any any %1B[1;12A -
+fkey arrow_up 10 1 any any any %1B[1;13A -
+fkey arrow_up 11 1 any any any %1B[1;14A -
+fkey arrow_up 14 1 any any any %1B[1;15A -
+fkey arrow_up 15 1 any any any %1B[1;16A -
+fkey arrow_up 0 1 normal any any %1B[A -
+fkey arrow_up 0 1 application any any %1BOA -
+fkey arrow_down 1 1 any any any %1B[1;2B -
+fkey arrow_down 4 1 any any any %1B[1;3B -
+fkey arrow_down 5 1 any any any %1B[1;4B -
+fkey arrow_down 2 1 any any any %1B[1;5B -
+fkey arrow_down 3 1 any any any %1B[1;6B -
+fkey arrow_down 6 1 any any any %1B[1;7B -
+fkey arrow_down 7 1 any any any %1B[1;8B -
+fkey arrow_down 8 1 any any any %1B[1;9B -
+fkey arrow_down 9 1 any any any %1B[1;10B -
+fkey arrow_down 12 1 any any any %1B[1;11B -
+fkey arrow_down 13 1 any any any %1B[1;12B -
+fkey arrow_down 10 1 any any any %1B[1;13B -
+fkey arrow_down 11 1 any any any %1B[1;14B -
+fkey arrow_down 14 1 any any any %1B[1;15B -
+fkey arrow_down 15 1 any any any %1B[1;16B -
+fkey arrow_down 0 1 normal any any %1B[B -
+fkey arrow_down 0 1 application any any %1BOB -
+fkey arrow_right 1 1 any any any %1B[1;2C -
+fkey arrow_right 4 1 any any any %1B[1;3C -
+fkey arrow_right 5 1 any any any %1B[1;4C -
+fkey arrow_right 2 1 any any any %1B[1;5C -
+fkey arrow_right 3 1 any any any %1B[1;6C -
+fkey arrow_right 6 1 any any any %1B[1;7C -
+fkey arrow_right 7 1 any any any %1B[1;8C -
+fkey arrow_right 8 1 any any any %1B[1;9C -
+fkey arrow_right 9 1 any any any %1B[1;10C -
+fkey arrow_right 12 1 any any any %1B[1;11C -
+fkey arrow_right 13 1 any any any %1B[1;12C -
+fkey arrow_right 10 1 any any any %1B[1;13C -
+fkey arrow_right 11 1 any any any %1B[1;14C -
+fkey arrow_right 14 1 any any any %1B[1;15C -
+fkey arrow_right 15 1 any any any %1B[1;16C -
+fkey arrow_right 0 1 normal any any %1B[C -
+fkey arrow_right 0 1 application any any %1BOC -
+fkey arrow_left 1 1 any any any %1B[1;2D -
+fkey arrow_left 4 1 any any any %1B[1;3D -
+fkey arrow_left 5 1 any any any %1B[1;4D -
+fkey arrow_left 2 1 any any any %1B[1;5D -
+fkey arrow_left 3 1 any any any %1B[1;6D -
+fkey arrow_left 6 1 any any any %1B[1;7D -
+fkey arrow_left 7 1 any any any %1B[1;8D -
+fkey arrow_left 8 1 any any any %1B[1;9D -
+fkey arrow_left 9 1 any any any %1B[1;10D -
+fkey arrow_left 12 1 any any any %1B[1;11D -
+fkey arrow_left 13 1 any any any %1B[1;12D -
+fkey arrow_left 10 1 any any any %1B[1;13D -
+fkey arrow_left 11 1 any any any %1B[1;14D -
+fkey arrow_left 14 1 any any any %1B[1;15D -
+fkey arrow_left 15 1 any any any %1B[1;16D -
+fkey arrow_left 0 1 normal any any %1B[D -
+fkey arrow_left 0 1 application any any %1BOD -
+fkey home 1 1 any any any %1B[1;2H -
+fkey home 4 1 any any any %1B[1;3H -
+fkey home 5 1 any any any %1B[1;4H -
+fkey home 2 1 any any any %1B[1;5H -
+fkey home 3 1 any any any %1B[1;6H -
+fkey home 6 1 any any any %1B[1;7H -
+fkey home 7 1 any any any %1B[1;8H -
+fkey home 8 1 any any any %1B[1;9H -
+fkey home 9 1 any any any %1B[1;10H -
+fkey home 12 1 any any any %1B[1;11H -
+fkey home 13 1 any any any %1B[1;12H -
+fkey home 10 1 any any any %1B[1;13H -
+fkey home 11 1 any any any %1B[1;14H -
+fkey home 14 1 any any any %1B[1;15H -
+fkey home 15 1 any any any %1B[1;16H -
+fkey home 0 1 normal any any %1B[H -
+fkey home 0 1 application any any %1BOH -
+fkey end 1 1 any any any %1B[1;2F -
+fkey end 4 1 any any any %1B[1;3F -
+fkey end 5 1 any any any %1B[1;4F -
+fkey end 2 1 any any any %1B[1;5F -
+fkey end 3 1 any any any %1B[1;6F -
+fkey end 6 1 any any any %1B[1;7F -
+fkey end 7 1 any any any %1B[1;8F -
+fkey end 8 1 any any any %1B[1;9F -
+fkey end 9 1 any any any %1B[1;10F -
+fkey end 12 1 any any any %1B[1;11F -
+fkey end 13 1 any any any %1B[1;12F -
+fkey end 10 1 any any any %1B[1;13F -
+fkey end 11 1 any any any %1B[1;14F -
+fkey end 14 1 any any any %1B[1;15F -
+fkey end 15 1 any any any %1B[1;16F -
+fkey end 0 1 normal any any %1B[F -
+fkey end 0 1 application any any %1BOF -
+fkey insert 1 1 any any any %1B[2;2~ -
+fkey insert 4 1 any any any %1B[2;3~ -
+fkey insert 5 1 any any any %1B[2;4~ -
+fkey insert 2 1 any any any %1B[2;5~ -
+fkey insert 3 1 any any any %1B[2;6~ -
+fkey insert 6 1 any any any %1B[2;7~ -
+fkey insert 7 1 any any any %1B[2;8~ -
+fkey insert 8 1 any any any %1B[2;9~ -
+fkey insert 9 1 any any any %1B[2;10~ -
+fkey insert 12 1 any any any %1B[2;11~ -
+fkey insert 13 1 any any any %1B[2;12~ -
+fkey insert 10 1 any any any %1B[2;13~ -
+fkey insert 11 1 any any any %1B[2;14~ -
+fkey insert 14 1 any any any %1B[2;15~ -
+fkey insert 15 1 any any any %1B[2;16~ -
+fkey insert 0 1 any any any %1B[2~ -
+fkey delete 1 1 any any any %1B[3;2~ -
+fkey delete 4 1 any any any %1B[3;3~ -
+fkey delete 5 1 any any any %1B[3;4~ -
+fkey delete 2 1 any any any %1B[3;5~ -
+fkey delete 3 1 any any any %1B[3;6~ -
+fkey delete 6 1 any any any %1B[3;7~ -
+fkey delete 7 1 any any any %1B[3;8~ -
+fkey delete 8 1 any any any %1B[3;9~ -
+fkey delete 9 1 any any any %1B[3;10~ -
+fkey delete 12 1 any any any %1B[3;11~ -
+fkey delete 13 1 any any any %1B[3;12~ -
+fkey delete 10 1 any any any %1B[3;13~ -
+fkey delete 11 1 any any any %1B[3;14~ -
+fkey delete 14 1 any any any %1B[3;15~ -
+fkey delete 15 1 any any any %1B[3;16~ -
+fkey delete 0 1 any any any %1B[3~ -
+fkey page_up 1 1 any any any %1B[5;2~ -
+fkey page_up 4 1 any any any %1B[5;3~ -
+fkey page_up 5 1 any any any %1B[5;4~ -
+fkey page_up 2 1 any any any %1B[5;5~ -
+fkey page_up 3 1 any any any %1B[5;6~ -
+fkey page_up 6 1 any any any %1B[5;7~ -
+fkey page_up 7 1 any any any %1B[5;8~ -
+fkey page_up 8 1 any any any %1B[5;9~ -
+fkey page_up 9 1 any any any %1B[5;10~ -
+fkey page_up 12 1 any any any %1B[5;11~ -
+fkey page_up 13 1 any any any %1B[5;12~ -
+fkey page_up 10 1 any any any %1B[5;13~ -
+fkey page_up 11 1 any any any %1B[5;14~ -
+fkey page_up 14 1 any any any %1B[5;15~ -
+fkey page_up 15 1 any any any %1B[5;16~ -
+fkey page_up 0 1 any any any %1B[5~ -
+fkey page_down 1 1 any any any %1B[6;2~ -
+fkey page_down 4 1 any any any %1B[6;3~ -
+fkey page_down 5 1 any any any %1B[6;4~ -
+fkey page_down 2 1 any any any %1B[6;5~ -
+fkey page_down 3 1 any any any %1B[6;6~ -
+fkey page_down 6 1 any any any %1B[6;7~ -
+fkey page_down 7 1 any any any %1B[6;8~ -
+fkey page_down 8 1 any any any %1B[6;9~ -
+fkey page_down 9 1 any any any %1B[6;10~ -
+fkey page_down 12 1 any any any %1B[6;11~ -
+fkey page_down 13 1 any any any %1B[6;12~ -
+fkey page_down 10 1 any any any %1B[6;13~ -
+fkey page_down 11 1 any any any %1B[6;14~ -
+fkey page_down 14 1 any any any %1B[6;15~ -
+fkey page_down 15 1 any any any %1B[6;16~ -
+fkey page_down 0 1 any any any %1B[6~ -
+fkey help 1 1 any any any %1B[28;2~ -
+fkey help 4 1 any any any %1B[28;3~ -
+fkey help 5 1 any any any %1B[28;4~ -
+fkey help 2 1 any any any %1B[28;5~ -
+fkey help 3 1 any any any %1B[28;6~ -
+fkey help 6 1 any any any %1B[28;7~ -
+fkey help 7 1 any any any %1B[28;8~ -
+fkey help 8 1 any any any %1B[28;9~ -
+fkey help 9 1 any any any %1B[28;10~ -
+fkey help 12 1 any any any %1B[28;11~ -
+fkey help 13 1 any any any %1B[28;12~ -
+fkey help 10 1 any any any %1B[28;13~ -
+fkey help 11 1 any any any %1B[28;14~ -
+fkey help 14 1 any any any %1B[28;15~ -
+fkey help 15 1 any any any %1B[28;16~ -
+fkey help 0 1 any any any %1B[28~ -
+fkey context_menu 1 1 any any any %1B[29;2~ -
+fkey context_menu 4 1 any any any %1B[29;3~ -
+fkey context_menu 5 1 any any any %1B[29;4~ -
+fkey context_menu 2 1 any any any %1B[29;5~ -
+fkey context_menu 3 1 any any any %1B[29;6~ -
+fkey context_menu 6 1 any any any %1B[29;7~ -
+fkey context_menu 7 1 any any any %1B[29;8~ -
+fkey context_menu 8 1 any any any %1B[29;9~ -
+fkey context_menu 9 1 any any any %1B[29;10~ -
+fkey context_menu 12 1 any any any %1B[29;11~ -
+fkey context_menu 13 1 any any any %1B[29;12~ -
+fkey context_menu 10 1 any any any %1B[29;13~ -
+fkey context_menu 11 1 any any any %1B[29;14~ -
+fkey context_menu 14 1 any any any %1B[29;15~ -
+fkey context_menu 15 1 any any any %1B[29;16~ -
+fkey context_menu 0 1 any any any %1B[29~ -
+fkey f1 1 1 any any any %1B[1;2P -
+fkey f1 4 1 any any any %1B[1;3P -
+fkey f1 5 1 any any any %1B[1;4P -
+fkey f1 2 1 any any any %1B[1;5P -
+fkey f1 3 1 any any any %1B[1;6P -
+fkey f1 6 1 any any any %1B[1;7P -
+fkey f1 7 1 any any any %1B[1;8P -
+fkey f1 8 1 any any any %1B[1;9P -
+fkey f1 9 1 any any any %1B[1;10P -
+fkey f1 12 1 any any any %1B[1;11P -
+fkey f1 13 1 any any any %1B[1;12P -
+fkey f1 10 1 any any any %1B[1;13P -
+fkey f1 11 1 any any any %1B[1;14P -
+fkey f1 14 1 any any any %1B[1;15P -
+fkey f1 15 1 any any any %1B[1;16P -
+fkey f1 0 1 any any any %1BOP -
+fkey f2 1 1 any any any %1B[1;2Q -
+fkey f2 4 1 any any any %1B[1;3Q -
+fkey f2 5 1 any any any %1B[1;4Q -
+fkey f2 2 1 any any any %1B[1;5Q -
+fkey f2 3 1 any any any %1B[1;6Q -
+fkey f2 6 1 any any any %1B[1;7Q -
+fkey f2 7 1 any any any %1B[1;8Q -
+fkey f2 8 1 any any any %1B[1;9Q -
+fkey f2 9 1 any any any %1B[1;10Q -
+fkey f2 12 1 any any any %1B[1;11Q -
+fkey f2 13 1 any any any %1B[1;12Q -
+fkey f2 10 1 any any any %1B[1;13Q -
+fkey f2 11 1 any any any %1B[1;14Q -
+fkey f2 14 1 any any any %1B[1;15Q -
+fkey f2 15 1 any any any %1B[1;16Q -
+fkey f2 0 1 any any any %1BOQ -
+fkey f3 1 1 any any any %1B[13;2~ -
+fkey f3 4 1 any any any %1B[13;3~ -
+fkey f3 5 1 any any any %1B[13;4~ -
+fkey f3 2 1 any any any %1B[13;5~ -
+fkey f3 3 1 any any any %1B[13;6~ -
+fkey f3 6 1 any any any %1B[13;7~ -
+fkey f3 7 1 any any any %1B[13;8~ -
+fkey f3 8 1 any any any %1B[13;9~ -
+fkey f3 9 1 any any any %1B[13;10~ -
+fkey f3 12 1 any any any %1B[13;11~ -
+fkey f3 13 1 any any any %1B[13;12~ -
+fkey f3 10 1 any any any %1B[13;13~ -
+fkey f3 11 1 any any any %1B[13;14~ -
+fkey f3 14 1 any any any %1B[13;15~ -
+fkey f3 15 1 any any any %1B[13;16~ -
+fkey f3 0 1 any any any %1BOR -
+fkey f4 1 1 any any any %1B[1;2S -
+fkey f4 4 1 any any any %1B[1;3S -
+fkey f4 5 1 any any any %1B[1;4S -
+fkey f4 2 1 any any any %1B[1;5S -
+fkey f4 3 1 any any any %1B[1;6S -
+fkey f4 6 1 any any any %1B[1;7S -
+fkey f4 7 1 any any any %1B[1;8S -
+fkey f4 8 1 any any any %1B[1;9S -
+fkey f4 9 1 any any any %1B[1;10S -
+fkey f4 12 1 any any any %1B[1;11S -
+fkey f4 13 1 any any any %1B[1;12S -
+fkey f4 10 1 any any any %1B[1;13S -
+fkey f4 11 1 any any any %1B[1;14S -
+fkey f4 14 1 any any any %1B[1;15S -
+fkey f4 15 1 any any any %1B[1;16S -
+fkey f4 0 1 any any any %1BOS -
+fkey f5 1 1 any any any %1B[15;2~ -
+fkey f5 4 1 any any any %1B[15;3~ -
+fkey f5 5 1 any any any %1B[15;4~ -
+fkey f5 2 1 any any any %1B[15;5~ -
+fkey f5 3 1 any any any %1B[15;6~ -
+fkey f5 6 1 any any any %1B[15;7~ -
+fkey f5 7 1 any any any %1B[15;8~ -
+fkey f5 8 1 any any any %1B[15;9~ -
+fkey f5 9 1 any any any %1B[15;10~ -
+fkey f5 12 1 any any any %1B[15;11~ -
+fkey f5 13 1 any any any %1B[15;12~ -
+fkey f5 10 1 any any any %1B[15;13~ -
+fkey f5 11 1 any any any %1B[15;14~ -
+fkey f5 14 1 any any any %1B[15;15~ -
+fkey f5 15 1 any any any %1B[15;16~ -
+fkey f5 0 1 any any any %1B[15~ -
+fkey f6 1 1 any any any %1B[17;2~ -
+fkey f6 4 1 any any any %1B[17;3~ -
+fkey f6 5 1 any any any %1B[17;4~ -
+fkey f6 2 1 any any any %1B[17;5~ -
+fkey f6 3 1 any any any %1B[17;6~ -
+fkey f6 6 1 any any any %1B[17;7~ -
+fkey f6 7 1 any any any %1B[17;8~ -
+fkey f6 8 1 any any any %1B[17;9~ -
+fkey f6 9 1 any any any %1B[17;10~ -
+fkey f6 12 1 any any any %1B[17;11~ -
+fkey f6 13 1 any any any %1B[17;12~ -
+fkey f6 10 1 any any any %1B[17;13~ -
+fkey f6 11 1 any any any %1B[17;14~ -
+fkey f6 14 1 any any any %1B[17;15~ -
+fkey f6 15 1 any any any %1B[17;16~ -
+fkey f6 0 1 any any any %1B[17~ -
+fkey f7 1 1 any any any %1B[18;2~ -
+fkey f7 4 1 any any any %1B[18;3~ -
+fkey f7 5 1 any any any %1B[18;4~ -
+fkey f7 2 1 any any any %1B[18;5~ -
+fkey f7 3 1 any any any %1B[18;6~ -
+fkey f7 6 1 any any any %1B[18;7~ -
+fkey f7 7 1 any any any %1B[18;8~ -
+fkey f7 8 1 any any any %1B[18;9~ -
+fkey f7 9 1 any any any %1B[18;10~ -
+fkey f7 12 1 any any any %1B[18;11~ -
+fkey f7 13 1 any any any %1B[18;12~ -
+fkey f7 10 1 any any any %1B[18;13~ -
+fkey f7 11 1 any any any %1B[18;14~ -
+fkey f7 14 1 any any any %1B[18;15~ -
+fkey f7 15 1 any any any %1B[18;16~ -
+fkey f7 0 1 any any any %1B[18~ -
+fkey f8 1 1 any any any %1B[19;2~ -
+fkey f8 4 1 any any any %1B[19;3~ -
+fkey f8 5 1 any any any %1B[19;4~ -
+fkey f8 2 1 any any any %1B[19;5~ -
+fkey f8 3 1 any any any %1B[19;6~ -
+fkey f8 6 1 any any any %1B[19;7~ -
+fkey f8 7 1 any any any %1B[19;8~ -
+fkey f8 8 1 any any any %1B[19;9~ -
+fkey f8 9 1 any any any %1B[19;10~ -
+fkey f8 12 1 any any any %1B[19;11~ -
+fkey f8 13 1 any any any %1B[19;12~ -
+fkey f8 10 1 any any any %1B[19;13~ -
+fkey f8 11 1 any any any %1B[19;14~ -
+fkey f8 14 1 any any any %1B[19;15~ -
+fkey f8 15 1 any any any %1B[19;16~ -
+fkey f8 0 1 any any any %1B[19~ -
+fkey f9 1 1 any any any %1B[20;2~ -
+fkey f9 4 1 any any any %1B[20;3~ -
+fkey f9 5 1 any any any %1B[20;4~ -
+fkey f9 2 1 any any any %1B[20;5~ -
+fkey f9 3 1 any any any %1B[20;6~ -
+fkey f9 6 1 any any any %1B[20;7~ -
+fkey f9 7 1 any any any %1B[20;8~ -
+fkey f9 8 1 any any any %1B[20;9~ -
+fkey f9 9 1 any any any %1B[20;10~ -
+fkey f9 12 1 any any any %1B[20;11~ -
+fkey f9 13 1 any any any %1B[20;12~ -
+fkey f9 10 1 any any any %1B[20;13~ -
+fkey f9 11 1 any any any %1B[20;14~ -
+fkey f9 14 1 any any any %1B[20;15~ -
+fkey f9 15 1 any any any %1B[20;16~ -
+fkey f9 0 1 any any any %1B[20~ -
+fkey f10 1 1 any any any %1B[21;2~ -
+fkey f10 4 1 any any any %1B[21;3~ -
+fkey f10 5 1 any any any %1B[21;4~ -
+fkey f10 2 1 any any any %1B[21;5~ -
+fkey f10 3 1 any any any %1B[21;6~ -
+fkey f10 6 1 any any any %1B[21;7~ -
+fkey f10 7 1 any any any %1B[21;8~ -
+fkey f10 8 1 any any any %1B[21;9~ -
+fkey f10 9 1 any any any %1B[21;10~ -
+fkey f10 12 1 any any any %1B[21;11~ -
+fkey f10 13 1 any any any %1B[21;12~ -
+fkey f10 10 1 any any any %1B[21;13~ -
+fkey f10 11 1 any any any %1B[21;14~ -
+fkey f10 14 1 any any any %1B[21;15~ -
+fkey f10 15 1 any any any %1B[21;16~ -
+fkey f10 0 1 any any any %1B[21~ -
+fkey f11 1 1 any any any %1B[23;2~ -
+fkey f11 4 1 any any any %1B[23;3~ -
+fkey f11 5 1 any any any %1B[23;4~ -
+fkey f11 2 1 any any any %1B[23;5~ -
+fkey f11 3 1 any any any %1B[23;6~ -
+fkey f11 6 1 any any any %1B[23;7~ -
+fkey f11 7 1 any any any %1B[23;8~ -
+fkey f11 8 1 any any any %1B[23;9~ -
+fkey f11 9 1 any any any %1B[23;10~ -
+fkey f11 12 1 any any any %1B[23;11~ -
+fkey f11 13 1 any any any %1B[23;12~ -
+fkey f11 10 1 any any any %1B[23;13~ -
+fkey f11 11 1 any any any %1B[23;14~ -
+fkey f11 14 1 any any any %1B[23;15~ -
+fkey f11 15 1 any any any %1B[23;16~ -
+fkey f11 0 1 any any any %1B[23~ -
+fkey f12 1 1 any any any %1B[24;2~ -
+fkey f12 4 1 any any any %1B[24;3~ -
+fkey f12 5 1 any any any %1B[24;4~ -
+fkey f12 2 1 any any any %1B[24;5~ -
+fkey f12 3 1 any any any %1B[24;6~ -
+fkey f12 6 1 any any any %1B[24;7~ -
+fkey f12 7 1 any any any %1B[24;8~ -
+fkey f12 8 1 any any any %1B[24;9~ -
+fkey f12 9 1 any any any %1B[24;10~ -
+fkey f12 12 1 any any any %1B[24;11~ -
+fkey f12 13 1 any any any %1B[24;12~ -
+fkey f12 10 1 any any any %1B[24;13~ -
+fkey f12 11 1 any any any %1B[24;14~ -
+fkey f12 14 1 any any any %1B[24;15~ -
+fkey f12 15 1 any any any %1B[24;16~ -
+fkey f12 0 1 any any any %1B[24~ -
+fkey f13 1 1 any any any %1B[25;2~ -
+fkey f13 4 1 any any any %1B[25;3~ -
+fkey f13 5 1 any any any %1B[25;4~ -
+fkey f13 2 1 any any any %1B[25;5~ -
+fkey f13 3 1 any any any %1B[25;6~ -
+fkey f13 6 1 any any any %1B[25;7~ -
+fkey f13 7 1 any any any %1B[25;8~ -
+fkey f13 8 1 any any any %1B[25;9~ -
+fkey f13 9 1 any any any %1B[25;10~ -
+fkey f13 12 1 any any any %1B[25;11~ -
+fkey f13 13 1 any any any %1B[25;12~ -
+fkey f13 10 1 any any any %1B[25;13~ -
+fkey f13 11 1 any any any %1B[25;14~ -
+fkey f13 14 1 any any any %1B[25;15~ -
+fkey f13 15 1 any any any %1B[25;16~ -
+fkey f13 0 1 any any any %1B[25~ -
+fkey f14 1 1 any any any %1B[26;2~ -
+fkey f14 4 1 any any any %1B[26;3~ -
+fkey f14 5 1 any any any %1B[26;4~ -
+fkey f14 2 1 any any any %1B[26;5~ -
+fkey f14 3 1 any any any %1B[26;6~ -
+fkey f14 6 1 any any any %1B[26;7~ -
+fkey f14 7 1 any any any %1B[26;8~ -
+fkey f14 8 1 any any any %1B[26;9~ -
+fkey f14 9 1 any any any %1B[26;10~ -
+fkey f14 12 1 any any any %1B[26;11~ -
+fkey f14 13 1 any any any %1B[26;12~ -
+fkey f14 10 1 any any any %1B[26;13~ -
+fkey f14 11 1 any any any %1B[26;14~ -
+fkey f14 14 1 any any any %1B[26;15~ -
+fkey f14 15 1 any any any %1B[26;16~ -
+fkey f14 0 1 any any any %1B[26~ -
+fkey f15 1 1 any any any %1B[28;2~ -
+fkey f15 4 1 any any any %1B[28;3~ -
+fkey f15 5 1 any any any %1B[28;4~ -
+fkey f15 2 1 any any any %1B[28;5~ -
+fkey f15 3 1 any any any %1B[28;6~ -
+fkey f15 6 1 any any any %1B[28;7~ -
+fkey f15 7 1 any any any %1B[28;8~ -
+fkey f15 8 1 any any any %1B[28;9~ -
+fkey f15 9 1 any any any %1B[28;10~ -
+fkey f15 12 1 any any any %1B[28;11~ -
+fkey f15 13 1 any any any %1B[28;12~ -
+fkey f15 10 1 any any any %1B[28;13~ -
+fkey f15 11 1 any any any %1B[28;14~ -
+fkey f15 14 1 any any any %1B[28;15~ -
+fkey f15 15 1 any any any %1B[28;16~ -
+fkey f15 0 1 any any any %1B[28~ -
+fkey f16 1 1 any any any %1B[29;2~ -
+fkey f16 4 1 any any any %1B[29;3~ -
+fkey f16 5 1 any any any %1B[29;4~ -
+fkey f16 2 1 any any any %1B[29;5~ -
+fkey f16 3 1 any any any %1B[29;6~ -
+fkey f16 6 1 any any any %1B[29;7~ -
+fkey f16 7 1 any any any %1B[29;8~ -
+fkey f16 8 1 any any any %1B[29;9~ -
+fkey f16 9 1 any any any %1B[29;10~ -
+fkey f16 12 1 any any any %1B[29;11~ -
+fkey f16 13 1 any any any %1B[29;12~ -
+fkey f16 10 1 any any any %1B[29;13~ -
+fkey f16 11 1 any any any %1B[29;14~ -
+fkey f16 14 1 any any any %1B[29;15~ -
+fkey f16 15 1 any any any %1B[29;16~ -
+fkey f16 0 1 any any any %1B[29~ -
+fkey f17 1 1 any any any %1B[31;2~ -
+fkey f17 4 1 any any any %1B[31;3~ -
+fkey f17 5 1 any any any %1B[31;4~ -
+fkey f17 2 1 any any any %1B[31;5~ -
+fkey f17 3 1 any any any %1B[31;6~ -
+fkey f17 6 1 any any any %1B[31;7~ -
+fkey f17 7 1 any any any %1B[31;8~ -
+fkey f17 8 1 any any any %1B[31;9~ -
+fkey f17 9 1 any any any %1B[31;10~ -
+fkey f17 12 1 any any any %1B[31;11~ -
+fkey f17 13 1 any any any %1B[31;12~ -
+fkey f17 10 1 any any any %1B[31;13~ -
+fkey f17 11 1 any any any %1B[31;14~ -
+fkey f17 14 1 any any any %1B[31;15~ -
+fkey f17 15 1 any any any %1B[31;16~ -
+fkey f17 0 1 any any any %1B[31~ -
+fkey f18 1 1 any any any %1B[32;2~ -
+fkey f18 4 1 any any any %1B[32;3~ -
+fkey f18 5 1 any any any %1B[32;4~ -
+fkey f18 2 1 any any any %1B[32;5~ -
+fkey f18 3 1 any any any %1B[32;6~ -
+fkey f18 6 1 any any any %1B[32;7~ -
+fkey f18 7 1 any any any %1B[32;8~ -
+fkey f18 8 1 any any any %1B[32;9~ -
+fkey f18 9 1 any any any %1B[32;10~ -
+fkey f18 12 1 any any any %1B[32;11~ -
+fkey f18 13 1 any any any %1B[32;12~ -
+fkey f18 10 1 any any any %1B[32;13~ -
+fkey f18 11 1 any any any %1B[32;14~ -
+fkey f18 14 1 any any any %1B[32;15~ -
+fkey f18 15 1 any any any %1B[32;16~ -
+fkey f18 0 1 any any any %1B[32~ -
+fkey f19 1 1 any any any %1B[33;2~ -
+fkey f19 4 1 any any any %1B[33;3~ -
+fkey f19 5 1 any any any %1B[33;4~ -
+fkey f19 2 1 any any any %1B[33;5~ -
+fkey f19 3 1 any any any %1B[33;6~ -
+fkey f19 6 1 any any any %1B[33;7~ -
+fkey f19 7 1 any any any %1B[33;8~ -
+fkey f19 8 1 any any any %1B[33;9~ -
+fkey f19 9 1 any any any %1B[33;10~ -
+fkey f19 12 1 any any any %1B[33;11~ -
+fkey f19 13 1 any any any %1B[33;12~ -
+fkey f19 10 1 any any any %1B[33;13~ -
+fkey f19 11 1 any any any %1B[33;14~ -
+fkey f19 14 1 any any any %1B[33;15~ -
+fkey f19 15 1 any any any %1B[33;16~ -
+fkey f19 0 1 any any any %1B[33~ -
+fkey f20 1 1 any any any %1B[34;2~ -
+fkey f20 4 1 any any any %1B[34;3~ -
+fkey f20 5 1 any any any %1B[34;4~ -
+fkey f20 2 1 any any any %1B[34;5~ -
+fkey f20 3 1 any any any %1B[34;6~ -
+fkey f20 6 1 any any any %1B[34;7~ -
+fkey f20 7 1 any any any %1B[34;8~ -
+fkey f20 8 1 any any any %1B[34;9~ -
+fkey f20 9 1 any any any %1B[34;10~ -
+fkey f20 12 1 any any any %1B[34;11~ -
+fkey f20 13 1 any any any %1B[34;12~ -
+fkey f20 10 1 any any any %1B[34;13~ -
+fkey f20 11 1 any any any %1B[34;14~ -
+fkey f20 14 1 any any any %1B[34;15~ -
+fkey f20 15 1 any any any %1B[34;16~ -
+fkey f20 0 1 any any any %1B[34~ -
+fkey f21 1 1 any any any %1B[42;2~ -
+fkey f21 4 1 any any any %1B[42;3~ -
+fkey f21 5 1 any any any %1B[42;4~ -
+fkey f21 2 1 any any any %1B[42;5~ -
+fkey f21 3 1 any any any %1B[42;6~ -
+fkey f21 6 1 any any any %1B[42;7~ -
+fkey f21 7 1 any any any %1B[42;8~ -
+fkey f21 8 1 any any any %1B[42;9~ -
+fkey f21 9 1 any any any %1B[42;10~ -
+fkey f21 12 1 any any any %1B[42;11~ -
+fkey f21 13 1 any any any %1B[42;12~ -
+fkey f21 10 1 any any any %1B[42;13~ -
+fkey f21 11 1 any any any %1B[42;14~ -
+fkey f21 14 1 any any any %1B[42;15~ -
+fkey f21 15 1 any any any %1B[42;16~ -
+fkey f21 0 1 any any any %1B[42~ -
+fkey f22 1 1 any any any %1B[43;2~ -
+fkey f22 4 1 any any any %1B[43;3~ -
+fkey f22 5 1 any any any %1B[43;4~ -
+fkey f22 2 1 any any any %1B[43;5~ -
+fkey f22 3 1 any any any %1B[43;6~ -
+fkey f22 6 1 any any any %1B[43;7~ -
+fkey f22 7 1 any any any %1B[43;8~ -
+fkey f22 8 1 any any any %1B[43;9~ -
+fkey f22 9 1 any any any %1B[43;10~ -
+fkey f22 12 1 any any any %1B[43;11~ -
+fkey f22 13 1 any any any %1B[43;12~ -
+fkey f22 10 1 any any any %1B[43;13~ -
+fkey f22 11 1 any any any %1B[43;14~ -
+fkey f22 14 1 any any any %1B[43;15~ -
+fkey f22 15 1 any any any %1B[43;16~ -
+fkey f22 0 1 any any any %1B[43~ -
+fkey f23 1 1 any any any %1B[44;2~ -
+fkey f23 4 1 any any any %1B[44;3~ -
+fkey f23 5 1 any any any %1B[44;4~ -
+fkey f23 2 1 any any any %1B[44;5~ -
+fkey f23 3 1 any any any %1B[44;6~ -
+fkey f23 6 1 any any any %1B[44;7~ -
+fkey f23 7 1 any any any %1B[44;8~ -
+fkey f23 8 1 any any any %1B[44;9~ -
+fkey f23 9 1 any any any %1B[44;10~ -
+fkey f23 12 1 any any any %1B[44;11~ -
+fkey f23 13 1 any any any %1B[44;12~ -
+fkey f23 10 1 any any any %1B[44;13~ -
+fkey f23 11 1 any any any %1B[44;14~ -
+fkey f23 14 1 any any any %1B[44;15~ -
+fkey f23 15 1 any any any %1B[44;16~ -
+fkey f23 0 1 any any any %1B[44~ -
+fkey f24 1 1 any any any %1B[45;2~ -
+fkey f24 4 1 any any any %1B[45;3~ -
+fkey f24 5 1 any any any %1B[45;4~ -
+fkey f24 2 1 any any any %1B[45;5~ -
+fkey f24 3 1 any any any %1B[45;6~ -
+fkey f24 6 1 any any any %1B[45;7~ -
+fkey f24 7 1 any any any %1B[45;8~ -
+fkey f24 8 1 any any any %1B[45;9~ -
+fkey f24 9 1 any any any %1B[45;10~ -
+fkey f24 12 1 any any any %1B[45;11~ -
+fkey f24 13 1 any any any %1B[45;12~ -
+fkey f24 10 1 any any any %1B[45;13~ -
+fkey f24 11 1 any any any %1B[45;14~ -
+fkey f24 14 1 any any any %1B[45;15~ -
+fkey f24 15 1 any any any %1B[45;16~ -
+fkey f24 0 1 any any any %1B[45~ -
+fkey f25 1 1 any any any %1B[46;2~ -
+fkey f25 4 1 any any any %1B[46;3~ -
+fkey f25 5 1 any any any %1B[46;4~ -
+fkey f25 2 1 any any any %1B[46;5~ -
+fkey f25 3 1 any any any %1B[46;6~ -
+fkey f25 6 1 any any any %1B[46;7~ -
+fkey f25 7 1 any any any %1B[46;8~ -
+fkey f25 8 1 any any any %1B[46;9~ -
+fkey f25 9 1 any any any %1B[46;10~ -
+fkey f25 12 1 any any any %1B[46;11~ -
+fkey f25 13 1 any any any %1B[46;12~ -
+fkey f25 10 1 any any any %1B[46;13~ -
+fkey f25 11 1 any any any %1B[46;14~ -
+fkey f25 14 1 any any any %1B[46;15~ -
+fkey f25 15 1 any any any %1B[46;16~ -
+fkey f25 0 1 any any any %1B[46~ -
+fkey numpad_0 0 0 any application any %1BOp -
+fkey numpad_0 1 1 any application any %1BO2p -
+fkey numpad_0 4 1 any application any %1BO3p -
+fkey numpad_0 5 1 any application any %1BO4p -
+fkey numpad_0 2 1 any application any %1BO5p -
+fkey numpad_0 3 1 any application any %1BO6p -
+fkey numpad_0 6 1 any application any %1BO7p -
+fkey numpad_0 7 1 any application any %1BO8p -
+fkey numpad_0 8 1 any application any %1BO9p -
+fkey numpad_0 9 1 any application any %1BO10p -
+fkey numpad_0 12 1 any application any %1BO11p -
+fkey numpad_0 13 1 any application any %1BO12p -
+fkey numpad_0 10 1 any application any %1BO13p -
+fkey numpad_0 11 1 any application any %1BO14p -
+fkey numpad_0 14 1 any application any %1BO15p -
+fkey numpad_0 15 1 any application any %1BO16p -
+fkey numpad_0 0 1 any normal any 0 -
+fkey numpad_1 0 0 any application any %1BOq -
+fkey numpad_1 1 1 any application any %1BO2q -
+fkey numpad_1 4 1 any application any %1BO3q -
+fkey numpad_1 5 1 any application any %1BO4q -
+fkey numpad_1 2 1 any application any %1BO5q -
+fkey numpad_1 3 1 any application any %1BO6q -
+fkey numpad_1 6 1 any application any %1BO7q -
+fkey numpad_1 7 1 any application any %1BO8q -
+fkey numpad_1 8 1 any application any %1BO9q -
+fkey numpad_1 9 1 any application any %1BO10q -
+fkey numpad_1 12 1 any application any %1BO11q -
+fkey numpad_1 13 1 any application any %1BO12q -
+fkey numpad_1 10 1 any application any %1BO13q -
+fkey numpad_1 11 1 any application any %1BO14q -
+fkey numpad_1 14 1 any application any %1BO15q -
+fkey numpad_1 15 1 any application any %1BO16q -
+fkey numpad_1 0 1 any normal any 1 -
+fkey numpad_2 0 0 any application any %1BOr -
+fkey numpad_2 1 1 any application any %1BO2r -
+fkey numpad_2 4 1 any application any %1BO3r -
+fkey numpad_2 5 1 any application any %1BO4r -
+fkey numpad_2 2 1 any application any %1BO5r -
+fkey numpad_2 3 1 any application any %1BO6r -
+fkey numpad_2 6 1 any application any %1BO7r -
+fkey numpad_2 7 1 any application any %1BO8r -
+fkey numpad_2 8 1 any application any %1BO9r -
+fkey numpad_2 9 1 any application any %1BO10r -
+fkey numpad_2 12 1 any application any %1BO11r -
+fkey numpad_2 13 1 any application any %1BO12r -
+fkey numpad_2 10 1 any application any %1BO13r -
+fkey numpad_2 11 1 any application any %1BO14r -
+fkey numpad_2 14 1 any application any %1BO15r -
+fkey numpad_2 15 1 any application any %1BO16r -
+fkey numpad_2 0 1 any normal any 2 -
+fkey numpad_3 0 0 any application any %1BOs -
+fkey numpad_3 1 1 any application any %1BO2s -
+fkey numpad_3 4 1 any application any %1BO3s -
+fkey numpad_3 5 1 any application any %1BO4s -
+fkey numpad_3 2 1 any application any %1BO5s -
+fkey numpad_3 3 1 any application any %1BO6s -
+fkey numpad_3 6 1 any application any %1BO7s -
+fkey numpad_3 7 1 any application any %1BO8s -
+fkey numpad_3 8 1 any application any %1BO9s -
+fkey numpad_3 9 1 any application any %1BO10s -
+fkey numpad_3 12 1 any application any %1BO11s -
+fkey numpad_3 13 1 any application any %1BO12s -
+fkey numpad_3 10 1 any application any %1BO13s -
+fkey numpad_3 11 1 any application any %1BO14s -
+fkey numpad_3 14 1 any application any %1BO15s -
+fkey numpad_3 15 1 any application any %1BO16s -
+fkey numpad_3 0 1 any normal any 3 -
+fkey numpad_4 0 0 any application any %1BOt -
+fkey numpad_4 1 1 any application any %1BO2t -
+fkey numpad_4 4 1 any application any %1BO3t -
+fkey numpad_4 5 1 any application any %1BO4t -
+fkey numpad_4 2 1 any application any %1BO5t -
+fkey numpad_4 3 1 any application any %1BO6t -
+fkey numpad_4 6 1 any application any %1BO7t -
+fkey numpad_4 7 1 any application any %1BO8t -
+fkey numpad_4 8 1 any application any %1BO9t -
+fkey numpad_4 9 1 any application any %1BO10t -
+fkey numpad_4 12 1 any application any %1BO11t -
+fkey numpad_4 13 1 any application any %1BO12t -
+fkey numpad_4 10 1 any application any %1BO13t -
+fkey numpad_4 11 1 any application any %1BO14t -
+fkey numpad_4 14 1 any application any %1BO15t -
+fkey numpad_4 15 1 any application any %1BO16t -
+fkey numpad_4 0 1 any normal any 4 -
+fkey numpad_5 0 0 any application any %1BOu -
+fkey numpad_5 1 1 any application any %1BO2u -
+fkey numpad_5 4 1 any application any %1BO3u -
+fkey numpad_5 5 1 any application any %1BO4u -
+fkey numpad_5 2 1 any application any %1BO5u -
+fkey numpad_5 3 1 any application any %1BO6u -
+fkey numpad_5 6 1 any application any %1BO7u -
+fkey numpad_5 7 1 any application any %1BO8u -
+fkey numpad_5 8 1 any application any %1BO9u -
+fkey numpad_5 9 1 any application any %1BO10u -
+fkey numpad_5 12 1 any application any %1BO11u -
+fkey numpad_5 13 1 any application any %1BO12u -
+fkey numpad_5 10 1 any application any %1BO13u -
+fkey numpad_5 11 1 any application any %1BO14u -
+fkey numpad_5 14 1 any application any %1BO15u -
+fkey numpad_5 15 1 any application any %1BO16u -
+fkey numpad_5 0 1 any normal any 5 -
+fkey numpad_6 0 0 any application any %1BOv -
+fkey numpad_6 1 1 any application any %1BO2v -
+fkey numpad_6 4 1 any application any %1BO3v -
+fkey numpad_6 5 1 any application any %1BO4v -
+fkey numpad_6 2 1 any application any %1BO5v -
+fkey numpad_6 3 1 any application any %1BO6v -
+fkey numpad_6 6 1 any application any %1BO7v -
+fkey numpad_6 7 1 any application any %1BO8v -
+fkey numpad_6 8 1 any application any %1BO9v -
+fkey numpad_6 9 1 any application any %1BO10v -
+fkey numpad_6 12 1 any application any %1BO11v -
+fkey numpad_6 13 1 any application any %1BO12v -
+fkey numpad_6 10 1 any application any %1BO13v -
+fkey numpad_6 11 1 any application any %1BO14v -
+fkey numpad_6 14 1 any application any %1BO15v -
+fkey numpad_6 15 1 any application any %1BO16v -
+fkey numpad_6 0 1 any normal any 6 -
+fkey numpad_7 0 0 any application any %1BOw -
+fkey numpad_7 1 1 any application any %1BO2w -
+fkey numpad_7 4 1 any application any %1BO3w -
+fkey numpad_7 5 1 any application any %1BO4w -
+fkey numpad_7 2 1 any application any %1BO5w -
+fkey numpad_7 3 1 any application any %1BO6w -
+fkey numpad_7 6 1 any application any %1BO7w -
+fkey numpad_7 7 1 any application any %1BO8w -
+fkey numpad_7 8 1 any application any %1BO9w -
+fkey numpad_7 9 1 any application any %1BO10w -
+fkey numpad_7 12 1 any application any %1BO11w -
+fkey numpad_7 13 1 any application any %1BO12w -
+fkey numpad_7 10 1 any application any %1BO13w -
+fkey numpad_7 11 1 any application any %1BO14w -
+fkey numpad_7 14 1 any application any %1BO15w -
+fkey numpad_7 15 1 any application any %1BO16w -
+fkey numpad_7 0 1 any normal any 7 -
+fkey numpad_8 0 0 any application any %1BOx -
+fkey numpad_8 1 1 any application any %1BO2x -
+fkey numpad_8 4 1 any application any %1BO3x -
+fkey numpad_8 5 1 any application any %1BO4x -
+fkey numpad_8 2 1 any application any %1BO5x -
+fkey numpad_8 3 1 any application any %1BO6x -
+fkey numpad_8 6 1 any application any %1BO7x -
+fkey numpad_8 7 1 any application any %1BO8x -
+fkey numpad_8 8 1 any application any %1BO9x -
+fkey numpad_8 9 1 any application any %1BO10x -
+fkey numpad_8 12 1 any application any %1BO11x -
+fkey numpad_8 13 1 any application any %1BO12x -
+fkey numpad_8 10 1 any application any %1BO13x -
+fkey numpad_8 11 1 any application any %1BO14x -
+fkey numpad_8 14 1 any application any %1BO15x -
+fkey numpad_8 15 1 any application any %1BO16x -
+fkey numpad_8 0 1 any normal any 8 -
+fkey numpad_9 0 0 any application any %1BOy -
+fkey numpad_9 1 1 any application any %1BO2y -
+fkey numpad_9 4 1 any application any %1BO3y -
+fkey numpad_9 5 1 any application any %1BO4y -
+fkey numpad_9 2 1 any application any %1BO5y -
+fkey numpad_9 3 1 any application any %1BO6y -
+fkey numpad_9 6 1 any application any %1BO7y -
+fkey numpad_9 7 1 any application any %1BO8y -
+fkey numpad_9 8 1 any application any %1BO9y -
+fkey numpad_9 9 1 any application any %1BO10y -
+fkey numpad_9 12 1 any application any %1BO11y -
+fkey numpad_9 13 1 any application any %1BO12y -
+fkey numpad_9 10 1 any application any %1BO13y -
+fkey numpad_9 11 1 any application any %1BO14y -
+fkey numpad_9 14 1 any application any %1BO15y -
+fkey numpad_9 15 1 any application any %1BO16y -
+fkey numpad_9 0 1 any normal any 9 -
+fkey numpad_decimal 0 0 any application any %1BOn -
+fkey numpad_decimal 1 1 any application any %1BO2n -
+fkey numpad_decimal 4 1 any application any %1BO3n -
+fkey numpad_decimal 5 1 any application any %1BO4n -
+fkey numpad_decimal 2 1 any application any %1BO5n -
+fkey numpad_decimal 3 1 any application any %1BO6n -
+fkey numpad_decimal 6 1 any application any %1BO7n -
+fkey numpad_decimal 7 1 any application any %1BO8n -
+fkey numpad_decimal 8 1 any application any %1BO9n -
+fkey numpad_decimal 9 1 any application any %1BO10n -
+fkey numpad_decimal 12 1 any application any %1BO11n -
+fkey numpad_decimal 13 1 any application any %1BO12n -
+fkey numpad_decimal 10 1 any application any %1BO13n -
+fkey numpad_decimal 11 1 any application any %1BO14n -
+fkey numpad_decimal 14 1 any application any %1BO15n -
+fkey numpad_decimal 15 1 any application any %1BO16n -
+fkey numpad_decimal 0 1 any normal any . -
+fkey numpad_divide 0 0 any application any %1BOo -
+fkey numpad_divide 1 1 any application any %1BO2o -
+fkey numpad_divide 4 1 any application any %1BO3o -
+fkey numpad_divide 5 1 any application any %1BO4o -
+fkey numpad_divide 2 1 any application any %1BO5o -
+fkey numpad_divide 3 1 any application any %1BO6o -
+fkey numpad_divide 6 1 any application any %1BO7o -
+fkey numpad_divide 7 1 any application any %1BO8o -
+fkey numpad_divide 8 1 any application any %1BO9o -
+fkey numpad_divide 9 1 any application any %1BO10o -
+fkey numpad_divide 12 1 any application any %1BO11o -
+fkey numpad_divide 13 1 any application any %1BO12o -
+fkey numpad_divide 10 1 any application any %1BO13o -
+fkey numpad_divide 11 1 any application any %1BO14o -
+fkey numpad_divide 14 1 any application any %1BO15o -
+fkey numpad_divide 15 1 any application any %1BO16o -
+fkey numpad_divide 0 1 any normal any / -
+fkey numpad_multiply 0 0 any application any %1BOj -
+fkey numpad_multiply 1 1 any application any %1BO2j -
+fkey numpad_multiply 4 1 any application any %1BO3j -
+fkey numpad_multiply 5 1 any application any %1BO4j -
+fkey numpad_multiply 2 1 any application any %1BO5j -
+fkey numpad_multiply 3 1 any application any %1BO6j -
+fkey numpad_multiply 6 1 any application any %1BO7j -
+fkey numpad_multiply 7 1 any application any %1BO8j -
+fkey numpad_multiply 8 1 any application any %1BO9j -
+fkey numpad_multiply 9 1 any application any %1BO10j -
+fkey numpad_multiply 12 1 any application any %1BO11j -
+fkey numpad_multiply 13 1 any application any %1BO12j -
+fkey numpad_multiply 10 1 any application any %1BO13j -
+fkey numpad_multiply 11 1 any application any %1BO14j -
+fkey numpad_multiply 14 1 any application any %1BO15j -
+fkey numpad_multiply 15 1 any application any %1BO16j -
+fkey numpad_multiply 0 1 any normal any * -
+fkey numpad_subtract 0 0 any application any %1BOm -
+fkey numpad_subtract 1 1 any application any %1BO2m -
+fkey numpad_subtract 4 1 any application any %1BO3m -
+fkey numpad_subtract 5 1 any application any %1BO4m -
+fkey numpad_subtract 2 1 any application any %1BO5m -
+fkey numpad_subtract 3 1 any application any %1BO6m -
+fkey numpad_subtract 6 1 any application any %1BO7m -
+fkey numpad_subtract 7 1 any application any %1BO8m -
+fkey numpad_subtract 8 1 any application any %1BO9m -
+fkey numpad_subtract 9 1 any application any %1BO10m -
+fkey numpad_subtract 12 1 any application any %1BO11m -
+fkey numpad_subtract 13 1 any application any %1BO12m -
+fkey numpad_subtract 10 1 any application any %1BO13m -
+fkey numpad_subtract 11 1 any application any %1BO14m -
+fkey numpad_subtract 14 1 any application any %1BO15m -
+fkey numpad_subtract 15 1 any application any %1BO16m -
+fkey numpad_subtract 0 1 any normal any - -
+fkey numpad_add 0 0 any application any %1BOk -
+fkey numpad_add 1 1 any application any %1BO2k -
+fkey numpad_add 4 1 any application any %1BO3k -
+fkey numpad_add 5 1 any application any %1BO4k -
+fkey numpad_add 2 1 any application any %1BO5k -
+fkey numpad_add 3 1 any application any %1BO6k -
+fkey numpad_add 6 1 any application any %1BO7k -
+fkey numpad_add 7 1 any application any %1BO8k -
+fkey numpad_add 8 1 any application any %1BO9k -
+fkey numpad_add 9 1 any application any %1BO10k -
+fkey numpad_add 12 1 any application any %1BO11k -
+fkey numpad_add 13 1 any application any %1BO12k -
+fkey numpad_add 10 1 any application any %1BO13k -
+fkey numpad_add 11 1 any application any %1BO14k -
+fkey numpad_add 14 1 any application any %1BO15k -
+fkey numpad_add 15 1 any application any %1BO16k -
+fkey numpad_add 0 1 any normal any + -
+fkey numpad_enter 0 0 any application any %1BOM -
+fkey numpad_enter 1 1 any application any %1BO2M -
+fkey numpad_enter 4 1 any application any %1BO3M -
+fkey numpad_enter 5 1 any application any %1BO4M -
+fkey numpad_enter 2 1 any application any %1BO5M -
+fkey numpad_enter 3 1 any application any %1BO6M -
+fkey numpad_enter 6 1 any application any %1BO7M -
+fkey numpad_enter 7 1 any application any %1BO8M -
+fkey numpad_enter 8 1 any application any %1BO9M -
+fkey numpad_enter 9 1 any application any %1BO10M -
+fkey numpad_enter 12 1 any application any %1BO11M -
+fkey numpad_enter 13 1 any application any %1BO12M -
+fkey numpad_enter 10 1 any application any %1BO13M -
+fkey numpad_enter 11 1 any application any %1BO14M -
+fkey numpad_enter 14 1 any application any %1BO15M -
+fkey numpad_enter 15 1 any application any %1BO16M -
+fkey numpad_enter 0 1 any normal any %0D -
+fkey numpad_up 1 1 any any any %1B[1;2A -
+fkey numpad_up 4 1 any any any %1B[1;3A -
+fkey numpad_up 5 1 any any any %1B[1;4A -
+fkey numpad_up 2 1 any any any %1B[1;5A -
+fkey numpad_up 3 1 any any any %1B[1;6A -
+fkey numpad_up 6 1 any any any %1B[1;7A -
+fkey numpad_up 7 1 any any any %1B[1;8A -
+fkey numpad_up 8 1 any any any %1B[1;9A -
+fkey numpad_up 9 1 any any any %1B[1;10A -
+fkey numpad_up 12 1 any any any %1B[1;11A -
+fkey numpad_up 13 1 any any any %1B[1;12A -
+fkey numpad_up 10 1 any any any %1B[1;13A -
+fkey numpad_up 11 1 any any any %1B[1;14A -
+fkey numpad_up 14 1 any any any %1B[1;15A -
+fkey numpad_up 15 1 any any any %1B[1;16A -
+fkey numpad_up 0 1 normal any any %1B[A -
+fkey numpad_up 0 1 application any any %1BOA -
+fkey numpad_down 1 1 any any any %1B[1;2B -
+fkey numpad_down 4 1 any any any %1B[1;3B -
+fkey numpad_down 5 1 any any any %1B[1;4B -
+fkey numpad_down 2 1 any any any %1B[1;5B -
+fkey numpad_down 3 1 any any any %1B[1;6B -
+fkey numpad_down 6 1 any any any %1B[1;7B -
+fkey numpad_down 7 1 any any any %1B[1;8B -
+fkey numpad_down 8 1 any any any %1B[1;9B -
+fkey numpad_down 9 1 any any any %1B[1;10B -
+fkey numpad_down 12 1 any any any %1B[1;11B -
+fkey numpad_down 13 1 any any any %1B[1;12B -
+fkey numpad_down 10 1 any any any %1B[1;13B -
+fkey numpad_down 11 1 any any any %1B[1;14B -
+fkey numpad_down 14 1 any any any %1B[1;15B -
+fkey numpad_down 15 1 any any any %1B[1;16B -
+fkey numpad_down 0 1 normal any any %1B[B -
+fkey numpad_down 0 1 application any any %1BOB -
+fkey numpad_right 1 1 any any any %1B[1;2C -
+fkey numpad_right 4 1 any any any %1B[1;3C -
+fkey numpad_right 5 1 any any any %1B[1;4C -
+fkey numpad_right 2 1 any any any %1B[1;5C -
+fkey numpad_right 3 1 any any any %1B[1;6C -
+fkey numpad_right 6 1 any any any %1B[1;7C -
+fkey numpad_right 7 1 any any any %1B[1;8C -
+fkey numpad_right 8 1 any any any %1B[1;9C -
+fkey numpad_right 9 1 any any any %1B[1;10C -
+fkey numpad_right 12 1 any any any %1B[1;11C -
+fkey numpad_right 13 1 any any any %1B[1;12C -
+fkey numpad_right 10 1 any any any %1B[1;13C -
+fkey numpad_right 11 1 any any any %1B[1;14C -
+fkey numpad_right 14 1 any any any %1B[1;15C -
+fkey numpad_right 15 1 any any any %1B[1;16C -
+fkey numpad_right 0 1 normal any any %1B[C -
+fkey numpad_right 0 1 application any any %1BOC -
+fkey numpad_left 1 1 any any any %1B[1;2D -
+fkey numpad_left 4 1 any any any %1B[1;3D -
+fkey numpad_left 5 1 any any any %1B[1;4D -
+fkey numpad_left 2 1 any any any %1B[1;5D -
+fkey numpad_left 3 1 any any any %1B[1;6D -
+fkey numpad_left 6 1 any any any %1B[1;7D -
+fkey numpad_left 7 1 any any any %1B[1;8D -
+fkey numpad_left 8 1 any any any %1B[1;9D -
+fkey numpad_left 9 1 any any any %1B[1;10D -
+fkey numpad_left 12 1 any any any %1B[1;11D -
+fkey numpad_left 13 1 any any any %1B[1;12D -
+fkey numpad_left 10 1 any any any %1B[1;13D -
+fkey numpad_left 11 1 any any any %1B[1;14D -
+fkey numpad_left 14 1 any any any %1B[1;15D -
+fkey numpad_left 15 1 any any any %1B[1;16D -
+fkey numpad_left 0 1 normal any any %1B[D -
+fkey numpad_left 0 1 application any any %1BOD -
+fkey numpad_begin 1 1 any any any %1B[1;2E -
+fkey numpad_begin 4 1 any any any %1B[1;3E -
+fkey numpad_begin 5 1 any any any %1B[1;4E -
+fkey numpad_begin 2 1 any any any %1B[1;5E -
+fkey numpad_begin 3 1 any any any %1B[1;6E -
+fkey numpad_begin 6 1 any any any %1B[1;7E -
+fkey numpad_begin 7 1 any any any %1B[1;8E -
+fkey numpad_begin 8 1 any any any %1B[1;9E -
+fkey numpad_begin 9 1 any any any %1B[1;10E -
+fkey numpad_begin 12 1 any any any %1B[1;11E -
+fkey numpad_begin 13 1 any any any %1B[1;12E -
+fkey numpad_begin 10 1 any any any %1B[1;13E -
+fkey numpad_begin 11 1 any any any %1B[1;14E -
+fkey numpad_begin 14 1 any any any %1B[1;15E -
+fkey numpad_begin 15 1 any any any %1B[1;16E -
+fkey numpad_begin 0 1 normal any any %1B[E -
+fkey numpad_begin 0 1 application any any %1BOE -
+fkey numpad_home 1 1 any any any %1B[1;2H -
+fkey numpad_home 4 1 any any any %1B[1;3H -
+fkey numpad_home 5 1 any any any %1B[1;4H -
+fkey numpad_home 2 1 any any any %1B[1;5H -
+fkey numpad_home 3 1 any any any %1B[1;6H -
+fkey numpad_home 6 1 any any any %1B[1;7H -
+fkey numpad_home 7 1 any any any %1B[1;8H -
+fkey numpad_home 8 1 any any any %1B[1;9H -
+fkey numpad_home 9 1 any any any %1B[1;10H -
+fkey numpad_home 12 1 any any any %1B[1;11H -
+fkey numpad_home 13 1 any any any %1B[1;12H -
+fkey numpad_home 10 1 any any any %1B[1;13H -
+fkey numpad_home 11 1 any any any %1B[1;14H -
+fkey numpad_home 14 1 any any any %1B[1;15H -
+fkey numpad_home 15 1 any any any %1B[1;16H -
+fkey numpad_home 0 1 normal any any %1B[H -
+fkey numpad_home 0 1 application any any %1BOH -
+fkey numpad_end 1 1 any any any %1B[1;2F -
+fkey numpad_end 4 1 any any any %1B[1;3F -
+fkey numpad_end 5 1 any any any %1B[1;4F -
+fkey numpad_end 2 1 any any any %1B[1;5F -
+fkey numpad_end 3 1 any any any %1B[1;6F -
+fkey numpad_end 6 1 any any any %1B[1;7F -
+fkey numpad_end 7 1 any any any %1B[1;8F -
+fkey numpad_end 8 1 any any any %1B[1;9F -
+fkey numpad_end 9 1 any any any %1B[1;10F -
+fkey numpad_end 12 1 any any any %1B[1;11F -
+fkey numpad_end 13 1 any any any %1B[1;12F -
+fkey numpad_end 10 1 any any any %1B[1;13F -
+fkey numpad_end 11 1 any any any %1B[1;14F -
+fkey numpad_end 14 1 any any any %1B[1;15F -
+fkey numpad_end 15 1 any any any %1B[1;16F -
+fkey numpad_end 0 1 normal any any %1B[F -
+fkey numpad_end 0 1 application any any %1BOF -
+fkey numpad_insert 1 1 any any any %1B[2;2~ -
+fkey numpad_insert 4 1 any any any %1B[2;3~ -
+fkey numpad_insert 5 1 any any any %1B[2;4~ -
+fkey numpad_insert 2 1 any any any %1B[2;5~ -
+fkey numpad_insert 3 1 any any any %1B[2;6~ -
+fkey numpad_insert 6 1 any any any %1B[2;7~ -
+fkey numpad_insert 7 1 any any any %1B[2;8~ -
+fkey numpad_insert 8 1 any any any %1B[2;9~ -
+fkey numpad_insert 9 1 any any any %1B[2;10~ -
+fkey numpad_insert 12 1 any any any %1B[2;11~ -
+fkey numpad_insert 13 1 any any any %1B[2;12~ -
+fkey numpad_insert 10 1 any any any %1B[2;13~ -
+fkey numpad_insert 11 1 any any any %1B[2;14~ -
+fkey numpad_insert 14 1 any any any %1B[2;15~ -
+fkey numpad_insert 15 1 any any any %1B[2;16~ -
+fkey numpad_insert 0 1 any any any %1B[2~ -
+fkey numpad_delete 1 1 any any any %1B[3;2~ -
+fkey numpad_delete 4 1 any any any %1B[3;3~ -
+fkey numpad_delete 5 1 any any any %1B[3;4~ -
+fkey numpad_delete 2 1 any any any %1B[3;5~ -
+fkey numpad_delete 3 1 any any any %1B[3;6~ -
+fkey numpad_delete 6 1 any any any %1B[3;7~ -
+fkey numpad_delete 7 1 any any any %1B[3;8~ -
+fkey numpad_delete 8 1 any any any %1B[3;9~ -
+fkey numpad_delete 9 1 any any any %1B[3;10~ -
+fkey numpad_delete 12 1 any any any %1B[3;11~ -
+fkey numpad_delete 13 1 any any any %1B[3;12~ -
+fkey numpad_delete 10 1 any any any %1B[3;13~ -
+fkey numpad_delete 11 1 any any any %1B[3;14~ -
+fkey numpad_delete 14 1 any any any %1B[3;15~ -
+fkey numpad_delete 15 1 any any any %1B[3;16~ -
+fkey numpad_delete 0 1 any any any %1B[3~ -
+fkey numpad_page_up 1 1 any any any %1B[5;2~ -
+fkey numpad_page_up 4 1 any any any %1B[5;3~ -
+fkey numpad_page_up 5 1 any any any %1B[5;4~ -
+fkey numpad_page_up 2 1 any any any %1B[5;5~ -
+fkey numpad_page_up 3 1 any any any %1B[5;6~ -
+fkey numpad_page_up 6 1 any any any %1B[5;7~ -
+fkey numpad_page_up 7 1 any any any %1B[5;8~ -
+fkey numpad_page_up 8 1 any any any %1B[5;9~ -
+fkey numpad_page_up 9 1 any any any %1B[5;10~ -
+fkey numpad_page_up 12 1 any any any %1B[5;11~ -
+fkey numpad_page_up 13 1 any any any %1B[5;12~ -
+fkey numpad_page_up 10 1 any any any %1B[5;13~ -
+fkey numpad_page_up 11 1 any any any %1B[5;14~ -
+fkey numpad_page_up 14 1 any any any %1B[5;15~ -
+fkey numpad_page_up 15 1 any any any %1B[5;16~ -
+fkey numpad_page_up 0 1 any any any %1B[5~ -
+fkey numpad_page_down 1 1 any any any %1B[6;2~ -
+fkey numpad_page_down 4 1 any any any %1B[6;3~ -
+fkey numpad_page_down 5 1 any any any %1B[6;4~ -
+fkey numpad_page_down 2 1 any any any %1B[6;5~ -
+fkey numpad_page_down 3 1 any any any %1B[6;6~ -
+fkey numpad_page_down 6 1 any any any %1B[6;7~ -
+fkey numpad_page_down 7 1 any any any %1B[6;8~ -
+fkey numpad_page_down 8 1 any any any %1B[6;9~ -
+fkey numpad_page_down 9 1 any any any %1B[6;10~ -
+fkey numpad_page_down 12 1 any any any %1B[6;11~ -
+fkey numpad_page_down 13 1 any any any %1B[6;12~ -
+fkey numpad_page_down 10 1 any any any %1B[6;13~ -
+fkey numpad_page_down 11 1 any any any %1B[6;14~ -
+fkey numpad_page_down 14 1 any any any %1B[6;15~ -
+fkey numpad_page_down 15 1 any any any %1B[6;16~ -
+fkey numpad_page_down 0 1 any any any %1B[6~ -
+fkey backspace 1 1 any any set %7F -
+fkey backspace 4 1 any any set %1B%7F -
+fkey backspace 5 1 any any set %1B%7F -
+fkey backspace 3 1 any any set %08 -
+fkey backspace 6 1 any any set %1B%08 -
+fkey backspace 7 1 any any set %1B%08 -
+fkey backspace 8 1 any any set %7F -
+fkey backspace 9 1 any any set %7F -
+fkey backspace 12 1 any any set %1B%7F -
+fkey backspace 13 1 any any set %1B%7F -
+fkey backspace 10 1 any any set %08 -
+fkey backspace 11 1 any any set %08 -
+fkey backspace 14 1 any any set %1B%08 -
+fkey backspace 15 1 any any set %1B%08 -
+fkey backspace 1 1 any any set_other %1B[27;2;127~ -
+fkey backspace 4 1 any any set_other %1B[27;3;127~ -
+fkey backspace 5 1 any any set_other %1B[27;4;127~ -
+fkey backspace 3 1 any any set_other %1B[27;6;127~ -
+fkey backspace 6 1 any any set_other %1B[27;7;127~ -
+fkey backspace 7 1 any any set_other %1B[27;8;127~ -
+fkey backspace 8 1 any any set_other %1B[27;9;127~ -
+fkey backspace 9 1 any any set_other %1B[27;10;127~ -
+fkey backspace 12 1 any any set_other %1B[27;11;127~ -
+fkey backspace 13 1 any any set_other %1B[27;12;127~ -
+fkey backspace 10 1 any any set_other %1B[27;13;127~ -
+fkey backspace 11 1 any any set_other %1B[27;14;127~ -
+fkey backspace 14 1 any any set_other %1B[27;15;127~ -
+fkey backspace 15 1 any any set_other %1B[27;16;127~ -
+fkey backspace 2 1 any any any %08 %7F
+fkey backspace 0 1 any any any %7F %08
+fkey tab 1 1 any any set %1B[Z -
+fkey tab 4 1 any any set %1B%09 -
+fkey tab 1 1 any any set_other %1B[27;2;9~ -
+fkey tab 4 1 any any set_other %1B[27;3;9~ -
+fkey tab 5 1 any any any %1B[27;4;9~ -
+fkey tab 2 1 any any any %1B[27;5;9~ -
+fkey tab 3 1 any any any %1B[27;6;9~ -
+fkey tab 6 1 any any any %1B[27;7;9~ -
+fkey tab 7 1 any any any %1B[27;8;9~ -
+fkey tab 8 1 any any any %1B[27;9;9~ -
+fkey tab 9 1 any any any %1B[27;10;9~ -
+fkey tab 12 1 any any any %1B[27;11;9~ -
+fkey tab 13 1 any any any %1B[27;12;9~ -
+fkey tab 10 1 any any any %1B[27;13;9~ -
+fkey tab 11 1 any any any %1B[27;14;9~ -
+fkey tab 14 1 any any any %1B[27;15;9~ -
+fkey tab 15 1 any any any %1B[27;16;9~ -
+fkey tab 0 1 any any any %09 -
+fkey enter 1 1 any any any %1B[27;2;13~ -
+fkey enter 4 1 any any set %1B%0D -
+fkey enter 4 1 any any set_other %1B[27;3;13~ -
+fkey enter 5 1 any any any %1B[27;4;13~ -
+fkey enter 2 1 any any any %1B[27;5;13~ -
+fkey enter 3 1 any any any %1B[27;6;13~ -
+fkey enter 6 1 any any any %1B[27;7;13~ -
+fkey enter 7 1 any any any %1B[27;8;13~ -
+fkey enter 8 1 any any any %1B[27;9;13~ -
+fkey enter 9 1 any any any %1B[27;10;13~ -
+fkey enter 12 1 any any any %1B[27;11;13~ -
+fkey enter 13 1 any any any %1B[27;12;13~ -
+fkey enter 10 1 any any any %1B[27;13;13~ -
+fkey enter 11 1 any any any %1B[27;14;13~ -
+fkey enter 14 1 any any any %1B[27;15;13~ -
+fkey enter 15 1 any any any %1B[27;16;13~ -
+fkey enter 0 1 any any any %0D -
+fkey escape 1 1 any any any %1B[27;2;27~ -
+fkey escape 4 1 any any set %1B%1B -
+fkey escape 4 1 any any set_other %1B[27;3;27~ -
+fkey escape 5 1 any any any %1B[27;4;27~ -
+fkey escape 2 1 any any any %1B[27;5;27~ -
+fkey escape 3 1 any any any %1B[27;6;27~ -
+fkey escape 6 1 any any any %1B[27;7;27~ -
+fkey escape 7 1 any any any %1B[27;8;27~ -
+fkey escape 8 1 any any any %1B[27;9;27~ -
+fkey escape 9 1 any any any %1B[27;10;27~ -
+fkey escape 12 1 any any any %1B[27;11;27~ -
+fkey escape 13 1 any any any %1B[27;12;27~ -
+fkey escape 10 1 any any any %1B[27;13;27~ -
+fkey escape 11 1 any any any %1B[27;14;27~ -
+fkey escape 14 1 any any any %1B[27;15;27~ -
+fkey escape 15 1 any any any %1B[27;16;27~ -
+fkey escape 0 1 any any any %1B -
+kitty escape 27 117 0
+kitty enter 13 117 0
+kitty tab 9 117 0
+kitty backspace 127 117 0
+kitty insert 2 126 0
+kitty delete 3 126 0
+kitty arrow_left 1 68 0
+kitty arrow_right 1 67 0
+kitty arrow_up 1 65 0
+kitty arrow_down 1 66 0
+kitty page_up 5 126 0
+kitty page_down 6 126 0
+kitty home 1 72 0
+kitty end 1 70 0
+kitty caps_lock 57358 117 1
+kitty scroll_lock 57359 117 0
+kitty num_lock 57360 117 1
+kitty print_screen 57361 117 0
+kitty pause 57362 117 0
+kitty f1 1 80 0
+kitty f2 1 81 0
+kitty f3 13 126 0
+kitty f4 1 83 0
+kitty f5 15 126 0
+kitty f6 17 126 0
+kitty f7 18 126 0
+kitty f8 19 126 0
+kitty f9 20 126 0
+kitty f10 21 126 0
+kitty f11 23 126 0
+kitty f12 24 126 0
+kitty f13 57376 117 0
+kitty f14 57377 117 0
+kitty f15 57378 117 0
+kitty f16 57379 117 0
+kitty f17 57380 117 0
+kitty f18 57381 117 0
+kitty f19 57382 117 0
+kitty f20 57383 117 0
+kitty f21 57384 117 0
+kitty f22 57385 117 0
+kitty f23 57386 117 0
+kitty f24 57387 117 0
+kitty f25 57388 117 0
+kitty numpad_0 57399 117 0
+kitty numpad_1 57400 117 0
+kitty numpad_2 57401 117 0
+kitty numpad_3 57402 117 0
+kitty numpad_4 57403 117 0
+kitty numpad_5 57404 117 0
+kitty numpad_6 57405 117 0
+kitty numpad_7 57406 117 0
+kitty numpad_8 57407 117 0
+kitty numpad_9 57408 117 0
+kitty numpad_decimal 57409 117 0
+kitty numpad_divide 57410 117 0
+kitty numpad_multiply 57411 117 0
+kitty numpad_subtract 57412 117 0
+kitty numpad_add 57413 117 0
+kitty numpad_enter 57414 117 0
+kitty numpad_equal 57415 117 0
+kitty numpad_separator 57416 117 0
+kitty numpad_left 57417 117 0
+kitty numpad_right 57418 117 0
+kitty numpad_up 57419 117 0
+kitty numpad_down 57420 117 0
+kitty numpad_page_up 57421 117 0
+kitty numpad_page_down 57422 117 0
+kitty numpad_home 57423 117 0
+kitty numpad_end 57424 117 0
+kitty numpad_insert 57425 117 0
+kitty numpad_delete 57426 117 0
+kitty numpad_begin 57427 117 0
+kitty shift_left 57441 117 1
+kitty shift_right 57447 117 1
+kitty control_left 57442 117 1
+kitty control_right 57448 117 1
+kitty meta_left 57444 117 1
+kitty meta_right 57450 117 1
+kitty alt_left 57443 117 1
+kitty alt_right 57449 117 1
+ctrl 32 0
+ctrl 47 31
+ctrl 48 48
+ctrl 49 49
+ctrl 50 0
+ctrl 51 27
+ctrl 52 28
+ctrl 53 29
+ctrl 54 30
+ctrl 55 31
+ctrl 56 127
+ctrl 57 57
+ctrl 63 127
+ctrl 64 0
+ctrl 92 28
+ctrl 93 29
+ctrl 94 30
+ctrl 95 31
+ctrl 97 1
+ctrl 98 2
+ctrl 99 3
+ctrl 100 4
+ctrl 101 5
+ctrl 102 6
+ctrl 103 7
+ctrl 104 8
+ctrl 106 10
+ctrl 107 11
+ctrl 108 12
+ctrl 110 14
+ctrl 111 15
+ctrl 112 16
+ctrl 113 17
+ctrl 114 18
+ctrl 115 19
+ctrl 116 20
+ctrl 117 21
+ctrl 118 22
+ctrl 119 23
+ctrl 120 24
+ctrl 121 25
+ctrl 122 26
+ctrl 126 30
+strip 0
+strip 8
+strip 5
+strip 4
+strip 27
+strip 127
+strip 3
+strip 28
+strip 21
+strip 26
+strip 17
+strip 19
+strip 23
+strip 22
+strip 18
+strip 15

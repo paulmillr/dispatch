@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// M5b: tapping an agent message (or its steps caption), or a message's Info (the user's too: the turn it started),
@@ -73,7 +74,7 @@ struct ChatMessageDetails: View {
     /// The message as a block quote: a bar on its leading edge and no fill, so it never reads as one of the cards.
     private var quote: some View {
         HStack(alignment: .top, spacing: 12) {
-            Capsule().fill(Color.dispatchPink.opacity(0.55)).frame(width: 3)
+            Capsule().fill(Color.chatAccent.opacity(0.55)).frame(width: 3)
             ChatRawText(text: row.item.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -258,7 +259,7 @@ struct ChatMessageDetails: View {
             Group {
                 if step.running {
                     ProgressView().controlSize(.mini)
-                } else if step.kind == .patch, step.additions + step.deletions > 0 {
+                } else if step.kind == .patch, step.additions.adding(saturating: step.deletions) > 0 {
                     Text("+\(step.additions)").foregroundStyle(ChatStep.added)
                     Text("−\(step.deletions)").foregroundStyle(ChatStep.removed)
                 } else if step.failed {
@@ -503,7 +504,7 @@ struct ChatStepOutput: View {
             let operation = ToolPresentation(request)
             if let read = operation.readCommand {
                 Label(read.summary(in: directory), systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
-            } else if let action = operation.commandPresentation {
+            } else if let action = operation.commandPresentation, !action.partial {
                 let summary = operation.displaySummary(in: directory)
                 Label(action.title + (summary.isEmpty ? "" : " · " + summary), systemImage: action.symbol)
                     .font(.caption).foregroundStyle(.secondary)
@@ -704,46 +705,50 @@ struct ChatSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    if models.isEmpty && error == nil { ProgressView() }
-                    ForEach(models) { choice in
-                        Button {
-                            model = choice.name
-                        } label: {
-                            HStack {
-                                Text(choice.detail.isEmpty ? choice.name : choice.detail).foregroundStyle(.primary)
-                                Spacer()
-                                if choice.name == model { Image(systemName: "checkmark").foregroundStyle(Color.dispatchPink) }
-                            }
-                        }
-                    }
-                } header: {
-                    HStack(spacing: 6) {
-                        Text("Model")
-                        if refreshing { ProgressView().controlSize(.mini) }
-                    }
-                }
-                if efforts.shown(for: model) {
-                    let loading = efforts.loading(for: model)
+                Group {
                     Section {
-                        if efforts.choices.isEmpty {
-                            ProgressView()
-                        } else {
-                            Picker("Effort", selection: Binding(get: { effort ?? "" }, set: { effort = $0 })) {
-                                ForEach(efforts.choices) { Text($0.detail.isEmpty ? $0.name : $0.detail).tag($0.name) }
+                        if models.isEmpty && error == nil { ProgressView() }
+                        ForEach(models) { choice in
+                            Button {
+                                model = choice.name
+                            } label: {
+                                HStack {
+                                    Text(AgentModelMenu.label(for: choice.detail.isEmpty ? choice.name : choice.detail)).foregroundStyle(.primary)
+                                    Spacer()
+                                    if choice.name == model { Image(systemName: "checkmark").foregroundStyle(Color.dispatchPink) }
+                                }
                             }
-                            .pickerStyle(.segmented)
-                            .disabled(loading)
                         }
                     } header: {
                         HStack(spacing: 6) {
-                            Text("Effort")
-                            if loading, !efforts.choices.isEmpty { ProgressView().controlSize(.mini) }
+                            Text("Model")
+                            if refreshing { ProgressView().controlSize(.mini) }
                         }
                     }
+                    if efforts.shown(for: model) {
+                        let loading = efforts.loading(for: model)
+                        Section {
+                            if efforts.choices.isEmpty {
+                                ProgressView()
+                            } else {
+                                Picker("Effort", selection: Binding(get: { effort ?? "" }, set: { effort = $0 })) {
+                                    ForEach(efforts.choices) { Text($0.detail.isEmpty ? $0.name : $0.detail).tag($0.name) }
+                                }
+                                .pickerStyle(.segmented)
+                                .disabled(loading)
+                            }
+                        } header: {
+                            HStack(spacing: 6) {
+                                Text("Effort")
+                                if loading, !efforts.choices.isEmpty { ProgressView().controlSize(.mini) }
+                            }
+                        }
+                    }
+                    if let error { Section { Text(error).foregroundStyle(.secondary) } }
                 }
-                if let error { Section { Text(error).foregroundStyle(.secondary) } }
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle(session.agentName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

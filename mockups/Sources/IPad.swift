@@ -3,19 +3,19 @@ import SwiftUI
 // The iPad window, after docs/ios.md and MobileSplit.swift: a 320-point sidebar column (the Spaces tree with the
 // phone's bottom tab bar, a compact width) beside the tab in a detail column (a regular width). The tab's header
 // carries the sidebar button where the stack has its back pill; the Terminal / Chat / Files capsule stays under the
-// header, at most 400 points wide and centred. Inside Files, Files / Review / Commits is a segmented glass capsule at
-// the leading edge of the context row (no bottom tab bar in the regular column); Review and Commits are a 360-point
-// list beside a pane. A hardware keyboard is attached, so the terminal has no key capsule. Sheets are form sheets;
+// header, at most 400 points wide and centred. Inside Files, Files / Commits is a segmented glass capsule at the
+// leading edge of the context row (no bottom tab bar in the regular column); Commits is a 360-point list beside a
+// pane. A hardware keyboard is attached, so the terminal has no key capsule. Sheets are form sheets;
 // the host stats are a popover from the host glyph.
 
-enum PadDetail { case terminal, chat, files, review, commits }
+enum PadDetail { case terminal, chat, files, commits }
 
 /// The full-screen iPad: sidebar + hairline + detail.
 struct PadSplitScreen: View {
     var barFilter = 2
     let detail: PadDetail
     var popover = false
-    /// Review / Commits before a row is picked: the pane's empty state.
+    /// Commits before a row is picked: the pane's empty state.
     var empty = false
     var body: some View {
         HStack(spacing: 0) {
@@ -26,7 +26,6 @@ struct PadSplitScreen: View {
                 case .terminal: PadTerminalDetail()
                 case .chat: PadChatDetail()
                 case .files: PadFilesDetail()
-                case .review: PadReviewDetail(empty: empty)
                 case .commits: PadCommitsDetail(empty: empty)
                 }
             }
@@ -144,11 +143,10 @@ struct PadCapsule: View {
     }
 }
 
-/// Files / Review / Commits as a segmented glass capsule (glyph + title, Review with the comment count), where the
-/// phone has its bottom tab bar. Sits at the leading edge of the context row.
+/// Files / Commits as a segmented glass capsule (glyph + title), where the phone has its bottom tab bar. Sits at the
+/// leading edge of the context row.
 struct ModeSegments: View {
     let mode: FilesTabMode
-    var reviewBadge: Int? = 3
     var body: some View {
         HStack(spacing: 2) {
             ForEach(FilesTabMode.allCases) { m in
@@ -156,10 +154,6 @@ struct ModeSegments: View {
                 HStack(spacing: 5) {
                     Image(systemName: m.symbol).font(.subheadline.weight(.medium))
                     Text(m.title).font(.subheadline.weight(on ? .semibold : .medium))
-                    if m == .review, let reviewBadge {
-                        Text("\(reviewBadge)").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 5).frame(height: 16).background(Color.stateUnread, in: Capsule())
-                    }
                 }
                 .lineLimit(1)
                 .padding(.horizontal, 12).frame(height: 30)
@@ -172,27 +166,10 @@ struct ModeSegments: View {
     }
 }
 
-/// Create review as a pink pill at the trailing end of the context row, the comment count on it.
-struct CreateReviewPill: View {
-    var count = 3
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "paperplane.fill").font(.caption.weight(.semibold))
-            Text("Create review").font(.subheadline.weight(.semibold))
-            Text("\(count)").font(.caption2.weight(.bold))
-                .padding(.horizontal, 5).frame(height: 16).background(Color.onAccent.opacity(0.25), in: Capsule())
-        }
-        .foregroundStyle(Color.onAccent)
-        .lineLimit(1).fixedSize()
-        .padding(.leading, 12).padding(.trailing, 10).frame(height: 34)
-        .glassEffect(.regular.tint(.dispatchPink).interactive(), in: Capsule())
-    }
-}
-
-/// A one-line banner under the context row, inside the pane, where the phone has its full-width accessory:
-/// the host offline, or a sent review with Undo.
+/// A one-line banner under the context row, inside the pane, where the phone has its full-width accessory: the host
+/// offline.
 struct PaneBanner: View {
-    enum Kind { case offline, undo }
+    enum Kind { case offline }
     let kind: Kind
     var body: some View {
         HStack(spacing: 8) {
@@ -202,11 +179,6 @@ struct PaneBanner: View {
                 Text("mba2 is offline · showing the last listing").foregroundStyle(.secondary)
                 Spacer()
                 Text("Retry").foregroundStyle(Color.dispatchPink)
-            case .undo:
-                Image(systemName: "paperplane.fill").foregroundStyle(Color.dispatchPink)
-                Text("Review sent to claude · 3 comments cleared")
-                Spacer()
-                Text("Undo").foregroundStyle(Color.dispatchPink)
             }
         }
         .font(.subheadline.weight(.medium))
@@ -306,7 +278,7 @@ struct PaneEmpty: View {
     }
 }
 
-/// The list + hairline + pane layout of Review and Commits.
+/// The list + hairline + pane layout of Commits.
 struct ListPane<List: View, Pane: View>: View {
     @ViewBuilder var list: List
     @ViewBuilder var pane: Pane
@@ -315,68 +287,6 @@ struct ListPane<List: View, Pane: View>: View {
             list.frame(width: MobileSplitMock.list)
             Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5)
             pane.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
-/// I2: the change list at 360 points, the diff with its glass comment card beside it; I2b before a change is picked.
-struct PadReviewDetail: View {
-    var empty = false
-    var body: some View {
-        PadFilesShell(mode: .review) {
-            HStack(spacing: 4) {
-                Text(MockGit.branch).font(.subheadline.weight(.semibold))
-                Text("· 8 files").font(.subheadline).foregroundStyle(.secondary)
-                Counts(add: MockGit.additions, del: MockGit.deletions, font: .system(.subheadline, design: .monospaced))
-            }
-            .lineLimit(1)
-            .padding(.leading, 6)
-        } trailing: {
-            CreateReviewPill()
-            BarButton(symbol: "magnifyingglass")
-        } content: {
-            ListPane {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach([MockChange.Area.staged, .unstaged, .untracked], id: \.rawValue) { area in
-                            let rows = MockGit.changes.filter { $0.area == area }
-                            SectionHeader(title: area.rawValue, count: rows.count)
-                            VStack(spacing: 0) {
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, change in
-                                    ChangeRow(change: change, last: index == rows.count - 1, selected: !empty && change.name == "Sidebar.tsx")
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                            .padding(.horizontal, 12)
-                        }
-                        Color.clear.frame(height: 40)
-                    }
-                }
-            } pane: {
-                if empty {
-                    PaneEmpty(symbol: "pencil.and.list.clipboard", text: "Select a change to see its diff")
-                } else {
-                    VStack(spacing: 0) {
-                        PaneHeader(title: "Sidebar.tsx") {
-                            HStack(spacing: 6) {
-                                Text("src/components").font(.system(.caption, design: .monospaced))
-                                Text("·")
-                                Text("M").font(.system(.caption, design: .monospaced).weight(.bold)).foregroundStyle(Color.caution)
-                                Counts(add: 14, del: 6, font: .system(.caption, design: .monospaced))
-                            }
-                        } trailing: {
-                            Picker("Show", selection: .constant(0)) {
-                                Text("Diff").tag(0); Text("Source").tag(1)
-                            }
-                            .pickerStyle(.segmented).frame(width: 140)
-                            BarButton(symbol: "plus.bubble", tinted: true)
-                            BarButton(symbol: "ellipsis")
-                        }
-                        GlassDiffScreen(mode: .comments).pane(bottomBar: false, cardWidth: 520)
-                    }
-                }
-            }
         }
     }
 }
@@ -594,56 +504,6 @@ struct PopoverFrame<Content: View>: View {
 
 
 // Bodies shared by the capsule layout and the strip layout.
-struct PadReviewBody: View {
-    var empty = false
-    var body: some View {
-
-            ListPane {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach([MockChange.Area.staged, .unstaged, .untracked], id: \.rawValue) { area in
-                            let rows = MockGit.changes.filter { $0.area == area }
-                            SectionHeader(title: area.rawValue, count: rows.count)
-                            VStack(spacing: 0) {
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, change in
-                                    ChangeRow(change: change, last: index == rows.count - 1, selected: !empty && change.name == "Sidebar.tsx")
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                            .padding(.horizontal, 12)
-                        }
-                        Color.clear.frame(height: 40)
-                    }
-                }
-            } pane: {
-                if empty {
-                    PaneEmpty(symbol: "pencil.and.list.clipboard", text: "Select a change to see its diff")
-                } else {
-                    VStack(spacing: 0) {
-                        PaneHeader(title: "Sidebar.tsx") {
-                            HStack(spacing: 6) {
-                                Text("src/components").font(.system(.caption, design: .monospaced))
-                                Text("·")
-                                Text("M").font(.system(.caption, design: .monospaced).weight(.bold)).foregroundStyle(Color.caution)
-                                Counts(add: 14, del: 6, font: .system(.caption, design: .monospaced))
-                            }
-                        } trailing: {
-                            Picker("Show", selection: .constant(0)) {
-                                Text("Diff").tag(0); Text("Source").tag(1)
-                            }
-                            .pickerStyle(.segmented).frame(width: 140)
-                            BarButton(symbol: "plus.bubble", tinted: true)
-                            BarButton(symbol: "ellipsis")
-                        }
-                        GlassDiffScreen(mode: .comments).pane(bottomBar: false, cardWidth: 520)
-                    }
-                }
-            }
-        
-    }
-}
-
 struct PadCommitsBody: View {
     var empty = false
     let commit = MockGit.commits[0]

@@ -1,3 +1,6 @@
+import DispatchCore
+import DispatchLink
+import DispatchWire
 import Foundation
 import os
 import SwiftUI
@@ -12,12 +15,15 @@ extension ChatCoordinator {
     /// Ends chats on a helper's terminal, or on every terminal when that helper is gone.
     /// The agent behind these chats is gone for the app. `disabled`: the user turned the
     /// integration off, so queued rows keep waiting for a destination the user picks again.
-    func helperExited(_ endpoint: HelperWorkspace.Endpoint, terminal: UInt64? = nil, status: String? = nil, disabled: Bool = false) {
+    @discardableResult
+    func helperExited(_ endpoint: HelperWorkspace.Endpoint, terminal: UInt64? = nil, status: String? = nil, disabled: Bool = false) -> Task<Void, Never> {
+        var pending: [Task<Void, Never>] = []
         installationFailures = installationFailures.filter {
             $0.key.endpoint != endpoint || (terminal != nil && $0.key.terminal != terminal)
         }
         for session in sessions.values
         where session.helper.map({ $0.endpoint == endpoint && (terminal == nil || $0.route.terminal == terminal) }) == true {
+            if let helper = session.helper { pending += operations.cancel(owner: helper) }
             if session.exitRequested, !disabled {
                 session.exitRequested = false
                 if !filesShowing(session) { setChatVisible(false, session: session, reason: "exit") }
@@ -41,6 +47,7 @@ extension ChatCoordinator {
                 session.invalidateQueuedDestination()
             }
         }
+        return Task { for task in pending { await task.value } }
     }
 
     func connectHelper(_ session: ChatSession, refresh: Bool = false) {
@@ -69,9 +76,9 @@ extension ChatCoordinator {
         if let helper = session.helper, helper.route.terminal == terminal, helper.endpoint == endpoint {
             if refresh {
                 // A chat closed or replaced before this task runs (its permission withdrawn) is not reopened.
-                Task { [weak session] in
-                    guard session?.helper === helper else { return }
-                    do { try await helper.open(refresh: true) } catch { helper.failed?(error) }
+                operations.run(for: session.id, owner: helper) { [weak session, weak helper] in
+                    guard let helper, session?.helper === helper, !Task.isCancelled else { return }
+                    do { try await helper.open(refresh: true) } catch { if !Task.isCancelled { helper.failed?(error) } }
                 }
             }
             return
@@ -83,6 +90,7 @@ extension ChatCoordinator {
         session.helper?.close()
         session.helperTask?.cancel()
         session.helper = helper
+        helper.operations = operations
         session.loadingHistory = session.turns.isEmpty
         helper.receive = { [weak self, weak session, weak helper] event in
             guard let self, let session, let helper, session.helper === helper,
@@ -95,23 +103,21 @@ extension ChatCoordinator {
             // The conversation ended while its terminal lives (core f2befec1): as an agent exit.
             // A reopen after that exit finds the terminal retired ("expired").
             if ["agent_exited", "expired"].contains((error as? HelperFailure)?.code) {
-                return self.helperExited(helper.endpoint, terminal: helper.route.terminal)
+                self.helperExited(helper.endpoint, terminal: helper.route.terminal)
+                return
             }
+            // The connection ended: its owner reports that and reconnects (SSHCoordinator.helperDisconnected, a
+            // restarted local helper), and the reconnect reopens this chat (helperChanged).
+            if error as? LinkError == .lost { return }
             session.active = false
             // No harness bound is an ordinary terminal. Anything else (connection lost, a refused open) blocks
             // the chat: draft kept and flushed, approvals released, no input.
             if (error as? HelperFailure)?.code == "unavailable" { session.status = error.localizedDescription }
             else { self.suspendDiscovery(session, status: error.localizedDescription) }
         }
-        Task { do { try await helper.open() } catch { helper.failed?(error) } }
-        // Attachments need a helper that accepted `chat.attachments`; an archived transcript takes no input.
-        session.acceptsAttachments = false
-        if helper.transcript == nil {
-            Task { [weak session] in
-                let features = await HelperApp.shared.features(helper.endpoint)
-                guard let session, session.helper === helper else { return }
-                session.acceptsAttachments = features.contains(ChatAttachment.feature)
-            }
+        operations.run(for: session.id, owner: helper) { [weak session, weak helper] in
+            guard let helper, session?.helper === helper, !Task.isCancelled else { return }
+            do { try await helper.open() } catch { if !Task.isCancelled { helper.failed?(error) } }
         }
     }
 
@@ -157,10 +163,10 @@ extension ChatCoordinator {
             // conversation (reopened as its binding changed: its transcript appeared) is not loading: what the reopen
             // reads merges by record, and blocking it meanwhile blocked the picker and the composer after a turn.
             session.loadingHistory = page.history_pending && conversation != nil && (shown != conversation || session.turns.isEmpty)
-            session.transcriptAvailable = !page.history_pending && page.history_error == nil
+            session.transcriptAvailable = !page.history_pending
             session.helperEarlier = page.earlier
             session.hasEarlier = page.earlier != nil
-            session.status = page.history_error?.localizedDescription ?? page.state_error?.localizedDescription
+            session.status = page.state_error?.localizedDescription
             if let error = page.state_error, error.code == "setup" {
                 session.active = false
                 var status = error.localizedDescription
@@ -222,8 +228,11 @@ extension ChatCoordinator {
             if session.agentExited { session.agentExited = false }
             if let version = state.version, session.version != version { session.version = version }
             // A native dialog owns the terminal (e.g. Claude's startup review of changed hooks, which
-            // runs after the session registers): Chat opens once it closes.
-            if session.sessionID != nil, state.dialog == nil, !session.manualViewChoice, !session.exitRequested, !session.showChat,
+            // runs after the session registers): Chat opens once it closes. Antigravity has no conversation before its
+            // first message (its binding is provisional): its verified process opens Chat once its prompt shows, and
+            // its own first screens (trust this folder, sign in) stay in Terminal as that dialog ("startup").
+            if session.sessionID != nil || session.agentID == "agy", state.dialog == nil, !session.manualViewChoice,
+               !session.exitRequested, !session.showChat,
                agentStart == .chat, !filesShowing(session) {
                 setChatVisible(true, session: session)
                 adoptTerminalTypeahead(session)
@@ -245,13 +254,11 @@ extension ChatCoordinator {
             if session.starting { session.starting = false }
             if session.nativeActivity != state.activity { session.nativeActivity = state.activity }
             if !state.busy, state.dialog == nil, session.retiredInteraction { session.retiredInteraction = false }
-            if session.activityCheck != nil { session.activityCheck = nil }
             if let model = state.model {
                 session.applyConfiguration(model: model, effort: state.effort)
             }
-            // Core's State.usage is the documented ChatUsage object (api.rs State.usage).
-            if let usage = state.usage, let payload = HelperBinary.foundation(usage) as? [String: Any] {
-                let usage = ChatUsage(payload)
+            if let usage = state.usage {
+                let usage = ChatUsage(usage)
                 if session.usage != usage { session.usage = usage }
             }
             let attention = session.modelPicker == nil ? state.attention : nil
@@ -271,7 +278,7 @@ extension ChatCoordinator {
                 }
             }
             // State.goal: the harness's goal object (codex native.rs goal); nil means no goal.
-            let goal = state.goal.flatMap { HelperBinary.foundation($0) as? [String: Any] }.flatMap(ChatGoal.init)
+            let goal = state.goal.map(ChatGoal.init)
             if goal != session.goal {
                 session.goal = goal; session.goalUpdatedAt = .now; session.goalRevision += 1
                 if session.commandResult?.title == "Goal" { session.commandResult?.text = goal?.summary ?? "Goal cleared." }
@@ -330,22 +337,39 @@ extension ChatCoordinator {
         helperLaunches?.first { $0.key == key }?.label ?? key.prefix(1).uppercased() + key.dropFirst()
     }
 
-    /// Subcommands that run and exit rather than open the agent's conversation.
+    /// Subcommands that run and exit rather than open the agent's conversation (synced with `helper/bin/src/launch.rs`
+    /// and `helper/bin/src/launch/codex.rs`).
     nonisolated private static let exitingSubcommands: [String: Set<String>] = [
-        "claude": ["auth", "config", "doctor", "install", "login", "logout", "mcp", "migrate-installer", "plugin",
-                   "plugins", "setup-token", "update", "upgrade"],
-        "codex": ["a", "app-server", "apply", "cloud", "completion", "debug", "e", "exec", "features", "generate-ts",
-                  "help", "login", "logout", "mcp", "mcp-server", "proto", "sandbox"]]
+        "agy": ["acp", "agent", "agents", "changelog", "conversations", "help", "install", "login", "logout", "mcp",
+                "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage", "version"],
+        "claude": ["agents", "attach", "auth", "doctor", "gateway", "import", "install", "kill", "logs", "mcp",
+                   "plugin", "plugins", "project", "respawn", "rm", "setup-token", "stop", "ultrareview", "update",
+                   "upgrade"],
+        "codex": ["a", "agents", "app", "app-server", "apply", "archive", "cloud", "completion", "debug", "delete",
+                  "doctor", "e", "exec", "exec-server", "features", "help", "login", "logout", "mcp", "mcp-server",
+                  "migrate-rollouts", "plugin", "queue", "remote-control", "review", "sandbox", "unarchive", "update"]]
 
     /// The agent `line` starts, by launch key: its program (by name or path, after any VAR=value words) alone or with
     /// options, a prompt or a resume; nil for a subcommand or an option that prints and exits (`claude -p`,
-    /// `codex exec`, `--version`).
+    /// `codex exec`, `agy login`, `--version`).
     nonisolated static func launchedAgent(_ line: String, programs: [String: String]) -> String? {
         var words = line.split(whereSeparator: \.isWhitespace).map(String.init)
         while let first = words.first, !first.hasPrefix("-"), first.contains("="), !first.hasPrefix("=") { words.removeFirst() }
         guard let first = words.first, let key = programs[(first as NSString).lastPathComponent] else { return nil }
         let rest = words.dropFirst()
-        if rest.contains(where: ["-p", "--print", "-h", "--help", "-v", "-V", "--version"].contains) { return nil }
+        let exitingFlags: Set<String> = switch key {
+        case "agy": ["-p", "--print", "--prompt", "--version", "-v", "--help", "-h", "-help"]
+        case "claude": ["-p", "--print", "--version", "-v", "--help", "-h", "--background", "--bg"]
+        case "codex": ["--print", "-h", "--help", "-v", "-V", "--version"]
+        default: ["-p", "--print", "-h", "--help", "-v", "-V", "--version"]
+        }
+        let exitingPrefixes: [String] = switch key {
+        case "agy": ["-p=", "--print=", "--prompt="]
+        default: ["--print="]
+        }
+        if rest.contains(where: { arg in exitingFlags.contains(arg) || exitingPrefixes.contains(where: { arg.hasPrefix($0) }) }) {
+            return nil
+        }
         if let command = rest.first(where: { !$0.hasPrefix("-") }), exitingSubcommands[key]?.contains(command) == true {
             return nil
         }
@@ -363,9 +387,8 @@ extension ChatCoordinator {
     /// What the agent's prompt holds now, from the screen or Pi's bridge (`chat.state` draft).
     private func promptText(_ session: ChatSession, _ terminal: TerminalView) async -> String? {
         guard session.agentID == "pi" else { return screenPromptText(session, terminal) }
-        struct Observed: Decodable { let state: HelperChat.State }
         guard let helper = session.helper,
-              let observed: Observed = try? await helper.call("chat.state", input: .init(helper.route)) else { return nil }
+              let observed = try? await helper.linked().refresh(session: helper.route.session) else { return nil }
         return (observed.state.draft ?? "").trimmingCharacters(in: .whitespaces)
     }
 
@@ -649,7 +672,6 @@ extension ChatCoordinator {
         if command, ChatCommand(text) == .model {
             openModelPicker(session, column: .model)
             if session.modelPicker != nil {
-                session.modelPicker?.keyboardFocus = true
                 if let queued {
                     if let delivery = queued.delivery { session.drafts.finish(delivery, success: true) }
                     session.queuedMessages.removeAll { $0.id == queued.id }
@@ -713,13 +735,12 @@ extension ChatCoordinator {
                              from: queued.map { .queued($0.id) } ?? .composer, to: .prompt(prompt.id))
             }
         }
-        var input = HelperChat.Input(helper.route)
-        input.text = text
-        input.attachments = Self.attachmentPaths(attachments)
+        let paths = attachments.attachmentPaths, conversation = helper.route.session
         let wasBusy = session.busy
         let turn = session.activeTurnID
+        let mode: Api.ChatMode = immediately && wasBusy ? .steer : .prompt
         // A prompt shows the agent working at once, as the old app did; the harness's State confirms it.
-        if !command { input.mode = immediately && wasBusy ? "steer" : "prompt"; session.busy = true }
+        if !command { session.busy = true }
         // A command is running until the harness replies.
         if command { session.command = ChatCommandRequest(text: text.trimmingCharacters(in: .whitespacesAndNewlines)) }
         // A command Chat has no workflow for is typed into the agent, which may open a menu of its own.
@@ -732,11 +753,11 @@ extension ChatCoordinator {
                 // Composer commands get the harness's native result (chat.command); prompts are sent.
                 let result: ChatCommandResult?
                 if command {
-                    let outcome: HelperChat.Outcome = try await helper.call("chat.command", input: input)
+                    let outcome = try await helper.linked().command(text, session: conversation)
                     try outcome.confirmed()
                     result = outcome.result(agent: session.agentTitle)
                 } else {
-                    let sent: HelperChat.Sent = try await helper.call("chat.send", input: input)
+                    let sent = try await helper.linked().send(text, mode: mode, attachments: paths, session: conversation)
                     try sent.confirmed()
                     result = nil
                 }
@@ -744,12 +765,7 @@ extension ChatCoordinator {
                 session.terminalPromptNotice = nil
                 if let delivery { session.drafts.finish(delivery, success: true) }
                 if let queued { session.queuedMessages.removeAll { $0.id == queued.id } }
-                struct Observed: Decodable, Sendable {
-                    let binding: HelperTopology.Binding
-                    let state: HelperChat.State
-                }
-                if result != nil,
-                   let observed: Observed = try? await helper.call("chat.state", input: .init(helper.route)) {
+                if result != nil, let observed = try? await helper.linked().refresh(session: conversation) {
                     guard session.helper === helper, session.submissionID == id else { return }
                     if session.active, observed.binding.session == session.sessionID {
                         self.receiveHelper(.state(observed.state), session: session)
@@ -778,7 +794,7 @@ extension ChatCoordinator {
                     for _ in 0... {
                         try Task.checkCancellation()
                         guard session.helper === helper, session.submissionID == id else { return }
-                        if session.sessionID != input.session { break }
+                        if session.sessionID != conversation { break }
                         guard ContinuousClock.now < deadline else {
                             throw HerdrFailure("The command completed but Chat has not followed its new conversation. Continue in Terminal.")
                         }
@@ -815,8 +831,11 @@ extension ChatCoordinator {
                 // The harness refused the command's arguments before running anything (old app's text).
                 let arguments = (error as? HelperFailure)?.code == "command_arguments"
                 let uncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
-                // Definitely not sent: a "Send now" stays queued, unpaused, for the end of the turn.
-                let keep = sendingNow && !attention && !arguments && !uncertain
+                // Definitely not sent: a "Send now" stays queued, unpaused, for the end of the turn. So does a queued row
+                // the agent refused as not ready (Antigravity's prompt not showing while it starts a turn by itself):
+                // it goes again once the prompt is back, a second later at the soonest, never paused for an edit.
+                let notReady = queued != nil && (error as? HelperFailure)?.code == "not_ready"
+                let keep = (sendingNow || notReady) && !attention && !arguments && !uncertain
                 if let queued, !attention, !keep {
                     let refusal = error.localizedDescription.isEmpty
                         ? "Queue paused: \(session.agentTitle) did not take this message. Edit or discard it." : error.localizedDescription
@@ -838,6 +857,15 @@ extension ChatCoordinator {
                     // Not a failure to report but text to deal with: moved if the keys vouch for it, else the strip.
                     session.terminalPromptNotice = error.localizedDescription
                     self.adoptTerminalTypeahead(session, afterRefusal: true)
+                } else if notReady && keep {
+                    session.queueWaiting = "Waiting for \(session.agentTitle)'s prompt…"
+                    let retry = ContinuousClock.now.advanced(by: .seconds(1))
+                    session.queueRetryAt = retry
+                    Task { @MainActor [weak self, weak session] in
+                        try? await Task.sleep(until: retry)
+                        guard let self, let session, session.queueRetryAt == retry else { return }
+                        self.drainQueue(session)
+                    }
                 } else { session.submissionFailure = keep ? notSentNow(error.localizedDescription) : error.localizedDescription }
             }
             guard session.helper === helper, session.submissionID == id else { return }
@@ -862,7 +890,7 @@ extension ChatCoordinator {
             // (helper calls are not ordered between tasks).
             await upload?.value
             do {
-                let sent: HelperChat.Sent = try await helper.call("chat.stop", input: .init(helper.route))
+                let sent = try await helper.linked().stop(session: helper.route.session)
                 try sent.confirmed()
             } catch { session.submissionFailure = error.localizedDescription }
         }
@@ -876,9 +904,8 @@ extension ChatCoordinator {
             return
         }
         session.modelChoices = modelChoices(for: session)
-        let picker = ChatModelPicker(model: session.model, effort: session.effort, column: column, cache: session.modelChoices, helper: helper,
-            lastRung: session.lastModelRung, chatOnly: session.agentID == "claude",
-            rememberRung: { [weak session] in session?.lastModelRung = $0 },
+        let picker = ChatModelPicker(model: session.model, effort: session.effort, column: column, cache: session.modelChoices,
+            alphabetical: session.agentID == "pi", helper: helper,
             confirmed: { [weak session] model, effort in
                 guard let session, session.helper === helper else { return }
                 session.confirmConfiguration(model: model, effort: effort)
@@ -922,35 +949,26 @@ extension ChatCoordinator {
         guard !session.approvals.contains(where: { $0.interaction == interaction.id && $0.pending }),
               !session.questions.contains(where: { $0.id == interaction.id }) else { return }
         // Tool questions stay with their inline card; standalone multi-question forms keep their ordered answers.
-        if case .permission(let permission) = interaction.presentation {
-            let key = interaction.key ?? interaction.id
-            session.approvals.append(PendingApproval(key: key, interaction: interaction.id, operation: permission.operation,
-                                                     item: interaction.tool(in: session.turns), turnID: interaction.turn, toolItemID: interaction.record,
-                                                     anchorTurnID: session.turns.last?.id) { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.completeHelper($0, interaction: interaction, helper: helper, session: session)
-            })
-            ChatAnnouncement.post("Permission requested: \(interaction.questions.first?.header ?? session.agentTitle)", for: session)
-        } else if case .toolQuestions = interaction.presentation {
-            let questions = ClaudeQuestions(interaction.questions.map { question in
-                ClaudeQuestions.Question(text: question.text, header: question.header,
-                                         options: question.options.map { .init(label: $0.label, description: $0.detail ?? "", preview: nil) },
-                                         multiple: question.multiple)
-            })
-            let approval = PendingApproval(key: interaction.id, interaction: interaction.id, operation: interaction.questions.map(\.text).joined(separator: "\n"),
-                                           turnID: interaction.turn, toolItemID: interaction.record, anchorTurnID: session.turns.last?.id,
-                                           questions: questions) { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.completeHelper($0, interaction: interaction, helper: helper, session: session)
+        let latest = session.turns.last
+        if let card = interaction.card(turns: session.turns, anchorTurnID: latest?.id,
+                                       anchorItemID: latest?.ended == nil ? latest?.items.last?.id : nil, session: session.sessionID, complete: { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.completeHelper($0, interaction: interaction, helper: helper, session: session)
+        }) {
+            switch card {
+            case .permission(let approval):
+                session.approvals.append(approval)
+                ChatAnnouncement.post("Permission requested: \(interaction.questions.first?.header ?? session.agentTitle)", for: session)
+            case .toolQuestions(let approval):
+                // Claude's helper hands a question back to the terminal 180 s after its hook asked (docs/integrations.md);
+                // counted from its arrival here, so a card shown again after a reconnect may end sooner than it says.
+                if session.agentID == "claude" { approval.expires = System.date().addingTimeInterval(Self.claudeQuestionLifetime) }
+                session.approvals.append(approval)
+                ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
+            case .standalone(let question):
+                session.questions.append(question)
+                ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
             }
-            // Claude's helper hands a question back to the terminal 180 s after its hook asked (docs/integrations.md);
-            // counted from its arrival here, so a card shown again after a reconnect may end sooner than it says.
-            if session.agentID == "claude" { approval.expires = System.date().addingTimeInterval(Self.claudeQuestionLifetime) }
-            session.approvals.append(approval)
-            ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
-        } else if let id = session.sessionID, let question = ChatSideQuestion(interaction: interaction, session: id) {
-            session.questions.append(question)
-            ChatAnnouncement.post("Question from \(session.agentTitle)", for: session)
         }
     }
 
@@ -964,21 +982,8 @@ extension ChatCoordinator {
             session.terminalAttention = "Continue with this request in Terminal."
             return
         }
-        var input = HelperChat.Input(helper.route)
-        input.interaction = interaction.id
-        var method = "interactions.answer"
-        let response: HelperChat.Interaction.Response?
-        switch (approval.decision, approval.questionDraft) {
-        case (.allow, _?): response = approval.structuredAnswers.map { .ordered($0) } ?? .labels(approval.answers ?? [:])
-        case (.deny, _?): response = .skip
-        case (.allow, nil), (.deny, nil): response = .option(approval.decision == .allow ? 0 : 1)
-        default: response = nil; method = "interactions.dismiss"
-        }
-        if let response {
-            guard let answer = interaction.answerInput(route: helper.route, response: response) else { return }
-            input = answer
-        }
-        let installation = method == "interactions.dismiss" ? integrationChanges : nil
+        guard let answers = interaction.answers(for: approval, dismissAsEmpty: true) else { return }
+        let installation = answers.isEmpty ? integrationChanges : nil
         let id = System.uuid()
         session.nativeInputs.insert(id)
         operations.run(for: session.id) { [weak self, weak session] in
@@ -988,7 +993,7 @@ extension ChatCoordinator {
                 await installation?.value
                 try Task.checkCancellation()
                 guard session.helper === helper else { return }
-                let sent: HelperChat.Sent = try await helper.call(method, input: input)
+                let sent = try await helper.linked().answer(interaction.id, answers: answers, session: helper.route.session)
                 try sent.confirmed()
             } catch {
                 guard session.helper === helper else { return }
@@ -1008,9 +1013,7 @@ extension ChatCoordinator {
         guard enabled, let helper = session.helper, session.active, session.showChat,
               session.sessionID == question.threadID, session.questions.contains(where: { $0 === question }),
               question.canSubmit(skip: skip) else { return }
-        var input = HelperChat.Input(helper.route)
-        input.interaction = question.id
-        input.answers = skip ? Dictionary(uniqueKeysWithValues: question.questions.map { ($0.id, .skip) }) : question.answers
+        let answers = question.wireAnswers(skip: skip)
         question.submitted = true
         let id = System.uuid()
         session.nativeInputs.insert(id)
@@ -1020,7 +1023,7 @@ extension ChatCoordinator {
             do {
                 try Task.checkCancellation()
                 guard session.helper === helper else { return }
-                let sent: HelperChat.Sent = try await helper.call("interactions.answer", input: input)
+                let sent = try await helper.linked().answer(question.id, answers: answers, session: helper.route.session)
                 try sent.confirmed()
                 guard session.helper === helper else { return }
                 question.clearAnswers()
@@ -1111,7 +1114,7 @@ extension ChatCoordinator {
         guard let connection = endpoint.connection else { return localHooksAllowed(key) }
         let ssh = TerminalRuntime.shared.ssh
         guard let scope = ssh.links[connection]?.launch.integrationScope,
-              let agent = SSHHookAgent(rawValue: key) else { return true }
+              let agent = HostHookAgent(rawValue: key) else { return true }
         return ssh.permissions.hooks(scope, agent: agent) != false
     }
 
@@ -1127,7 +1130,7 @@ extension ChatCoordinator {
                 chat.installed(key, endpoint: endpoint, terminal: terminal, error: nil)
                 for session in chat.sessions.values where session.agentID == key {
                     if let helper = session.helper, helper.endpoint == endpoint, helper.route.terminal == terminal {
-                        try await helper.open(refresh: true)
+                        try await helper.reopen()
                     }
                 }
             } catch { chat.installed(key, endpoint: endpoint, terminal: terminal, error: error) }
@@ -1147,7 +1150,8 @@ extension ChatCoordinator {
                 } catch { chat.installed(key, endpoint: .remote(connection), error: error) }
             }
             // A turned-off integration stays off on this host too (its helper starts with hooks enabled).
-            for key in chat.disabledIntegrations { _ = try? await HelperChat.setup(.remote(connection), key: key, enabled: false, terminal: nil) }
+            // Sorted: a Set's order changes with every launch, and the host sees these calls in this order.
+            for key in chat.disabledIntegrations.sorted() { _ = try? await HelperChat.setup(.remote(connection), key: key, enabled: false, terminal: nil) }
         }
     }
 
@@ -1181,7 +1185,7 @@ extension ChatCoordinator {
 
     /// The helper's agents in its own order, except Codex listed just above Claude Code. Only the list moves: a
     /// launch's position is its protocol id, so the helper keeps its order.
-    var listedLaunches: [HelperClient.Launch] {
+    var listedLaunches: [Api.ChatLaunch] {
         let launches = helperLaunches ?? []
         guard let codex = launches.firstIndex(where: { $0.key == "codex" }),
               let claude = launches.firstIndex(where: { $0.key == "claude" }), codex > claude else { return launches }
@@ -1209,7 +1213,7 @@ extension ChatCoordinator {
         helperLaunches = []
         // The first audit is installation work too: a toggle made meanwhile runs after it, never under it.
         integrationWork { chat in
-            let launches = (try? await HelperClient(HelperApp.shared.connection()).launches()) ?? []
+            let launches = (try? await ChatLink.launches(route: 0)) ?? []
             chat.helperLaunches = launches
             var missing: [String] = []
             for launch in launches {
@@ -1269,12 +1273,12 @@ extension ChatCoordinator {
 
     // Attachments (docs/integrations.md, Attachments): read here, uploaded to the conversation's helper, named by path.
 
-    /// Whether the composer offers attachments: a live chat whose helper accepted `chat.attachments`, not a side
-    /// conversation, a command or an edit of a queued message (whose row keeps its own).
+    /// Whether the composer offers attachments: a live chat with an open host route, not a side conversation,
+    /// a command or an edit of a queued message (whose row keeps its own).
     func canAttach(_ session: ChatSession) -> Bool {
-        enabled && sessions[session.id] === session && session.acceptsAttachments && session.helper != nil && session.active
+        enabled && sessions[session.id] === session && session.acceptsAttachments && session.active
             && session.sideConversation == nil && session.editingQueuedID == nil && !session.draftIsCommand
-            && !session.inputBlocked && session.helper?.transcript == nil
+            && !session.inputBlocked
     }
 
     /// Reads, prepares and uploads `sources` for the current draft; each shows as an uploading chip on that draft until
@@ -1371,49 +1375,24 @@ extension ChatCoordinator {
         if !fitted { session.attachmentError = ChatAttachmentError.tooMany.localizedDescription }
     }
 
-    /// `attachments.put` on the helper of the conversation's host. Not bound to the chat's subscription: a copy belongs
+    /// chat.attachment.put on the helper of the conversation's host. Not bound to the chat's subscription: a copy belongs
     /// to the host, and the draft takes it whatever the chat did meanwhile. A remote upload has the Files view's bound
     /// for its size: a copy stored after the timeout is never named by a message and is swept with the rest.
-    /// `sent`: the share of the request written to the connection so far (ChatAttachmentUpload.sent).
+    /// `sent`: the share of the request written to the helper so far (ChatAttachmentUpload.sent), as 019's: written,
+    /// not yet received (the protocol has no progress).
     static func put(_ prepared: ChatAttachmentImage.Prepared, endpoint: HelperWorkspace.Endpoint,
                     sent: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> HelperChat.StoredAttachment {
-        let params = HelperChat.AttachmentUpload(name: prepared.name, bytes: prepared.bytes)
-        let put: @Sendable () async throws -> HelperChat.StoredAttachment = {
-            try await HelperApp.shared.connection(endpoint).request("attachments.put", params: params, sent: sent)
-        }
+        guard let route = ChatLink.route(endpoint) else { throw HelperFailure(code: "unavailable", message: "This helper does not keep attachments.") }
+        let put: @Sendable () async throws -> HelperChat.StoredAttachment = { try await ChatLink.put(route: route, name: prepared.name, bytes: prepared.bytes, sent: sent) }
         guard endpoint.connection != nil else { return try await put() }
         let bound = HelperFilesSource.Bound.bytes(UInt64(prepared.bytes.count))
         return try await SSHTimeout.run(bound.duration ?? .seconds(600), "chat.attachments.put", operation: put)
     }
 
-    /// The host paths a message names; nil (absent on the wire) without attachments.
-    static func attachmentPaths(_ attachments: [ChatAttachment]) -> [String]? {
-        let paths = attachments.compactMap(\.path)
-        return paths.isEmpty ? nil : paths
-    }
-
-    /// `queue.add` for a held row: its text, command flag and attachments.
-    static func queueInput(_ row: ChatQueuedMessage, route: HelperChat.Route) -> HelperChat.Input {
-        var input = HelperChat.Input(route)
-        input.text = row.text
-        input.mode = "prompt"
-        input.command = row.isCommand
-        input.attachments = attachmentPaths(row.attachments)
-        return input
-    }
-
-    /// A native queue row's attachment previews (`{kind: "attachment", type}`) as chips without a path.
-    static func attachmentPlaceholders(_ native: HelperChat.Queued) -> [ChatAttachment] {
-        native.preview.enumerated().compactMap { index, preview in
-            guard preview.kind == "attachment" else { return nil }
-            let kind: ChatAttachment.Kind = ["image", "localImage"].contains(preview.type ?? "") ? .image : .file
-            return ChatAttachment(id: "\(native.id)#\(index)", name: ChatAttachment.untitled(kind), kind: kind, size: 0, path: nil)
-        }
-    }
-
-    /// A native queue row's typed text, without its attachment previews.
-    static func typedText(_ native: HelperChat.Queued) -> String {
-        native.preview.filter { $0.kind != "attachment" }.compactMap(\.text).joined(separator: "\n")
+    /// chat.queue.add for a held row: its text, command flag and attachments.
+    static func queue(_ row: ChatQueuedMessage, on helper: HelperChat) async throws -> HelperChat.Queued {
+        try await helper.linked().queue(row.text, mode: .prompt, command: row.isCommand, attachments: row.attachments.attachmentPaths,
+                                        session: helper.route.session)
     }
 
     // Native queue: same states as the old Codex queue, addressed by the helper's opaque id and revision.
@@ -1429,8 +1408,8 @@ extension ChatCoordinator {
             if let delivery = row.delivery { session.drafts.finish(delivery, success: true); row.delivery = nil }
             row.native = native; row.pending = false
             // Attachments show as chips: the text keeps what was typed. A row this Mac handed over keeps its own.
-            let placeholders = Self.attachmentPlaceholders(native)
-            row.text = placeholders.isEmpty ? native.text : Self.typedText(native)
+            let placeholders = native.previewAttachments
+            row.text = placeholders.isEmpty ? native.text : native.typedText
             row.attachments = ChatAttachment.merge(placeholders, keeping: row.attachments)
             row.process = session.process; row.binding = session.binding; row.host = session.host
             row.conversation = session.sessionID; row.generation = session.queueGeneration
@@ -1456,8 +1435,9 @@ extension ChatCoordinator {
     /// Whether the host's queue store keeps this conversation's queue: a helper-held queue (not
     /// the agent's own) of a conversation the agent has named.
     func storesQueue(_ session: ChatSession) -> Bool {
-        guard let helper = session.helper, !session.helperNativeQueue else { return false }
-        return !(helper.route.session ?? "").isEmpty && helper.route.session == session.sessionID
+        guard let helper = session.helper else { return false }
+        return ChatDeliveryPolicy.isHelperQueueStored(nativeQueue: session.helperNativeQueue, conversation: helper.route.session)
+            && helper.route.session == session.sessionID
     }
 
     /// Hand the oldest held row to the host's queue store, one at a time and in order. The row
@@ -1485,7 +1465,6 @@ extension ChatCoordinator {
               !row.local, !row.pending, row.pause == nil, row.matches(session) else { return false }
         // Pending from now on: Stop and Send now see the row is being handed over.
         if let index = session.queuedMessages.firstIndex(where: { $0.id == row.id }) { session.queuedMessages[index].pending = true }
-        let input = Self.queueInput(row, route: helper.route)
         session.upload = changeHelperQueue(session, message: nil) { session in
             defer { session.upload = nil }
             @MainActor func update(_ change: (inout ChatQueuedMessage) -> Void) {
@@ -1498,12 +1477,11 @@ extension ChatCoordinator {
                 return
             }
             let added: HelperChat.Queued
-            do { added = try await helper.call("queue.add", input: input) } catch {
+            do { added = try await Self.queue(row, on: helper) } catch {
                 // A refusal stored nothing: this Mac sends the row itself. Anything else (a reply lost
                 // with the connection, a storage error after the write) may hide an add the host kept
                 // and will send: never twice.
-                let refusals = ["invalid_input", "shell_command", "unavailable", "permission_denied", "expired"]
-                let uncertain = !((error as? HelperFailure).map { refusals.contains($0.code) } ?? false)
+                let uncertain = ChatDeliveryPolicy.isQueueUploadUncertain(helperCode: (error as? HelperFailure)?.code)
                 update { row in
                     row.pending = false
                     if uncertain { row.pause = .uncertain } else { row.local = true }
@@ -1524,15 +1502,11 @@ extension ChatCoordinator {
     func updateHelperQueued(_ message: ChatQueuedMessage, session: ChatSession, text: String, send: Bool) {
         guard let helper = session.helper, let native = message.native, native.editable,
               !session.queueBusy, let delivery = session.drafts.prepareDelivery(consume: false) else { return }
-        var input = HelperChat.Input(helper.route)
-        input.item = native.id
-        input.revision = native.revision
-        input.text = text
         changeHelperQueue(session, message: message.id) { session in
-            let _: HelperClient.Empty = try await helper.call("queue.update", input: input)
+            try await helper.linked().edit(native.id, revision: native.revision, text: text, session: helper.route.session)
             if send {
                 // An edit advances the producer's revision; send the row the helper now reports.
-                let snapshot: [HelperChat.Queued] = try await helper.call("queue.list", input: .init(helper.route))
+                let snapshot = try helper.linked().queued
                 guard let current = snapshot.first(where: { $0.id == native.id }) else { throw CancellationError() }
                 try await self.startHelperQueued(current, helper: helper, busy: session.busy)
             }
@@ -1556,14 +1530,11 @@ extension ChatCoordinator {
         let delivery = recovery
         changeHelperQueue(session, message: message.id) { session in
             if operation == "remove" {
-                var input = HelperChat.Input(helper.route)
-                input.item = native.id
-                input.revision = native.revision
-                let _: HelperClient.Empty = try await helper.call("queue.remove", input: input)
+                try await helper.linked().edit(native.id, revision: native.revision, text: nil, session: helper.route.session)
                 if session.editingQueuedID == message.id { self.cancelQueuedEdit(session) }
             } else if operation == "start", !session.helperNativeQueue {
                 // Resume: core unpauses its held items and drains them when idle.
-                let _: HelperClient.Empty = try await helper.call("queue.restore", input: .init(helper.route))
+                try await helper.linked().resume(session: helper.route.session)
             } else {
                 try await self.startHelperQueued(native, helper: helper, busy: operation == "send" && session.busy)
             }
@@ -1575,19 +1546,14 @@ extension ChatCoordinator {
 
     func reorderHelperQueue(_ rows: [ChatQueuedMessage], session: ChatSession) {
         guard let helper = session.helper else { return }
-        var input = HelperChat.Input(helper.route)
-        input.items = rows.compactMap { $0.native?.id }
+        let items = rows.compactMap { $0.native?.id }
         changeHelperQueue(session, message: nil) { _ in
-            let _: HelperClient.Empty = try await helper.call("queue.reorder", input: input)
+            try await helper.linked().order(items, session: helper.route.session)
         } failed: { _ in }
     }
 
     private func startHelperQueued(_ native: HelperChat.Queued, helper: HelperChat, busy: Bool) async throws {
-        var input = HelperChat.Input(helper.route)
-        input.item = native.id
-        input.revision = native.revision
-        input.mode = busy ? "steer" : "prompt"
-        let sent: HelperChat.Sent = try await helper.call("queue.start", input: input)
+        let sent = try await helper.linked().start(native.id, revision: native.revision, mode: busy ? .steer : .prompt, session: helper.route.session)
         try sent.confirmed()
     }
 
@@ -1598,7 +1564,8 @@ extension ChatCoordinator {
         guard let helper = session.helper, helper.transcript == nil,
               session.queuedMessages.contains(where: { $0.native != nil }) else { return }
         changeHelperQueue(session, message: nil) { session in
-            let snapshot: [HelperChat.Queued] = try await helper.call("queue.list", input: .init(helper.route))
+            // The chat's newest value carries the host's queue as it is (`ChatLink.queued`).
+            let snapshot = try helper.linked().queued
             session.helperQueueSnapshot = snapshot
         } failed: { _ in }
     }

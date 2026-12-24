@@ -6,7 +6,7 @@ import Foundation
 ///
 ///     byte    31
 ///     string  K_S, the host key blob
-///     string  the server's value (Q_S, or mlkem768x25519's S_REPLY)
+///     string  the server's value (Q_S, or a hybrid's S_REPLY)
 ///     string  the signature over H
 ///
 /// Ephemeral keys are made from the injected `RandomSource`'s bytes (`rawRepresentation`, `seedRepresentation`), so a
@@ -14,13 +14,7 @@ import Foundation
 /// object goes.
 public enum KeyExchangeMethods {
   public static func make(_ algorithm: KeyExchangeAlgorithm, random: any RandomSource) -> any KeyExchangeMethod {
-    switch algorithm {
-    case .curve25519, .curve25519LibSSH: Curve25519Exchange(algorithm: algorithm, random: random)
-    case .ecdhP256: ECDHExchange(curve: .p256, random: random)
-    case .ecdhP384: ECDHExchange(curve: .p384, random: random)
-    case .ecdhP521: ECDHExchange(curve: .p521, random: random)
-    case .mlkem768x25519: MLKEMHybridExchange(random: random)
-    }
+    ClientExchange(algorithm: algorithm, random: random)
   }
 }
 
@@ -97,70 +91,23 @@ enum X25519 {
   }
 }
 
-/// `curve25519-sha256` and `curve25519-sha256@libssh.org` (RFC 8731): Q_C and Q_S are 32-byte X25519 public keys.
-final class Curve25519Exchange: KeyExchangeMethod {
-  let algorithm: KeyExchangeAlgorithm
-  private let random: any RandomSource
-  private var privateKey: Curve25519.KeyAgreement.PrivateKey?
-  private var clientValue: [UInt8] = []
-  private var step = ExchangeStep.fresh
+/// Keep the agreement result at full width for RFC 10042, including any leading zero bytes.
+private enum AgreementKey {
+  case x25519(Curve25519.KeyAgreement.PrivateKey)
+  case p256(P256.KeyAgreement.PrivateKey)
+  case p384(P384.KeyAgreement.PrivateKey)
+  case p521(P521.KeyAgreement.PrivateKey)
 
-  init(algorithm: KeyExchangeAlgorithm, random: any RandomSource) {
-    self.algorithm = algorithm
-    self.random = random
-  }
-
-  func makeInit() throws(SSHError) -> [UInt8] {
-    guard step == .fresh else { throw ExchangeStep.outOfOrder }
-    let key = try X25519.privateKey(random)
-    privateKey = key
-    clientValue = Array(key.publicKey.rawRepresentation)
-    step = .initSent
-    return try keyExchangeInit(clientValue)
-  }
-
-  func receiveReply(_ payload: [UInt8], transcript: KeyExchangeTranscript) throws(SSHError) -> KeyExchangeOutput {
-    guard step == .initSent, let privateKey else { throw ExchangeStep.outOfOrder }
-    step = .done
-    self.privateKey = nil
-    let reply = try KeyExchangeReply(payload)
-    let shared = try X25519.shared(privateKey, server: reply.serverValue[...])
-    let encoded = shared.withUnsafeBytes { SecretBytes.mpint(magnitude: $0) }
-    return reply.output(algorithm, transcript: transcript, clientValue: clientValue, encoded: encoded)
-  }
-}
-
-/// `ecdh-sha2-nistp256/384/521` (RFC 5656 §4): Q_C and Q_S are uncompressed SEC1 points; the server's must be exactly
-/// that form and on the curve (CryptoKit checks it when it makes the key). K is the shared point's x coordinate as an
-/// mpint.
-final class ECDHExchange: KeyExchangeMethod {
-  private enum PrivateKey {
-    case p256(P256.KeyAgreement.PrivateKey)
-    case p384(P384.KeyAgreement.PrivateKey)
-    case p521(P521.KeyAgreement.PrivateKey)
-  }
-
-  let curve: ECDSACurve
-  private let random: any RandomSource
-  private var privateKey: PrivateKey?
-  private var clientValue: [UInt8] = []
-  private var step = ExchangeStep.fresh
-
-  init(curve: ECDSACurve, random: any RandomSource) {
-    self.curve = curve
-    self.random = random
-  }
-
-  var algorithm: KeyExchangeAlgorithm {
-    switch curve {
-    case .p256: .ecdhP256
-    case .p384: .ecdhP384
-    case .p521: .ecdhP521
+  static func generate(_ algorithm: KeyExchangeAlgorithm, random: any RandomSource) throws(SSHError) -> (Self, [UInt8]) {
+    let curve: ECDSACurve
+    switch algorithm {
+    case .curve25519, .curve25519LibSSH, .mlkem768x25519:
+      let key = try X25519.privateKey(random)
+      return (.x25519(key), Array(key.publicKey.rawRepresentation))
+    case .ecdhP256, .mlkem768P256: curve = .p256
+    case .ecdhP384, .mlkem1024P384: curve = .p384
+    case .ecdhP521: curve = .p521
     }
-  }
-
-  func makeInit() throws(SSHError) -> [UInt8] {
-    guard step == .fresh else { throw ExchangeStep.outOfOrder }
     // A scalar from random bytes; CryptoKit refuses 0 and values past the group order, so a refused draw is redrawn
     // (P-256 refuses about one in 2^32; P-521's top 7 bits are cleared first, leaving it below 2^521).
     for _ in 0..<16 {
@@ -177,19 +124,14 @@ final class ECDHExchange: KeyExchangeMethod {
         switch curve {
         case .p256:
           let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: masked)
-          privateKey = .p256(key)
-          clientValue = Array(key.publicKey.x963Representation)
+          return (.p256(key), Array(key.publicKey.x963Representation))
         case .p384:
           let key = try P384.KeyAgreement.PrivateKey(rawRepresentation: masked)
-          privateKey = .p384(key)
-          clientValue = Array(key.publicKey.x963Representation)
+          return (.p384(key), Array(key.publicKey.x963Representation))
         case .p521:
           let key = try P521.KeyAgreement.PrivateKey(rawRepresentation: masked)
-          privateKey = .p521(key)
-          clientValue = Array(key.publicKey.x963Representation)
+          return (.p521(key), Array(key.publicKey.x963Representation))
         }
-        step = .initSent
-        return try keyExchangeInit(clientValue)
       } catch {
         continue
       }
@@ -197,96 +139,114 @@ final class ECDHExchange: KeyExchangeMethod {
     throw .unsupported("the ECDH key could not be made")
   }
 
-  func receiveReply(_ payload: [UInt8], transcript: KeyExchangeTranscript) throws(SSHError) -> KeyExchangeOutput {
-    guard step == .initSent, let privateKey else { throw ExchangeStep.outOfOrder }
-    step = .done
-    self.privateKey = nil
-    let reply = try KeyExchangeReply(payload)
-    let point = reply.serverValue
-    guard point.count == curve.pointBytes, point.first == 0x04 else {
-      throw .protocolViolation(.keyExchange(.invalidServerValue))
+  func shared(server: ArraySlice<UInt8>, hybrid: Bool) throws(SSHError) -> SecretBytes {
+    // RFC 10042 §2.3 permits compressed points. Standalone ECDH takes only uncompressed SEC1.
+    func compressed(_ curve: ECDSACurve) throws -> Bool {
+      if server.count == curve.pointBytes, server.first == 4 { return false }
+      guard hybrid, server.count == curve.scalarBytes + 1, server.first == 2 || server.first == 3 else {
+        throw SSHError.protocolViolation(.keyExchange(.invalidServerValue))
+      }
+      return true
     }
     let secret: SharedSecret
+    let width: Int
     do {
-      switch privateKey {
-      case .p256(let key): secret = try key.sharedSecretFromKeyAgreement(with: try P256.KeyAgreement.PublicKey(x963Representation: point))
-      case .p384(let key): secret = try key.sharedSecretFromKeyAgreement(with: try P384.KeyAgreement.PublicKey(x963Representation: point))
-      case .p521(let key): secret = try key.sharedSecretFromKeyAgreement(with: try P521.KeyAgreement.PublicKey(x963Representation: point))
+      switch self {
+      case .p256(let key):
+        width = ECDSACurve.p256.scalarBytes
+        let peer = try compressed(.p256) ? P256.KeyAgreement.PublicKey(compressedRepresentation: server)
+          : P256.KeyAgreement.PublicKey(x963Representation: server)
+        secret = try key.sharedSecretFromKeyAgreement(with: peer)
+      case .p384(let key):
+        width = ECDSACurve.p384.scalarBytes
+        let peer = try compressed(.p384) ? P384.KeyAgreement.PublicKey(compressedRepresentation: server)
+          : P384.KeyAgreement.PublicKey(x963Representation: server)
+        secret = try key.sharedSecretFromKeyAgreement(with: peer)
+      case .p521(let key):
+        width = ECDSACurve.p521.scalarBytes
+        _ = try compressed(.p521)
+        secret = try key.sharedSecretFromKeyAgreement(with: P521.KeyAgreement.PublicKey(x963Representation: server))
+      case .x25519(let key): return try X25519.shared(key, server: server)
       }
+    } catch let error as SSHError {
+      throw error
     } catch {
       throw .protocolViolation(.keyExchange(.invalidServerValue))
     }
-    let encoded = secret.withUnsafeBytes { raw -> SecretBytes? in
-      raw.count == curve.scalarBytes ? SecretBytes.mpint(magnitude: raw) : nil
-    }
-    guard let encoded else { throw .protocolViolation(.keyExchange(.invalidSharedSecret)) }
-    return reply.output(algorithm, transcript: transcript, clientValue: clientValue, encoded: encoded)
+    let bytes = secret.withUnsafeBytes { SecretBytes(copying: $0) }
+    guard bytes.count == width else { throw .protocolViolation(.keyExchange(.invalidSharedSecret)) }
+    return bytes
   }
 }
 
-/// `mlkem768x25519-sha256` (draft-ietf-sshm-mlkem-hybrid-kex, as OpenSSH 10 implements it):
-///
-///     C_INIT  = C_PK2 ‖ C_PK1         ML-KEM-768 encapsulation key (1184) ‖ X25519 public key (32)
-///     S_REPLY = S_CT2 ‖ S_PK1         ML-KEM-768 ciphertext (1088) ‖ X25519 public key (32)
-///     K       = SHA-256(K_PQ ‖ K_CL)  ML-KEM shared secret ‖ X25519 shared secret, hashed and exchanged as a string
-///
-/// C_INIT and S_REPLY enter the exchange hash as strings, as Q_C and Q_S do. The X25519 half is refused as in
-/// curve25519 (an all-zero output); ML-KEM's decapsulation never fails for a well-sized ciphertext (implicit
-/// rejection gives a key the server cannot know, so the signature check fails instead).
-final class MLKEMHybridExchange: KeyExchangeMethod {
-  static let encapsulationKeyBytes = 1184
-  static let ciphertextBytes = 1088
-  /// ML-KEM's seed: d ‖ z (FIPS 203 §7.1).
-  static let seedBytes = 64
-
-  let algorithm = KeyExchangeAlgorithm.mlkem768x25519
+/// RFC 5656, RFC 8731 and RFC 10042 share messages 30 and 31. Hybrids prepend the encapsulation
+/// key to the client's point and the ciphertext to the server's point.
+private final class ClientExchange: KeyExchangeMethod {
+  let algorithm: KeyExchangeAlgorithm
   private let random: any RandomSource
-  private var kemKey: MLKEM768.PrivateKey?
-  private var curveKey: Curve25519.KeyAgreement.PrivateKey?
+  private var kemKey: (any KEMPrivateKey)?
+  private var curveKey: AgreementKey?
   private var clientValue: [UInt8] = []
   private var step = ExchangeStep.fresh
 
-  init(random: any RandomSource) { self.random = random }
+  init(algorithm: KeyExchangeAlgorithm, random: any RandomSource) {
+    self.algorithm = algorithm
+    self.random = random
+  }
 
   func makeInit() throws(SSHError) -> [UInt8] {
     guard step == .fresh else { throw ExchangeStep.outOfOrder }
-    let seed = try random.secret(Self.seedBytes)
-    let kem: MLKEM768.PrivateKey
-    do {
-      kem = try seed.withUnsafeBytes { try MLKEM768.PrivateKey(seedRepresentation: $0, publicKey: nil) }
-    } catch {
-      throw .unsupported("the ML-KEM key could not be made")
+    switch algorithm {
+    case .mlkem768x25519, .mlkem768P256, .mlkem1024P384:
+      let seed = try random.secret(64) // d ‖ z (FIPS 203 §7.1)
+      do {
+        if algorithm == .mlkem1024P384 {
+          let key = try seed.withUnsafeBytes { try MLKEM1024.PrivateKey(seedRepresentation: $0, publicKey: nil) }
+          kemKey = key
+          clientValue = Array(key.publicKey.rawRepresentation)
+        } else {
+          let key = try seed.withUnsafeBytes { try MLKEM768.PrivateKey(seedRepresentation: $0, publicKey: nil) }
+          kemKey = key
+          clientValue = Array(key.publicKey.rawRepresentation)
+        }
+      } catch {
+        throw .unsupported("the ML-KEM key could not be made")
+      }
+    case .curve25519, .curve25519LibSSH, .ecdhP256, .ecdhP384, .ecdhP521: break
     }
-    let curve = try X25519.privateKey(random)
-    kemKey = kem
-    curveKey = curve
-    clientValue = Array(kem.publicKey.rawRepresentation) + Array(curve.publicKey.rawRepresentation)
-    guard clientValue.count == Self.encapsulationKeyBytes + X25519.keyBytes else {
-      throw .unsupported("the ML-KEM key could not be made")
-    }
+    let (key, point) = try AgreementKey.generate(algorithm, random: random)
+    curveKey = key
+    clientValue += point
     step = .initSent
     return try keyExchangeInit(clientValue)
   }
 
   func receiveReply(_ payload: [UInt8], transcript: KeyExchangeTranscript) throws(SSHError) -> KeyExchangeOutput {
-    guard step == .initSent, let kemKey, let curveKey else { throw ExchangeStep.outOfOrder }
+    guard step == .initSent, let curveKey else { throw ExchangeStep.outOfOrder }
     step = .done
-    self.kemKey = nil
     self.curveKey = nil
+    defer { kemKey = nil }
     let reply = try KeyExchangeReply(payload)
     let value = reply.serverValue
-    guard value.count == Self.ciphertextBytes + X25519.keyBytes else {
-      throw .protocolViolation(.keyExchange(.invalidServerValue))
+    let encoded: SecretBytes
+    if let kemKey {
+      let count = algorithm == .mlkem1024P384 ? 1568 : 1088
+      // Validate the entire remainder as exactly one public key before decapsulating.
+      let classical = try curveKey.shared(server: value.dropFirst(count), hybrid: true)
+      let quantum: SymmetricKey
+      do { quantum = try kemKey.decapsulate(Data(value.prefix(count))) } catch {
+        throw .protocolViolation(.keyExchange(.invalidServerValue))
+      }
+      // RFC 10042 §2.4: SSH string HASH(K_PQ ‖ K_CL).
+      var hasher = SSHHasher(algorithm.hash)
+      quantum.withUnsafeBytes { hasher.update($0) }
+      hasher.update(classical)
+      let digest = SecretBytes(count: algorithm.hash.digestBytes) { hasher.finalize(into: $0) }
+      encoded = digest.withUnsafeBytes { SecretBytes.string($0) }
+    } else {
+      let shared = try curveKey.shared(server: value[...], hybrid: false)
+      encoded = shared.withUnsafeBytes { SecretBytes.mpint(magnitude: $0) }
     }
-    let quantum: SymmetricKey
-    do { quantum = try kemKey.decapsulate(value[0..<Self.ciphertextBytes]) } catch {
-      throw .protocolViolation(.keyExchange(.invalidServerValue))
-    }
-    let classical = try X25519.shared(curveKey, server: value[Self.ciphertextBytes...])
-    var hasher = SHA256()
-    quantum.withUnsafeBytes { hasher.update(bufferPointer: $0) }
-    classical.withUnsafeBytes { hasher.update(bufferPointer: $0) }
-    let encoded = hasher.finalize().withUnsafeBytes { SecretBytes.string($0) }
     return reply.output(algorithm, transcript: transcript, clientValue: clientValue, encoded: encoded)
   }
 }

@@ -1,11 +1,12 @@
+import DispatchCore
 import Foundation
 import XCTest
 @testable import DispatchApp
 
 /// The diff view's pure side: unified diffs as git prints them parsed into hunks and
-/// numbered lines, the fold rule, the Source fallback, and the Review tab's words. Fixtures are real `git diff` output.
+/// numbered lines, the fold rule, the Source fallback, and the uncommitted changes' words. Fixtures are real `git diff` output.
 @MainActor
-final class GitDiffTests: XCTestCase {
+final class GitDiffTests: RecordedCase {
     private typealias Row = GitDiffPresentation.Row
 
     /// `git diff -- src/routes/billing.ts` with two hunks, the second named by its function.
@@ -83,14 +84,6 @@ final class GitDiffTests: XCTestCase {
             """)
         XCTAssertTrue(GitDiffView.hunkText(diff, 1).hasPrefix("@@ -6,8 +7,9 @@ export async function handleWebhook\n"))
         XCTAssertEqual(GitDiffView.hunkText(diff, 9), "")
-    }
-
-    /// Review with nothing uncommitted says where comments can still be written, or that some are still to send.
-    func testTheEmptyReviewTabPointsAtCommitsAndHeldComments() {
-        XCTAssertEqual(GitChangesText.empty(comments: 0),
-                       "No changes · the working tree matches HEAD\nComment on a commit’s lines in Commits (⌃⌘5)")
-        XCTAssertEqual(GitChangesText.empty(comments: 2),
-                       "No changes · the working tree matches HEAD\n2 comments still to send · Create Review")
     }
 
     func testDiffWithoutTrailingNewlineParsesTheSame() {
@@ -481,5 +474,16 @@ final class GitDiffTests: XCTestCase {
         XCTAssertEqual(GitChangesText.emptySource(emptied, kind: .modified, read: false), "The file is empty")
         XCTAssertEqual(GitChangesText.emptySource(rename, kind: .modified, read: true), "The file is empty",
                        "a file read and found empty")
+    }
+
+    func testNonMonotonicHunksCannotMultiplyGapRows() {
+        var hostile = "diff --git a/x b/x\n--- a/x\n+++ b/x\n"
+        for _ in 0..<200 {
+            hostile += "@@ -1,0 +1,0 @@\n@@ -1,0 +5000,0 @@\n"
+        }
+        let parsed = GitDiffPresentation.parse(hostile)
+        XCTAssertEqual(parsed.gaps.count, 1)
+        let rows = parsed.rows(allOpen: true, sourceLines: 5_000)
+        XCTAssertLessThanOrEqual(rows.filter { if case .gapLine = $0 { return true }; return false }.count, 5_000)
     }
 }

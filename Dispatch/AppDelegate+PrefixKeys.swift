@@ -1,9 +1,8 @@
 import AppKit
 
 extension AppDelegate {
-    /// A multiplexer's space answers that tool's table (by the name its helper gives it): a tmux space its server's
-    /// own table for the space's session (read by its helper when the session shows, until then tmux's defaults), a
-    /// local herdr its config.toml; a native space tmux's defaults, as far as Settings lets them.
+    /// A tmux space answers its server's session table (defaults until the helper reads it), a local herdr its
+    /// config.toml; a native space tmux's defaults, as far as Settings lets them.
     func prefixTable(for surface: UUID) -> PrefixTable? {
         guard let space = workspace.spaces.first(where: { $0.tabs.contains { $0.surfaceIDs.contains(surface) } }) else { return nil }
         let scope = settings.values.prefixKeys
@@ -13,7 +12,6 @@ extension AppDelegate {
         else { return nil }
         switch style {
         case .tmux:
-            // A server whose prefix is None (or a key Dispatch cannot see) has no prefix keys.
             if let node = space.node, let server = helper.prefixTable(session: node) { return server }
             return style.table
         case .herdr: return space.remote == nil ? HerdrKeyConfig.shared.table : style.table
@@ -30,8 +28,7 @@ extension AppDelegate {
         WindowNotes.shared.show("\(sequence.isEmpty ? "This key" : sequence) runs “\(command)”, which Dispatch can't run.")
     }
 
-    /// After every ended sequence in a tmux space the server's table is read again, so a `bind` or `set prefix` made
-    /// meanwhile applies from the next one (tmux tells a control client of no option or key table change).
+    /// tmux sends no key-table-change event, so read it after every ended sequence for the next one.
     func refreshPrefixTable(_ surface: UUID) {
         guard let space = workspace.spaces.first(where: { $0.tabs.contains { $0.surfaceIDs.contains(surface) } }),
               let node = space.node, let helper = workspace.helper(space),

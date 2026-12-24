@@ -53,6 +53,14 @@ struct ShortcutRow: Identifiable {
 
     @MainActor static var navigation: [ShortcutRow] { Array(navigationGroups.joined()) }
 
+    /// Chat's two sends, the only composer keys the sheet lists: Return, and steering a working agent's turn (⌥⌘⏎, or
+    /// Return itself when Settings › Features › Chat mode makes it steer).
+    @MainActor static var chatSend: [ShortcutRow] {
+        TerminalRuntime.shared.chat.sendWhileWorking == .steer
+            ? [.init("⏎", "send in chat · steers a working agent")]
+            : [.init("⏎", "send in chat"), .init("⌥⌘⏎", "steer · joins the agent’s turn now")]
+    }
+
     /// The prefix table the focused terminal answers (Settings › Keyboard › Prefix keys), nil while it has none.
     @MainActor static var prefix: PrefixTable? {
         guard let controller = NSApp.delegate as? AppDelegate, let surface = controller.workspace.activeSurfaceID else { return nil }
@@ -93,7 +101,7 @@ struct ShortcutRow: Identifiable {
     @MainActor static var windowGroups: [[ShortcutRow]] { windowGroups(KeyGroupsStore.shared.current) }
     @MainActor static func windowRows(_ keys: KeyGroups) -> [ShortcutRow] { Array(windowGroups(keys).joined()) }
 
-    /// Under More, in groups: getting around; the modes and Review; the terminal; the window and app. ⌃⌘1…5 are the tab's
+    /// Under More, in groups: getting around; the modes; the terminal; the window and app. ⌃⌘1…4 are the tab's
     /// modes unless a Settings › Keyboard group takes ⌃⌘ digits (AppDelegate.modeModifiers). Worded as the menus are.
     @MainActor static func windowGroups(_ keys: KeyGroups) -> [[ShortcutRow]] { [
         [
@@ -104,12 +112,10 @@ struct ShortcutRow: Identifiable {
             .init("⇧⌘J", "previous attention"),
         ],
         [
-            .init("⌃⌘1…5", "terminal / chat / files / review / commits"),
-            .init("⇧⌘U / ⇧⌘L", "files on Review / Commits"),
+            .init("⌃⌘1…4", "terminal / chat / files / commits"),
+            .init("⇧⌘L", "files on Commits"),
             .init("⌥⌘P", "show or hide the files preview"),
-            .init("⌥↓ / ⌥↑", "next / previous review comment"),
-            .init("⇧⌘⏎", "create the review"),
-        ].filter { $0.key != "⌃⌘1…5" || AppDelegate.modeModifiers(keys) != nil },
+        ].filter { $0.key != "⌃⌘1…4" || AppDelegate.modeModifiers(keys) != nil },
         [
             .init("⌘F", "find"),
             .init("⌘G", "next match"),
@@ -376,7 +382,7 @@ struct WorkspaceShortcutSheet: View {
         ShortcutSheet(style: .init(ink: Chrome.ink, muted: Chrome.muted, background: Chrome.sidebar,
                                    colorScheme: Chrome.colorScheme, font: typography.font(.body),
                                    keyFont: typography.shortcut()),
-                      primary: ShortcutRow.navigationGroups.map { .init(rows: $0) },
+                      primary: ShortcutRow.navigationGroups.map { .init(rows: $0) } + [.init(rows: ShortcutRow.chatSend)],
                       more: ShortcutRow.windowGroups.map { .init(rows: $0) }
                         + (ShortcutRow.prefix.map { [.init(title: "Prefix keys", rows: ShortcutRow.prefixRows($0))] } ?? []))
             .accessibilityIdentifier("workspace-shortcut-sheet")

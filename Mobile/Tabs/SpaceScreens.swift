@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// P2: a space's tabs, as the Mac strip shows them: named for what runs in them, the agent's mark or a terminal, what
@@ -76,7 +77,7 @@ struct SpaceTabsScreen: View {
             #endif
         }
         // Again once the host connects: a menu's items are fixed when it opens.
-        .task(id: workspace?.client != nil) { await navigator.loadAgents(host: ref.host) }
+        .task(id: workspace?.route != nil) { await navigator.loadAgents(host: ref.host) }
         .task(id: gitWatch) {
             guard let gitWatch, let gitFacts = navigator.gitFacts else { return }
             await gitFacts.watch(gitWatch.key, directory: gitWatch.directory)
@@ -103,65 +104,68 @@ struct SpaceTabsScreen: View {
         // Edit's name fields: never a plain host's shells. They rename (`entities.rename`) only while the host is
         // connected and live; meanwhile they stay, disabled, keeping what was typed.
         let renames = !shells
-        let live = workspace.client != nil && workspace.host.live
+        let live = workspace.route != nil && workspace.host.live
         return List {
-            if editing, renames {
-                Section {
-                    SpaceNameField(name: space.name, prompt: "Space name", live: live) { name in
-                        await rename { try await workspace.rename(space: space, to: name) }
-                    }
-                    .accessibilityIdentifier("space-name-field")
-                } header: {
-                    Text("Space")
-                }
-            }
-            Section {
-                ForEach(rows) { entry in
-                    let row = SpaceTabRow(entry: entry, line: SpaceTabRow.line(entry, model: model), agent: model.agent(of: entry.tab),
-                                          open: entry.id == open, editing: editing, now: now, renameLive: live,
-                                          rename: renames ? { name in
-                                              await rename {
-                                                  guard let tab = workspace.tab(entry.id.key) else { return }
-                                                  try await workspace.rename(tab: tab, to: name)
-                                              }
-                                          } : nil)
-                    Group {
-                        // Edit (P2d): the row itself, no link (no chevron, not dimmed), beside the list's controls.
-                        if editing {
-                            row
-                        } else {
-                            TabsTabLink(tab: entry.id) { row }
-                                .buttonStyle(.plain)
+            Group {
+                if editing, renames {
+                    Section {
+                        SpaceNameField(name: space.name, prompt: "Space name", live: live) { name in
+                            await rename { try await workspace.rename(space: space, to: name) }
                         }
+                        .accessibilityIdentifier("space-name-field")
+                    } header: {
+                        Text("Space")
                     }
-                    .accessibilityIdentifier("space-tab")
-                    .contextMenu {
-                        // Edit in Rename…'s place: it renames the space's tabs in place, beside reorder and close.
-                        TabsTabMenu(actions: actions, tab: entry.id, edit: shells ? nil : { editing = true })
-                    }
-                    // Close alone, also by a full swipe: the row goes at once and the tab ends, after asking (the row
-                    // back) while work runs (Detach, which only hides it on this connection, is in the tab's menu).
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) { actions.close(.tab(entry.id), .close) } label: { Label("Close", systemImage: "xmark") }
-                            .tint(Color.destructive)
-                    }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16))
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
                 }
-                .onMove(perform: reorders ? { move(rows, from: $0, to: $1, in: workspace) } : nil)
-                .onDelete { offsets in
-                    for index in offsets { actions.close(.tab(rows[index].id), .close) }
-                }
-            } footer: {
-                if editing {
-                    Text(renames ? Self.editNote : Self.closeNote)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 6)
+                Section {
+                    ForEach(rows) { entry in
+                        let row = SpaceTabRow(entry: entry, line: SpaceTabRow.line(entry, model: model), agent: model.agent(of: entry.tab),
+                                              open: entry.id == open, editing: editing, now: now, renameLive: live,
+                                              rename: renames ? { name in
+                                                  await rename {
+                                                      guard let tab = workspace.tab(entry.id.key) else { return }
+                                                      try await workspace.rename(tab: tab, to: name)
+                                                  }
+                                              } : nil)
+                        Group {
+                            // Edit (P2d): the row itself, no link (no chevron, not dimmed), beside the list's controls.
+                            if editing {
+                                row
+                            } else {
+                                TabsTabLink(tab: entry.id) { row }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .accessibilityIdentifier("space-tab")
+                        .contextMenu {
+                            // Edit in Rename…'s place: it renames the space's tabs in place, beside reorder and close.
+                            TabsTabMenu(actions: actions, tab: entry.id, edit: shells ? nil : { editing = true })
+                        }
+                        // Close alone, also by a full swipe: the row goes at once and the tab ends, after asking (the row
+                        // back) while work runs (Detach, which only hides it on this connection, is in the tab's menu).
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { actions.close(.tab(entry.id), .close) } label: { Label("Close", systemImage: "xmark") }
+                                .tint(Color.destructive)
+                        }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16))
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 48 }
+                    }
+                    .onMove(perform: reorders ? { move(rows, from: $0, to: $1, in: workspace) } : nil)
+                    .onDelete { offsets in
+                        for index in offsets { actions.close(.tab(rows[index].id), .close) }
+                    }
+                } footer: {
+                    if editing {
+                        Text(renames ? Self.editNote : Self.closeNote)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 6)
+                    }
                 }
             }
+            .schemeRows()
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -308,7 +312,7 @@ struct SpaceMenuItems: View {
 
     /// New tab, the way to change the space, and in the header the host's Stats.
     @ViewBuilder private func changes(_ workspace: MobileWorkspace?) -> some View {
-        let connected = workspace?.client != nil
+        let connected = workspace?.route != nil
         if newTab, workspace?.canAddTab(to: space) == true {
             Button("New tab", systemImage: "plus") { navigator.newTab(in: space) }
         }
@@ -325,7 +329,7 @@ struct SpaceMenuItems: View {
 
     /// How the space ends: Detach and Terminate…, a Shell space's Close all shells.
     @ViewBuilder private func ending(_ workspace: MobileWorkspace?) -> some View {
-        let connected = workspace?.client != nil
+        let connected = workspace?.route != nil
         let shells = space.kind == .plainShell
         if shells {
             Button(role: .destructive) { navigator.actions.close(.space(space.ref), .close) } label: {
@@ -568,6 +572,7 @@ struct SpaceTabRow: View {
                     } else if !editing, let time = TabsTime.label(entry.activity, now: now) {
                         Text(time)
                             .font(.subheadline)
+                            .monospacedDigit()
                             .foregroundStyle(entry.host.stale ? .tertiary : .secondary)
                             .lineLimit(1)
                             .fixedSize()
@@ -626,7 +631,7 @@ struct SpaceTabRow: View {
         if let shell = tab.shell { return shell.summary.map { TabsStatus(text: $0) } }
         if let pane = tab.agentPane, let status = model.status(tab.ref.host, pane.id) { return status }
         if let pane = tab.activePane, !tab.isChat, let title = model.paneTitle(tab.ref.host, pane.key)?.trimmingCharacters(in: .whitespaces),
-           !title.isEmpty, title != entry.label, !TerminalTab.titleNamesDirectory(title, pane.cwd ?? "") { return TabsStatus(text: title) }
+           !title.isEmpty, title != entry.label, !TabNaming.titleNamesDirectory(title, pane.cwd ?? "") { return TabsStatus(text: title) }
         if let program = tab.program, program != entry.label, !tab.atShell, !tab.isChat { return TabsStatus(text: program) }
         // Never the folder under a title that already names it.
         return TabScreenHeader.distinct(TabScreenHeader.folder(tab.cwd, host: entry.host), from: entry.label).map { TabsStatus(text: $0) }
@@ -809,26 +814,29 @@ struct SpacesDetachedScreen: View {
     var body: some View {
         let workspace = model.workspace(host)
         let items = workspace?.detached ?? []
-        let connected = workspace?.client != nil && workspace?.host.live == true
+        let connected = workspace?.route != nil && workspace?.host.live == true
         List {
-            Section {
-                ForEach(items) { item in
-                    SpacesDetachedRow(item: item, restore: connected ? { restore(item) } : nil)
-                        .contextMenu {
-                            Button("Restore", systemImage: "arrow.uturn.backward") { restore(item) }.disabled(!connected)
-                            Button("Remove from list", systemImage: "minus.circle", role: .destructive) { forget(item) }
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { forget(item) } label: { Label("Remove from list", systemImage: "minus.circle") }
-                        }
-                }
-            } footer: {
-                if let name = workspace?.host.name {
-                    Text("Detached work keeps running on \(name). Restore brings it back here and on the Mac; Remove from list only stops listing it.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            Group {
+                Section {
+                    ForEach(items) { item in
+                        SpacesDetachedRow(item: item, restore: connected ? { restore(item) } : nil)
+                            .contextMenu {
+                                Button("Restore", systemImage: "arrow.uturn.backward") { restore(item) }.disabled(!connected)
+                                Button("Remove from list", systemImage: "minus.circle", role: .destructive) { forget(item) }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) { forget(item) } label: { Label("Remove from list", systemImage: "minus.circle") }
+                            }
+                    }
+                } footer: {
+                    if let name = workspace?.host.name {
+                        Text("Detached work keeps running on \(name). Restore brings it back here and on the Mac; Remove from list only stops listing it.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            .schemeRows()
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)

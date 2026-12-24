@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
@@ -38,7 +39,7 @@ extension ColorVision {
 
     private static let changes: [ColorVision: Changes] = bundledSchemes.compactMapValues { schemes in
         func pair(_ file: String?) -> (added: UIColor, removed: UIColor)? {
-            guard let file, let url = TerminalSchemes.url(file), let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            guard let file, let text = TerminalSchemes.text(file) else { return nil }
             let accents = TerminalSchemes.parse(text, file: file).accents
             guard accents.count > 1 else { return nil }
             let color = { (c: TerminalSchemes.RGB) in UIColor(red: c.red, green: c.green, blue: c.blue, alpha: 1) }

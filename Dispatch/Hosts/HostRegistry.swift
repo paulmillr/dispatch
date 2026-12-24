@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -11,7 +12,7 @@ struct HostID: Hashable, Codable, Sendable {
     static func authenticated(_ machine: String, uid: UInt32) -> Self { authenticated(machine + ":" + String(uid)) }
     static func provisional(_ generation: UUID) -> Self { .init(rawValue: "pending:" + generation.uuidString) }
     #if canImport(AppKit)
-    static func login(_ scope: SSHIntegrationScope) -> Self { .init(rawValue: "login:" + scope.key) }
+    static func login(_ scope: HostIntegrationScope) -> Self { .init(rawValue: "login:" + scope.key) }
     #endif
     var isProvisional: Bool { rawValue.hasPrefix("pending:") || rawValue.hasPrefix("login:") }
     /// The machine a login is on: what builds that kept one host per machine saved it under.
@@ -93,18 +94,17 @@ final class HostRegistry {
     @ObservationIgnored private var nextOrder = 0
     // Presentation grouping only: never a source of integration permissions.
     @ObservationIgnored private var loginScopes: [UUID: String] = [:]
-    /// Each identified host's own UUID (`key(for:)`), saved as `HostRegistry.keys.v1`.
-    @ObservationIgnored private var keys: [HostID: UUID] = [:]
 
     init(defaults: UserDefaults? = .app) {
         self.defaults = defaults
-        if let saved = defaults?.dictionary(forKey: Self.keysKey) as? [String: String] {
-            for (host, key) in saved { if let key = UUID(uuidString: key) { keys[HostID(rawValue: host)] = key } }
-        }
+        // Each host's UUID for the removed Review tab's comments: nothing reads it any more.
+        defaults?.removeObject(forKey: "HostRegistry.keys.v1")
         if let data = defaults?.data(forKey: "HostRegistry.v1"),
            let saved = try? JSONDecoder().decode([HostRecord].self, from: data) {
             // Local is saved only once the user reorders hosts; until then it stays first.
-            for var record in saved.sorted(by: { $0.order < $1.order }) where record.id == .local || record.order >= 0 {
+            // A login never identified is no host to remember: it had a connection, which a launch has not.
+            for var record in saved.sorted(by: { $0.order < $1.order })
+            where (record.id == .local || record.order >= 0) && !record.id.isProvisional {
                 if record.id == .local { records[.local]?.order = nextOrder; nextOrder += 1; continue }
                 record.order = nextOrder
                 record.name = Self.label(record.name)
@@ -134,22 +134,8 @@ final class HostRegistry {
         return .disconnected
     }
 
-    /// Connection-only flags (TTY, forwarding, ControlPath, remote command)
-    /// change when opening another tab. Group by the resolved route/account,
-    /// while the permission store continues to fingerprint the complete config.
-    nonisolated static func loginScope(executable: String, destination: String, configuration: String) -> SSHIntegrationScope? {
-        let keys: Set<String> = ["hostname", "user", "port", "proxyjump", "proxycommand", "hostkeyalias"]
-        let lines = configuration.split(separator: "\n").filter {
-            $0.split(maxSplits: 1, whereSeparator: \.isWhitespace).first.map { keys.contains($0.lowercased()) } == true
-        }
-        guard ["hostname", "user", "port"].allSatisfy({ key in
-            lines.contains { $0.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == key }
-        }) else { return nil }
-        return SSHIntegrationScope(executable: executable, destination: destination, configuration: lines.joined(separator: "\n"))
-    }
-
     func begin(_ terminal: UUID, generation: UUID, destination: String, seed: HostID? = nil,
-               state: HostConnectionState = .connecting, scope: SSHIntegrationScope? = nil) {
+               state: HostConnectionState = .connecting, scope: HostIntegrationScope? = nil) {
         let live = Set(terminals.values.map(\.generation))
         loginScopes = loginScopes.filter { live.contains($0.key) }
         let host: HostID
@@ -189,17 +175,24 @@ final class HostRegistry {
             record.colorName = records.values.first { $0.tint?.machine == machine && $0.colorName != nil }?.colorName
                 ?? previewColor(previous.host)?.rawValue
         }
-        if let prior, prior.order < record.order {
-            record.name = prior.name; record.order = prior.order
+        let currentScope = loginScopes[generation]
+        let conflicting = identity != nil && records[id] != nil && terminals.values.contains { other in
+            other.host == id && other.generation != generation && other.authenticated
+                && (currentScope == nil || loginScopes[other.generation] != currentScope)
         }
-        for alias in prior?.destinations ?? [] where !record.destinations.contains(alias) { record.destinations.append(alias) }
-        if !destination.isEmpty, !record.destinations.contains(destination) { record.destinations.append(destination) }
-        if identity != nil, let account = greeting.flatMap({ Self.account(destination: destination, home: $0.home) }) { record.account = account }
-        if let hostname = greeting?.hostname.map(Self.label), !hostname.isEmpty { record.hostname = hostname }
-        if let os = greeting?.os.map(Self.label), !os.isEmpty {
-            record.system = HostSystem(os: os, distribution: greeting?.distribution.map(Self.label), name: greeting?.osName.map(Self.label))
+        if !conflicting {
+            if let prior, prior.order < record.order {
+                record.name = prior.name; record.order = prior.order
+            }
+            for alias in prior?.destinations ?? [] where !record.destinations.contains(alias) { record.destinations.append(alias) }
+            if !destination.isEmpty, !record.destinations.contains(destination) { record.destinations.append(destination) }
+            if identity != nil, let account = greeting.flatMap({ Self.account(destination: destination, home: $0.home) }) { record.account = account }
+            if let hostname = greeting?.hostname.map(Self.label), !hostname.isEmpty { record.hostname = hostname }
+            if let os = greeting?.os.map(Self.label), !os.isEmpty {
+                record.system = HostSystem(os: os, distribution: greeting?.distribution.map(Self.label), name: greeting?.osName.map(Self.label))
+            }
+            if records[id] != record { records[id] = record; recordsChanged() }
         }
-        if records[id] != record { records[id] = record; recordsChanged() }
         let context = TerminalHostContext(host: id, generation: generation, state: state,
                                           authenticated: identity != nil || previous.authenticated)
         if previous != context { terminals[terminal] = context }
@@ -242,8 +235,13 @@ final class HostRegistry {
     }
 
     func remove(_ terminal: UUID, generation: UUID? = nil) {
-        guard generation == nil || terminals[terminal]?.generation == generation else { return }
-        terminals.removeValue(forKey: terminal)
+        guard generation == nil || terminals[terminal]?.generation == generation,
+              let host = terminals.removeValue(forKey: terminal)?.host else { return }
+        // A login that never identified its machine (failed, or no helper) leaves Settings > Hosts with its last connection.
+        if host.isProvisional, records[host] != nil, !terminals.values.contains(where: { $0.host == host }) {
+            records[host] = nil
+            recordsChanged()
+        }
     }
 
     func restore(_ saved: [HostRecord]) {
@@ -297,9 +295,7 @@ final class HostRegistry {
         clear()
         records = [.local: .local]
         nextOrder = 0
-        keys = [:]
         defaults?.removeObject(forKey: "HostRegistry.v1")
-        defaults?.removeObject(forKey: Self.keysKey)
         assignColors()
     }
 
@@ -387,22 +383,6 @@ final class HostRegistry {
         guard host.isProvisional, let tint = records[host]?.tint else { return nil }
         return HostColorStore.shared.automatic[tint.machine]
     }
-
-    /// The app's own UUID for an identified host, which what it keeps per host is keyed by (Review's comments,
-    /// `ReviewScope`), never the host's name nor what its helper reports. Made the first time it is asked for, kept
-    /// across launches and when the host is forgotten (its reviews come back with it); nil for this Mac, a connection
-    /// not yet identified, or a host with no record. A login on a machine that has a key from when a host was a machine
-    /// uses that key, so the reviews made then stay with each of its logins.
-    func key(for host: HostID) -> UUID? {
-        guard host != .local, !host.isProvisional, records[host] != nil else { return nil }
-        if let key = keys[host] { return key }
-        let key = keys[host.machine] ?? System.uuid(for: "host-key")
-        keys[host] = key
-        defaults?.set(Dictionary(uniqueKeysWithValues: keys.map { ($0.key.rawValue, $0.value.uuidString) }), forKey: Self.keysKey)
-        return key
-    }
-
-    private static let keysKey = "HostRegistry.keys.v1"
 
     private func persist() {
         guard let defaults, let data = try? JSONEncoder().encode(Array(records.values)) else { return }

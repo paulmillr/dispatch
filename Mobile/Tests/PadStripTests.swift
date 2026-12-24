@@ -1,13 +1,13 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 import XCTest
 @testable import DispatchMobile
 
-/// The iPad's strip layout (docs/ios.md, iPad windows): the five modes per tab and host (`PadMode`), the strip's pills,
-/// the sidebar's space rows, the shown tab's neighbour after a close, the panes of Review and Commits, and the mode kept
-/// across launches. On the Spaces sample (`TabsSample`: mba2's app space holds claude, dev and a split zsh tab).
+/// The iPad's strip layout (docs/ios.md, Windows): the four modes per tab and host (`PadMode`), the strip's pills,
+/// the sidebar's space rows, the shown tab's neighbour after a close, Commits' pane, and the mode kept across launches. On the Spaces sample (`TabsSample`: mba2's app space holds claude, dev and a split zsh tab).
 @MainActor
-final class PadStripTests: XCTestCase {
+final class PadStripTests: RecordedCase {
     private let mba2 = TabsSample.mba2.id, studio = TabsSample.studio.id
     private func tab(_ host: UUID, _ key: String) -> TabRef { TabRef(host: host, key: key) }
     private func space(_ host: UUID, _ key: String) -> SpaceRef { SpaceRef(host: host, key: key) }
@@ -20,17 +20,18 @@ final class PadStripTests: XCTestCase {
         return navigator
     }
 
-    /// Terminal always; Chat unless the tab is a plain shell; Files where the host serves it; Review and Commits inside a
-    /// repository, and while that is unknown only for a tab that shows one of them (no frame of Files first).
+    /// Terminal always; Chat unless the tab is a plain shell; Files where the host serves it; Commits inside a repository,
+    /// and while that is unknown only for a tab that shows it (no frame of Files first).
     func testTheModesFollowTheHostAndTheRepository() throws {
         let model = TabsSample.model()
         let facts = SpaceGitFacts()
         let claude = try XCTUnwrap(model.tab(tab(mba2, "herdr:app:1")))
         XCTAssertEqual(model.modes(claude, facts: facts).available, [.terminal, .chat, .files], "Not known yet")
         XCTAssertEqual(model.modes(claude, facts: facts).shown, .chat, "An agent's tab opens on Chat")
-        model.setMode(.review, for: claude.ref)
-        XCTAssertEqual(model.modes(claude, facts: facts).available, PadMode.allCases, "Review kept while unknown")
-        XCTAssertEqual(model.modes(claude, facts: facts).shown, .review)
+        XCTAssertEqual(PadMode.allCases, [.terminal, .chat, .files, .commits])
+        model.setMode(.commits, for: claude.ref)
+        XCTAssertEqual(model.modes(claude, facts: facts).available, PadMode.allCases, "Commits kept while unknown")
+        XCTAssertEqual(model.modes(claude, facts: facts).shown, .commits)
         TabsSample.gitFacts(facts, model: model)
         XCTAssertEqual(model.modes(claude, facts: facts).available, PadMode.allCases)
         facts.seed(SpaceGitFacts.Key(host: mba2, key: claude.ref.key),
@@ -49,16 +50,16 @@ final class PadStripTests: XCTestCase {
         XCTAssertEqual(PadMode.available(tab: claude, host: offline, repository: true), PadMode.allCases, "Offline: dimmed, not gone")
     }
 
-    /// While the repository is not known the switch keeps five slots, Review and Commits disabled, so it never changes
-    /// its width when a repository answers; a no takes them away; a remembered answer (the split memory) counts.
+    /// While the repository is not known the switch keeps four slots, Commits disabled, so it never changes its width
+    /// when a repository answers; a no takes them away; a remembered answer (the split memory) counts.
     func testTheSwitchKeepsItsSlotsWhileTheRepositoryIsUnknown() throws {
         let model = TabsSample.model()
         let facts = SpaceGitFacts()
         let claude = try XCTUnwrap(model.tab(tab(mba2, "herdr:app:1")))
         model.setMode(.chat, for: claude.ref)
         var modes = model.modes(claude, facts: facts)
-        XCTAssertEqual(modes.slots, PadMode.allCases, "Five places while unknown")
-        XCTAssertEqual(modes.available, [.terminal, .chat, .files], "the git two disabled")
+        XCTAssertEqual(modes.slots, PadMode.allCases, "Four places while unknown")
+        XCTAssertEqual(modes.available, [.terminal, .chat, .files], "Commits disabled")
         model.knownRepositories[MobileTabs.repositoryKey(claude.ref)] = true
         modes = model.modes(claude, facts: facts)
         XCTAssertEqual(modes.available, PadMode.allCases, "Remembered from the last run")
@@ -72,12 +73,12 @@ final class PadStripTests: XCTestCase {
         XCTAssertEqual(model.knownRepositories[MobileTabs.repositoryKey(claude.ref)], false)
     }
 
-    /// A launch restores Review or Commits only where the tab's folder was a repository last time (else Files), so
+    /// A launch restores Commits only where the tab's folder was a repository last time (else Files), so
     /// no frame shows a mode the strip cannot offer.
     func testARestoredGitModeWaitsForTheRepository() throws {
         let suite = "pad-strip-restore-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { memory.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let shown = tab(mba2, "herdr:app:1")
         memory.set(try JSONEncoder().encode(shown), forKey: SpacesNavigator.shownTabKey)
         memory.set("commits", forKey: SpacesNavigator.shownModeKey)
@@ -96,12 +97,12 @@ final class PadStripTests: XCTestCase {
     /// A tab the host closed (another client, its shell's exit) hands the detail column to its strip neighbour, the next
     /// else the one before, and its panes go; with no tab left the column empties and the sidebar comes back.
     func testATabClosedOnTheHostHandsOnTheColumn() throws {
-        let model = MobileTabs(activity: TabActivityStore(url: nil), defaults: UserDefaults(suiteName: "pad-strip-host-close")!)
+        let model = MobileTabs(activity: TabActivityStore(), defaults: UserDefaults(suiteName: "pad-strip-host-close")!)
         func sync(_ keys: [String]) {
             let sketch = TopologySketch(spaces: [.init(key: "herdr:app", name: "app", tabs: keys.map { key in
                 .init(key: key, name: "zsh", panes: [.init(key: "p:" + key, cwd: "/Users/alex/src/app")])
             })])
-            model.sync([TabsHostInput(host: TabsFixtures.host, client: nil, topology: sketch.topology)])
+            model.sync([TabsHostInput(host: TabsFixtures.host, topology: sketch.topology)])
         }
         sync(["herdr:app:1", "herdr:app:2", "herdr:app:3"])
         let navigator = self.navigator(model)
@@ -121,29 +122,6 @@ final class PadStripTests: XCTestCase {
         XCTAssertFalse(navigator.canToggleSidebar)
     }
 
-    /// Review's pane empties when its change leaves the list (committed or reverted meanwhile); before the list has
-    /// read, the pane keeps what was chosen.
-    func testReviewsPaneEmptiesWhenItsChangeLeaves() async throws {
-        let app = MobileComposition(hosts: HostSessions(store: HostStore(url: nil, hosts: []),
-                                                         keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none,
-                                                                        secureEnclaveAvailable: false),
-                                                         knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver(),
-                                                         active: false),
-                                    tabs: TabsSample.model(), presences: TerminalPresences(),
-                                    markers: ChatMarkers(store: ChatMarkerMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()),
-                                    drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), feedsTabs: false)
-        let claude = tab(mba2, "herdr:app:1")
-        let files = app.filesContent
-        let change = try XCTUnwrap(ReviewSample.status().changes.first)
-        let gone = FilesRoute(mode: .review, path: "src/gone.ts", detail: change.area.rawValue)
-        XCTAssertTrue(files.paneShows(claude, gone), "Before the list has read")
-        let root = try XCTUnwrap(app.gitFacts.facts(SpaceGitFacts.Key(host: mba2, key: claude.key))?.root)
-        await app.review.changes(ReviewPlace(host: mba2, root: root)).refresh(fresh: true)
-        XCTAssertTrue(files.paneShows(claude, .review(change)))
-        XCTAssertFalse(files.paneShows(claude, gone), "Not among the changes")
-        XCTAssertTrue(files.paneShows(claude, FilesRoute(mode: .commits, revision: "c81a2f4")), "Commits keep theirs")
-    }
-
     /// A mode is the phone's segment and Files mode in one: the strip and the phone's capsule show the same view.
     func testAModeIsASegmentAndAFilesMode() throws {
         let model = TabsSample.model()
@@ -160,7 +138,7 @@ final class PadStripTests: XCTestCase {
         for mode in PadMode.allCases {
             XCTAssertEqual(PadMode(segment: mode.segment, files: mode.filesMode ?? .files), mode)
         }
-        XCTAssertEqual(PadMode.review.symbol, "pencil.and.list.clipboard")
+        XCTAssertEqual(PadMode.files.symbol, "folder")
         XCTAssertEqual(PadMode.commits.symbol, "clock.arrow.circlepath")
         XCTAssertEqual(PadMode.chat.symbol, "dispatch.chat")
     }
@@ -233,14 +211,20 @@ final class PadStripTests: XCTestCase {
         XCTAssertNil(duo.splitPath.tab, "The Duo's detail column empties")
     }
 
-    /// Review's changes and Commits' commits open in the pane beside their list; files, a commit's file and a mode's
-    /// other screens are pushed. A closed tab's panes go with it.
-    func testPanesHoldDiffsAndCommits() {
-        XCTAssertTrue(FilesRoute(mode: .review, path: "src/a.ts", detail: "unstaged").opensInPane)
+    /// A commit and the uncommitted changes open in the pane beside Commits' list; files, a commit's file, an
+    /// uncommitted file and a mode's other screens are pushed. A closed tab's panes go with it.
+    func testPanesHoldCommitsAndTheUncommittedChanges() {
         XCTAssertTrue(FilesRoute(mode: .commits, revision: "c81a2f4").opensInPane)
+        XCTAssertTrue(FilesRoute.uncommitted.opensInPane)
+        XCTAssertTrue(FilesRoute.uncommitted.isUncommitted)
+        XCTAssertFalse(FilesRoute(mode: .commits, revision: "c81a2f4").isUncommitted)
+        let change = GitChange(path: "src/a.ts", kind: .modified, area: .unstaged)
+        XCTAssertFalse(FilesRoute.uncommittedFile(change).opensInPane, "An uncommitted file")
+        XCTAssertEqual(FilesRoute.uncommittedFile(change).uncommittedArea, .unstaged)
+        XCTAssertNil(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4", detail: "staged").uncommittedArea,
+                     "A commit's file names a rename's old path there")
         XCTAssertFalse(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4").opensInPane, "A commit's file")
         XCTAssertFalse(FilesRoute.preview("src/a.ts").opensInPane)
-        XCTAssertFalse(FilesRoute(mode: .review).opensInPane)
         let navigator = navigator()
         let claude = tab(mba2, "herdr:app:1")
         navigator.path = [.tab(claude)]
@@ -253,20 +237,29 @@ final class PadStripTests: XCTestCase {
     func testTheModeIsKeptWithTheTab() throws {
         let suite = "pad-strip-memory-\(UUID().uuidString)"
         let memory = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { memory.removePersistentDomain(forName: suite) }
+        defer { AppReplay.retire { memory.removePersistentDomain(forName: suite) } }
         let shown = tab(mba2, "herdr:app:1")
         let first = SpacesNavigator(model: TabsSample.model(), memory: memory)
         first.restoreSplit(splits: true)
         first.path = [.tab(shown)]
         first.rememberRepository(shown, true)
-        first.model.setMode(.review, for: shown)
-        XCTAssertEqual(memory.string(forKey: SpacesNavigator.shownModeKey), "review")
+        first.model.setMode(.commits, for: shown)
+        XCTAssertEqual(memory.string(forKey: SpacesNavigator.shownModeKey), "commits")
 
         let second = SpacesNavigator(model: TabsSample.model(), memory: memory)
         second.restoreSplit(splits: true)
         XCTAssertEqual(second.path, [.tab(shown)])
         XCTAssertEqual(second.model.segments[shown], .files)
-        XCTAssertEqual(second.model.filesModes[shown], .review)
+        XCTAssertEqual(second.model.filesModes[shown], .commits)
+
+        // An earlier build kept Review (gone): the tab comes back in Commits, where the uncommitted changes are.
+        memory.set("review", forKey: SpacesNavigator.shownModeKey)
+        let legacy = SpacesNavigator(model: TabsSample.model(), memory: memory)
+        legacy.restoreSplit(splits: true)
+        XCTAssertEqual(legacy.path, [.tab(shown)])
+        XCTAssertEqual(legacy.model.chosenMode(try XCTUnwrap(legacy.model.tab(shown))), .commits)
+        XCTAssertEqual(PadMode(saved: "review"), .commits)
+        XCTAssertNil(PadMode(saved: "changes"))
     }
 
     /// The pills share the track equally, as the Mac's strip's tabs (`StripTab.width`), none under its minimum; the
@@ -315,14 +308,14 @@ final class PadStripTests: XCTestCase {
                     .layoutValue(key: PadPillMinimum.self, value: PadPills.minimum)
             }
             .frame(width: 604)
-            measured(PadModeButton(modes: PadMode.allCases, selected: .review, review: 3) { _ in }
+            measured(PadModeButton(modes: PadMode.allCases, selected: .commits) { _ in }
                 .environment(\.tabsColumnWidth, 514), "glyph")
-            measured(PadModeButton(modes: PadMode.allCases, selected: .review, review: 3) { _ in }
+            measured(PadModeButton(modes: PadMode.allCases, selected: .commits) { _ in }
                 .environment(\.tabsColumnWidth, 890), "titled")
         }
         window.rootViewController = UIHostingController(rootView: row)
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         // A long title and a short one take the same width: 600 points less two gaps, in three.
         for name in ["long", "selected", "short"] {
@@ -331,7 +324,7 @@ final class PadStripTests: XCTestCase {
         XCTAssertEqual((frames.values["short"]?.maxX ?? 0) - (frames.values["long"]?.minX ?? 0), 604, accuracy: 0.5,
                        "The pills end on the track's edge")
         XCTAssertEqual(frames.values["glyph"]?.width ?? 0, 44, accuracy: 0.5)
-        XCTAssertGreaterThan(frames.values["titled"]?.width ?? 0, 80, "Review's glyph and title")
+        XCTAssertGreaterThan(frames.values["titled"]?.width ?? 0, 80, "Commits' glyph and title")
         XCTAssertTrue(PadPills.divider(after: tab(mba2, "herdr:app:1"), in: [1, 2, 3].map { tab(mba2, "herdr:app:\($0)") },
                                        selected: tab(mba2, "herdr:app:3")), "A hairline between two unselected pills")
         XCTAssertFalse(PadPills.divider(after: tab(mba2, "herdr:app:2"), in: [1, 2, 3].map { tab(mba2, "herdr:app:\($0)") },
@@ -348,5 +341,8 @@ final class PadStripTests: XCTestCase {
         XCTAssertTrue(PadSidebar.showsTitle(width: 320, controls: 0), "Full screen: the title beside the controls")
         XCTAssertFalse(PadSidebar.showsTitle(width: 320, controls: 78), "Beside the window controls it gives way")
         XCTAssertFalse(PadSidebar.showsTitle(width: 280, controls: 78))
+        XCTAssertTrue(PadSidebar.tight(width: 280, controls: 66), "The narrowest, windowed")
+        XCTAssertFalse(PadSidebar.tight(width: 313, controls: 66))
+        XCTAssertFalse(PadSidebar.tight(width: 296, controls: 0), "A full-screen mini upright")
     }
 }

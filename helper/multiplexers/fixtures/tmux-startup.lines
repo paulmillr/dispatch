@@ -1,0 +1,972 @@
+in control 31
+P1000p%begin 1792329746 272 0
+in control 22
+%end 1792329746 272 0
+in control 15
+%window-add @0
+in control 18
+%sessions-changed
+in control 30
+%session-changed $0 host-test
+out control 29
+refresh-client -f active-pane
+in control 24
+%begin 1792329746 278 1
+in control 22
+%end 1792329746 278 1
+out control 211
+refresh-client -B "dispatch-panes:%*:#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}|#{pane_current_command}|#{@dispatch-harness-session}"
+out control 72
+refresh-client -B "dispatch-windows:@*:#{window_id}|#{@dispatch-window}"
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 279 1
+in control 22
+%end 1792329746 279 1
+in control 24
+%begin 1792329746 280 1
+in control 22
+%end 1792329746 280 1
+in control 24
+%begin 1792329746 281 1
+in control 49
+1|@0|b25d,80x24,0,0,0|b25d,80x24,0,0,0|1|%0|bash
+in control 22
+%end 1792329746 281 1
+in control 24
+%begin 1792329746 282 1
+in control 29
+%0|80|24|84645|/dev/pts/2|lx
+in control 22
+%end 1792329746 282 1
+in control 24
+%begin 1792329746 283 1
+in control 59
+@0|%0|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 283 1
+in control 24
+%begin 1792329746 284 1
+in control 20
+%0|/home/user.guest
+in control 22
+%end 1792329746 284 1
+in control 24
+%begin 1792329746 285 1
+in control 4
+@0|
+in control 22
+%end 1792329746 285 1
+app topology 733
+{"backend":1,"nodes":[{"id":3,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":4,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@0","kind":"tab","name":"bash","renamed":false,"cwd":null,"size":null,"detached":false},{"id":5,"parent":4,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%0","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":80,"rows":24},"detached":false}],"layouts":[{"container":4,"full":{"terminal":5},"visible":{"terminal":5},"focus":5},{"container":3,"full":{"terminal":4},"visible":{"terminal":4},"focus":4}],"focus":5}
+out control 169
+set-option -woq -t @0 @dispatch-window "{\"version\":1,\"group\":\"34801EEC-651A-46BA-904C-A64AF6CE4D8A\",\"name\":\"host-test\",\"order\":0,\"usesDirectoryName\":true}"
+in control 24
+%begin 1792329746 286 1
+in control 22
+%end 1792329746 286 1
+in control 23
+%output %0 \033[?2004h
+in control 61
+%output %0 \033[01;32muser@lx\033[00m:\033[01;34m~\033[00m$ 
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 287 1
+in control 49
+1|@0|b25d,80x24,0,0,0|b25d,80x24,0,0,0|1|%0|bash
+in control 22
+%end 1792329746 287 1
+in control 24
+%begin 1792329746 288 1
+in control 29
+%0|80|24|84645|/dev/pts/2|lx
+in control 22
+%end 1792329746 288 1
+in control 24
+%begin 1792329746 289 1
+in control 59
+@0|%0|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 289 1
+in control 24
+%begin 1792329746 290 1
+in control 20
+%0|/home/user.guest
+in control 22
+%end 1792329746 290 1
+in control 24
+%begin 1792329746 291 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792329746 291 1
+out control 19
+select-window -t @0
+in control 24
+%begin 1792329746 292 1
+in control 22
+%end 1792329746 292 1
+out control 19
+select-window -t @0
+in control 24
+%begin 1792329746 293 1
+in control 22
+%end 1792329746 293 1
+out control 47
+display-message -p -t %0 "#{pane_current_path}"
+in control 24
+%begin 1792329746 294 1
+in control 17
+/home/user.guest
+in control 22
+%end 1792329746 294 1
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 295 1
+in control 49
+1|@0|b25d,80x24,0,0,0|b25d,80x24,0,0,0|1|%0|bash
+in control 22
+%end 1792329746 295 1
+in control 24
+%begin 1792329746 296 1
+in control 29
+%0|80|24|84645|/dev/pts/2|lx
+in control 22
+%end 1792329746 296 1
+in control 24
+%begin 1792329746 297 1
+in control 59
+@0|%0|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 297 1
+in control 24
+%begin 1792329746 298 1
+in control 20
+%0|/home/user.guest
+in control 22
+%end 1792329746 298 1
+in control 24
+%begin 1792329746 299 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792329746 299 1
+out control 1168
+refresh-client -C @0:146x44 ; capture-pane -p -e -C -N -J -t %0 -S - ; capture-pane -p -e -C -N -J -q -a -t %0 -S - ; capture-pane -p -e -C -N -t %0 -S "#{cursor_y}" -E "#{cursor_y}" ; display-message -p -t %0 "pane_id=#{pane_id}|pane_width=#{pane_width}|pane_height=#{pane_height}|pane_active=#{pane_active}|alternate_on=#{alternate_on}|alternate_saved_x=#{alternate_saved_x}|alternate_saved_y=#{alternate_saved_y}|cursor_x=#{cursor_x}|cursor_y=#{cursor_y}|cursor_shape=#{cursor_shape}|cursor_blinking=#{cursor_blinking}|origin_flag=#{origin_flag}|pane_private_modes=#{pane_private_modes}|scroll_region_upper=#{scroll_region_upper}|scroll_region_lower=#{scroll_region_lower}|pane_tabs=#{pane_tabs}|cursor_flag=#{cursor_flag}|insert_flag=#{insert_flag}|keypad_cursor_flag=#{keypad_cursor_flag}|keypad_flag=#{keypad_flag}|wrap_flag=#{wrap_flag}|mouse_standard_flag=#{mouse_standard_flag}|mouse_button_flag=#{mouse_button_flag}|mouse_any_flag=#{mouse_any_flag}|mouse_utf8_flag=#{mouse_utf8_flag}|mouse_sgr_flag=#{mouse_sgr_flag}|bracket_paste_flag=#{bracket_paste_flag}|pane_key_mode=#{pane_key_mode}|pane_current_path=#{pane_current_path}" ; capture-pane -p -P -C -t %0
+in control 24
+%begin 1792329746 300 1
+in control 22
+%end 1792329746 300 1
+in control 24
+%begin 1792329746 301 1
+in control 56
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$ 
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 22
+%end 1792329746 301 1
+in control 24
+%begin 1792329746 302 1
+in control 1
+
+in control 22
+%end 1792329746 302 1
+in control 24
+%begin 1792329746 303 1
+in control 65
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$          
+in control 22
+%end 1792329746 303 1
+in control 24
+%begin 1792329746 304 1
+in control 582
+pane_id=%0|pane_width=146|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=11|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=|pane_key_mode=VT10x|pane_current_path=/home/user.guest
+in control 22
+%end 1792329746 304 1
+in control 24
+%begin 1792329746 305 1
+in control 1
+
+in control 22
+%end 1792329746 305 1
+in control 56
+%layout-change @0 be7d,146x44,0,0,0 be7d,146x44,0,0,0 *
+in control 75
+%output %0 \015\033[K\015\033[01;32muser@lx\033[00m:\033[01;34m~\033[00m$ 
+in control 30
+%session-window-changed $0 @1
+in control 15
+%window-add @1
+in control 24
+%window-renamed @1 tmux
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 313 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 49
+1|@1|b25e,80x24,0,0,1|b25e,80x24,0,0,1|1|%1|tmux
+in control 22
+%end 1792329746 313 1
+in control 24
+%begin 1792329746 314 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 29
+%1|80|24|84653|/dev/pts/3|lx
+in control 22
+%end 1792329746 314 1
+in control 24
+%begin 1792329746 315 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 315 1
+in control 24
+%begin 1792329746 316 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329746 316 1
+in control 24
+%begin 1792329746 317 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 4
+@1|
+in control 22
+%end 1792329746 317 1
+app topology 1173
+{"backend":1,"nodes":[{"id":3,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":4,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@0","kind":"tab","name":"bash","renamed":false,"cwd":null,"size":null,"detached":false},{"id":5,"parent":4,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%0","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":146,"rows":44},"detached":false},{"id":8,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@1","kind":"tab","name":"tmux","renamed":false,"cwd":null,"size":null,"detached":false},{"id":9,"parent":8,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%1","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":80,"rows":24},"detached":false}],"layouts":[{"container":4,"full":{"terminal":5},"visible":{"terminal":5},"focus":5},{"container":8,"full":{"terminal":9},"visible":{"terminal":9},"focus":9},{"container":3,"full":{"terminal":8},"visible":{"terminal":8},"focus":8}],"focus":9}
+out control 169
+set-option -woq -t @1 @dispatch-window "{\"version\":1,\"group\":\"34801EEC-651A-46BA-904C-A64AF6CE4D8A\",\"name\":\"host-test\",\"order\":1,\"usesDirectoryName\":true}"
+in control 24
+%begin 1792329746 318 1
+in control 22
+%end 1792329746 318 1
+out control 1138
+capture-pane -p -e -C -N -J -t %0 -S - ; capture-pane -p -e -C -N -J -q -a -t %0 -S - ; capture-pane -p -e -C -N -t %0 -S "#{cursor_y}" -E "#{cursor_y}" ; display-message -p -t %0 "pane_id=#{pane_id}|pane_width=#{pane_width}|pane_height=#{pane_height}|pane_active=#{pane_active}|alternate_on=#{alternate_on}|alternate_saved_x=#{alternate_saved_x}|alternate_saved_y=#{alternate_saved_y}|cursor_x=#{cursor_x}|cursor_y=#{cursor_y}|cursor_shape=#{cursor_shape}|cursor_blinking=#{cursor_blinking}|origin_flag=#{origin_flag}|pane_private_modes=#{pane_private_modes}|scroll_region_upper=#{scroll_region_upper}|scroll_region_lower=#{scroll_region_lower}|pane_tabs=#{pane_tabs}|cursor_flag=#{cursor_flag}|insert_flag=#{insert_flag}|keypad_cursor_flag=#{keypad_cursor_flag}|keypad_flag=#{keypad_flag}|wrap_flag=#{wrap_flag}|mouse_standard_flag=#{mouse_standard_flag}|mouse_button_flag=#{mouse_button_flag}|mouse_any_flag=#{mouse_any_flag}|mouse_utf8_flag=#{mouse_utf8_flag}|mouse_sgr_flag=#{mouse_sgr_flag}|bracket_paste_flag=#{bracket_paste_flag}|pane_key_mode=#{pane_key_mode}|pane_current_path=#{pane_current_path}" ; capture-pane -p -P -C -t %0
+in control 24
+%begin 1792329746 319 1
+in control 56
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$ 
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 22
+%end 1792329746 319 1
+in control 24
+%begin 1792329746 320 1
+in control 1
+
+in control 22
+%end 1792329746 320 1
+in control 24
+%begin 1792329746 321 1
+in control 81
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$                          
+in control 22
+%end 1792329746 321 1
+in control 24
+%begin 1792329746 322 1
+in control 582
+pane_id=%0|pane_width=146|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=11|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=|pane_key_mode=VT10x|pane_current_path=/home/user.guest
+in control 22
+%end 1792329746 322 1
+in control 24
+%begin 1792329746 323 1
+in control 1
+
+in control 22
+%end 1792329746 323 1
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 327 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 49
+1|@1|b25e,80x24,0,0,1|b25e,80x24,0,0,1|1|%1|tmux
+in control 22
+%end 1792329746 327 1
+in control 24
+%begin 1792329746 328 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 29
+%1|80|24|84653|/dev/pts/3|lx
+in control 22
+%end 1792329746 328 1
+in control 24
+%begin 1792329746 329 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 329 1
+in control 24
+%begin 1792329746 330 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329746 330 1
+in control 24
+%begin 1792329746 331 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 168
+@1|{"version":1,"group":"8478EDD5-553C-4F28-A8DF-BC719D86CD99","name":"host-test","order":0,"usesDirectoryName":true,"creation":"7719C720-DFFB-4D0E-8EB5-4BE808BF436B"}
+in control 22
+%end 1792329746 331 1
+app topology 1468
+{"backend":1,"nodes":[{"id":3,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":4,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@0","kind":"tab","name":"bash","renamed":false,"cwd":null,"size":null,"detached":false},{"id":5,"parent":4,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%0","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":146,"rows":44},"detached":false},{"id":10,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:group:8478EDD5-553C-4F28-A8DF-BC719D86CD99","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":8,"parent":10,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@1","kind":"tab","name":"tmux","renamed":false,"cwd":null,"size":null,"detached":false},{"id":9,"parent":8,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%1","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":80,"rows":24},"detached":false}],"layouts":[{"container":4,"full":{"terminal":5},"visible":{"terminal":5},"focus":5},{"container":3,"full":{"terminal":4},"visible":{"terminal":4},"focus":4},{"container":8,"full":{"terminal":9},"visible":{"terminal":9},"focus":9},{"container":10,"full":{"terminal":8},"visible":{"terminal":8},"focus":8}],"focus":9}
+in control 238
+%output %1 \033]3008;start=f16591ed-d298-45b0-a4bd-11339d989db6;machineid=6c366e95eb2c42676d30c6db584de8b8;user=user;hostname=lx;bootid=d1d04e4a-6a0d-4b31-9864-d68d65e66a5e;pid=00000000000000084653;type=shell;cwd=/home/user.guest\033\134
+in control 23
+%output %1 \033[?2004h
+in control 82
+%output %1 \033]0;user@lx: ~\007\033[01;32muser@lx\033[00m:\033[01;34m~\033[00m$ 
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 333 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 49
+1|@1|b25e,80x24,0,0,1|b25e,80x24,0,0,1|1|%1|tmux
+in control 22
+%end 1792329746 333 1
+in control 24
+%begin 1792329746 334 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 37
+%1|80|24|84653|/dev/pts/3|user@lx: ~
+in control 22
+%end 1792329746 334 1
+in control 24
+%begin 1792329746 335 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 335 1
+in control 24
+%begin 1792329746 336 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329746 336 1
+in control 24
+%begin 1792329746 337 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 168
+@1|{"version":1,"group":"8478EDD5-553C-4F28-A8DF-BC719D86CD99","name":"host-test","order":0,"usesDirectoryName":true,"creation":"7719C720-DFFB-4D0E-8EB5-4BE808BF436B"}
+in control 22
+%end 1792329746 337 1
+app topology 1476
+{"backend":1,"nodes":[{"id":3,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":4,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@0","kind":"tab","name":"bash","renamed":false,"cwd":null,"size":null,"detached":false},{"id":5,"parent":4,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%0","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":146,"rows":44},"detached":false},{"id":10,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:group:8478EDD5-553C-4F28-A8DF-BC719D86CD99","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":8,"parent":10,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@1","kind":"tab","name":"tmux","renamed":false,"cwd":null,"size":null,"detached":false},{"id":9,"parent":8,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%1","kind":"terminal","name":"user@lx: ~","renamed":null,"cwd":"/home/user.guest","size":{"columns":80,"rows":24},"detached":false}],"layouts":[{"container":4,"full":{"terminal":5},"visible":{"terminal":5},"focus":5},{"container":3,"full":{"terminal":4},"visible":{"terminal":4},"focus":4},{"container":8,"full":{"terminal":9},"visible":{"terminal":9},"focus":9},{"container":10,"full":{"terminal":8},"visible":{"terminal":8},"focus":8}],"focus":9}
+out control 1168
+refresh-client -C @1:146x44 ; capture-pane -p -e -C -N -J -t %1 -S - ; capture-pane -p -e -C -N -J -q -a -t %1 -S - ; capture-pane -p -e -C -N -t %1 -S "#{cursor_y}" -E "#{cursor_y}" ; display-message -p -t %1 "pane_id=#{pane_id}|pane_width=#{pane_width}|pane_height=#{pane_height}|pane_active=#{pane_active}|alternate_on=#{alternate_on}|alternate_saved_x=#{alternate_saved_x}|alternate_saved_y=#{alternate_saved_y}|cursor_x=#{cursor_x}|cursor_y=#{cursor_y}|cursor_shape=#{cursor_shape}|cursor_blinking=#{cursor_blinking}|origin_flag=#{origin_flag}|pane_private_modes=#{pane_private_modes}|scroll_region_upper=#{scroll_region_upper}|scroll_region_lower=#{scroll_region_lower}|pane_tabs=#{pane_tabs}|cursor_flag=#{cursor_flag}|insert_flag=#{insert_flag}|keypad_cursor_flag=#{keypad_cursor_flag}|keypad_flag=#{keypad_flag}|wrap_flag=#{wrap_flag}|mouse_standard_flag=#{mouse_standard_flag}|mouse_button_flag=#{mouse_button_flag}|mouse_any_flag=#{mouse_any_flag}|mouse_utf8_flag=#{mouse_utf8_flag}|mouse_sgr_flag=#{mouse_sgr_flag}|bracket_paste_flag=#{bracket_paste_flag}|pane_key_mode=#{pane_key_mode}|pane_current_path=#{pane_current_path}" ; capture-pane -p -P -C -t %1
+in control 24
+%begin 1792329746 338 1
+in control 22
+%end 1792329746 338 1
+in control 24
+%begin 1792329746 339 1
+in control 56
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$ 
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 22
+%end 1792329746 339 1
+in control 24
+%begin 1792329746 340 1
+in control 1
+
+in control 22
+%end 1792329746 340 1
+in control 24
+%begin 1792329746 341 1
+in control 65
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$          
+in control 22
+%end 1792329746 341 1
+in control 24
+%begin 1792329746 342 1
+in control 582
+pane_id=%1|pane_width=146|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=11|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=|pane_key_mode=VT10x|pane_current_path=/home/user.guest
+in control 22
+%end 1792329746 342 1
+in control 24
+%begin 1792329746 343 1
+in control 1
+
+in control 22
+%end 1792329746 343 1
+in control 56
+%layout-change @0 be7d,146x44,0,0,0 be7d,146x44,0,0,0 -
+in control 56
+%layout-change @1 be7e,146x44,0,0,1 be7e,146x44,0,0,1 *
+in control 96
+%output %1 \015\033[K\015\033]0;user@lx: ~\007\033[01;32muser@lx\033[00m:\033[01;34m~\033[00m$ 
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 349 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 51
+1|@1|be7e,146x44,0,0,1|be7e,146x44,0,0,1|1|%1|tmux
+in control 22
+%end 1792329746 349 1
+in control 24
+%begin 1792329746 350 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 38
+%1|146|44|84653|/dev/pts/3|user@lx: ~
+in control 22
+%end 1792329746 350 1
+in control 24
+%begin 1792329746 351 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 351 1
+in control 24
+%begin 1792329746 352 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329746 352 1
+in control 24
+%begin 1792329746 353 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 168
+@1|{"version":1,"group":"8478EDD5-553C-4F28-A8DF-BC719D86CD99","name":"host-test","order":0,"usesDirectoryName":true,"creation":"7719C720-DFFB-4D0E-8EB5-4BE808BF436B"}
+in control 22
+%end 1792329746 353 1
+app topology 1477
+{"backend":1,"nodes":[{"id":3,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":4,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@0","kind":"tab","name":"bash","renamed":false,"cwd":null,"size":null,"detached":false},{"id":5,"parent":4,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%0","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":146,"rows":44},"detached":false},{"id":10,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:group:8478EDD5-553C-4F28-A8DF-BC719D86CD99","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":8,"parent":10,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@1","kind":"tab","name":"tmux","renamed":false,"cwd":null,"size":null,"detached":false},{"id":9,"parent":8,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%1","kind":"terminal","name":"user@lx: ~","renamed":null,"cwd":"/home/user.guest","size":{"columns":146,"rows":44},"detached":false}],"layouts":[{"container":4,"full":{"terminal":5},"visible":{"terminal":5},"focus":5},{"container":3,"full":{"terminal":4},"visible":{"terminal":4},"focus":4},{"container":8,"full":{"terminal":9},"visible":{"terminal":9},"focus":9},{"container":10,"full":{"terminal":8},"visible":{"terminal":8},"focus":8}],"focus":9}
+out control 1138
+capture-pane -p -e -C -N -J -t %1 -S - ; capture-pane -p -e -C -N -J -q -a -t %1 -S - ; capture-pane -p -e -C -N -t %1 -S "#{cursor_y}" -E "#{cursor_y}" ; display-message -p -t %1 "pane_id=#{pane_id}|pane_width=#{pane_width}|pane_height=#{pane_height}|pane_active=#{pane_active}|alternate_on=#{alternate_on}|alternate_saved_x=#{alternate_saved_x}|alternate_saved_y=#{alternate_saved_y}|cursor_x=#{cursor_x}|cursor_y=#{cursor_y}|cursor_shape=#{cursor_shape}|cursor_blinking=#{cursor_blinking}|origin_flag=#{origin_flag}|pane_private_modes=#{pane_private_modes}|scroll_region_upper=#{scroll_region_upper}|scroll_region_lower=#{scroll_region_lower}|pane_tabs=#{pane_tabs}|cursor_flag=#{cursor_flag}|insert_flag=#{insert_flag}|keypad_cursor_flag=#{keypad_cursor_flag}|keypad_flag=#{keypad_flag}|wrap_flag=#{wrap_flag}|mouse_standard_flag=#{mouse_standard_flag}|mouse_button_flag=#{mouse_button_flag}|mouse_any_flag=#{mouse_any_flag}|mouse_utf8_flag=#{mouse_utf8_flag}|mouse_sgr_flag=#{mouse_sgr_flag}|bracket_paste_flag=#{bracket_paste_flag}|pane_key_mode=#{pane_key_mode}|pane_current_path=#{pane_current_path}" ; capture-pane -p -P -C -t %1
+in control 24
+%begin 1792329746 354 1
+in control 56
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$ 
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 22
+%end 1792329746 354 1
+in control 24
+%begin 1792329746 355 1
+in control 1
+
+in control 22
+%end 1792329746 355 1
+in control 24
+%begin 1792329746 356 1
+in control 81
+\033[1m\033[32muser@lx\033[0m:\033[1m\033[34m~\033[0m$                          
+in control 22
+%end 1792329746 356 1
+in control 24
+%begin 1792329746 357 1
+in control 582
+pane_id=%1|pane_width=146|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=11|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=|pane_key_mode=VT10x|pane_current_path=/home/user.guest
+in control 22
+%end 1792329746 357 1
+in control 24
+%begin 1792329746 358 1
+in control 1
+
+in control 22
+%end 1792329746 358 1
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 359 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 51
+1|@1|be7e,146x44,0,0,1|be7e,146x44,0,0,1|1|%1|tmux
+in control 22
+%end 1792329746 359 1
+in control 24
+%begin 1792329746 360 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 38
+%1|146|44|84653|/dev/pts/3|user@lx: ~
+in control 22
+%end 1792329746 360 1
+in control 24
+%begin 1792329746 361 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 361 1
+in control 24
+%begin 1792329746 362 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329746 362 1
+in control 24
+%begin 1792329746 363 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 168
+@1|{"version":1,"group":"8478EDD5-553C-4F28-A8DF-BC719D86CD99","name":"host-test","order":0,"usesDirectoryName":true,"creation":"7719C720-DFFB-4D0E-8EB5-4BE808BF436B"}
+in control 22
+%end 1792329746 363 1
+out control 27
+refresh-client -C @1:111x44
+in control 24
+%begin 1792329746 364 1
+in control 22
+%end 1792329746 364 1
+in control 56
+%layout-change @0 be7d,146x44,0,0,0 be7d,146x44,0,0,0 -
+in control 56
+%layout-change @1 bb3e,111x44,0,0,1 bb3e,111x44,0,0,1 *
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329746 369 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 51
+1|@1|bb3e,111x44,0,0,1|bb3e,111x44,0,0,1|1|%1|tmux
+in control 22
+%end 1792329746 369 1
+in control 24
+%begin 1792329746 370 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 38
+%1|111|44|84653|/dev/pts/3|user@lx: ~
+in control 22
+%end 1792329746 370 1
+in control 24
+%begin 1792329746 371 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329746 371 1
+in control 24
+%begin 1792329746 372 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329746 372 1
+in control 24
+%begin 1792329746 373 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 168
+@1|{"version":1,"group":"8478EDD5-553C-4F28-A8DF-BC719D86CD99","name":"host-test","order":0,"usesDirectoryName":true,"creation":"7719C720-DFFB-4D0E-8EB5-4BE808BF436B"}
+in control 22
+%end 1792329746 373 1
+app topology 1477
+{"backend":1,"nodes":[{"id":3,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":4,"parent":3,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@0","kind":"tab","name":"bash","renamed":false,"cwd":null,"size":null,"detached":false},{"id":5,"parent":4,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%0","kind":"terminal","name":"lx","renamed":null,"cwd":"/home/user.guest","size":{"columns":146,"rows":44},"detached":false},{"id":10,"parent":null,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:group:8478EDD5-553C-4F28-A8DF-BC719D86CD99","kind":"workspace","name":"user.guest","renamed":null,"cwd":null,"size":null,"detached":false},{"id":8,"parent":10,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:@1","kind":"tab","name":"tmux","renamed":false,"cwd":null,"size":null,"detached":false},{"id":9,"parent":8,"key":"tmux:server:502:84644:[13594425, 0]:[37, 14911]:$0:%1","kind":"terminal","name":"user@lx: ~","renamed":null,"cwd":"/home/user.guest","size":{"columns":111,"rows":44},"detached":false}],"layouts":[{"container":4,"full":{"terminal":5},"visible":{"terminal":5},"focus":5},{"container":3,"full":{"terminal":4},"visible":{"terminal":4},"focus":4},{"container":8,"full":{"terminal":9},"visible":{"terminal":9},"focus":9},{"container":10,"full":{"terminal":8},"visible":{"terminal":8},"focus":8}],"focus":9}
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792329747 374 1
+in control 51
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|bash
+in control 51
+1|@1|bb3e,111x44,0,0,1|bb3e,111x44,0,0,1|1|%1|tmux
+in control 22
+%end 1792329747 374 1
+in control 24
+%begin 1792329747 375 1
+in control 30
+%0|146|44|84645|/dev/pts/2|lx
+in control 38
+%1|111|44|84653|/dev/pts/3|user@lx: ~
+in control 22
+%end 1792329747 375 1
+in control 24
+%begin 1792329747 376 1
+in control 59
+@1|%1|$0|84642|84644|/tmp/dispatch-host-6CA034D8|host-test
+in control 22
+%end 1792329747 376 1
+in control 24
+%begin 1792329747 377 1
+in control 20
+%0|/home/user.guest
+in control 20
+%1|/home/user.guest
+in control 22
+%end 1792329747 377 1
+in control 24
+%begin 1792329747 378 1
+in control 118
+@0|{"version":1,"group":"34801EEC-651A-46BA-904C-A64AF6CE4D8A","name":"host-test","order":0,"usesDirectoryName":true}
+in control 168
+@1|{"version":1,"group":"8478EDD5-553C-4F28-A8DF-BC719D86CD99","name":"host-test","order":0,"usesDirectoryName":true,"creation":"7719C720-DFFB-4D0E-8EB5-4BE808BF436B"}
+in control 22
+%end 1792329747 378 1
+in control 96
+%output %1 \015\033[K\015\033]0;user@lx: ~\007\033[01;32muser@lx\033[00m:\033[01;34m~\033[00m$ 
+in control 18
+%sessions-changed
+in control 6
+%exit
+app topology 50
+{"backend":1,"nodes":[],"layouts":[],"focus":null}

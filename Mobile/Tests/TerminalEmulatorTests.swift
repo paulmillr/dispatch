@@ -6,7 +6,7 @@ import XCTest
 /// The emulator on the phone: fixtures fed through a `TerminalSession`, read back cell by cell (vttest-style checks,
 /// the M6a screen, full-screen programs), the theme and fonts the configuration loads, and replies to the program.
 @MainActor
-final class TerminalEmulatorTests: XCTestCase {
+final class TerminalEmulatorTests: RecordedCase {
     func testGridFollowsTheRequestedSize() throws {
         let session = try TerminalSession.testing(columns: 40, rows: 12)
         let size = session.currentSize

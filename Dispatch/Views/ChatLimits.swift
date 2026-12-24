@@ -1,7 +1,9 @@
+import DispatchCore
+import DispatchWire
 import SwiftUI
 
 extension HelperChat {
-    func limits() async throws -> [ChatLimitWindow] { try await call("chat.limits", input: Input(route)) }
+    func limits() async throws -> [ChatLimitWindow] { try await linked().limits() }
 }
 
 /// One row a limits extension reports (`chat.limits.rows`); without `used`, nothing to measure against, so no bar.
@@ -21,9 +23,18 @@ struct ChatLimitRows: Decodable, Equatable, Sendable {
 extension HelperChat {
     /// `read` nil only names the extension, which contacts nobody; its name reads it.
     func limitRows(read: String?) async throws -> ChatLimitRows {
-        var input = Input(route)
-        input.read = read
-        return try await call("chat.limits.rows", input: input)
+        try await linked().limitRows(read: read)
+    }
+}
+
+extension ChatLink {
+    /// chat.limits.rows (019): which Pi limits extension reports this chat's provider and, with `read` naming it, its rows.
+    func limitRows(read: String?) async throws -> ChatLimitRows {
+        guard let chat else { throw HelperFailure(code: "unavailable", message: "The chat is not open.") }
+        let reply = try await AppHelper.call(Api.Commands.ChatLimitsRows.self, .init(chat: chat, read: read), route: route)
+        return ChatLimitRows(source: reply.source, rows: reply.rows.map {
+            ChatLimitRow(label: $0.label, detail: $0.detail, value: $0.value, used: $0.used.map(Int.init))
+        })
     }
 }
 
@@ -72,10 +83,13 @@ final class ChatLimitsStore {
     func consented(_ agent: String) -> Bool { consents.contains(agent) || defaults?.bool(forKey: Self.consentKey(agent)) == true }
     func declined(_ agent: String) -> Bool { declines.contains(agent) }
 
+    /// `chat.limits.rows` (0.1.9 HelperSession.chatLimitRows): off until a Pi bridge answers `limits`, which ships with a
+    /// replay migration; until then a Pi chat's popover names no extension.
+    static let limitRows = false
+
     /// A Pi chat's popover opened: which extension, if any, reports its provider's limits. Contacts nobody.
     func describe(_ session: ChatSession) async {
-        guard session.agentID == "pi", HelperSession.features.contains(HelperSession.chatLimitRows),
-              let helper = session.helper else { return }
+        guard session.agentID == "pi", Self.limitRows, let helper = session.helper else { return }
         let answer = try? await helper.limitRows(read: nil)
         sources[ObjectIdentifier(session)] = answer?.source
     }
@@ -178,7 +192,7 @@ struct ChatLimitsSection: View {
             Text(wording.none).fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 10) { ForEach(windows, id: \.name) { row($0) } }
+                VStack(alignment: .leading, spacing: 10) { ForEach(windows, id: \.id) { row($0) } }
                 Text(wording.plan + " · " + Self.age(store.now.timeIntervalSince(at)))
                     .foregroundStyle(theme.muted.opacity(0.75))
             }
@@ -222,7 +236,7 @@ struct ChatLimitsSection: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(window.title).foregroundStyle(theme.ink)
-                Text(window.resetText(now: store.now))
+                if window.resetKnown { Text(window.resetText(now: store.now)) }
                 Spacer(minLength: 8)
                 Text("\(window.used)%").monospacedDigit().foregroundStyle(window.used >= 80 ? tone(window.used) : theme.ink)
             }
@@ -234,7 +248,7 @@ struct ChatLimitsSection: View {
             }.frame(height: 4)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(window.title) limit, \(window.used) percent used, \(window.resetText(now: store.now))")
+        .accessibilityLabel("\(window.title) limit, \(window.used) percent used" + (window.resetKnown ? ", \(window.resetText(now: store.now))" : ""))
     }
 
     private func tone(_ used: Int) -> Color {

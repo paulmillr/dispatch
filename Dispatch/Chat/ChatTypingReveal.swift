@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import QuartzCore
 import Observation
@@ -47,12 +48,12 @@ struct ChatTypingLayout: Equatable {
     static let jitter = 0.25
 
     @MainActor init(_ arrived: String, ended: Bool) {
-        source = ended ? arrived : String(arrived[..<Self.stableEnd(arrived)])
-        let rendered = TextRendering.rich(source)
-        truncated = rendered.truncated
+        let bounded = TextRendering.rich(arrived)
+        source = ended ? bounded.text : String(bounded.text[..<Self.stableEnd(bounded.text)])
+        truncated = bounded.truncated
         var blocks: [Block] = []
         var costs: [Double] = []
-        for (index, block) in ChatMarkdownBlock.parse(rendered.text).enumerated() {
+        for (index, block) in ChatMarkdownBlock.parse(source).enumerated() {
             let start = costs.count
             var plain: [Character] = []
             func add(_ cost: Double) {
@@ -162,10 +163,8 @@ struct ChatTypingLayout: Equatable {
     /// `MobileChatMarkdown.text`) with its syntax gone. Kept by text, like the apps' own caches.
     @MainActor static func plain(_ inline: String) -> String {
         if let cached = plainCache[inline] { return cached }
-        let visible = TextRendering.visible(inline)
-        let value = (try? AttributedString(markdown: visible, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(visible)
-        let plain = String(value.characters)
+        // With its math converted (`ChatInlineMath`), as both apps draw it: the reveal's offsets are the drawn text's.
+        let plain = ChatInlineMath.plain(TextRendering.visible(inline))
         if inline.utf8.count <= 8 * 1024 {
             if plainCache.count >= 1024 { plainCache.removeAll(keepingCapacity: true) }
             plainCache[inline] = plain
@@ -230,7 +229,9 @@ struct ChatTypingLayout: Equatable {
             while blockStart > 0, lineKind(line(blockStart - 1)) == .plain { blockStart -= 1 }
         }
         let scanned = text[starts[blockStart]..<end]
-        guard let open = openConstruct(scanned), open < end else { return end }
+        // A math span not closed yet is held as an unclosed code span is (it draws as text until it closes), within reach.
+        let math = ChatInlineMath.unclosedOpening(in: scanned).flatMap { text.distance(from: $0, to: end) <= openReach ? $0 : nil }
+        guard let open = [openConstruct(scanned), math].compactMap({ $0 }).min(), open < end else { return end }
         // Cut there, unless that leaves the line a bare marker (`- `, `1. `): then before the line.
         let lineStart = starts.last { $0 <= open } ?? text.startIndex
         return ambiguous(text[lineStart..<open]) && lineStart < open ? lineStart : open
@@ -313,6 +314,11 @@ struct ChatTypingLayout: Equatable {
             return j - i
         }
         func near(_ i: Int) -> Bool { characters.count - i <= openReach }
+        var noAngleClose = false
+        var nextBracket: Int? = -1
+        var failedParenClose = -1
+        var failedBacktick: Set<Int> = []
+        var failedEmphasis: [Character: Int] = [:]
         var i = 0
         while i < characters.count {
             let c = characters[i]
@@ -325,26 +331,42 @@ struct ChatTypingLayout: Equatable {
             case "<":
                 // An autolink (`<https://…>`) shows its brackets until it closes.
                 guard i + 1 >= characters.count || characters[i + 1].isLetter else { i += 1; continue }
-                if let close = characters[(i + 1)...].firstIndex(of: ">") { i = close + 1 }
-                else if near(i) { return indices[i] } else { i += 1 }
+                if !noAngleClose, let close = characters[(i + 1)...].firstIndex(of: ">") { i = close + 1 }
+                else {
+                    noAngleClose = true
+                    if near(i) { return indices[i] }
+                    i += 1
+                }
             case "`":
                 let length = run(at: i)
-                var j = i + length, closed: Int?
-                while j < characters.count {
-                    if characters[j] == "`" {
-                        let other = run(at: j)
-                        // A closing run that ends the text may still grow (and then not close).
-                        if other == length { closed = j + other < characters.count ? j + other : nil; break }
-                        j += other
-                    } else { j += 1 }
+                var closed: Int?
+                if !failedBacktick.contains(length) {
+                    let limit = !near(i) && length > 3 ? min(characters.count, i + length + openReach) : characters.count
+                    var j = i + length
+                    while j < limit {
+                        if characters[j] == "`" {
+                            let other = run(at: j)
+                            // A closing run that ends the text may still grow (and then not close).
+                            if other == length { closed = j + other < characters.count ? j + other : nil; break }
+                            j += other
+                        } else { j += 1 }
+                    }
+                    if closed == nil && limit == characters.count { failedBacktick.insert(length) }
                 }
                 if let closed { i = closed } else if near(i) { return indices[i] } else { i += length }
             case "[":
                 // A link's text, then `](`, then `)`; text in brackets alone may still be followed by `(`.
-                if let close = characters[(i + 1)...].firstIndex(of: "]"), close + 1 < characters.count {
+                if let known = nextBracket, known <= i {
+                    nextBracket = characters[(i + 1)...].firstIndex(of: "]")
+                }
+                if let close = nextBracket, close + 1 < characters.count {
                     if characters[close + 1] != "(" { i = close + 1 }
-                    else if let paren = Self.closingParenthesis(characters, from: close + 2) { i = paren + 1 }
-                    else if near(i) { return indices[i] } else { i += 1 }
+                    else if close != failedParenClose, let paren = Self.closingParenthesis(characters, from: close + 2) { i = paren + 1 }
+                    else {
+                        failedParenClose = close
+                        if near(i) { return indices[i] }
+                        i += 1
+                    }
                 } else if near(i) { return indices[i] } else { i += 1 }
             case "*", "_", "~":
                 let length = run(at: i)
@@ -356,15 +378,22 @@ struct ChatTypingLayout: Equatable {
                 if opens {
                     // A closer: a later run of the same marker right after a non-space, as long as the opener and not
                     // still growing at the text's end. Scanning goes on after it.
-                    var j = i + length, closer: Int?
-                    while j < characters.count {
-                        if characters[j] == c {
-                            let other = run(at: j)
-                            if !characters[j - 1].isWhitespace && other >= length && j + other < characters.count {
-                                closer = j + other; break
-                            }
-                            j += other
-                        } else { j += 1 }
+                    var closer: Int?
+                    if length < (failedEmphasis[c] ?? Int.max) {
+                        let limit = !near(i) && length > 3 ? min(characters.count, i + length + openReach) : characters.count
+                        var j = i + length
+                        while j < limit {
+                            if characters[j] == c {
+                                let other = run(at: j)
+                                if !characters[j - 1].isWhitespace && other >= length && j + other < characters.count {
+                                    closer = j + other; break
+                                }
+                                j += other
+                            } else { j += 1 }
+                        }
+                        if closer == nil && limit == characters.count {
+                            failedEmphasis[c] = min(failedEmphasis[c] ?? Int.max, length)
+                        }
                     }
                     if let closer { after = closer } else if near(i) { return indices[i] }
                 }
@@ -732,9 +761,10 @@ final class ChatTypingReveal {
         && System.environment("XCTestSessionIdentifier") == nil
     /// The agents whose replies stream in deltas (Codex's `item/agentMessage/delta`, Pi's `text_delta`).
     static let streamingAgents: Set<String> = ["codex", "pi"]
-    /// The agents that post whole messages (Claude Code): a short one types out as if it streamed in
-    /// (`ChatTypingReveal.postedRate`); a longer one shows as it comes.
-    static let postingAgents: Set<String> = ["claude"]
+    /// The agents that post whole messages (Claude Code; Antigravity, whose transcript gets a reply only once it is
+    /// complete): a short one types out as if it streamed in (`ChatTypingReveal.postedRate`); a longer one shows as it
+    /// comes.
+    static let postingAgents: Set<String> = ["claude", "agy"]
     /// Whether `agent` posts whole messages: nothing streams into one of its rows.
     static func posts(_ agent: String?) -> Bool { agent.map(postingAgents.contains) ?? false }
     /// The longest a posted message may take to type, in seconds; a longer one shows at once.
@@ -806,6 +836,14 @@ final class ChatTypingReveal {
 
     func appeared(_ reveal: ChatTypingReveal) { reveal.appeared(); schedule() }
     func disappeared(_ reveal: ChatTypingReveal) { reveal.disappeared() }
+
+    /// A view displayed the latest text directly. Don't type it again when that view resumes. Another view
+    /// (a second iPad pane) may still be showing the same reveal, in which case its clock belongs to it.
+    func presentedDirectly(_ rowID: String) {
+        guard reveals[rowID]?.mounted != true else { return }
+        arrivals[rowID] = nil
+        reveals[rowID] = nil
+    }
 
     /// Advances every reveal to `time`; stops the display link once none needs it.
     func step(to time: TimeInterval) {

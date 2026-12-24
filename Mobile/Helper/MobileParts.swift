@@ -1,0 +1,45 @@
+import DispatchLink
+import DispatchWire
+import Foundation
+
+/// The phone's operations on a host's route that are not one call.
+enum MobileParts {
+    /// The host's chat list once (chat.open of the list, closed after its first state).
+    static func chats(_ route: UInt64) async throws -> [Api.ChatRow] {
+        #if DEBUG
+        if let rows = DemoHelper.rows(route: route) { return rows }
+        #endif
+        let admitted = try AppReplay.request()
+        defer { AppReplay.complete(admitted) }
+        // A list the helper could not send (larger than its link carries) arrives absent: HelperFailure.tooLarge.
+        let (values, more) = AsyncStream<Result<Api.ChatList, any Error>>.makeStream()
+        let object = AppHelper.objects.open(route: route) { _, notify in
+            guard let notify else { return more.finish() }
+            do { if let list = try ChatLink.list(notify) { more.yield(.success(list)) } } catch { more.yield(.failure(error)) }
+        }
+        defer { AppHelper.release(object, Api.Commands.ChatClose.self, .init(object: object.id), route: route) }
+        // The host did not open it: it leaves the table here, so the release sends no close (as Mux's open).
+        do { try await AppHelper.call(Api.Commands.ChatOpen.self, .init(object: object.id, key: .list), route: route) }
+        catch { AppHelper.objects.close(object); throw error }
+        for await value in values { return try value.get().chats }
+        throw LinkError.lost
+    }
+
+    /// The host's chat list pushed on every change over the route's shared `.list` subscription (`ChatLink.watchList`),
+    /// including the initial list, while the caller runs.
+    static func lists(_ route: UInt64, _ receive: @escaping @Sendable (Api.ChatList) -> Void) async {
+        await ChatLink.watchList(route: route) { list in receive(list) }
+    }
+
+    /// A new pane in `parent` running the launch's program (the helper supplies it; the phone never builds a harness
+    /// wrapper).
+    static func create(_ route: UInt64, parent: UInt64, launch: Api.ChatLaunch) async throws -> UInt64 {
+        guard let program = launch.program else { throw Mux.unsupported("Starting this launch") }
+        return UInt64(try await Mux.send(Api.Commands.MuxCreate.self, .init(parent: try Mux.node(parent), command: program), route: route).pane)
+    }
+
+    /// A whole UTF-8 text file up to 2 MB on the host's route; anything else is unsupported.
+    static func text(_ path: String, route: UInt64) async throws -> String {
+        try await FilesLink.text(route, path: path)
+    }
+}

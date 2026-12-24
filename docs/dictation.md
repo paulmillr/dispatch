@@ -16,7 +16,8 @@ it downloads and stores is in [security](security.md#dictation).
   decoder, greedy decoding with temperature fallback). q8_0 models (`WhisperModel`: Small, Large v3 Turbo) download
   from Hugging Face with a pinned size and SHA-256.
   - Metal runs upstream ggml-metal kernels from `Kernels/` (`Kernels/PROVENANCE.md`), compiled at run time: Xcode 27
-    ships no Metal compiler, so `.metal` sources in a target would break builds. `MetalBackend` builds every pipeline
+    ships no Metal compiler, so `.metal` sources in a target would break builds. Their text is built into the code
+    (`Package.swift`); the Mac app drops the copies SwiftPM still bundles. `MetalBackend` builds every pipeline
     and runs a smoke test in `init`, so the Metal-or-CPU choice made then holds.
   - The CPU backend (Accelerate) holds every weight as Float32, about four times the file (Small 1 GB, Turbo 3 GB): a
     fallback on the Mac only; the iPhone has none.
@@ -30,26 +31,34 @@ it downloads and stores is in [security](security.md#dictation).
 
 ## In the composer
 
-The microphone beside Send dictates one message: what it hears shows in the draft, a second click inserts it, Return
-sends it and Escape cancels. Conversation mode, which goes on listening and reads replies aloud (Read replies aloud,
-on by default), starts only when chosen by name: the microphone's right-click menu, or a tap of the voice key (holding
-it dictates one message).
+On the Mac the microphone beside Send dictates one message: what it hears shows in the draft, a second click inserts
+it, Return sends it and Escape cancels. Conversation mode, which goes on listening and reads replies aloud (Read replies
+aloud, on by default), starts only when chosen by name: the microphone's right-click menu, or a tap of the voice key
+(holding it dictates one message).
+
+On the iPhone the microphone dictates once held a second, and a tap stops it. Conversation mode
+(`MobileVoiceConversation`) starts from "+" › Dialog. Read Aloud, in a message's long press and its details, reads that
+one message (`MobileMessageReader`), naming code blocks and tables instead of reading them; another message's takes
+over, leaving the conversation stops it, and it hides while conversation mode reads. Both keep the phone from
+auto-locking (`ScreenAwake`).
 
 ## Voice commands
 
 A command starts with a wake word, "Dispatch" or "Captain" by default (user-editable in Settings › Features › Dictation;
-`VoiceCommand.defaultWakeWords`). Wake words need two syllables: both recognizers drop or mishear a short word that opens
-a sentence ("Dash", "Helm", "Deck", "Patch" all failed). Both also hear "tab two" as "tattoo"; the grammar maps it.
-Replies read aloud are half-duplex: the microphone is muted while speaking (no echo cancellation).
-On the Mac they are read in the best voice installed for the system's language (`VoiceConversation.voice`): a Premium
-one, else an Enhanced one, the language's region first, unless the system's own voice is as good. The iPhone has
-Settings › Chat › Voice instead (docs/ios.md).
+`VoiceCommand.defaultWakeWords`). Wake words need two syllables: both recognizers drop or mishear a short word that
+opens a sentence ("Dash", "Helm", "Deck", "Patch" all failed). Both also hear "tab two" as "tattoo"; the grammar maps
+it. Replies read aloud are half-duplex: the microphone is muted while speaking (no echo cancellation). On the Mac they
+are read in the best voice installed for the system's language (`VoiceConversation.voice`): a Premium one, else an
+Enhanced one, the language's region first, unless the system's own voice is as good. The iPhone speaks in Settings ›
+Chat › Voice (`SpeechVoice`): by default Spoken Content's voice, speed and pitch (`prefersAssistiveTechnologySettings`),
+also the fallback when the chosen voice is deleted, or a voice by identifier. The iPhone never grants a permission by voice.
 A failure ("Dispatch can't use the microphone…") shows where dictation was started, in the composer's footer or the
 voice note over the window, until clicked or for 10 s on the Mac (`dictationErrorTimeout`); Settings keeps its own.
 
 ## Testing
 
-`swift test` in `Packages/Dictation` and in `Packages/WhisperEngine`, on the Mac. Engine cases skip without their models:
+`swift test` in `Packages/Dictation` and in `Packages/WhisperEngine`, on the Mac. Engine cases skip without their
+models:
 
 - `DISPATCH_WHISPER_MODELS`: a folder holding the Whisper model files (`ggml-small-q8_0.bin` for the speech tests).
 - `DISPATCH_PARAKEET_MODELS`: a folder holding `parakeet-tdt-0.6b-v3/`.
@@ -58,12 +67,12 @@ voice note over the window, until clicked or for 10 s on the Mac (`dictationErro
   merely supported until the process makes an asset installation request (a reservation), which the test makes
   without downloading. Older Macs need speech-recognition authorization and an available on-device recognizer.
 
-The speech tests feed `say` recordings through `Dictation.input`. The Mac app's side is `DispatchTests/DictationTests`.
+The speech tests feed `say` recordings through `Dictation.input`. The Mac app's side is
+`DispatchTests/DictationTests.swift`.
 
-**Parity with whisper.cpp.** WhisperEngine was checked against whisper.cpp 1.9.5 itself (all three test models, tiny
-f16, tiny q8_0 and small q8_0, on both backends) while whisper.cpp was still vendored as a C target. To repeat that
-check, build upstream whisper.cpp 1.9.5 as a package target beside WhisperEngine and compare per decode step. whisper.cpp fills only the last token's logits for a batch, `whisper_n_len` is the unpadded
-frame count, and `whisper_set_mel` injects a mel computed by us, so both sides start from the same input. Language
-detection deliberately considers 100 language slots (slot 99 is "translate" on 51865-token models), as whisper.cpp does.
-Release timings (4.4 s sentence, Small q8_0, M-series Mac): Metal 0.105 s against whisper.cpp's 0.099 s; CPU backend
-0.69 s.
+**Parity with whisper.cpp.** WhisperEngine matched whisper.cpp 1.9.5 on tiny f16, tiny q8_0 and small q8_0, on both
+backends, at about its Metal speed. To repeat that check, build upstream whisper.cpp 1.9.5 as a package target beside
+WhisperEngine and compare per decode step. whisper.cpp fills only the last token's logits for a batch, `whisper_n_len`
+is the unpadded frame count, and `whisper_set_mel` injects a mel computed by us, so both sides start from the same
+input. Language detection deliberately considers 100 language slots (slot 99 is "translate" on 51865-token models), as
+whisper.cpp does.

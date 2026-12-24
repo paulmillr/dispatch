@@ -1,0 +1,784 @@
+case primary live wider
+size 4 5 0 0
+out 4
+ABCD
+size 6 6 0 0
+out 1
+X
+case primary live narrower
+size 4 5 0 0
+out 4
+ABCD
+size 3 6 0 0
+out 1
+X
+case primary live still at edge
+size 4 5 0 0
+out 4
+ABCD
+size 2 6 0 0
+out 1
+X
+case primary live height only
+size 4 5 0 0
+out 4
+ABCD
+size 4 6 0 0
+out 1
+X
+case primary live wrapped rows
+size 4 5 0 0
+out 8
+ABCDEFGH
+size 6 6 0 0
+out 1
+X
+case primary live wide character
+size 4 5 0 0
+out 5
+AB界
+size 6 6 0 0
+out 1
+X
+case primary live ordinary cursor
+size 4 5 0 0
+out 3
+ABC
+size 6 6 0 0
+out 1
+X
+case primary saved wider
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case primary saved narrower
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+size 3 6 0 0
+out 2
+8
+out 1
+X
+case primary saved still at edge
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+size 2 6 0 0
+out 2
+8
+out 1
+X
+case primary saved height only
+size 4 5 0 0
+out 4
+ABCD
+out 2
+7
+size 4 6 0 0
+out 2
+8
+out 1
+X
+case primary saved wrapped rows
+size 4 5 0 0
+out 8
+ABCDEFGH
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case primary saved wide character
+size 4 5 0 0
+out 5
+AB界
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case primary saved ordinary cursor
+size 4 5 0 0
+out 3
+ABC
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case primary saved repeated widening
+size 4 5 0 0
+out 9
+abc
+AAA|
+out 2
+7
+size 5 5 0 0
+size 6 5 0 0
+out 2
+8
+out 1
+X
+case alternate live wider
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+size 6 6 0 0
+out 1
+X
+case alternate live narrower
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+size 3 6 0 0
+out 1
+X
+case alternate live still at edge
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+size 2 6 0 0
+out 1
+X
+case alternate live height only
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+size 4 6 0 0
+out 1
+X
+case alternate live wrapped rows
+size 4 5 0 0
+out 8
+[?1049h
+out 8
+ABCDEFGH
+size 6 6 0 0
+out 1
+X
+case alternate live wide character
+size 4 5 0 0
+out 8
+[?1049h
+out 5
+AB界
+size 6 6 0 0
+out 1
+X
+case alternate live ordinary cursor
+size 4 5 0 0
+out 8
+[?1049h
+out 3
+ABC
+size 6 6 0 0
+out 1
+X
+case alternate saved wider
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved narrower
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+out 2
+7
+size 3 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved still at edge
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+out 2
+7
+size 2 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved height only
+size 4 5 0 0
+out 8
+[?1049h
+out 4
+ABCD
+out 2
+7
+size 4 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved wrapped rows
+size 4 5 0 0
+out 8
+[?1049h
+out 8
+ABCDEFGH
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved wide character
+size 4 5 0 0
+out 8
+[?1049h
+out 5
+AB界
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved ordinary cursor
+size 4 5 0 0
+out 8
+[?1049h
+out 3
+ABC
+out 2
+7
+size 6 6 0 0
+out 2
+8
+out 1
+X
+case alternate saved repeated widening
+size 4 5 0 0
+out 8
+[?1049h
+out 9
+abc
+AAA|
+out 2
+7
+size 5 5 0 0
+size 6 5 0 0
+out 2
+8
+out 1
+X
+case only rows change: a wrapped row in the scrollback keeps its flag
+size 10 3 0 0
+out 17
+abcdefghijk
+1
+2
+size 10 5 0 0
+size 20 5 0 0
+text 11
+abcdefghijk
+text 1
+1
+text 1
+2
+text 0
+
+text 0
+
+cursor 1 2
+case wider with scrollback and blank rows below the cursor
+size 10 5 0 0
+out 237
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29[3;1H[J
+size 20 5 0 0
+text 6
+line25
+text 6
+line26
+text 0
+
+text 0
+
+text 0
+
+cursor 0 2
+case narrower with scrollback and blank rows below the cursor
+size 10 5 0 0
+out 237
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29[3;1H[J
+size 4 5 0 0
+text 4
+line
+text 2
+25
+text 4
+line
+text 2
+26
+text 0
+
+cursor 0 4
+case wider: a line cut between the scrollback and the screen joins
+size 6 4 0 0
+out 24
+aaaaaabbbbbbccc
+1
+2
+3
+size 12 4 0 0
+text 3
+ccc
+text 1
+1
+text 1
+2
+text 1
+3
+cursor 1 3
+case narrower and more rows
+size 10 4 0 0
+out 228
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29
+size 5 8 0 0
+text 5
+line2
+text 1
+6
+text 5
+line2
+text 1
+7
+text 5
+line2
+text 1
+8
+text 5
+line2
+text 1
+9
+cursor 1 7
+case fewer rows with the cursor near the top
+size 10 6 0 0
+out 22
+a
+b
+c
+d
+e
+f[2;1H
+size 10 3 0 0
+text 1
+d
+text 1
+e
+text 1
+f
+cursor 0 0
+case more rows with the cursor above the bottom row: blank rows come in below
+size 10 3 0 0
+out 234
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29[1;1H
+size 10 6 0 0
+text 6
+line27
+text 6
+line28
+text 6
+line29
+text 0
+
+text 0
+
+text 0
+
+cursor 0 0
+case more rows with the cursor on the bottom row: the scrollback comes back
+size 10 3 0 0
+out 228
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29
+size 10 6 0 0
+text 6
+line24
+text 6
+line25
+text 6
+line26
+text 6
+line27
+text 6
+line28
+text 6
+line29
+cursor 6 5
+case narrower then more rows, the cursor mid-screen
+size 20 5 0 0
+out 131
+[1;1Hrow00xxxxxxxxxxxxxx[2;1Hrow01xxxxxxxxxxxxxx[3;1Hrow02xxxxxxxxxxxxxx[4;1Hrow03xxxxxxxxxxxxxx[5;1Hrow04xxxxxxxxxxxxxx[3;1H
+size 10 5 0 0
+size 10 9 0 0
+text 9
+xxxxxxxxx
+text 10
+row03xxxxx
+text 9
+xxxxxxxxx
+text 10
+row04xxxxx
+text 9
+xxxxxxxxx
+text 0
+
+text 0
+
+text 0
+
+text 0
+
+cursor 0 0
+case narrower and more rows at once
+size 20 5 0 0
+out 131
+[1;1Hrow00xxxxxxxxxxxxxx[2;1Hrow01xxxxxxxxxxxxxx[3;1Hrow02xxxxxxxxxxxxxx[4;1Hrow03xxxxxxxxxxxxxx[5;1Hrow04xxxxxxxxxxxxxx[5;1H
+size 10 9 0 0
+text 9
+xxxxxxxxx
+text 10
+row01xxxxx
+text 9
+xxxxxxxxx
+text 10
+row02xxxxx
+text 9
+xxxxxxxxx
+text 10
+row03xxxxx
+text 9
+xxxxxxxxx
+text 10
+row04xxxxx
+text 9
+xxxxxxxxx
+cursor 0 7
+case wider and fewer rows at once
+size 10 6 0 0
+out 234
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29[4;1H
+size 20 3 0 0
+text 6
+line27
+text 6
+line28
+text 6
+line29
+cursor 0 0
+case wider: a line cut between the scrollback and the screen comes back whole
+size 10 3 0 0
+out 31
+0123456789abcdefghijklmnopqrstu
+size 20 3 0 0
+text 20
+0123456789abcdefghij
+text 11
+klmnopqrstu
+text 0
+
+cursor 11 1
+case wider: a cursor waiting to wrap goes on past the last character
+size 10 3 0 0
+out 10
+abcdefghij
+size 20 3 0 0
+out 1
+X
+text 10
+abcdefghij
+text 1
+X
+text 0
+
+cursor 1 1
+case narrower: the saved cursor stays on its character
+size 10 3 0 0
+out 29
+abcdefghijklmno[2;3H7[3;1H
+size 5 4 0 0
+out 3
+8X
+text 5
+abcde
+text 5
+fghij
+text 5
+klXno
+text 0
+
+cursor 3 2
+case more rows with the cursor above the bottom row keep the scrollback
+size 10 3 0 0
+out 234
+line0
+line1
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+line21
+line22
+line23
+line24
+line25
+line26
+line27
+line28
+line29[1;1H
+size 10 6 0 0
+out 6
+[6;1H
+size 10 9 0 0
+text 6
+line24
+text 6
+line25
+text 6
+line26
+text 6
+line27
+text 6
+line28
+text 6
+line29
+text 0
+
+text 0
+
+text 0
+
+cursor 0 8

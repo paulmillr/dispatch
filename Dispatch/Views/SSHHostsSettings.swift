@@ -1,4 +1,6 @@
 import Dictation
+import DispatchCore
+import DispatchWire
 import SwiftUI
 
 /// Hosts: this Mac's agent hooks and each known remote machine, with one line per
@@ -26,12 +28,12 @@ struct SSHHostsSettings: View {
     }
     @State private var removal: Removal?
     /// This Mac's agent whose hooks wait for the Install confirmation.
-    @State private var installing: HelperClient.Launch?
+    @State private var installing: Api.ChatLaunch?
     /// The login each expanded multi-login host is editing.
     @State private var account: [String: String] = [:]
     /// Choices kept while they still match what is saved, so switching the
     /// helper off and on again keeps the features chosen under it.
-    @State private var drafts: [String: SSHIntegrationDraft] = [:]
+    @State private var drafts: [String: HostIntegrationDraft] = [:]
 
     private var hosts: [HostRecord] {
         workspace.hosts.ordered(Set(workspace.hosts.records.keys)).filter { $0.id != .local }
@@ -125,20 +127,10 @@ struct SSHHostsSettings: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(logins) { entry in
-                            HStack(spacing: 10) {
-                                if host != nil {
-                                    Text(address(entry)).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
-                                        .lineLimit(1).truncationMode(.middle)
-                                        .help("\(address(entry))\nSSH executable: \(entry.scope.executable)\nSaved configuration: \(entry.scope.configurationFingerprint)")
-                                }
-                                if permissions.unsupported(entry.scope) {
-                                    Text("helper not supported here").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail)
-                                        .padding(.horizontal, 5).padding(.vertical, 1)
-                                        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
-                                        .help("This host’s platform has no Dispatch helper: it connects with plain SSH")
-                                } else {
-                                    chips(currentDraft(for: entry))
-                                }
+                            // The login beside its chips while both fit; else the chips go under it, the address whole.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 10) { login(entry, host: host) }
+                                VStack(alignment: .leading, spacing: 3) { login(entry, host: host) }
                             }
                         }
                         if logins.isEmpty, let destination = host?.destinations.first {
@@ -154,6 +146,23 @@ struct SSHHostsSettings: View {
                 .accessibilityHint("Shows the helper permissions for \(title)")
                 .accessibilityIdentifier("settings-host-\(id)")
             if open { editor(id: id, host: host, logins: logins) }
+        }
+    }
+
+    /// A login's address (under a saved host) and what its helper may do.
+    @ViewBuilder private func login(_ entry: Entry, host: HostRecord?) -> some View {
+        if host != nil {
+            Text(address(entry)).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+                .lineLimit(1).truncationMode(.middle)
+                .help("\(address(entry))\nSSH executable: \(entry.scope.executable)\nSaved configuration: \(entry.scope.configurationFingerprint)")
+        }
+        if permissions.unsupported(entry.scope) {
+            Text("helper not supported here").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
+                .help("This host’s platform has no Dispatch helper: it connects with plain SSH")
+        } else {
+            chips(currentDraft(for: entry))
         }
     }
 
@@ -176,12 +185,12 @@ struct SSHHostsSettings: View {
     }
 
     /// Solid chips for what the helper may do, struck-through ones for what it may not.
-    private func chips(_ draft: SSHIntegrationDraft) -> some View {
-        let allowed = SSHIntegrationDraft.Choice.all.filter { draft.checked.contains($0) }.map(\.title)
-        let withheld = SSHIntegrationDraft.Choice.all.filter { !draft.checked.contains($0) }.map(\.title)
+    private func chips(_ draft: HostIntegrationDraft) -> some View {
+        let allowed = HostIntegrationDraft.Choice.all.filter { draft.checked.contains($0) }.map(\.title)
+        let withheld = HostIntegrationDraft.Choice.all.filter { !draft.checked.contains($0) }.map(\.title)
         return HStack(spacing: 4) {
             if draft.helper {
-                ForEach(SSHIntegrationDraft.Choice.all, id: \.self) { choice in
+                ForEach(HostIntegrationDraft.Choice.all, id: \.self) { choice in
                     chip(Self.chipLabel(choice), on: draft.checked.contains(choice))
                 }
             } else {
@@ -206,16 +215,18 @@ struct SSHHostsSettings: View {
     }
 
     /// A chip's words: the choice's title, Copy files in shortened.
-    private static func chipLabel(_ choice: SSHIntegrationDraft.Choice) -> String {
+    private static func chipLabel(_ choice: HostIntegrationDraft.Choice) -> String {
         choice == .filesWrite ? "Copy in" : choice.title
     }
 
     /// A choice in accessibility identifiers.
-    private static func chipTitle(_ choice: SSHIntegrationDraft.Choice) -> String {
+    private static func chipTitle(_ choice: HostIntegrationDraft.Choice) -> String {
         switch choice {
         case .stats: "stats"
         case .files: "files"
         case .filesWrite: "copy-in"
+        case .chat: "chat"
+        case .udp: "udp"
         case .agent(let agent): agent.rawValue
         }
     }
@@ -236,7 +247,7 @@ struct SSHHostsSettings: View {
                 }
                 options(entry, draft)
                 reconnectNotice(entry, draft)
-                Text("Removals apply now; additions on the next connection. Agent hooks turned off stop reaching Dispatch at once, but their entries stay in that account’s agent configuration until you remove Dispatch from the host.")
+                Text("Removals apply now. Reconnect to restore features or authorize new ones. Agent hooks turned off stop reaching Dispatch at once, but their entries stay in that account’s agent configuration until you remove Dispatch from the host. \(HostIntegrationDraft.statsNote)")
                     .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -277,37 +288,43 @@ struct SSHHostsSettings: View {
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(SettingsControlStyle.border) }
     }
 
-    private func options(_ entry: Entry, _ draft: SSHIntegrationDraft) -> some View {
+    private func options(_ entry: Entry, _ draft: HostIntegrationDraft) -> some View {
         VStack(spacing: 0) {
-            option("Dispatch helper", detail: "includes chat, tmux and herdr · off means plain SSH") {
+            option("Dispatch helper", detail: "includes tmux and herdr · off means plain SSH") {
                 switchControl("Dispatch helper", isOn: draft.helper, identifier: "settings-helper-\(entry.id)") {
                     update(entry) { $0.toggleHelper() }
                 }
             }.help("Cached on the host in ~/.dispatch")
             Group {
                 separator
-                ForEach([SSHIntegrationDraft.Choice.stats, .files, .filesWrite], id: \.self) { choice in
-                    // Copy files in sits under Files and needs it.
-                    let nested = choice == .filesWrite
-                    option(choice.title, detail: choice.detail, indented: true, nested: nested) {
-                        switchControl(choice.title, isOn: draft.checked.contains(choice),
-                                      identifier: "settings-feature-\(Self.chipTitle(choice))-\(entry.id)") {
-                            update(entry) { $0.toggle(choice) }
-                        }
-                    }
-                    .opacity(nested && !draft.checked.contains(.files) ? 0.5 : 1)
+                ForEach([HostIntegrationDraft.Choice.stats, .files, .filesWrite, .chat], id: \.self) { choice in
+                    featureSwitch(choice, entry, draft)
                     separator
                 }
-                option("Agent hooks", detail: "chat hooks · attention", indented: true) {
+                // The agents' hooks sit under Chat and need it, as Copy files in does Files.
+                option("Agent hooks", detail: "chat hooks · attention", indented: true, nested: true) {
                     HStack(spacing: 4) {
-                        ForEach(SSHHookAgent.allCases, id: \.self) { agent in
+                        ForEach(HostHookAgent.allCases, id: \.self) { agent in
                             agentToggle(.agent(agent), on: draft.checked.contains(.agent(agent)), entry: entry)
                         }
-                    }
-                }
+                    }.fixedSize()
+                }.opacity(draft.checked.contains(.chat) ? 1 : 0.5)
+                separator
+                featureSwitch(.udp, entry, draft)
             }.disabled(!draft.helper).opacity(draft.helper ? 1 : 0.4)
         }.background(Chrome.window, in: RoundedRectangle(cornerRadius: 7))
             .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsControlStyle.border) }
+    }
+
+    /// A feature's switch; Copy files in sits under Files and needs it.
+    private func featureSwitch(_ choice: HostIntegrationDraft.Choice, _ entry: Entry, _ draft: HostIntegrationDraft) -> some View {
+        let nested = choice == .filesWrite
+        return option(choice.title, detail: choice.detail, indented: true, nested: nested) {
+            switchControl(choice.title, isOn: draft.checked.contains(choice),
+                          identifier: "settings-feature-\(Self.chipTitle(choice))-\(entry.id)") {
+                update(entry) { $0.toggle(choice) }
+            }
+        }.opacity(nested && !draft.checked.contains(.files) ? 0.5 : 1)
     }
 
     private func option<Control: View>(_ title: String, detail: String, indented: Bool = false, nested: Bool = false,
@@ -328,7 +345,7 @@ struct SSHHostsSettings: View {
             .accessibilityIdentifier(identifier)
     }
 
-    private func agentToggle(_ choice: SSHIntegrationDraft.Choice, on: Bool, entry: Entry) -> some View {
+    private func agentToggle(_ choice: HostIntegrationDraft.Choice, on: Bool, entry: Entry) -> some View {
         toggleChip(choice.title, on: on, identifier: "settings-feature-\(Self.chipTitle(choice))-\(entry.id)") {
             update(entry) { $0.toggle(choice) }
         }
@@ -352,8 +369,8 @@ struct SSHHostsSettings: View {
             .help("Install \(title) Chat hooks in this account’s configuration when it starts")
     }
 
-    /// Additions reach a live helper only after reconnecting; say which, and offer it.
-    @ViewBuilder private func reconnectNotice(_ entry: Entry, _ draft: SSHIntegrationDraft) -> some View {
+    /// Offer to apply the selected additions to the current sessions.
+    @ViewBuilder private func reconnectNotice(_ entry: Entry, _ draft: HostIntegrationDraft) -> some View {
         let state = TerminalRuntime.shared.ssh.integrationConnectionState(entry.scope)
         if draft.needsReconnect(state.grants) {
             let ready = state.requirements.isSubset(of: draft.features)
@@ -374,11 +391,11 @@ struct SSHHostsSettings: View {
         }
     }
 
-    private static func pendingAdditions(_ draft: SSHIntegrationDraft, live: [SSHIntegrationGrant]) -> String {
+    private static func pendingAdditions(_ draft: HostIntegrationDraft, live: [HostGrant]) -> String {
         if live.contains(where: { $0.profile == .ordinary }) { return "The helper starts after reconnecting." }
         let missing = draft.features.filter { feature in live.contains { !$0.selectedFeatures.contains(feature) } }
         // Git metadata arrives with file access; name it once.
-        let names = SSHIntegrationFeature.allCases.filter { missing.contains($0) && !($0 == .git && missing.contains(.files)) }.map(\.title)
+        let names = HostIntegrationFeature.allCases.filter { missing.contains($0) && !($0 == .git && missing.contains(.files)) }.map(\.title)
         return names.isEmpty ? "These changes start after reconnecting."
             : "\(names.formatted(.list(type: .and))) start\(names.count == 1 ? "s" : "") after reconnecting."
     }
@@ -463,7 +480,7 @@ struct SSHHostsSettings: View {
                 // Everything in its support folder goes, the dictation models too, which can be large: named with sizes.
                 let models = DictationModel.all.filter { DictationModelStore.shared.state($0) == .installed }
                     .map { "\($0.name) (\($0.sizeLabel))" }
-                Toggle("Also delete Dispatch’s data: settings, saved spaces and terminal output, drafts, reviews and saved hosts"
+                Toggle("Also delete Dispatch’s data: settings, saved spaces and terminal output, drafts and saved hosts"
                        + (models.isEmpty ? "" : ", and the dictation models: " + models.formatted(.list(type: .and))),
                        isOn: Binding(get: { removal?.data ?? true }, set: { removal?.data = $0 }))
                     .toggleStyle(.checkbox).font(small).fixedSize(horizontal: false, vertical: true)
@@ -483,7 +500,7 @@ struct SSHHostsSettings: View {
 
     private func actionLink(_ title: String, identifier: String, destructive: Bool = false, disabled: Bool = false,
                             action: @escaping () -> Void) -> some View {
-        // A small bordered button, not coloured text: it acts, it does not go anywhere (docs/architecture.md, Hover).
+        // A small bordered button, not coloured text: it acts, it does not go anywhere (docs/mac_ui.md, Hover).
         Button(title, action: action).buttonStyle(.bordered).controlSize(.small)
             .font(typography, .body)
             .foregroundStyle(destructive && !disabled ? Color.red : Chrome.ink)
@@ -524,7 +541,7 @@ struct SSHHostsSettings: View {
         }
     }
 
-    private func localEditor(_ launches: [HelperClient.Launch]) -> some View {
+    private func localEditor(_ launches: [Api.ChatLaunch]) -> some View {
         let chat = TerminalRuntime.shared.chat
         return VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
@@ -574,7 +591,7 @@ struct SSHHostsSettings: View {
     /// One agent on one line: its name, how its hooks stand here, and the one action that changes that: Install (asking
     /// first, naming the file), Try Again after a failure, or Remove; the CLI's own install command when this Mac lacks
     /// it, and a spinner while the login shell is asked. An agent off in Chat mode is off everywhere: nothing to do here.
-    private func localAgentRow(_ launch: HelperClient.Launch) -> some View {
+    private func localAgentRow(_ launch: Api.ChatLaunch) -> some View {
         let chat = TerminalRuntime.shared.chat
         let inChat = chat.enabled && !chat.disabledIntegrations.contains(launch.key)
         let installed = chat.localHooksAllowed(launch.key) && chat.hookStatus(launch.key) != .off
@@ -624,7 +641,7 @@ struct SSHHostsSettings: View {
     }
 
     /// The closed row's line: how many agents are ready, which need a step, and which are off here.
-    private func localSummary(_ launches: [HelperClient.Launch]) -> Text {
+    private func localSummary(_ launches: [Api.ChatLaunch]) -> Text {
         let chat = TerminalRuntime.shared.chat
         guard chat.enabled else { return Text("Chat mode is off").foregroundColor(SettingsControlStyle.detail) }
         let inChat = launches.filter { !chat.disabledIntegrations.contains($0.key) }
@@ -651,7 +668,7 @@ struct SSHHostsSettings: View {
     }
 
     /// How an agent's hooks stand on this Mac, from the local helper's installation facts.
-    private func localStatus(_ launch: HelperClient.Launch) -> String {
+    private func localStatus(_ launch: Api.ChatLaunch) -> String {
         let chat = TerminalRuntime.shared.chat, install = chat.helperInstalls[launch.key]
         if !chat.enabled || chat.disabledIntegrations.contains(launch.key) { return "off in Features › Chat mode" }
         if chat.localHooks[launch.key] == false { return "off on this Mac" }
@@ -676,14 +693,14 @@ struct SSHHostsSettings: View {
 
     // MARK: Saving
 
-    private func currentDraft(for entry: Entry) -> SSHIntegrationDraft {
+    private func currentDraft(for entry: Entry) -> HostIntegrationDraft {
         if let draft = drafts[entry.id], draft.grant == entry.grant { return draft }
-        return SSHIntegrationDraft(current: entry.grant, agents: permissions.agentHooks(entry.scope))
+        return HostIntegrationDraft(current: entry.grant, agents: permissions.agentHooks(entry.scope))
     }
 
     /// Every change saves at once: reductions reach live helpers immediately,
     /// additions wait for a reconnect.
-    private func update(_ entry: Entry, _ change: (inout SSHIntegrationDraft) -> Void) {
+    private func update(_ entry: Entry, _ change: (inout HostIntegrationDraft) -> Void) {
         var value = currentDraft(for: entry)
         change(&value)
         drafts[entry.id] = value

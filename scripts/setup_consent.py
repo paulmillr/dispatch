@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Offline setup preflight and one consent shared by its child downloaders.
 
-`--setup` prepares what the Mac app builds with; `--setup --mobile` also, in a build with the optional russh engine
-(DISPATCH_RUSSH=1), that engine (scripts/setup_mobile.py), which only DispatchMobile.xcodeproj resolves. The iPhone
-app's default SSH engine is Swift and needs nothing more."""
+`--setup` prepares what the Mac app builds with; `--setup --mobile` also the iPhone app's SSH engine
+(scripts/setup_mobile.py), which only DispatchMobile.xcodeproj resolves."""
 import importlib.util
 from contextlib import contextmanager
 import json
@@ -39,8 +38,6 @@ def describe(component):
                     '      Generates the Xcode project · build/tools',
         'rust': f'Rust       {LOCK["rust"]["version"]}\n'
                 '      SSH helper compiler and tools; macOS + Linux targets · build/rust',
-        'ssh-engine': 'iPhone russh engine crates  Mobile/Transport/Core/Cargo.lock\n'
-                      '      The iPhone app\'s optional russh engine (DISPATCH_RUSSH=1) · build/cargo, build/mobile-ssh',
     }[component]
 
 
@@ -94,7 +91,10 @@ def succeeds(command):
     return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def plan(mobile=False):
+def plan():
+    """What setup would download: the project generator and the Rust toolchain (with its iOS targets). The helper takes
+    no package from a registry (scripts/helper_lock.py), so neither the Mac's helper nor the iPhone's needs anything
+    else fetched: the iPhone's XCFramework is only built (scripts/setup_mobile.py)."""
     tools = load_script('setup-build-tools')
     rust = load_script('setup-ssh-rust')
     missing = []
@@ -106,12 +106,60 @@ def plan(mobile=False):
         missing.append('xcodegen')
     if not rust.available():
         missing.append('rust')
-    if mobile:
-        # Only a build with the optional russh engine (DISPATCH_RUSSH=1) has anything of its own to fetch.
-        engine = load_script('setup_mobile')
-        if engine.enabled() and engine.downloads():
-            missing.append('ssh-engine')
     return missing
+
+
+def _setup_stamp_key(mobile):
+    """Fast stat-only key for `--setup` so warm builds skip xcodebuild/cargo subprocesses (~10 ms)."""
+    watched = [ROOT / 'scripts/build.lock.json', ROOT / 'helper/Cargo.lock',
+               ROOT / 'build/rust/bin/cargo', ROOT / 'build/rust/bin/rustc']
+    if mobile:
+        watched += [ROOT / 'helper/linked/Cargo.lock', ROOT / 'build/mobile-ssh/DispatchHelper.xcframework/Info.plist']
+        headers = ROOT / 'helper/protocol/swift/Sources/CDispatchHelper'
+        if headers.is_dir():
+            watched += sorted(headers.iterdir())
+    entries = []
+    for path in watched:
+        if not path.exists():
+            return None
+        st = path.stat()
+        entries.append([str(path.relative_to(ROOT)), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino])
+    xcode_link = Path('/var/db/xcode_select_link')
+    xcode_select = os.readlink(xcode_link) if xcode_link.is_symlink() else ''
+    return {
+        'mobile': mobile,
+        'developer_dir': os.environ.get('DEVELOPER_DIR', ''),
+        'xcode_select': xcode_select,
+        'entries': entries,
+    }
+
+
+def _setup_stamp_ready(mobile):
+    stamp = ROOT / 'build' / ('setup-ready-mobile.json' if mobile else 'setup-ready.json')
+    key = _setup_stamp_key(mobile)
+    if key is None or not stamp.is_file():
+        return False
+    try:
+        saved = json.loads(stamp.read_text())
+    except (OSError, ValueError):
+        return False
+    if saved.get('key') != key:
+        return False
+    xcodegen = saved.get('xcodegen')
+    if not xcodegen or not Path(xcodegen).is_file():
+        return False
+    if mobile and not load_script('setup_mobile').current():
+        return False
+    return True
+
+
+def _write_setup_stamp(mobile, xcodegen):
+    key = _setup_stamp_key(mobile)
+    if key is None:
+        return
+    stamp = ROOT / 'build' / ('setup-ready-mobile.json' if mobile else 'setup-ready.json')
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps({'key': key, 'xcodegen': str(xcodegen)}) + '\n')
 
 
 def main():
@@ -120,25 +168,28 @@ def main():
         os.environ.update(environment())
         for key in ('TMPDIR', 'CFFIXED_USER_HOME'):
             Path(os.environ[key]).mkdir(parents=True, exist_ok=True)
+        if _setup_stamp_ready(wants_mobile):
+            return
         if not (succeeds(['xcodebuild', '-version']) and
                 succeeds(['xcrun', '--sdk', 'macosx', '--find', 'swiftc'])):
             raise RuntimeError('Full Xcode is required. Install/select Xcode and complete its first-launch setup.')
         if not succeeds(['xcodebuild', '-checkFirstLaunchStatus']):
             raise RuntimeError('Complete Xcode first-launch setup, then rerun ./build.sh.')
         os.environ.pop(APPROVAL, None)
-        components = plan(wants_mobile)
+        components = plan()
         confirm(components)
         os.environ[APPROVAL] = ','.join(components)
         tools = load_script('setup-build-tools')
         with progress(f'XcodeGen {LOCK["xcodegen"]["version"]} · preparing project generator'):
-            tools.resolve('xcodegen')
+            xcodegen = tools.resolve('xcodegen')
         with progress(f'Rust {LOCK["rust"]["version"]} · preparing SSH helper toolchain'):
             subprocess.run([sys.executable, str(ROOT / 'scripts/setup-ssh-rust.py')], check=True)
         mobile = load_script('setup_mobile')
-        if wants_mobile and mobile.enabled() and not mobile.current():
-            # SwiftPM resolves the iPhone package's russh binary target before any build script runs.
-            with progress('iPhone russh engine · building build/mobile-ssh'):
+        if wants_mobile and not mobile.current():
+            # SwiftPM resolves the iPhone package's binary target before any build script runs.
+            with progress('iPhone SSH engine · building build/mobile-ssh'):
                 mobile.ensure()
+        _write_setup_stamp(wants_mobile, xcodegen)
         return
     if len(sys.argv) > 1:
         # Shell download sites must be covered by the original approval, even if

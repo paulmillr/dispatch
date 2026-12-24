@@ -7,7 +7,7 @@
                     "DispatchMobile.xcodeproj/project.pbxproj"],
   "build_log": "build/logs/latest.log",
   "variants": {
-    "pilot": {"bundle_id": "yachts.dispatch.pilot.app", "ios_bundle_id": "yachts.dispatch.pilot.mobile"}
+    "pilot": {"bundle_id": "yachts.dispatch.pilot.app"}
   },
   "entitlements": {"com.apple.security.device.audio-input": true},
   "commit_key": "78A89CD10959782E23FF8447697079DA6878B89B",

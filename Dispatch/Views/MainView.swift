@@ -6,15 +6,20 @@ struct MainView: View {
     @Bindable var workspace: Workspace
     @Bindable var settings: SettingsStore
     let controller: AppDelegate
+    @Environment(\.terminalRuntime) private var environmentRuntime
+    private var runtime: TerminalRuntime { environmentRuntime ?? controller.runtime }
 
     @MotionReduced private var reduceMotion
-    /// The full-screen edge reveal is showing its host mark, or the mark's picker is open.
+    /// The full-screen edge reveal is showing its host mark.
     @State private var revealShown = false
-    @State private var revealPicker = false
     /// The panes' area and a terminal cell at the current font, for `Workspace.layoutRoom`.
     @State private var paneArea: CGSize?
     @State private var terminalCell: CGSize?
     private var sidebarVisible: Bool { controller.sidebarVisible }
+    /// The sidebar as its column. Beside the rail (`controller.sidebarRail`) the content lays out as with the sidebar
+    /// hidden: the title row leads with the window's controls and the sidebar toggle, after the rail.
+    private var sidebarExpanded: Bool { controller.sidebarExpanded }
+    private var railWidth: CGFloat { SpaceSidebar.railWidth(typography) }
     private var showTmuxTabs: Bool {
         guard let space = workspace.current, space.structured else { return false }
         return (space.windowPresentation?.groups.count ?? 1) <= 1
@@ -24,7 +29,7 @@ struct MainView: View {
     /// Outside full screen, the strips along the top edge are the title row, as pills. Vertical tabs has no strips:
     /// the sidebar lists the tabs and the content takes the window's full height.
     private var titlebarTabs: Bool {
-        !controller.windowState.isFullScreen && TerminalRuntime.shared.error == nil && workspace.current != nil
+        !controller.windowState.isFullScreen && runtime.error == nil && workspace.current != nil
             && !workspace.verticalTabs
     }
 
@@ -32,20 +37,28 @@ struct MainView: View {
     /// sidebar hidden, the top-left strip leads with the window controls and the top-right one ends with its actions.
     private func titlebar(for id: UUID, in layout: PaneLayout) -> TitlebarPlacement? {
         guard titlebarTabs, layout.topPaneIDs.contains(id) else { return nil }
-        return TitlebarPlacement(leading: !sidebarVisible && id == layout.paneIDs.first)
+        return TitlebarPlacement(leading: !sidebarExpanded && id == layout.paneIDs.first)
     }
 
     /// The window header row exists only when no tab strip carries the window controls:
     /// a visible sidebar does, and so does the title row. Vertical tabs has none: the sidebar toggle floats
     /// beside the window's controls (`floatingSidebarToggle`).
     private var showsHeader: Bool {
-        !controller.windowState.isFullScreen && !sidebarVisible && !titlebarTabs && !workspace.verticalTabs
+        !controller.windowState.isFullScreen && !sidebarExpanded && !titlebarTabs && !workspace.verticalTabs
     }
 
     /// Vertical tabs with the sidebar hidden, outside full screen: the toggle over the content after the traffic
     /// lights, where the title row would carry it, the content keeping its full height.
     private var floatingSidebarToggle: Bool {
-        workspace.verticalTabs && !sidebarVisible && !controller.windowState.isFullScreen
+        workspace.verticalTabs && !sidebarExpanded && !controller.windowState.isFullScreen
+    }
+
+    /// Beside the rail outside full screen, the title row runs across the window: the header above the split, or the
+    /// strip leading the window (its row reaching over the rail, where the traffic lights are) or the floating toggle.
+    /// The rail starts under that row, and the sidebar's divider with it.
+    private var railTopInset: CGFloat {
+        guard controller.sidebarRail, !controller.windowState.isFullScreen, !showsHeader else { return 0 }
+        return StripTab.titleRowHeight(typography)
     }
 
     private var hasLeadingTabRow: Bool {
@@ -56,12 +69,12 @@ struct MainView: View {
     }
 
     /// In full screen without a tab row, the edge reveal shows the host mark in place of the sidebar button, whenever a
-    /// strip would lead with one: the active tab's host, or the Mac with other spaces to switch to. Its picker carries
-    /// the sidebar toggle.
+    /// strip would lead with one: the active tab's host, or the Mac with other spaces to switch to. Its click shows the
+    /// sidebar, as the button would.
     private var revealHost: StripHost? {
         guard controller.windowState.isFullScreen, !sidebarVisible, !hasLeadingTabRow,
               let space = workspace.current else { return nil }
-        if let host = TerminalRuntime.shared.ssh.stripHost(active: space.activeTab, among: space.tabs) { return host }
+        if let host = runtime.ssh.stripHost(active: space.activeTab, among: space.tabs) { return host }
         return workspace.lastingSpaceCount > 1 ? StripHost(record: .local, tint: nil) : nil
     }
 
@@ -100,8 +113,11 @@ struct MainView: View {
                 Rectangle().fill(Chrome.border).frame(height: 1)
             }
             NativeSplit(first: AnyView(spaceSidebar.accessibilityHidden(!sidebarVisible)), second: AnyView(contentColumn),
-                        axis: .columns, sidebar: true, sidebarDivider: SidebarFill.divider(settings.values), firstHidden: !sidebarVisible, sidebarWidth: Binding(get: { controller.windowState.sidebarWidth },
+                        axis: .columns, sidebar: true, sidebarDivider: SidebarFill.divider, firstHidden: !sidebarVisible, sidebarWidth: Binding(get: { controller.windowState.sidebarWidth },
                                                                                 set: { controller.windowState.sidebarWidth = $0 }),
+                        railWidth: railWidth,
+                        rail: Binding(get: { controller.windowState.sidebarRail }, set: { controller.windowState.sidebarRail = $0 }),
+                        dividerTopInset: railTopInset,
                         firstMinimumSize: CGSize(width: typography.expanded(200), height: 120),
                         secondMinimumSize: minimumTerminalSize)
                 .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.sidebarDuration), value: sidebarVisible)
@@ -130,8 +146,9 @@ struct MainView: View {
         .overlay(alignment: .leading) {
             if controller.windowState.isFullScreen {
                 let host = revealHost
+                // The rail leads with its own toggle (SpaceSidebar.railBody): the reveal's would sit on it.
                 FullScreenSidebarReveal(theme: SidebarThemeStore.shared.current, sidebarVisible: sidebarVisible,
-                                        suppressed: TabBarPlacement.markReplacesSidebarToggle(
+                                        suppressed: controller.sidebarRail || TabBarPlacement.markReplacesSidebarToggle(
                                             space: workspace.current, workspace: workspace, sidebarVisible: sidebarVisible,
                                             fullScreen: true),
                                         hosted: host != nil,
@@ -142,9 +159,8 @@ struct MainView: View {
                     .overlay(alignment: .topLeading) {
                         // The reveal tracks the pointer; the mark shows where a strip leading the window puts it (at the
                         // strip's inset, as it replaces the button there).
-                        if let host, revealShown || revealPicker {
-                            StripHostMark(host: host, workspace: workspace, controller: controller,
-                                          presentedChanged: { revealPicker = $0 })
+                        if let host, revealShown {
+                            StripHostMark(host: host, controller: controller)
                                 // The overlay sits outside the content's environment: without the text size the mark
                                 // drew at the default size while its offset and the strips' marks followed the setting.
                                 .environment(\.appTypography, typography)
@@ -153,19 +169,21 @@ struct MainView: View {
                                 .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                         }
                     }
-                    .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.15), value: revealShown || revealPicker)
+                    .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.15), value: revealShown)
                     // Over the same area as the content, which ignores the safe area: measured from the window's top.
                     .ignoresSafeArea()
             }
         }
         .onChange(of: workspace.focusRequest) { _, _ in
-            DispatchQueue.main.async { TerminalRuntime.shared.focusActive() }
+            let runtime = self.runtime
+            DispatchQueue.main.async { runtime.focusActive() }
         }
         .background(WindowTitleSync(workspace: workspace, settings: settings, controller: controller))
         .onChange(of: StripTab.titleRowHeight(typography), initial: true) { _, height in
             (controller.window as? MainWindow)?.titleBarHeight = height
         }
         .onChange(of: settings.values.hideSingleSpace) { _, _ in controller.windowState.chooseSidebar(nil) }
+        .onChange(of: railWidth, initial: true) { _, width in controller.windowState.railWidth = width }
         // The runtime mirrors a saved choice as it applies it; this covers a value set without saving (tests).
         .onChange(of: settings.values.verticalTabs, initial: true) { _, vertical in workspace.verticalTabs = vertical }
         .onChange(of: minimumContentSize, initial: true) { _, size in controller.updateMinimumContentSize(size) }
@@ -200,12 +218,15 @@ struct MainView: View {
 
     private var spaceSidebar: SpaceSidebar {
         SpaceSidebar(workspace: workspace, settings: settings, controller: controller, headerRowHeight: leadingRowHeight,
-                     windowControls: !controller.windowState.isFullScreen)
+                     windowControls: !controller.windowState.isFullScreen, rail: controller.sidebarRail,
+                     railTopInset: railTopInset)
     }
 
     private var minimumContentSize: CGSize {
         let panes = minimumTerminalSize
-        return CGSize(width: max(620, (sidebarVisible ? max(420, panes.width) + typography.expanded(200) + 1 : panes.width)),
+        let sidebar = sidebarExpanded ? max(420, panes.width) + typography.expanded(200) + 1
+            : sidebarVisible ? panes.width + railWidth + 1 : panes.width
+        return CGSize(width: max(620, sidebar),
                       height: max(400, panes.height + (showsHeader ? StripTab.titleRowHeight(typography) + 1 : 0)))
     }
 
@@ -213,7 +234,7 @@ struct MainView: View {
     private var glassStrips: Bool { LiquidGlassStore.shared.active }
 
     private func groupedTmux(_ space: Space) -> Bool { (space.windowPresentation?.groups.count ?? 1) > 1 }
-    private func tmuxTint(_ space: Space) -> HostTint? { space.activeTab.flatMap { TerminalRuntime.shared.ssh.tint(for: $0) } }
+    private func tmuxTint(_ space: Space) -> HostTint? { space.activeTab.flatMap { runtime.ssh.tint(for: $0) } }
 
     /// Matches `WindowTabBar`'s frame, so tmux and native rows line up.
     private var tmuxStripHeight: CGFloat {
@@ -248,12 +269,12 @@ struct MainView: View {
     }
 
     private var activeHostOffline: Bool {
-        workspace.activeSurfaceID.map { TerminalRuntime.shared.hosts.reconnect.state(for: $0) != nil } ?? false
+        workspace.activeSurfaceID.map { runtime.hosts.reconnect.state(for: $0) != nil } ?? false
     }
 
     private var content: some View {
         Group {
-            if let error = TerminalRuntime.shared.error {
+            if let error = runtime.error {
                 ContentUnavailableView("Terminal unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
             } else if let space = workspace.current {
                 GlassStripStack(overlaid: showTmuxTabs && glassStrips) {
@@ -296,7 +317,7 @@ struct MainView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Translucent terminals paint their own backgrounds over the desktop; chat and files paint theirs. With no
         // space (or no terminal) there is nothing to see through.
-        .background(settings.values.terminalOpacity < 1 && workspace.current != nil && TerminalRuntime.shared.error == nil
+        .background(settings.values.terminalOpacity < 1 && workspace.current != nil && runtime.error == nil
                     ? Color.clear : Chrome.palette.terminal)
         .anchorPreference(key: MainBackdrop.ContentFrame.self, value: .bounds) { $0 }
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in paneArea = size; measureLayoutRoom() }
@@ -309,7 +330,7 @@ struct MainView: View {
         .overlay(alignment: .top) {
             // With the sidebar hidden, ⌘/ has no chip to open from; the tab bar is hidden for single tabs too.
             Color.clear.frame(width: 1, height: 1)
-                .popover(isPresented: Binding(get: { controller.windowState.shortcutsPresented && !sidebarVisible },
+                .popover(isPresented: Binding(get: { controller.windowState.shortcutsPresented && !controller.sidebarExpanded },
                                               set: { controller.windowState.shortcutsPresented = $0 }),
                          arrowEdge: .top) { WorkspaceShortcutSheet() }
         }
@@ -456,11 +477,14 @@ struct TitleRowLeading: View {
 
 struct SidebarToggle: View {
     let controller: AppDelegate
+    /// Leading the rail (full screen): a plain control like the glass panel header's, so it never reads as a space's disc.
+    var onRail = false
 
     var body: some View {
         let visible = controller.sidebarVisible
         Button { controller.toggleSidebar() } label: {
-            if LiquidGlassStore.shared.active && visible {
+            // Beside the rail outside full screen the toggle is in the title row, on glass like the strip's buttons.
+            if LiquidGlassStore.shared.active && (controller.sidebarExpanded || onRail) {
                 // Inside the glass panel: one of the header's matching controls.
                 Image(systemName: "sidebar.left").modifier(GlassPanelControl())
             } else {
@@ -504,7 +528,8 @@ private struct SidebarToggleGlass: ViewModifier {
 private struct FullScreenSidebarReveal: NSViewRepresentable {
     let theme: SidebarTheme
     let sidebarVisible: Bool
-    /// The leading strip's host mark stands in for the button (TabBarPlacement.markReplacesSidebarToggle).
+    /// The leading strip's host mark stands in for the button (TabBarPlacement.markReplacesSidebarToggle), or the
+    /// rail's own toggle does.
     let suppressed: Bool
     /// A host mark laid over the button shows instead of it; the view still tracks the pointer and reports `revealed`.
     let hosted: Bool
@@ -607,8 +632,8 @@ final class FullScreenSidebarRevealView: NSView {
             else if let window { updatePointer(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
         }
     }
-    /// Hidden for good, edge included, while the strip's host mark stands in for it. It fades out as the mark scales
-    /// in, and back in as the mark goes.
+    /// Hidden for good, edge included, while the strip's host mark or the rail's toggle stands in for it. It fades out
+    /// as the mark scales in, and back in as the mark goes.
     var suppressed = false {
         didSet {
             guard suppressed != oldValue else { return }
@@ -702,9 +727,9 @@ final class FullScreenSidebarRevealView: NSView {
 
 /// The window's title follows the active tab's label. Leaf views read it, so a title change re-renders them
 /// instead of MainView and everything below it.
-@MainActor private func windowTitle(_ workspace: Workspace, settings: SettingsStore) -> String {
+@MainActor private func windowTitle(_ workspace: Workspace, settings: SettingsStore, runtime: TerminalRuntime = .shared) -> String {
     guard let space = workspace.current else { return "Dispatch" }
-    let runtime = TerminalRuntime.shared, automatic = settings.values.automaticTabNames
+    let automatic = settings.values.automaticTabNames
     let tab = space.containers.first { $0.id == space.selectedContainer }.map { runtime.label(for: $0, automatic: automatic) }
         ?? space.activeTab.map { runtime.label(for: workspace.liveTab($0.id) ?? $0, automatic: automatic) }
     return "\(tab ?? "Terminal") — \(workspace.liveName(space))"
@@ -714,9 +739,10 @@ private struct MainTitleText: View {
     let workspace: Workspace
     let settings: SettingsStore
     let offline: Bool
+    @Environment(\.terminalRuntime) private var environmentRuntime
 
     var body: some View {
-        Text(windowTitle(workspace, settings: settings))
+        Text(windowTitle(workspace, settings: settings, runtime: environmentRuntime ?? .shared))
             + Text(offline ? " · offline" : "").foregroundColor(Color(red: 217/255, green: 179/255, blue: 106/255))
     }
 }
@@ -727,7 +753,7 @@ private struct WindowTitleSync: View {
     let controller: AppDelegate
 
     var body: some View {
-        Color.clear.onChange(of: windowTitle(workspace, settings: settings)) { _, title in controller.window.title = title }
+        Color.clear.onChange(of: windowTitle(workspace, settings: settings, runtime: controller.runtime)) { _, title in controller.window.title = title }
     }
 }
 

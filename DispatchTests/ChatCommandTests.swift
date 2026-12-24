@@ -1,9 +1,10 @@
 import AppKit
+import DispatchWire
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatCommandTests: XCTestCase {
+final class ChatCommandTests: RecordedCase {
     /// A command-looking first line is a command only in a one-line draft; the harness fences a literal
     /// message (ChatQueueTests and ClaudeChatIntegrationTests check the delivered text).
     func testMultilinePrefixesAreMessagesAndNativeDeliveryQuotesThem() throws {
@@ -48,18 +49,16 @@ final class ChatCommandTests: XCTestCase {
         let coordinator = ChatCoordinator(enabled: true)
         let session = coordinator.session(for: System.uuid())
         session.helper = HelperChat(terminal: 0)
-        // The helper sends the harness's goal as a value (binary), not as its JSON text.
-        func state(_ fields: [String: HelperBinary.Value]) throws {
-            let value = HelperBinary.Value.object(["busy": .bool(false), "compacting": .bool(false)].merging(fields) { $1 })
-            coordinator.receiveHelper(.state(try HelperBinary.decode(HelperChat.State.self, from: value)), session: session)
+        // The helper sends the harness's goal as its own value (chat_goal), not as its JSON text.
+        func state(model: String, effort: String, goal: Api.ChatGoal? = nil) {
+            coordinator.receiveHelper(.state(HelperChat.State(busy: false, model: model, effort: effort, goal: goal, compacting: false)), session: session)
         }
-        let goal = HelperBinary.Value.object(["objective": .string("Finish tests"), "status": .string("paused"),
-                                              "tokensUsed": .unsigned(15), "timeUsedSeconds": .unsigned(0)])
-        try state(["model": .string("test-model"), "effort": .string("high"), "goal": goal])
+        let goal = Api.ChatGoal(objective: "Finish tests", status: "paused", tokens: 15, seconds: 0)
+        state(model: "test-model", effort: "high", goal: goal)
         XCTAssertEqual(session.model, "test-model"); XCTAssertEqual(session.effort, "high")
         XCTAssertEqual(session.goal?.objective, "Finish tests")
         XCTAssertEqual(session.goal?.status, "paused")
-        try state(["model": .string("test-model"), "effort": .string("high")])
+        state(model: "test-model", effort: "high")
         XCTAssertNil(session.goal); XCTAssertEqual(session.goalRevision, 2)
     }
 
@@ -68,13 +67,12 @@ final class ChatCommandTests: XCTestCase {
     func testUnrecognizedConfirmationKeepsChatAndEditableDraft() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.helper = HelperChat(terminal: 0)
         session.active = true
         chat.chooseChat(true, session: session)
         session.draft = "unfinished thought"
-        let state = #"{"busy":false,"pending":false,"compacting":false,"attention":"Codex is waiting in the terminal."}"#
-        chat.receiveHelper(.state(try JSONDecoder().decode(HelperChat.State.self, from: Data(state.utf8))), session: session)
+        chat.receiveHelper(.state(HelperChat.State(busy: false, attention: "Codex is waiting in the terminal.", compacting: false)), session: session)
         XCTAssertTrue(session.showChat)
         XCTAssertTrue(session.manualViewChoice)
         XCTAssertTrue(session.inputBlocked)
@@ -87,13 +85,12 @@ final class ChatCommandTests: XCTestCase {
     func testTransientDialogPreservesPendingCommandOutput() throws {
         let chat = ChatCoordinator(enabled: true)
         let session = chat.session(for: System.uuid())
-        defer { chat.close(session.id) }
+        defer { AppReplay.retire { chat.close(session.id) } }
         session.observedCommand = (title: "/mcp", output: nil)
         session.awaitingPromptAck = true
         // full023: Claude publishes a transient dialog, idle, then the command's output.
-        for state in [#"{"busy":true,"pending":false,"compacting":false,"dialog":"dialog open"}"#,
-                      #"{"busy":false,"pending":false,"compacting":false}"#] {
-            chat.receiveHelper(.state(try JSONDecoder().decode(HelperChat.State.self, from: Data(state.utf8))), session: session)
+        for state in [HelperChat.State(busy: true, dialog: "dialog open", compacting: false), HelperChat.State(busy: false, compacting: false)] {
+            chat.receiveHelper(.state(state), session: session)
         }
         chat.receiveHelper(.records([.init(id: "output", turn: "command", kind: "output", text: "No MCP servers configured.",
             title: "", output: "", blocks: [], completed: true, exit_code: nil, patch: nil, time_ms: nil,
@@ -104,8 +101,8 @@ final class ChatCommandTests: XCTestCase {
         XCTAssertFalse(session.awaitingPromptAck)
     }
 
-    /// The helper reports a new conversation on the same agent (/clear): the old conversation's draft is
-    /// kept for it, the new one starts empty, and messages queued for the old one wait for review.
+    /// The helper reports a new conversation on the same agent (/clear): the draft stays in the composer (it follows
+    /// the tab into the new conversation, none left behind), and messages queued for the old one wait for review.
     func testClearPreservesTargetAndPreviousConversationDraftButPausesOldQueue() throws {
         let coordinator = ChatCoordinator(enabled: true)
         let session = coordinator.session(for: System.uuid())
@@ -118,15 +115,15 @@ final class ChatCommandTests: XCTestCase {
         session.queuedMessages = [.init(text: "old queued message", process: process)]
         session.insert(.init(id: "old", kind: .assistant, text: "Old response"), turnID: "old")
         let newID = System.uuid().uuidString
-        let binding: [String: Any] = ["session": newID, "transcript": NSNull(), "pid": process.pid,
-                                      "start": [process.startedSeconds, process.startedMicroseconds], "executable": process.executable]
-        let history: [String: Any] = ["terminal": 0, "binding": binding, "session": newID, "key": "codex", "label": "Codex",
-                                      "commands": [String](), "native_queue": false, "records": [Any](), "history_pending": false, "capabilities": [String]()]
-        let page = try JSONDecoder().decode(HelperChat.History.self, from: JSONSerialization.data(withJSONObject: history))
+        let binding = HelperChat.Binding(session: newID, transcript: nil, pid: UInt64(process.pid),
+                                         start: [process.startedSeconds, process.startedMicroseconds], executable: process.executable)
+        let page = HelperChat.History(terminal: 0, binding: binding, session: newID, key: "codex", label: "Codex", commands: [],
+                                      native_queue: false, state: nil, state_error: nil, records: [], earlier: nil,
+                                      history_pending: false)
         coordinator.receiveHelper(.history(page), session: session)
         XCTAssertEqual(session.sessionID, newID); XCTAssertEqual(session.process, process)
-        XCTAssertEqual(session.draft, ""); XCTAssertTrue(session.showChat)
-        XCTAssertEqual(session.drafts.repository.buckets[previousScope]?.working.text, "next draft")
+        XCTAssertEqual(session.draft, "next draft"); XCTAssertTrue(session.showChat)
+        XCTAssertNil(session.drafts.repository.buckets[previousScope])
         XCTAssertTrue(session.turns.isEmpty); XCTAssertNil(session.transcriptPath)
         XCTAssertNotNil(session.queuePaused); XCTAssertEqual(session.queuedMessages.count, 1)
         XCTAssertFalse(session.busy); XCTAssertFalse(session.awaitingPromptAck)
@@ -134,12 +131,12 @@ final class ChatCommandTests: XCTestCase {
     func testReviewChildActivityCompletesWithTheParent() async throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let path = directory.appendingPathComponent("review.jsonl")
         let helper = HelperChat(archive: .init(key: "codex", path: path.path, session: "session"))
         let coordinator = ChatCoordinator(enabled: false)
         let session = coordinator.session(for: System.uuid())
-        defer { coordinator.close(session.id) }
+        defer { AppReplay.retire { coordinator.close(session.id) } }
         session.active = true
         let payloads: [[String: Any]] = [
             ["type": "session_meta", "payload": ["id": "session"]],
@@ -155,11 +152,11 @@ final class ChatCommandTests: XCTestCase {
             let page = try await helper.page(earlier: nil)
             coordinator.receiveHelper(.records(page.records), session: session)
             if index == 2 {
-                XCTAssertTrue(session.busy)
+                XCTAssertNil(session.turns.last?.ended)
                 XCTAssertEqual(session.activeTurnID, "review")
             }
         }
-        XCTAssertFalse(session.busy)
+        XCTAssertNotNil(session.turns.last?.ended)
         XCTAssertEqual(session.turns.map(\.id), ["review"])
     }
 
@@ -182,7 +179,7 @@ extension ChatModelPickerTests {
         // Native menus (review presets, plan questions, goal prompts) reach the chat as the helper's blocking
         // choice questions; native text editors (/rename, /goal edit) as typed questions.
         func menu() -> PendingApproval? { session.approvals.last { $0.pending && $0.questions != nil } }
-        func wait(_ condition: () -> Bool) async throws {
+        func wait(_ condition: () async throws -> Bool) async throws {
             let started = ProcessInfo.processInfo.systemUptime
             func record(_ passed: Bool) {
                 timings.append(["phase": phase, "passed": passed,
@@ -204,7 +201,7 @@ extension ChatModelPickerTests {
             guard let menu = menu(), let question = menu.questions?.questions.first, question.options.indices.contains(number - 1) else {
                 return XCTFail("No native menu with option \(number) (\(phase))")
             }
-            menu.answer([question.text: question.options[number - 1].label])
+            menu.answer([question.id: question.options[number - 1].label])
         }
         var idle: Bool { menu() == nil && session.questions.isEmpty }
         func edit(_ text: String) async throws {
@@ -215,7 +212,7 @@ extension ChatModelPickerTests {
         func command(_ text: String) async throws {
             phase = text
             try await wait {
-                session.activityCheck == nil && !session.loadingHistory && session.submissionID == nil
+                !session.loadingHistory && session.submissionID == nil
                     && (!session.busy || ChatCommand(text)?.allowsBusy == true)
                     && !session.nativeInputInFlight && idle
             }
@@ -274,7 +271,8 @@ extension ChatModelPickerTests {
         session.draft = "DISPATCH_BACKGROUND_TOOL"; coordinator.sendFromComposer(session)
         try await wait { !session.busy && session.turns.flatMap(\.items).contains { $0.text.contains("Local fixture reply: DISPATCH_BACKGROUND_TOOL") } }
         let pidFile = state.appendingPathComponent("work/dispatch-background.pid")
-        let backgroundPID = try XCTUnwrap(Int32(try String(decoding: try System.read(pidFile), as: UTF8.self)))
+        let got = try await System.read(pidFile)
+        let backgroundPID = try XCTUnwrap(Int32(try String(decoding: got, as: UTF8.self)))
         XCTAssertTrue(AgentProcess.capture(backgroundPID)?.alive == true)
         try await command("/ps")
         XCTAssertEqual(session.commandResult?.title, "Background terminals")
@@ -308,7 +306,7 @@ extension ChatModelPickerTests {
         try await wait {
             session.command == nil && idle && session.submissionID == nil
                 && session.modelPicker == nil && session.active && !session.inputBlocked && !session.loadingHistory
-                && session.activityCheck == nil && !session.nativeInputInFlight && !session.approvals.contains(where: \.pending)
+                && !session.nativeInputInFlight && !session.approvals.contains(where: \.pending)
                 && PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: content)
                     .contains { $0.string == session.draft }
         }

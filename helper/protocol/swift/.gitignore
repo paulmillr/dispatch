@@ -1,0 +1,3 @@
+# SwiftPM build state (builds of this package belong outside the tree: --scratch-path).
+/.build/
+/.swiftpm/

@@ -1,5 +1,53 @@
+import DispatchCore
 import Foundation
 import Observation
+
+/// Accepted Files work owns its admission before it is queued, through its last cleanup effect.
+@MainActor enum FilesWork {
+    @TaskLocal private static var admitted = false
+    private static var tasks: [UInt64: (task: Task<Void, Never>, cancellable: Bool)] = [:]
+    private static var serial: UInt64 = 0
+    private static var shutdown: Task<Void, Never>?
+    private(set) static var closing = false
+    static var accepting: Bool { !closing || admitted }
+
+    static func begin() {
+        guard closing else { return }
+        precondition(tasks.isEmpty, "The previous Files owner has not finished")
+        shutdown = nil
+        closing = false
+    }
+
+    @discardableResult
+    static func start(cancellable: Bool = true, _ body: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard accepting else { return nil }
+        guard let admission = AppReplay.admit() else { return nil }
+        serial &+= 1
+        let id = serial
+        let task = Task { @MainActor in
+            defer { tasks[id] = nil; AppReplay.complete(admission) }
+            await $admitted.withValue(true) { await body() }
+        }
+        tasks[id] = (task, cancellable)
+        return task
+    }
+
+    static func stop() -> Task<Void, Never> {
+        closing = true
+        if let shutdown { return shutdown }
+        for entry in tasks.values where entry.cancellable { entry.task.cancel() }
+        let task = Task { @MainActor in
+            // Accepted promise completions may add their cleanup descendants while their parent finishes.
+            while !tasks.isEmpty {
+                for entry in Array(tasks.values) { await entry.task.value }
+            }
+        }
+        shutdown = task
+        return task
+    }
+
+    static func close() async { await stop().value }
+}
 
 /// Settings › Features › Files › Drag and drop, as the transfer code reads it.
 @MainActor enum FilesTransferSettings {
@@ -96,6 +144,7 @@ import Observation
               in session: FilesSession, kind: FileTransfer.Kind, origin: FilesSession? = nil, relay: FilesSession? = nil,
               label: String? = nil, retryable: Bool = true,
               finished: (@MainActor (FileTransfer) -> Void)? = nil) -> FileTransfer {
+        precondition(FilesWork.accepting, "Files copies cannot start after their owner closed")
         let label = label ?? FileTransferFormatting.folderLabel(directory)
         let primary = FileTransfer(kind: kind, items: items.count, targetPath: directory, targetLabel: label)
         var rows = [Run.Row(transfer: primary, session: session)]
@@ -114,14 +163,14 @@ import Observation
         }
         watchSessions()
         // A running copy keeps its engine: the rows must reach an end.
-        run.task = Task { await self.execute(run) }
+        run.task = FilesWork.start { await self.execute(run) }
         return primary
     }
 
     /// Copies whose rows are still held (running, failed and waiting for the user, or about to slide away).
     var runCount: Int { runs.count }
 
-    /// The helper's keep-both name (helper/core/src/system/archive.rs `numbered`): Finder's "name 2", "name 3" …,
+    /// The helper's keep-both name (helper/bin/src/parts/files/native/extract.rs `numbered`): Finder's "name 2", "name 3" …,
     /// before a file's extension (not a leading dot's, not a trailing one's) and after a folder's whole name.
     nonisolated static func keptName(_ name: String, folder: Bool = false, taken: (String) -> Bool) -> String {
         let bytes = Array(name.utf8)
@@ -193,7 +242,7 @@ import Observation
 
     /// Whether a failure came from the connection rather than the files, so the same copy may work again.
     nonisolated static func isTransport(_ error: any Error) -> Bool {
-        let error = error as? FilesSourceError ?? HelperFilesSource.map(error, path: "", host: nil)
+        let error = error as? FilesSourceError ?? FilesSourceError(error, path: "", host: nil)
         switch error {
         case .offline, .busy: return true
         case .other(let code, _): return transportCodes.contains(code)
@@ -205,7 +254,7 @@ import Observation
     /// out, or it was cancelled in flight). A busy helper refused it outright.
     nonisolated static func isUncertain(_ error: any Error) -> Bool {
         if error is CancellationError { return true }
-        let error = error as? FilesSourceError ?? HelperFilesSource.map(error, path: "", host: nil)
+        let error = error as? FilesSourceError ?? FilesSourceError(error, path: "", host: nil)
         switch error {
         case .offline, .cancelled: return true
         case .other(let code, _): return transportCodes.contains(code)
@@ -538,7 +587,8 @@ import Observation
                 }
                 // Folders, and symlinks (copied as links), need the archive.
                 guard entry.kind == .file else { return nil }
-                bytes += entry.size
+                // A listing's size is a host's number: any up to UInt64.max.
+                bytes = bytes.adding(saturating: entry.size)
                 if bytes > limits.bytes { return nil }
             }
         }
@@ -638,20 +688,23 @@ import Observation
                     try await source.pack(transfer: transfer, base: group.base, paths: group.items.map(\.path))
                 }
                 try check(run)
-                entries += packed.entries
-                total += packed.size
+                entries = entries.adding(saturating: packed.entries)
+                total = total.adding(saturating: packed.size)
                 update(run) {
                     $0.entries = entries
                     $0.bytesTotal = total
                 }
                 do {
                     _ = try await retryingBusy(run) {
-                        let replacements = Dictionary(uniqueKeysWithValues: group.items.compactMap { item in
+                        let replacements = Dictionary(group.items.compactMap { item in
                             item.replacement.map { (item.name, $0) }
-                        })
+                        }, uniquingKeysWith: { first, _ in first })
+                        // What a host sends to this Mac lands without execute permission (docs/security.md), as the
+                        // files `writeFiles` writes one by one do everywhere.
                         _ = try await target.openUnpack(transfer: transfer, target: run.directory, policy: group.policy,
-                                                       names: group.items.map(\.name), parent: parent,
-                                                       replacements: replacements)
+                                                       names: group.items.map(\.name), packed: packed, parent: parent,
+                                                       replacements: replacements,
+                                                       stripExecutable: target.endpoint.isLocal && !source.endpoint.isLocal)
                     }
                     open = true
                 } catch {
@@ -675,9 +728,9 @@ import Observation
                     _ = try await target.writeUnpack(transfer: transfer, data: window.data)
                     try check(run)
                     offset += UInt64(window.data.count)
-                    sample(run, sentBefore + offset)
+                    sample(run, sentBefore.adding(saturating: offset))
                 }
-                sentBefore += packed.size
+                sentBefore = sentBefore.adding(saturating: packed.size)
                 // One helper call extracts beside the target and moves the entries in: Cancel is gone from here, and
                 // the call runs to its end even if this task is cancelled, since the target must not be left half
                 // moved. Until it answers, what arrived is unknown.
@@ -696,8 +749,8 @@ import Observation
                     }
                 }
                 run.respelling = []
-                arrived += result.entries
-                skipped += result.skipped
+                arrived = arrived.adding(saturating: result.entries)
+                skipped = skipped.adding(saturating: result.skipped)
                 update(run) {
                     $0.uncertain = false
                     $0.entriesDone = arrived
@@ -813,7 +866,7 @@ import Observation
         default: verb = "preparing"
         }
         if Self.isTransport(error) {
-            let mapped = error as? FilesSourceError ?? HelperFilesSource.map(error, path: "", host: nil)
+            let mapped = error as? FilesSourceError ?? FilesSourceError(error, path: "", host: nil)
             switch mapped {
             case .busy(let detail): return .failed(message: detail, retryable: clean)
             case .other(let code, _) where ["uncertain", "timeout", "timed_out"].contains(code):
@@ -939,7 +992,7 @@ import Observation
             row.startedAt = now
             row.finishedAt = nil
         }
-        run.task = Task { await self.execute(run) }
+        run.task = FilesWork.start { await self.execute(run) }
     }
 
     /// The session's source when the session is still open and reaches the same host as `source`.
@@ -954,11 +1007,12 @@ import Observation
     }
 
     /// A finished or cancelled row goes `dismissDelay` after it ends, if its Files list shows then; one that ended while
-    /// the user was elsewhere (the terminal, Review, another tab) stays until a tab of it shows its Files list again,
+    /// the user was elsewhere (the terminal, Commits, another tab) stays until a tab of it shows its Files list again,
     /// then for `dismissDelay` more, so the user learns how the copy ended (`holdsUnseenRows`).
     private func scheduleDismissal(_ run: Run) {
+        guard !FilesWork.closing else { return }
         let delay = dismissDelay
-        Task { [weak run] in
+        FilesWork.start { [weak run] in
             do { try await self.sleep(delay, "files.transfer.dismiss") } catch { return }
             guard let run, Self.ended(run) else { return }
             if self.holdsUnseenRows, !Self.shown(run) { return self.dismissOnceShown(run) }
@@ -1089,5 +1143,13 @@ import Observation
     private func abandon(_ ticket: Int) {
         guard let index = waiters.firstIndex(where: { $0.ticket == ticket }) else { return }
         waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+}
+
+private extension UInt64 {
+    /// `self + other`, held at the end: what a host's helper reports packing and unpacking can be any number.
+    func adding(saturating other: UInt64) -> UInt64 {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? .max : sum
     }
 }

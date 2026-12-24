@@ -7,7 +7,9 @@
 //! A handler is Dispatch's when its command runs a dispatch-helper* executable as `hook <agent>`,
 //! from any path, so stale entries of older helpers go too. Other handlers and settings stay;
 //! matcher groups and events left empty by the removal are dropped.
-use dispatch_helper_core::json::{self, Data, Format, Json, Kind, Value};
+use json::Json;
+#[derive(Clone, Copy)]
+pub enum Format { Antigravity, Compact, PrettySortedUnescaped }
 use std::{
     io::Write,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -21,12 +23,12 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
         [flag] if flag == "--dry-run" => true,
         _ => {
             let name = if everything { "uninstall" } else { "uninstall-hooks" };
-            eprintln!("usage: dispatch-helper {name} [--dry-run]");
+            note!("usage: dispatch-helper {name} [--dry-run]");
             return Ok(2);
         }
     };
     let verb = if dry { "would remove" } else { "removed" };
-    let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from);
+    let home = crate::home_variable().filter(|home| !home.is_empty()).map(PathBuf::from);
     let directory = |variable: &str, default: &str| {
         let mut paths: Vec<PathBuf> = std::env::var_os(variable)
             .filter(|value| !value.is_empty())
@@ -53,17 +55,21 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
             };
             let advice = "Quit Dispatch, or close its SSH sessions to this host, then run this again.";
             if !dry {
-                eprintln!("{helpers} still running here. {advice}");
+                note!("{helpers} still running here. {advice}");
                 return Ok(3);
             }
             println!("note: {helpers} still running here; uninstall refuses until they stop. {advice}");
         }
     }
+    // The stats recorder outlives the helpers. One that does not answer ends by itself once its socket is gone.
+    if everything && !dry && let Err(error) = crate::stats::recorder::quit() { note!("the stats recorder: {error}"); }
     // The app writes Claude settings pretty and sorted, Codex hooks.json compact.
+    let agy = home.as_ref().map(|home| home.join(".gemini/config"));
     let files = claude
         .iter()
         .map(|directory| (directory.join("settings.json"), Format::PrettySortedUnescaped))
-        .chain(codex.iter().map(|directory| (directory.join("hooks.json"), Format::Compact)));
+        .chain(codex.iter().map(|directory| (directory.join("hooks.json"), Format::Compact)))
+        .chain(agy.iter().map(|directory| (directory.join("hooks.json"), Format::Antigravity)));
     let mut failed = false;
     for (path, format) in files {
         match clean(&path, format, dry) {
@@ -75,7 +81,7 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
                 if count == 1 { "" } else { "s" }
             ),
             Err(error) => {
-                eprintln!("{}: {error}", path.display());
+                note!("{}: {error}", path.display());
                 failed = true;
             }
         }
@@ -91,14 +97,14 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
             configured => configured.strip_prefix("~/").map_or_else(|| PathBuf::from(configured), |rest| home.join(rest)),
         };
         if let Err(error) = extension(&pi, dry, verb) {
-            eprintln!("{}: {error}", pi.display());
+            note!("{}: {error}", pi.display());
             failed = true;
         }
     }
-    for lock in claude.iter().chain(&codex).map(|directory| directory.join(".dispatch-hooks.lock")) {
+    for lock in claude.iter().chain(&codex).chain(&agy).map(|directory| directory.join(".dispatch-hooks.lock")) {
         if std::fs::symlink_metadata(&lock).is_ok_and(|m| m.is_file() && m.len() == 0) {
             if !dry && let Err(error) = std::fs::remove_file(&lock) {
-                eprintln!("{}: {error}", lock.display());
+                note!("{}: {error}", lock.display());
                 failed = true;
                 continue;
             }
@@ -108,14 +114,14 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
     // Hooks that could not be removed still run the stable helper copy: keep it, so they do
     // nothing quietly until the file is fixed and this runs again.
     if hooks {
-        eprintln!("Kept ~/.dispatch: fix the hook settings above, then run this again.");
+        note!("Kept ~/.dispatch: fix the hook settings above, then run this again.");
         return Ok(1);
     }
     if let Some(root) = root {
         match std::fs::symlink_metadata(&root) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                eprintln!("{}: {error}", root.display());
+                note!("{}: {error}", root.display());
                 return Ok(1);
             }
             Ok(metadata) => {
@@ -132,7 +138,7 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
                 match removal {
                     Ok(()) => println!("{}: {verb}", root.display()),
                     Err(error) => {
-                        eprintln!("{}: {error}", root.display());
+                        note!("{}: {error}", root.display());
                         return Ok(1);
                     }
                 }
@@ -150,25 +156,12 @@ fn uid() -> u32 {
     unsafe { getuid() }
 }
 
-/// Helpers running under `root`: each holds the flock on its `run/<id>/lock` (core hooks.rs).
+/// Helpers running under `root` (host.rs `live`).
 fn running(root: &Path) -> usize {
-    use std::os::fd::AsRawFd;
-    unsafe extern "C" {
-        fn flock(fd: i32, operation: i32) -> i32;
-    }
     let Ok(entries) = std::fs::read_dir(root.join("run")) else {
         return 0;
     };
-    entries
-        .flatten()
-        .filter(|entry| {
-            let Ok(file) = std::fs::File::open(entry.path().join("lock")) else {
-                return false;
-            };
-            // SAFETY: an open descriptor; LOCK_EX | LOCK_NB, released when the file closes.
-            unsafe { flock(file.as_raw_fd(), 2 | 4) != 0 }
-        })
-        .count()
+    entries.flatten().filter(|entry| crate::host::live(&entry.path())).count()
 }
 
 /// Pi's Dispatch extension and its `dispatch/` folder (receipt, session records), only when the
@@ -186,7 +179,7 @@ fn extension(pi: &Path, dry: bool, verb: &str) -> Result<(), String> {
     }
     if let Some(bytes) = read(&script)? {
         let receipt = read(&folder.join("pi-chat-installation.json"))?;
-        if !dispatch_helper_pi::install::installed(&bytes, receipt.as_deref()) {
+        if !crate::parts::chat::pi::installed(&bytes, receipt.as_deref()) {
             return Err(format!("{} was modified; it was kept", script.display()));
         }
         if !dry {
@@ -252,70 +245,51 @@ fn clean(path: &Path, format: Format, dry: bool) -> Result<Option<usize>, String
 /// The settings without Dispatch's handlers, and how many went; None = nothing to remove.
 pub fn strip(bytes: &[u8], format: Format) -> Result<Option<(Vec<u8>, usize)>, String> {
     let invalid = || "not valid hook settings JSON; nothing was changed".to_owned();
-    let document = Json::parse(bytes).map_err(|_| invalid())?;
-    let root = document.root();
-    let fields = root.object().ok_or_else(invalid)?;
-    let Some(hooks) = root.get("hooks") else {
-        return Ok(None);
-    };
+    let mut document = Json::parse(std::str::from_utf8(bytes).map_err(|_| invalid())?).map_err(|_| invalid())?;
+    let Json::Object(fields) = &mut document else { return Err(invalid()) };
+    if matches!(format,Format::Antigravity) {
+        let before=fields.len();
+        fields.retain(|(name,_)|name!="dispatch");
+        return Ok((fields.len()!=before).then(|| (document.write_pretty(false).into_bytes(),1)))
+    }
+    let Some((_, hooks)) = fields.iter_mut().find(|(key,_)| key=="hooks") else { return Ok(None) };
+    let Json::Object(events) = hooks else { return Err(invalid()) };
     let mut count = 0;
-    let mut events = Vec::new();
-    for (event, groups) in hooks.object().ok_or_else(invalid)? {
-        let mut kept = Vec::new();
-        let mut touched = false;
-        for group in groups.array().ok_or_else(invalid)? {
-            let Some(handlers) = group.get("hooks").and_then(Value::array) else {
-                kept.push(Data::Value(group));
-                continue;
+    let mut removed=std::collections::BTreeSet::new();
+    for (event,groups) in events.iter_mut() {
+        let Json::List(groups) = groups else { return Err(invalid()) };
+        let initial=count;
+        let mut kept=Vec::new();
+        for mut group in std::mem::take(groups) {
+            let handlers = match &mut group {
+                Json::Object(fields) => fields.iter_mut().find(|(key,_)| key=="hooks").and_then(|(_,value)| if let Json::List(list)=value { Some(list) } else { None }),
+                _ => None,
             };
-            let (ours, theirs): (Vec<_>, Vec<_>) = handlers.partition(|handler| dispatch(*handler));
-            if ours.is_empty() {
-                kept.push(Data::Value(group));
-                continue;
-            }
-            count += ours.len();
-            touched = true;
-            if !theirs.is_empty() {
-                let fields = group
-                    .object()
-                    .ok_or_else(invalid)?
-                    .map(|(key, value)| match key {
-                        "hooks" => (key, Data::Array(theirs.iter().copied().map(Data::Value).collect())),
-                        _ => (key, Data::Value(value)),
-                    })
-                    .collect();
-                kept.push(Data::Object(fields));
-            }
+            let Some(handlers) = handlers else { kept.push(group); continue };
+            let before=handlers.len();
+            handlers.retain(|handler| !dispatch(handler));
+            count+=before-handlers.len();
+            if before==handlers.len() || !handlers.is_empty() { kept.push(group); }
         }
-        if !(touched && kept.is_empty()) {
-            events.push((event, Data::Array(kept)));
-        }
+        if initial!=count && kept.is_empty() { removed.insert(event.clone()); }
+        *groups=kept;
     }
-    if count == 0 {
-        return Ok(None);
-    }
-    let fields = fields
-        .map(|(key, value)| match key {
-            "hooks" => (key, Data::Object(std::mem::take(&mut events))),
-            _ => (key, Data::Value(value)),
-        })
-        .collect();
-    let mut bytes = json::write_with(&Data::Object(fields), format).map_err(|error| error.message)?;
-    if bytes.last() != Some(&b'\n') {
-        bytes.push(b'\n');
-    }
-    Ok(Some((bytes, count)))
+    if count==0 { return Ok(None) }
+    events.retain(|(event,_)| !removed.contains(event));
+    let text=match format { Format::Compact=>document.write(),Format::Antigravity|Format::PrettySortedUnescaped=>document.write_pretty(false) };
+    let mut bytes=text.into_bytes();bytes.push(b'\n');
+    Ok(Some((bytes,count)))
 }
 
 /// A command handler running `'<…/dispatch-helper*>' hook <agent>` (the quoting the app and
 /// harnesses write), or the same unquoted.
-fn dispatch(handler: Value<'_>) -> bool {
-    if handler.kind() != Kind::Object
-        || handler.get("type").and_then(Value::string) != Some("command")
+fn dispatch(handler: &Json) -> bool {
+    if !matches!(handler,Json::Object(_))
+        || handler.get("type").and_then(Json::text) != Some("command")
     {
         return false;
     }
-    let Some(command) = handler.get("command").and_then(Value::string) else {
+    let Some(command) = handler.get("command").and_then(Json::text) else {
         return false;
     };
     let Some((executable, rest)) = word(command.trim_start()) else {

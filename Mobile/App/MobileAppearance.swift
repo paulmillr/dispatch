@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
@@ -17,6 +18,18 @@ enum MobileAppearance: String, CaseIterable, Sendable {
     /// The scheme the root asks for; nil follows the system.
     var colorScheme: ColorScheme? {
         switch self { case .system: nil; case .dark: .dark; case .light: .light }
+    }
+
+    /// Whether the app is dark now: its own choice, or for System the phone's side (the scene's, which the window's
+    /// override does not reach).
+    @MainActor var isDark: Bool {
+        switch self {
+        case .dark: return true
+        case .light: return false
+        case .system:
+            let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+            return scene?.traitCollection.userInterfaceStyle != .light
+        }
     }
 
     var interfaceStyle: UIUserInterfaceStyle {
@@ -40,43 +53,80 @@ private struct MobileAppearanceModifier: ViewModifier {
     @AppStorage private var lineSpacing: String
     /// Colorblind-friendly: the change colours follow it (`ColorVisionTrait`).
     @AppStorage private var colorVision: String
+    /// The schemes of the dark and the light side, whose colours the app takes (`SchemeColors`).
+    @AppStorage private var darkScheme: String?
+    @AppStorage private var lightScheme: String?
+    private let defaults: UserDefaults
 
     init(defaults: UserDefaults) {
         _stored = AppStorage(wrappedValue: MobileAppearance.fallback.rawValue, MobileAppearance.key, store: defaults)
-        _chatFont = AppStorage(wrappedValue: MobileChatFont.system.rawValue, MobileSettings.chatFontKey, store: defaults)
+        _chatFont = AppStorage(wrappedValue: ChatFontChoice.system.rawValue, MobileSettings.chatFontKey, store: defaults)
         _chatSize = AppStorage(wrappedValue: ChatTextSize.standard.rawValue, MobileSettings.chatTextSizeKey, store: defaults)
         _terminalFont = AppStorage(wrappedValue: TerminalFont.sourceCodePro.name, MobileSettings.terminalFontKey, store: defaults)
         _lineSpacing = AppStorage(wrappedValue: LineSpacing.normal.rawValue, MobileSettings.lineSpacingKey, store: defaults)
         _colorVision = AppStorage(wrappedValue: ColorVision.typical.rawValue, MobileSettings.colorVisionKey, store: defaults)
+        _darkScheme = AppStorage(MobileSettings.terminalSchemeKey, store: defaults)
+        _lightScheme = AppStorage(MobileSettings.terminalSchemeLightKey, store: defaults)
+        self.defaults = defaults
     }
 
     func body(content: Content) -> some View {
         let appearance = MobileAppearance(stored: stored)
         let vision = ColorVision(rawValue: colorVision) ?? .typical
-        let typography = ChatTypography(font: MobileChatFont(rawValue: chatFont) ?? .system, size: ChatTextSize(rawValue: chatSize) ?? .standard,
+        let schemes = AppSchemes(dark: SchemeColors.current(file: darkScheme),
+                                 light: SchemeColors.current(file: lightScheme ?? darkScheme))
+        let typography = ChatTypography(font: ChatFontChoice(rawValue: chatFont) ?? .system, size: ChatTextSize(rawValue: chatSize) ?? .standard,
                                         terminalFont: TerminalFont.named(terminalFont),
                                         lineSpacing: LineSpacing(rawValue: lineSpacing) ?? .normal)
         content
             .environment(\.chatTypography, typography)
             .environment(\.colorVision, vision)
+            .environment(\.schemeColors, schemes)
             .preferredColorScheme(appearance.colorScheme)
             // The window too: going back to System must clear the override `preferredColorScheme` left on it, and UIKit
             // presentations (alerts, menus, the share sheet) read the window's style.
-            .background(MobileWindowStyle(style: appearance.interfaceStyle, vision: vision)
+            .background(MobileWindowStyle(style: appearance.interfaceStyle, vision: vision, schemes: schemes, defaults: defaults)
                 .allowsHitTesting(false).accessibilityHidden(true))
     }
 }
 
-/// Sets the hosting window's `overrideUserInterfaceStyle` and colour vision trait (`ColorVisionTrait`).
+/// Sets the hosting window's `overrideUserInterfaceStyle` and the colour traits (`ColorVisionTrait`, `SchemeColorsTrait`).
 private struct MobileWindowStyle: UIViewRepresentable {
     let style: UIUserInterfaceStyle
     let vision: ColorVision
+    let schemes: AppSchemes
+    let defaults: UserDefaults
 
     final class Probe: UIView {
         static let tint = UIColor.dispatch("AccentColor")
         private weak var tinted: UIWindow?
         var style: UIUserInterfaceStyle = .unspecified { didSet { apply() } }
         var vision = ColorVision.typical { didSet { apply() } }
+        var schemes = AppSchemes() { didSet { apply() } }
+        private let defaults: UserDefaults
+        private var active: (any NSObjectProtocol)?
+
+        init(defaults: UserDefaults) {
+            self.defaults = defaults
+            super.init(frame: .zero)
+            // The app turned light or dark: the open terminals take that side's scheme. Not in the background, where iOS
+            // turns the app both ways for the app switcher's pictures: what changed there is taken on coming back.
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (probe: Probe, _: UITraitCollection) in
+                if UIApplication.shared.applicationState != .background { probe.restyle() }
+            }
+            active = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil,
+                                                            queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restyle() }
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        isolated deinit { if let active { NotificationCenter.default.removeObserver(active) } }
+
+        /// A terminal already in its side's style takes nothing (`TerminalPresence.restyle`).
+        private func restyle() { NotificationCenter.default.post(name: TerminalStyle.changed, object: defaults) }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             apply()
@@ -88,6 +138,9 @@ private struct MobileWindowStyle: UIViewRepresentable {
             if !window.traitOverrides.contains(ColorVisionTrait.self) || window.traitOverrides[ColorVisionTrait.self] != vision {
                 window.traitOverrides[ColorVisionTrait.self] = vision
             }
+            if !window.traitOverrides.contains(SchemeColorsTrait.self) || window.traitOverrides[SchemeColorsTrait.self] != schemes {
+                window.traitOverrides[SchemeColorsTrait.self] = schemes
+            }
             // UIKit's tint (menus, alerts, the terminal's selection) in the app's accent.
             if tinted !== window {
                 tinted = window
@@ -97,15 +150,17 @@ private struct MobileWindowStyle: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> Probe {
-        let probe = Probe()
+        let probe = Probe(defaults: defaults)
         probe.style = style
         probe.vision = vision
+        probe.schemes = schemes
         return probe
     }
 
     func updateUIView(_ probe: Probe, context: Context) {
         probe.style = style
         probe.vision = vision
+        probe.schemes = schemes
     }
 }
 

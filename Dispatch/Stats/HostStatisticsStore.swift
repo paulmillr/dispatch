@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// The presentation and terminal feed share this model. Missing remote values
@@ -9,7 +10,10 @@ struct HostStatisticsSnapshot: Codable, Sendable {
         let date: Date
         var cpu: Double?
         var memoryPercent: Double?
+        var diskPercent: Double?
     }
+    /// What the chart can show.
+    enum Metric: Sendable { case cpu, memory, disk }
     enum State: String, Codable, Sendable { case loading, ready, stale, unavailable }
     let host: String
     let account: String?
@@ -31,14 +35,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
     var processesPartial = false
     var history: [Point] = []
 
-    var peakCPU: Double? {
-        let now = System.date()
-        let peak = history.filter { $0.date >= now.addingTimeInterval(-Self.historyWindow) && $0.date <= now }.compactMap(\.cpu).filter { $0.isFinite && (0...100).contains($0) }.max()
-        if let peak { return peak }
-        guard let cpu, cpu.isFinite, (0...100).contains(cpu) else { return nil }
-        return cpu
-    }
-
     var diskTotal: UInt64? { volumes?.first?.total }
     var diskFree: UInt64? { volumes?.first?.free }
     var diskUsed: UInt64? {
@@ -55,10 +51,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
     }
     var topCPU: [HostProcess] { Array((processes ?? []).filter { $0.cpu?.isFinite == true }.sorted { ($0.cpu ?? 0, -$0.id) > ($1.cpu ?? 0, -$1.id) }.prefix(5)) }
     var topMemory: [HostProcess] { Array((processes ?? []).sorted { ($0.memory, -$0.id) > ($1.memory, -$1.id) }.prefix(5)) }
-    var uptimeText: String {
-        guard let uptime, uptime.isFinite, uptime >= 0, uptime < Double(Int.max) else { return "uptime unavailable" }
-        return "up \(Int(uptime) / 86400)d \(Int(uptime) / 3600 % 24)h"
-    }
     var statusText: String? {
         switch state {
         case .loading: "Loading stats…"
@@ -67,22 +59,6 @@ struct HostStatisticsSnapshot: Codable, Sendable {
         case .unavailable: "Stats unavailable"
         }
     }
-    /// Use wall time only for the chart's visible window. The counter sampler
-    /// uses remote monotonic time, independently of this presentation clock.
-    func historySegments(memory: Bool, at now: Date) -> [[Point]] {
-        var result: [[Point]] = [], segment: [Point] = []
-        var previous: Date?
-        for point in history where point.date >= now.addingTimeInterval(-Self.historyWindow) && point.date <= now {
-            let value = memory ? point.memoryPercent : point.cpu
-            if value?.isFinite != true || previous.map({ point.date.timeIntervalSince($0) > 6 || point.date < $0 }) == true {
-                if !segment.isEmpty { result.append(segment); segment.removeAll(keepingCapacity: true) }
-            }
-            if value?.isFinite == true { segment.append(point) }
-            previous = point.date
-        }
-        if !segment.isEmpty { result.append(segment) }
-        return result
-    }
 
     /// The chart's bars, oldest first: one per 15 s on a fixed wall-clock grid, so only the newest bar changes as
     /// samples land and the chart steps one bar left every 15 s (bars measured back from `now` slid under their
@@ -90,18 +66,26 @@ struct HostStatisticsSnapshot: Codable, Sendable {
     /// samples at most `hold` apart, takes the later one, as its CPU is that interval's average. The hold covers the
     /// slowest background cadence (StatisticsCadence.background, 60 s while Dispatch is not shown or in Low Power
     /// Mode) plus some drift, so a minute's sampling fills its four bars instead of leaving three of them empty.
-    func historyBars(memory: Bool, at now: Date, count: Int = 60, hold: TimeInterval = 65) -> [Double?] {
+    func historyBars(_ metric: Metric, at now: Date, count: Int = 60, hold: TimeInterval = 65) -> [Double?] {
         StatisticsHistory.bars(history, at: now, window: Self.historyWindow, count: count, hold: hold,
-                               date: { $0.date }, value: { memory ? $0.memoryPercent : $0.cpu })
+                               date: { $0.date }, value: {
+            switch metric {
+            case .cpu: $0.cpu
+            case .memory: $0.memoryPercent
+            case .disk: $0.diskPercent
+            }
+        })
     }
 
     static func gib(_ bytes: UInt64?) -> String {
         guard let bytes else { return "—" }
         return (Double(bytes) / 1_073_741_824).formatted(.number.precision(.fractionLength(0...1)))
     }
-    static func rate(_ value: Double?) -> String {
-        guard let value, value.isFinite, value >= 0 else { return "—" }
-        return String(format: "%.2f", value / 1_000_000)
+}
+
+extension HostStatisticsSnapshot.Point {
+    init(_ recorded: Stats.Recorded) {
+        self.init(date: recorded.date, cpu: recorded.cpu, memoryPercent: recorded.memory, diskPercent: recorded.disk)
     }
 }
 
@@ -142,12 +126,20 @@ final class HostStatisticsStore {
         case .unavailable: break
         }
     }
+    /// Takes in the 15 minutes the host recorded itself. Without an answer the chart keeps what this app saw.
+    func readHistory(_ source: Source) async {
+        switch source {
+        case .local: await local.readHistory()
+        case .ssh(let key): await remote.readHistory(key)
+        case .unavailable: break
+        }
+    }
     func snapshot(_ source: Source, includingHistory: Bool = true) -> HostStatisticsSnapshot {
         switch source {
         case .local:
             let value = local.latest
             var result = HostStatisticsSnapshot(host: System.machine.host, account: nil, remote: false,
-                state: Self.state(local.state), date: value.date)
+                state: local.state, date: value.date)
             if local.state != .loading || !local.history.isEmpty {
                 result.cpu = value.cpuAvailable ? value.cpu : nil; result.cores = value.cpuAvailable ? value.cores : nil; result.load = value.load.isEmpty ? nil : value.load
                 result.memoryUsed = value.memoryAvailable ? value.memoryUsed : nil; result.memoryTotal = value.memoryTotal
@@ -159,12 +151,12 @@ final class HostStatisticsStore {
                 result.volumes = [HostVolume(path: System.home.path, total: value.diskTotal, free: value.diskFree)] + value.volumes
             }
             result.disksStale = local.disksStale
-            if includingHistory { result.history = local.history.map { .init(date: $0.date, cpu: $0.cpuAvailable ? $0.cpu : nil, memoryPercent: $0.memoryAvailable ? $0.memoryPercent : nil) } }
+            if includingHistory { result.history = local.history }
             return result
         case .ssh(let key):
             guard let entry = remote.series[key] else { return .init(host: key.host, account: nil, remote: true, state: .unavailable, date: System.date()) }
             var result = HostStatisticsSnapshot(host: entry.hostname ?? key.host, account: entry.scope.account, remote: true,
-                state: Self.state(entry.state), date: entry.latest?.date ?? System.date())
+                state: entry.state, date: entry.latest?.date ?? System.date())
             if let value = entry.latest {
                 result.cpu = value.cpu; result.cores = value.cores; result.load = value.counters.load
                 result.memoryUsed = value.counters.memoryUsed; result.memoryTotal = value.counters.memoryTotal
@@ -176,13 +168,10 @@ final class HostStatisticsStore {
             }
             result.processes = entry.processes; result.processesPartial = entry.processesPartial
             result.disksStale = entry.disksStale
-            if includingHistory { result.history = entry.history.map { .init(date: $0.date, cpu: $0.cpu, memoryPercent: $0.memoryPercent) } }
+            if includingHistory { result.history = entry.history }
             return result
         case .unavailable(let host):
             return .init(host: host.rawValue, account: nil, remote: true, state: .unavailable, date: System.date())
         }
-    }
-    private static func state(_ value: SSHStatisticsStore.State) -> HostStatisticsSnapshot.State {
-        switch value { case .loading: .loading; case .ready: .ready; case .stale: .stale; case .unavailable: .unavailable }
     }
 }

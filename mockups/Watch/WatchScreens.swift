@@ -341,37 +341,3 @@ struct CornerMock: View {
         .clipped()
     }
 }
-
-// MARK: K8 review sent
-
-/// The phone's post-send state mirrored: "Review sent to claude · 3 comments" as a notification-style card with Undo.
-struct ReviewSentScreen: View {
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-            VStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.added)
-                        Text("Review sent").font(.headline)
-                        Spacer(minLength: 0)
-                    }
-                    HStack(spacing: 5) {
-                        AgentGlyph(kind: "claude", size: 12)
-                        Text("Sidebar theme toggle").font(.footnote).lineLimit(1)
-                    }
-                    Text("3 comments · 2 files").font(.caption2).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                CapsuleButton(title: "Undo", symbol: "arrow.uturn.backward")
-                Text("Sent from your iPhone. Undo for 8 s, then claude reads it.")
-                    .font(.caption2).foregroundStyle(.tertiary).multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 2)
-            }
-            .navigationTitle("Review")
-        }
-    }
-}

@@ -1,7 +1,6 @@
 /tmp/
 /docs/tmp/
 /build/
-/replays/
 /com.apple.DeveloperTools/
 **/xcuserdata/
 .DS_Store
@@ -10,11 +9,14 @@ __pycache__/
 *.py[cod]
 DispatchTests/LocalToolAudit/
 /offline-chat-state/
-/Mobile/Transport/Core/target/
+# Cargo's output and the Rust tests' scratch homes (helper/.cargo/config.toml CARGO_TARGET_DIR, or sub-workspace target/ dirs when run with --manifest-path from the repo root)
+/helper/**/target/
 /Mobile/Transport/.build/
 /Mobile/Transport/.swiftpm/
 /Packages/Dictation/.build/
 /Packages/Dictation/.swiftpm/
+/Packages/DispatchCore/.build/
+/Packages/DispatchCore/.swiftpm/
 
 # Private prompt history and raw conversation captures stay local.
 /docs/STEPS.md
@@ -26,5 +28,6 @@ review/
 /AGENTS.md
 /.claude/
 
-# Dispatch's patch to russh (scripts/vendor-russh.py), despite a global *.patch ignore.
-!/Mobile/Transport/Core/russh.patch
+
+# Recordings live in their own repository (replays/.git)
+/replays/

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 @testable import MobileTransport
+@testable import MobileTransportSupport
 import SSHEngine
 import XCTest
 
@@ -268,6 +269,32 @@ final class SwiftEngineSessionTests: XCTestCase {
 
   // MARK: Logins
 
+  func testSecretLoginsPassTheOriginalBuffersThrough() async throws {
+    let password = SecretBytes(copying: [0x61, 0, 0x62])
+    let reply = SecretBytes(copying: [0, 0x61])
+    let fake = ScriptedSession()
+    fake.login = { _, user, credential throws(SSHError) in
+      XCTAssertEqual(user, "s\0am")
+      switch credential {
+      case .password(let secret):
+        XCTAssertTrue(secret === password)
+      case .keyboardInteractive(let respond):
+        let answers = await respond(.init(name: "", instruction: "", prompts: [.init(text: "Code", echo: false)]))
+        XCTAssertTrue(answers?.first === reply)
+      default: throw .cancelled
+      }
+      return .success
+    }
+    let (session, _) = try await connected(fake)
+    let first = await login { session.authenticate(user: "s\0am", password: password, done: $0) }
+    let second = await login {
+      session.authenticateKeyboardInteractiveSecrets(user: "s\0am", prompt: { _, answer in answer([reply]) }, done: $0)
+    }
+    XCTAssertEqual(first, .success(.loggedIn))
+    XCTAssertEqual(second, .success(.loggedIn))
+    session.close()
+  }
+
   func testPasswordOutcomes() async throws {
     let cases: [(Result<AuthOutcome, SSHError>, Result<EngineAuthOutcome, SSHTransportError>)] = [
       (.success(.success), .success(.loggedIn)),
@@ -327,11 +354,7 @@ final class SwiftEngineSessionTests: XCTestCase {
     // russh's connection.
     let fake = ScriptedSession()
     let (session, _) = try await connected(fake)
-    #if DISPATCH_RUSSH
-    let foreign = try RusshEngine.shared.parseKey(file, passphrase: nil)
-    #else
     let foreign: any EngineKey = ForeignEngineKey()
-    #endif
     let done = LoginResult()
     session.authenticate(user: "sam", key: foreign, direct: false, done: done.done)
     XCTAssertEqual(done.results.value, [.failure(.invalidKey("the key was parsed by another SSH engine"))], "inside the call")
@@ -619,24 +642,22 @@ final class SwiftEngineSessionTests: XCTestCase {
   }
 }
 
-#if !DISPATCH_RUSSH
 /// A key file as another engine would hand it over (a build without russh has no other engine to parse one).
 private final class ForeignEngineKey: EngineKey {
   let algorithm = "ssh-ed25519"
   let publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   let fingerprint = "SHA256:fictional"
 }
-#endif
 
 /// A host key decision given at once.
-private struct Decided: MobileTransport.HostKeyTrust {
+private struct Decided: MobileTransportSupport.HostKeyTrust {
   let decision: HostKeyDecision
   init(_ decision: HostKeyDecision) { self.decision = decision }
   func evaluate(_ key: HostKeyInfo) async -> HostKeyDecision { decision }
 }
 
 /// Asks until cancelled, then rejects.
-private final class Pending: MobileTransport.HostKeyTrust, @unchecked Sendable {
+private final class Pending: MobileTransportSupport.HostKeyTrust, @unchecked Sendable {
   let asked = Watched(false)
   func evaluate(_ key: HostKeyInfo) async -> HostKeyDecision {
     asked.change { $0 = true }

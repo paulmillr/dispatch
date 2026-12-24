@@ -102,7 +102,7 @@ struct ChatPermissionCard: View {
                         if let questions = approval.questions {
                             ForEach(questions.questions) { question in
                                 Text(question.text).foregroundStyle(theme.ink)
-                                Text(approval.answers?[question.text] ?? "No answer sent").foregroundStyle(theme.muted).textSelection(.enabled)
+                                Text(approval.answers?[question.id] ?? "No answer sent").foregroundStyle(theme.muted).textSelection(.enabled)
                             }
                             Button("Open in Terminal", action: openTerminal).buttonStyle(ApprovalButtonStyle())
                         } else { operation }

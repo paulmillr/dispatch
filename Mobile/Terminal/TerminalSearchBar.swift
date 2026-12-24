@@ -4,7 +4,7 @@ import UIKit
 /// The search capsule (T1), in the key capsule's place while the terminal is searched: a glass field (the needle in
 /// the monospaced font, "2 of 3", a clear button), the up and down pair that steps to the older and newer match, and
 /// Done. In the field Return is the next (older) match, ⇧Return the previous, Esc is Done; ⌘G and ⇧⌘G step from the
-/// menu bar. Over the terminal, so dark in either appearance, as the key capsule is.
+/// menu bar. Over the terminal, so on its side, dark or light, as the key capsule is.
 struct TerminalSearchBar: View {
     let controller: TerminalController
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -103,7 +103,7 @@ struct TerminalSearchField: UIViewRepresentable {
                                                                    maximumPointSize: 24)
         field.adjustsFontForContentSizeCategory = true
         field.textColor = .label
-        field.tintColor = UIColor(named: "AccentColor")
+        field.tintColor = UIColor.dispatch("AccentColor")
         field.attributedPlaceholder = NSAttributedString(string: "Search", attributes: [.foregroundColor: UIColor.secondaryLabel])
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
@@ -112,10 +112,8 @@ struct TerminalSearchField: UIViewRepresentable {
         field.smartDashesType = .no
         field.smartInsertDeleteType = .no
         field.inlinePredictionType = .no
-        field.keyboardAppearance = .dark
         field.returnKeyType = .search
         field.enablesReturnKeyAutomatically = false
-        field.overrideUserInterfaceStyle = .dark
         field.accessibilityLabel = "Search terminal"
         #if DEBUG
         // `-DispatchHardwareKeyboard YES` stands in for an attached keyboard: no software keyboard, as the terminal's
@@ -131,6 +129,10 @@ struct TerminalSearchField: UIViewRepresentable {
     }
 
     func updateUIView(_ field: TerminalSearchTextField, context: Context) {
+        // The terminal's side (`TerminalSegmentView`), its keyboard too.
+        let dark = context.environment.colorScheme == .dark
+        field.overrideUserInterfaceStyle = dark ? .dark : .light
+        field.keyboardAppearance = dark ? .dark : .light
         let search = controller.search
         context.coordinator.search = search
         field.step = { [weak search] forward in forward ? search?.next() : search?.previous() }

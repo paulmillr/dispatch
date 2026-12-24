@@ -20,12 +20,22 @@ final class AppUpdater {
         var notes: (UpdateRelease) async throws -> UpdateNotes = { _ in throw CancellationError() }
         /// The running app's version, which a copy that can't update itself (no `context`) compares the feed's with.
         var installedVersion: () -> String? = { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
+        /// The commit a local build came from, "ed384f33" or "ed384f33-dirty" (project.yml, Stamp the build's commit);
+        /// none for a shipped release, whose build number dates its commit, and none unless live.
+        var buildCommit: () -> String? = { nil }
 
         static func live(_ installer: UpdateInstaller = UpdateInstaller()) -> Self {
             Self(context: { try await installer.context() }, latest: { try await installer.latest() },
                  prepare: { try await installer.prepare($0, context: $1, step: $2) }, discard: { await installer.discard($0) },
                  install: { try await installer.install($0) }, sweep: { await installer.sweep() },
-                 notes: { try await installer.notes($0) })
+                 notes: { try await installer.notes($0) }, buildCommit: stampedCommit)
+        }
+
+        /// The stamp in the app's resources, read where About Dispatch and Settings show it.
+        static func stampedCommit() -> String? {
+            let text = (try? String(contentsOf: System.resources.appendingPathComponent("build-commit"), encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text?.isEmpty == false ? text : nil
         }
     }
 
@@ -71,6 +81,8 @@ final class AppUpdater {
 
     /// The running app's version as the updater compares it ("from 0.1.7" in the sheet).
     var installed: String { operations.installedVersion() ?? "" }
+    /// The commit this build came from (`Operations.buildCommit`), shown beside the version.
+    var commit: String? { operations.buildCommit() }
 
     var busy: Bool { cancellable || state == .installing }
     /// Checking, downloading or verifying, which Settings offers to cancel.

@@ -26,45 +26,49 @@ struct MultiplexerHint: View {
     var body: some View {
         let name = sessions.session(hostID)?.host.name ?? "this host"
         List {
-            Section {
-                VStack(spacing: 10) {
-                    Image(systemName: "rectangle.split.3x1")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 84, height: 84)
-                        .background(Color.faintFill, in: Circle())
-                    Text("No tmux or herdr").font(.title2.bold())
-                    Text("Dispatch shows the herdr workspaces or tmux sessions on \(name) as spaces, and keeps them running while your \(MobileDevice.name) is away. Install one of them on \(name), then reconnect.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .listRowBackground(Color.clear)
-            Section {
-                ForEach(Self.herdr) { CommandRow(command: $0) }
-            } header: {
-                Text("herdr")
-            } footer: {
-                Text("Preferred when both are installed. Dispatch is validated with herdr 0.9.5.")
-            }
-            Section {
-                ForEach(Self.tmux) { CommandRow(command: $0) }
-            } header: {
-                Text("tmux")
-            } footer: {
-                Text("tmux 3.7 or newer lets Dispatch check that an agent is ready before it pastes.")
-            }
-            if let session = sessions.session(hostID) {
+            Group {
                 Section {
-                    Button("Reconnect") {
-                        session.disconnect()
-                        session.connectByUser()
+                    VStack(spacing: 10) {
+                        Image(systemName: "rectangle.split.3x1")
+                            .font(.system(size: 34))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 84, height: 84)
+                            .background(Color.faintFill, in: Circle())
+                        Text("No tmux or herdr").font(.title2.bold())
+                        Text("Dispatch shows the herdr workspaces or tmux sessions on \(name) as spaces, and keeps them running while your \(MobileDevice.name) is away. Install one of them on \(name), then reconnect.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.clear)
+                Section {
+                    ForEach(Self.herdr) { CommandRow(command: $0) }
+                } header: {
+                    Text("herdr")
+                } footer: {
+                    Text("Preferred when both are installed. Dispatch is validated with herdr 0.9.5.")
+                }
+                Section {
+                    ForEach(Self.tmux) { CommandRow(command: $0) }
+                } header: {
+                    Text("tmux")
+                } footer: {
+                    Text("tmux 3.7 or newer lets Dispatch check that an agent is ready before it pastes.")
+                }
+                if let session = sessions.session(hostID) {
+                    Section {
+                        Button("Reconnect") {
+                            session.disconnect()
+                            session.connectByUser()
+                        }
                     }
                 }
             }
+            .schemeRows()
         }
+        .schemeForm()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
     }

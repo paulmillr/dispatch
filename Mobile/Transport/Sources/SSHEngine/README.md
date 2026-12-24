@@ -1,14 +1,12 @@
 # SSHEngine
 
-The Swift SSH client engine of Dispatch for iPhone (docs/ios.md, Transport): MobileTransport's engine, the default
-and, unless the app is built with `DISPATCH_RUSSH=1`, the only one; such a build also has russh (`Core/`), the engine of
-earlier versions, as a choice (Settings › Hosts › SSH engine, or `DISPATCH_SSH_ENGINE` in Debug builds). MobileTransport
-runs on it when `SSHTransportEngine.preferred` is `.swift`, as it is unless set otherwise, through its adapter
-(`Sources/MobileTransport/SwiftEngine*.swift`, `Mobile/Transport/README.md`). Security is the goal, not speed or
-features: no package dependencies, Apple's frameworks for the cryptography (CryptoKit; CommonCrypto for AES-CTR and
-key files' AES-CBC; Security for RSA and randomness), written by hand only where they offer nothing (Hand-written
-cryptography, below). This file is the engine's spec; the code in `Wire/`, `Contract/`, `Policy/`, `Limits.swift` and
-`SSHError.swift` is the contract and its doc comments state the invariants.
+The SSH client engine of Dispatch for iPhone (docs/ios.md, Transport), and its only one. MobileTransport runs on it
+through its adapter (`Sources/MobileTransport/SwiftEngine*.swift`, `Mobile/Transport/README.md`). Security is the goal,
+not speed or features: no package dependencies, Apple's frameworks for the cryptography (CryptoKit; CommonCrypto for
+AES-CTR and key files' AES-CBC; Security for RSA and randomness), written by hand only where they offer nothing
+(Hand-written cryptography, below). This file is the engine's spec; the code in `Wire/`, `Contract/`, `Policy/`,
+`Limits.swift` and `SSHError.swift` is the contract, its doc comments state the invariants, and changes to it are
+additive (an error case, a limit).
 
 ## Layers
 
@@ -40,16 +38,15 @@ events and bytes out. No sockets, clocks, tasks, locks or callbacks inside. This
 and fuzzable without a network.
 
 - **The driver** (`ConnectionDriver`, an actor; Swift 6 strict concurrency) is the only owner of a connection's
-  `ClientCore`. Its read loop feeds the stream to `receive` (and stops reading while `readsPaused`: the outbound
-  backlog above twice `Limits.outboundBacklogBytes`), then drains `poll` one event at a time; its write loop writes
+  `ClientCore`. Its read loop feeds the stream to `receive` (and stops reading while `readsPaused`: the outbound backlog
+  above twice `Limits.outboundBacklogBytes`), then drains `poll` one event at a time; its write loop writes
   `takeOutbound()`, one write in flight at a time. It runs the timers the core asks for (`TimerRequest` of a
-  `CoreTimer`: `keepalive`, `rekey`, `directAnswer`; one per kind, `schedule` replaces; keepalive and rekey may fire
-  up to a twentieth of their delay late, at most 1 s, so wake-ups coalesce; one more than 60 s away sleeps in 60 s
-  slices, because a cancelled `Task.sleep` keeps its wake-up job in the runtime until its time, and every connection
-  cancels an hour's rekey timer at its end) and the handshake deadline itself (it
-  spans the TCP connect and pauses while `HostKeyTrust` decides); awaits the trust callback, signers and prompts and
-  feeds their answers back. Once the connection ended it cancels every timer and question, lets the last bytes (a
-  DISCONNECT) leave within 2 s, and closes the stream.
+  `CoreTimer`: `keepalive`, `rekey`, `rekeyDeadline`, `directAnswer`; one per kind, `schedule` replaces; keepalive and
+  rekey may fire up to a twentieth of their delay late, at most 1 s, so wake-ups coalesce; a long timer sleeps in 60 s
+  slices, because a cancelled `Task.sleep` keeps its wake-up job in the runtime until its time) and the handshake
+  deadline itself (it spans the TCP connect and pauses while `HostKeyTrust` decides); awaits the trust callback, signers
+  and prompts and feeds their answers back. Once the connection ended it cancels every timer and question, lets the last
+  bytes (a DISCONNECT) leave within 2 s, and closes the stream.
 - **One event at a time.** `ClientCore` polls the transport with the upper layers' current phase before every packet:
   `poll(service:)` decodes at most one packet and checks it against that phase, because each delivered message can
   change it (SERVICE_ACCEPT, then USERAUTH_SUCCESS, then channel data can arrive in one read).
@@ -89,10 +86,9 @@ and fuzzable without a network.
   names only. The layer that decoded a message wraps it: `InboundMessage.decode` gives
   `ProtocolViolation.malformed(number, error)`; Keys maps it to `SSHError.invalidKey`.
 - `SSHError` (typed throws) from everything else and as a session's end. One case per outcome MobileTransport
-  distinguishes; `dmsCode` names the C ABI's `DMS_*` code of the same outcome, and the adapter
-  (`SwiftEngineErrors.swift`) maps each case to the `SSHTransportError` russh gives for that code (a refused channel
-  open excepted: russh reports it as a protocol error). `ProtocolViolation` enumerates fixed conditions: add cases,
-  never repurpose one.
+  distinguishes; `dmsCode` names a stable `DMS_*` result code of the same outcome, and the adapter
+  (`SwiftEngineErrors.swift`) maps each case to an `SSHTransportError`. `ProtocolViolation` enumerates fixed conditions:
+  add cases, never repurpose one.
 - Key files: `wrongPassphrase`, `unsupported(<KeyFileRefusal>)` for what is refused on purpose (each with a fixed
   text, which the adapter turns into one that says what to do), `invalidKey(<KeyFileProblem>)` for the rest. No text
   comes from the file's bytes.
@@ -140,8 +136,8 @@ UNIMPLEMENTED for it as the answer (checking one is outstanding), and refuses th
 replies with nothing pending are checked by the layer that handles them. An EXT_INFO during authentication immediately
 precedes USERAUTH_SUCCESS (RFC 8308 §2.4): the next message for the upper layers must be that success, anything else
 (a USERAUTH_FAILURE, a banner, another EXT_INFO) ends the connection as unexpected; IGNORE and DEBUG between the two are
-taken, as everywhere outside a strict first exchange. This is stricter than russh: two EXT_INFOs back to back after
-NEWKEYS end the connection at the second.
+taken, as everywhere outside a strict first exchange. Two EXT_INFOs back to back after NEWKEYS end the connection at the
+second.
 
 ## Algorithms and policy
 
@@ -152,27 +148,29 @@ strict key exchange, a connection whose mode in either direction is open to Terr
 `hmac-sha2-256` or `hmac-sha2-512` (encrypt-and-MAC) are not affected and connect (the paper's Table 1, §4.4, and
 terrapin-attack.com, cited in the code). `check` runs at every exchange before the method's first message; the refusal
 names the mode ("chacha20-poly1305@openssh.com needs strict key exchange, which the server did not offer", "aes256-ctr
-with hmac-sha2-256-etm@openssh.com needs …"). The order alone, with no wait for the server's KEXINIT, makes a server
-without strict key exchange land on an allowed mode whenever it has one: AES-GCM, then AES-CTR with the plain MACs,
-ChaCha20-Poly1305 last. So OpenSSH with OpenSSL stays on AES-GCM, Dropbear (no AES-GCM by default, old or new) uses
-AES-CTR with `hmac-sha2-256`, and the hand-written ChaCha20 and Poly1305 run only against a server that offers neither
-AES mode. Offered, in order:
+with hmac-sha2-256-etm@openssh.com needs …"). The default order prefers AES-GCM, then ChaCha20-Poly1305, then AES-CTR.
+For CTR the encrypt-then-MAC variants come first. If the chosen mode requires strict key exchange and the
+server lacks it, the engine refuses the connection even if the server offered a lower-ranked mode.
 
-- Key exchange: `mlkem768x25519-sha256`, `curve25519-sha256`, `curve25519-sha256@libssh.org`,
+- Key exchange: `mlkem768x25519-sha256`, `mlkem1024nistp384-sha384`, `mlkem768nistp256-sha256`,
+  `curve25519-sha256`, `curve25519-sha256@libssh.org`,
   `ecdh-sha2-nistp256`, `-nistp384`, `-nistp521`; the first KEXINIT's list ends with `ext-info-c` and
   `kex-strict-c-v00@openssh.com` (a re-exchange's leaves both out).
-- Host keys: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`, `rsa-sha2-512`, `rsa-sha2-256`.
-- Ciphers: `aes256-gcm@openssh.com`, `aes128-gcm@openssh.com`, `aes256-ctr`, `aes192-ctr`, `aes128-ctr`,
-  `chacha20-poly1305@openssh.com`. MACs, for CTR only: `hmac-sha2-256`, `hmac-sha2-512`,
-  `hmac-sha2-256-etm@openssh.com`, `hmac-sha2-512-etm@openssh.com`. Compression: `none` only.
+- Host keys: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`, `rsa-sha2-512`, `rsa-sha2-256`,
+  `ssh-mldsa87-p384`, `ssh-mldsa-87`, `ssh-mldsa-65`. Appending the new algorithms preserves the choice
+  for previously pinned hosts. User keys use their own algorithm independently of host key preference.
+- Ciphers in order are `aes256-gcm@openssh.com`, `aes128-gcm@openssh.com`, `chacha20-poly1305@openssh.com`,
+  `aes256-ctr`, `aes192-ctr` and `aes128-ctr`.
+- CTR MACs in order are `hmac-sha2-256-etm@openssh.com`, `hmac-sha2-512-etm@openssh.com`, `hmac-sha2-256`
+  and `hmac-sha2-512`. Compression remains `none`.
 - Refused by `Negotiation`: no common algorithm in a category, compression other than `none`, and a server KEXINIT
   with `first_kex_packet_follows`.
 
 Host keys: `HostKey(algorithm:blob:)` validates the blob against the negotiated algorithm (a certificate type is
 refused); the transport verifies the exchange's signature with it before the trust callback sees it. `fingerprint`
 and `openSSH` are what the trust sheet and known-hosts store use. `HostKeyPin.check(algorithm:blob:)` is the rekey
-rule, run on the raw blob before decoding: another algorithm or another blob is `hostKeyChangedAtRekey`, with the
-russh engine's texts; the signature is then verified with the trusted key.
+rule, run on the raw blob before decoding: another algorithm or another blob is `hostKeyChangedAtRekey`; the
+signature is then verified with the trusted key.
 
 ## Hand-written cryptography
 
@@ -180,21 +178,22 @@ Each exists because no Apple framework offers it; each states its constant-time 
 properties of the source (Swift promises nothing about the machine code, and no compiled-code check is made).
 
 - `Primitives/ChaCha20.swift` and `Primitives/Poly1305.swift` (RFC 8439; Poly1305's arithmetic ported from
-  poly1305-donna's 32-bit form, 26-bit limbs, which its author offers as MIT or public domain): `chacha20-poly1305@openssh.com` (`Crypto/ChaChaPoly.swift`, OpenSSH's PROTOCOL.chacha20poly1305: a header
-  key for the length, the original 64-bit nonce layout, Poly1305 over the encrypted length and ciphertext), which
-  CryptoKit's RFC 8439 AEAD is not; and key files encrypted with that cipher. Constant time in the source: add, xor,
-  rotate, masks, no data-dependent branch or index. Tested against RFC 8439's vectors; the original layout against
-  StableLib's streams and libsodium's across the 2^32 counter boundary; Poly1305 against StableLib's vectors and a
-  slow big-integer reference at the reduction's edges; the assembled RFC AEAD against StableLib's and Wycheproof's
-  vectors (`testvectors_v1`, its nonce-size cases refused) and CryptoKit's `ChaChaPoly` (30,000 random cases per
-  run); and the cipher against sshd. The third-party vectors (from noble-ciphers 2.4.0, and Wycheproof's file) are
-  in `Tests/SSHEngineTests/Primitives/Vectors/`, unchanged, with their origins and licences.
+  poly1305-donna's 32-bit form, 26-bit limbs, which its author offers as MIT or public domain):
+  `chacha20-poly1305@openssh.com` (`Crypto/ChaChaPoly.swift`, OpenSSH's PROTOCOL.chacha20poly1305: a header key for the
+  length, the original 64-bit nonce layout, Poly1305 over the encrypted length and ciphertext), which CryptoKit's RFC
+  8439 AEAD is not; and key files encrypted with that cipher. Constant time in the source: add, xor, rotate, masks, no
+  data-dependent branch or index. Tested against RFC 8439's vectors; the original layout against StableLib's streams and
+  libsodium's across the 2^32 counter boundary; Poly1305 against StableLib's vectors and a slow big-integer reference at
+  the reduction's edges; the assembled RFC AEAD against StableLib's and Wycheproof's vectors (`testvectors_v1`, its
+  nonce-size cases refused) and CryptoKit's `ChaChaPoly` (30,000 random cases per run); and the cipher against sshd. The
+  third-party vectors (from noble-ciphers 2.4.0, and Wycheproof's file) are in
+  `Tests/SSHEngineTests/Primitives/Vectors/`, unchanged, with their origins and licences.
 - `Primitives/BcryptPBKDF.swift` and `Primitives/Blowfish.swift` (Swift ports of OpenBSD's `bcrypt_pbkdf.c`, ISC
   license, and of the cipher and key schedules of its libc `blowfish.c`, BSD 3-clause; their notices are in
-  `THIRD_PARTY_NOTICES.md` and `Mobile/ThirdPartyLicenses/SSHEngine/`): the KDF of passphrase-protected `openssh-key-v1` files, run only on a file the user
-  imports, on the device. Not constant time, by design (S-box lookups indexed by key-dependent bytes); never on
-  network data. Rounds bounded by `Limits.keyFileBcryptRounds`. Tested against Eric Young's Blowfish vectors,
-  pyca/bcrypt's `bcrypt_pbkdf` vectors and ssh-keygen as an oracle.
+  `THIRD_PARTY_NOTICES.md` and `Mobile/ThirdPartyLicenses/SSHEngine/`): the KDF of passphrase-protected `openssh-key-v1`
+  files, run only on a file the user imports, on the device. Not constant time, by design (S-box lookups indexed by
+  key-dependent bytes); never on network data. Rounds bounded by `Limits.keyFileBcryptRounds`. Tested against Eric
+  Young's Blowfish vectors, pyca/bcrypt's `bcrypt_pbkdf` vectors and ssh-keygen as an oracle.
 - `Keys/RSAArithmetic.swift`: x mod m by binary long division, for the d mod (p - 1) and d mod (q - 1) that
   Security's PKCS#1 import needs and `openssh-key-v1` does not carry. Only on an imported key file. Trip counts
   depend on the operands' lengths only, the conditional subtraction is a mask; every imported RSA key signs and
@@ -205,61 +204,51 @@ properties of the source (Swift promises nothing about the machine code, and no 
 
 ## Limits
 
-All in `Limits.swift`, each commented. Shared with the russh engine (docs/security.md): packet length 256 KiB checked
-from the length field alone; at most 2 EXT_INFO; a channel whose server announces a maximum packet size of 0 fails to
-open, and the connection ends with it (`peerMinimumPacket`); certificates refused (by name, so no nesting bound). The
-engine's own: name 64 bytes, name-list 8 KiB / 128 names, EXT_INFO 64 extensions of at most 8 KiB each (russh took
-10,000), key exchange values 2 KiB, host and user key blobs and signatures 4 KiB, RSA 2048 to 16384 bits with an
-exponent of at most 8 bytes, version line 255 bytes after at most 64 other lines, keyboard-interactive 32 prompts and 32
-rounds, banners, prompts and DISCONNECT and DEBUG descriptions 16 KiB, channel-open failure descriptions and
-exit-signal messages 1 KiB (`channelMessageBytes`), language tags 256 bytes, 64 channels, 2 MiB window, 32 KiB
-maximum packet, 256 KiB of unsent input per channel, 1 MiB outbound backlog, rekey after 1 GiB, 2^31 packets or an hour,
-direct answer 10 s, a keepalive count of at most 100 (the connection ends when a keepalive falls due with that many
-unanswered); key files 64 KiB, at most 1024 bcrypt rounds, salts of at most 64 bytes.
+All in `Limits.swift`, each commented with its reason; change a bound there and nowhere else. A value the server
+controls is checked against one before it is used or anything is allocated for it. They cover the version exchange,
+packets (256 KiB, checked from the length field alone), names and lists, key exchange values, key and signature blobs,
+RSA sizes, EXT_INFO, display texts, keyboard-interactive prompts and rounds, channels, windows and unsent input, the
+outbound backlog, rekeying (1 GiB, 2^31 packets or an hour), the direct login's answer (10 s), unanswered keepalives and
+key files with their bcrypt rounds. A channel whose server announces a maximum packet size of 0 fails to open, and the
+connection ends with it (`peerMinimumPacket`).
 
 ## Directories
 
-| Directory | Scope |
-| --- | --- |
-| `Wire/`, `Contract/`, `Policy/`, `Limits.swift`, `SSHError.swift` | the contract: codecs, the facade's and the layers' protocols and types, the message and algorithm policies, the limits, the errors; changes are additive (an error case, a limit) |
-| `Primitives/` | ChaCha20, Poly1305, bcrypt_pbkdf and its Blowfish |
-| `Crypto/` | packet protection (AES-GCM, ChaCha20-Poly1305, AES-CTR with HMAC, the plaintext pair), key exchange methods, the exchange hash, key derivation |
-| `Transport/` | version exchange, framing, KEXINIT and negotiation, `ClientTransport` (the `TransportCore`): exchanges, the pin, EXT_INFO, keepalive, rekey |
-| `Keys/` | key files (`KeyFile.parse`: `openssh-key-v1`, passphrase via bcrypt_pbkdf; unencrypted PEM and PKCS#8; armor, DER, the files' ciphers), `FileKey`, fingerprints and `authorized_keys` lines for user keys, external signers (Ed25519 64 bytes, ECDSA r‖s, to signature blobs), RSA through Security, `SSHSignatureVerifier` (host key signatures) |
-| `Auth/`, `Connection/` | userauth and channel state machines against `TransportLink`, tested with `FakeTransportLink` |
-| `Client/` | `ClientCore` (the composed core), `ConnectionDriver`, the facade's implementation (`SSHClient.connector()`, `Session.swift`), Network.framework's `StreamConnector` (`NetworkStream.swift`) |
-
-Tests mirror the directories under `Tests/SSHEngineTests/`, plus `Parity/` (below). `Support/` is shared:
-`MemoryByteStream.pair()` and `MemoryConnector`, `SeededRandom`, `FakeTransportLink`, `Raw` (hand-built encodings),
-`Fixture` (fictional key bytes), `XCTAssertThrows` for typed errors, `ScriptedServer` (an in-memory server built from
-the engine's own transport pieces), `LoopbackServer` (it on a loopback port), `TransportHarness`, `LiveSSHD` (a
-private `/usr/sbin/sshd`).
+The directories are the layers above. `Client/` also holds the facade's implementation (`SSHClient.connector()`,
+`Session.swift`) and Network.framework's `StreamConnector` (`NetworkStream.swift`); `Auth/` and `Connection/` are state
+machines against `TransportLink`, tested with `FakeTransportLink`. Tests mirror the directories under
+`Tests/SSHEngineTests/`, plus `Parity/`, `Interop/` and `Robustness/` (below). `Support/` is shared: the in-memory
+stream and connector, `SeededRandom`, `ScriptedServer` (an in-memory server built from the engine's own transport
+pieces), `LoopbackServer` (it on a loopback port), `LiveSSHD` (a private `/usr/sbin/sshd`), and fictional keys.
 
 ## Notes per layer
 
-- **Transport.** The framer checks `packet_length` against `Limits.packetLength` and the alignment before reading
-  more, and wipes a sealed packet's plaintext when it came from `send(secret:)`. Nothing is decoded while the trust
-  callback decides, and NEWKEYS (ours) leaves only after `answerHostKey(trusted: true)`. Strict key exchange resets
-  both sequence numbers at every NEWKEYS; any wrap ends the connection. A re-exchange offers the same lists, so a
-  different negotiated host key algorithm is reported as a host key change (the pin), not a negotiation failure. Our
-  re-exchanges (limits, the timer) wait for the connection phase (OpenSSH's sshd cannot take a KEXINIT before
-  authentication); one the server starts is taken in any phase. `server-sig-algs`' value is the bare comma list, as
-  OpenSSH sends it. `KeyExchangeOutput.encodedSharedSecret` is K as hashed: mpint for ECDH and X25519, string for
-  mlkem768x25519. Keepalives start with the connection phase (after USERAUTH_SUCCESS; no keepalive timer before
-  it): RFC 4252 §6 makes a message of 80 or more before authentication an error the server must disconnect for, and
-  Dropbear does; russh and OpenSSH's client start them once logged in too. Before the login only the handshake
-  deadline (to the first exchange) and a direct key's answer deadline bound a dead link. An UNIMPLEMENTED naming a
-  keepalive's sequence number answers it. Keepalive timing is the russh engine's and OpenSSH's `ServerAliveCountMax`: a keepalive
-  falls due after each interval of silence, and one falling due while `keepaliveCountMax` are already unanswered ends
-  the connection instead, so a silent server is given up after (count + 1) × interval (60 s at 15 s × 3, up to the
-  timers' tolerance later); any packet resets the count. A keepalive falling due with 100 outstanding (a server that
-  talks but never answers them) ends it too. The identification line may be `SSH-2.0-` or `SSH-1.99-` (RFC 4253
-  §5.1; 1.99 is taken as 2.0); anything else is `.version(.notSSH2)`.
+- **Transport.** The framer checks `packet_length` against `Limits.packetLength` and the alignment before reading more,
+  and wipes a sealed packet's plaintext when it came from `send(secret:)`. Nothing is decoded while the trust callback
+  decides, and NEWKEYS (ours) leaves only after `answerHostKey(trusted: true)`. Strict key exchange resets both sequence
+  numbers at every NEWKEYS; any wrap ends the connection. A re-exchange offers the same lists, so a different negotiated
+  host key algorithm is reported as a host key change (the pin), not a negotiation failure. Our re-exchanges (limits,
+  the timer) wait for the connection phase (OpenSSH's sshd cannot take a KEXINIT before authentication); one the server
+  starts is taken in any phase. `server-sig-algs`' value is the bare comma list, as OpenSSH sends it.
+  `KeyExchangeOutput.encodedSharedSecret` is K as hashed: mpint for ECDH and X25519, string for each RFC 10042 hybrid.
+  Keepalives start with the connection phase (after USERAUTH_SUCCESS; no keepalive timer before it): RFC 4252 §6 makes a
+  message of 80 or more before authentication an error the server must disconnect for, and Dropbear does; OpenSSH's
+  client starts them once logged in too. Each re-exchange has its own `handshakeTimeout` from our KEXINIT through the
+  peer's NEWKEYS, including before login and with keepalives disabled. An UNIMPLEMENTED naming a keepalive's sequence
+  number answers it. Keepalive timing is OpenSSH's `ServerAliveCountMax`: a keepalive falls due after each interval of
+  silence, and one falling due while `keepaliveCountMax` are already unanswered ends the connection instead, so a silent
+  server is given up after (count + 1) × interval (60 s at 15 s × 3, up to the timers' tolerance later). Packets reset
+  the count except IGNORE and DEBUG during a re-exchange. Only one keepalive waits for our NEWKEYS. A keepalive falling
+  due with 100 outstanding (a server that talks but never answers them) ends it too. The identification line may be
+  `SSH-2.0-` or `SSH-1.99-` (RFC 4253 §5.1; 1.99 is taken as 2.0); anything else is `.version(.notSSH2)`.
 - **Keys.** `PublicKeyBlob` decodes and encodes public blobs (the private section of `openssh-key-v1` has its own
   field order, RSA's n before e). Every type the engine signs is in `SignatureAlgorithm`; RSA signs rsa-sha2-512 or
   -256, never ssh-rsa. Key file bytes and passphrases arrive as `SecretBytes`; private fields are read with
   `readSecretString` and `readSecretMPInt` into wiped memory. An external signer's signature is checked against its
-  public key before it is sent.
+  public key before it is sent. Standalone ML-DSA uses draft-sfluhrer-ssh-mldsa-08 with an empty context
+  and RFC 9881 PKCS#8 seed imports. The OpenSSH composite uses draft-ietf-sshm-composite-sigs-01.
+  The ML-DSA component signs the representative with the composite label as context. ECDSA-P384
+  signs the same representative using SHA-384. Both signatures must verify.
 - **Auth.** The phase goes to the policy through `MessagePolicy.ServicePhase`/`UserauthWait` (`ClientCore` passes it
   to `poll`). A direct publickey request sends SERVICE_REQUEST and the signed USERAUTH_REQUEST back to back; for RSA
   it waits until `serverExtensions` is non-nil (the first packet after NEWKEYS, no round trip) to pick the hash.
@@ -289,17 +278,10 @@ files; answering UNIMPLEMENTED; SSH-1.
 cd Mobile/Transport && swift test --scratch-path ../../build/spm --filter SSHEngineTests
 ```
 
-Per directory: the wire codec against hand-built RFC encodings and hostile ones (truncations, lengths past the end or
-the limit, `UInt32.max` counts, non-minimal and negative mpints, invalid names, strict and lenient UTF-8), key and
-signature blobs and their bounds, and deterministic mutation loops (server payloads through every decoder and the
-policy; everything a server sent in a recorded session; userauth messages in each phase: no trap, canonical round
-trips); the policy as a full 256-number table per phase, including the direct-login orders of `Core/tests/hostile.rs`;
-the algorithm policy; the primitives (above); packet protection, key exchange methods, the exchange hash and key
-derivation recomputed from their definitions; the transport against the scripted server (every method, cipher and
-MAC, strict or not, re-exchanges, keepalives, hostile servers); userauth and channels against `FakeTransportLink`
-(exact bytes, flow control, hostile servers); key files built in-process and by `ssh-keygen` (every type, format and
-cipher it writes, hostile files), signatures cross-checked with `ssh-keygen -Y` and openssl; the composed core and
-the driver in memory; host key fingerprint and pin; error codes and texts; the in-memory stream's contract.
+Per directory: hand-built RFC encodings and hostile ones, deterministic mutation loops, the message policy as a full
+256-number table per phase, vectors for the primitives, the transport against the scripted server, userauth and channels
+against `FakeTransportLink`, and key files built in-process and by `ssh-keygen`, with signatures cross-checked by
+`ssh-keygen -Y` and openssl.
 
 Against the macOS `/usr/sbin/sshd` (private instances on loopback, skipped when sshd cannot start):
 `SSHDInteropTests` (every key exchange method, cipher, MAC and host key type, re-exchanges both ways while data
@@ -307,27 +289,22 @@ streams; `SSHENGINE_SSHD_FULL=1` for the full cross product) and `LiveClientTest
 `SSHClient.connector()`: every user key kind, asked and direct, exec and shell, megabytes with slow readers, many
 channels, re-exchanges under load, keepalives, a network cut or frozen by `LoopbackRelay`).
 
-`Robustness/` replays whole sessions into `ClientCore` with seeded corruption: the scripted server's sessions
-(`RobustScenarios`: every key exchange method and cipher family, each MAC with AES-CTR, every login method, exec,
-shells, re-exchanges both ways, keepalives, strict and not) are recorded as what the server sealed, sealed again with
-the payloads changed (bits, length fields, message numbers, cuts, duplicates, drops, moves, messages of other phases)
-or the wire bytes changed (bits, bytes, length fields, insertions, deletions, packets duplicated, dropped, swapped,
-truncation), and each case must end with one `.ended(SSHError)` within bounded steps and buffers, never report a host
-key, an established session or a login unless the recorded exchange verified, act on nothing the integrity check did
-not pass, and show no secret in an error (`SessionReplayTests`' comment has the bounds). 25,000 cases and every fifth
-truncation offset by default; `SSHENGINE_ROBUST_CASES=1000000` is the long mode (every offset too),
-`SSHENGINE_ROBUST_SEED` the master seed, `SSHENGINE_ROBUST_CASE=<seed>` replays one case.
+`Robustness/` replays whole sessions into `ClientCore` with seeded corruption of the sealed payloads or the wire bytes.
+Each case must end with one `.ended(SSHError)` within bounded steps and buffers, never report a host key, an established
+session or a login unless the recorded exchange verified, act on nothing the integrity check did not pass, and show no
+secret in an error (`SessionReplayTests`' comment has the bounds). 25,000 cases and every fifth truncation offset by
+default; `SSHENGINE_ROBUST_CASES=1000000` is the long mode (every offset too), `SSHENGINE_ROBUST_SEED` the master seed,
+`SSHENGINE_ROBUST_CASE=<seed>` replays one case.
 
-`Parity/` drives MobileTransport's public API: `EngineParityTests` restate `Core/tests/engine.rs` against the
-scripted server on a loopback port, on the engine `SSHTransportEngine.preferred` names (this one unless a
-`DISPATCH_RUSSH=1` build names russh with `DISPATCH_SSH_ENGINE=russh`), so both engines pass the same cases; `ScriptedSessionTests` cover what the API cannot reach, chiefly a
-re-exchange the client starts during a session.
+`Parity/` drives MobileTransport's public API against the scripted server on a loopback port; `ScriptedSessionTests`
+cover what the API cannot reach, chiefly a re-exchange the client starts during a session.
 
-`Interop/` runs the build's engines (this one; russh too with `DISPATCH_RUSSH=1`) against Dropbear and OpenSSH,
-current and older releases, in a Linux VM
-(`scripts/ssh-interop-vm.py`, docs/vm_testing.md, "Swift SSH interop servers") and skips without its profile. Against
-servers without strict key exchange (OpenSSH 9.5p1 and 8.9p1 settle on AES-GCM, Dropbear 2022.83 on AES-CTR with
-`hmac-sha2-256`) every case passes; a client constrained to ChaCha20-Poly1305 or CTR-EtM is refused. OpenSSH 7.9p1
+`Interop/` runs the engine against Dropbear and OpenSSH,
+current and older releases, in a Linux VM described by a profile (`build/ssh-interop/profile.json`, or the file
+`SSHENGINE_INTEROP_PROFILE` names; `InteropSupport.swift`), and skips without it (`SSHENGINE_INTEROP_REQUIRED=1` makes
+that a failure). The script that set that VM up and wrote the profile is not in this tree. For servers without
+strict key exchange the expected outcome depends on the chosen mode. AES-GCM is allowed, while ChaCha20-Poly1305
+and CTR-EtM require strict key exchange. OpenSSH 7.9p1
 built without OpenSSL fails its own AES-CTR (it closes the connection after the negotiation; OpenSSH's client gets the
 same), and its ChaCha20-Poly1305 is refused, so the Swift engine cannot use it; the tests record that and the two
 documented Dropbear 2022.83 bugs (`KnownServerBug`) instead of failing.

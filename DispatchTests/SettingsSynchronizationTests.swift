@@ -1,11 +1,13 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import Vision
 import XCTest
+import DispatchWire
 @testable import DispatchApp
 
 @MainActor
-final class SettingsSynchronizationTests: XCTestCase {
+final class SettingsSynchronizationTests: RecordedCase {
     func testHostColorChoicesPersistApplyAndDropUnknownColors() throws {
         let tint = HostTint(hostID: "host-color-fixture:501")
         XCTAssertEqual(tint.machine, HostTint(hostID: "host-color-fixture:0").machine, "Every login on a machine shares its color")
@@ -13,11 +15,11 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(decoded.hostColors, ["a": .blue], "An unknown color drops only that choice")
         XCTAssertEqual(decoded.fontSize, 14)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file), colors = HostColorStore.shared, themes = SidebarThemeStore.shared
         let previous = (colors.choices, colors.persist, themes.current)
-        defer { colors.choices = previous.0; colors.persist = previous.1; themes.current = previous.2 }
+        defer { AppReplay.retire { colors.choices = previous.0; colors.persist = previous.1; themes.current = previous.2 } }
         colors.choices = [:]
         colors.persist = { choices in
             var values = store.values; values.hostColors = choices; try? store.save(values)
@@ -34,13 +36,9 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(NSColor(tint.color).usingColorSpace(.sRGB), automatic)
     }
 
-    /// Settings › Theme › Appearance › Match sidebar to terminal: off by default and saved; on, the sidebar takes the
-    /// scheme's background and its divider the scheme's hairline, but only while the scheme is as dark or light as the
-    /// app (the sidebar's text keeps the app's colors).
+    /// The sidebar takes the scheme's background and its divider the scheme's hairline, always, but only while the
+    /// scheme is as dark or light as the app (the sidebar's text keeps the app's colors).
     func testSidebarFollowsTerminalOnlyWithASchemeOfTheAppsSide() throws {
-        XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).sidebarFollowsTerminal)
-        var preferences = Preferences(); preferences.sidebarFollowsTerminal = true
-        XCTAssertTrue(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences)).sidebarFollowsTerminal)
         let store = ChatThemeStore.shared, themes = SidebarThemeStore.shared
         let previous = (store.current, themes.current)
         defer { store.current = previous.0; themes.current = previous.1 }
@@ -49,17 +47,13 @@ final class SettingsSynchronizationTests: XCTestCase {
         scheme.terminal = Color(red: 0.18, green: 0.2, blue: 0.25); scheme.hairline = Color(red: 0.3, green: 0.32, blue: 0.37)
         scheme.isDark = true
         store.current = scheme
-        XCTAssertEqual(SidebarFill.color(preferences), scheme.terminal)
-        XCTAssertEqual(SidebarFill.divider(preferences), scheme.hairline)
+        XCTAssertEqual(SidebarFill.color, scheme.terminal)
+        XCTAssertEqual(SidebarFill.divider, scheme.hairline)
         // A light scheme under the dark app: the sidebar keeps its own fill and divider.
         scheme.isDark = false
         store.current = scheme
-        XCTAssertNil(SidebarFill.color(preferences))
-        XCTAssertEqual(SidebarFill.divider(preferences), Chrome.palette.sidebarDivider)
-        preferences.sidebarFollowsTerminal = false
-        scheme.isDark = true
-        store.current = scheme
-        XCTAssertNil(SidebarFill.color(preferences))
+        XCTAssertNil(SidebarFill.color)
+        XCTAssertEqual(SidebarFill.divider, Chrome.palette.sidebarDivider)
     }
 
     /// Settings › Theme › Appearance › Color-code remote hosts: on by default; off keeps remote chrome but draws it without hue.
@@ -70,7 +64,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertFalse(decoded.showHostColors)
         let colors = HostColorStore.shared, themes = SidebarThemeStore.shared
         let previous = (colors.enabled, themes.current)
-        defer { colors.enabled = previous.0; themes.current = previous.1 }
+        defer { AppReplay.retire { colors.enabled = previous.0; themes.current = previous.1 } }
         themes.current = .dark
         let tint = HostTint(hostID: "host-colors-off-fixture").showing(.red)
         colors.enabled = true
@@ -90,8 +84,8 @@ final class SettingsSynchronizationTests: XCTestCase {
     /// moved aside by the first save instead of being written over.
     func testSettingsThatFailToLoadAreNeverWrittenOver() throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try System.directory(directory)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent("settings.json")
         let unmounted = directory.appendingPathComponent("unmounted-drive").path
         var saved = Preferences()
@@ -129,19 +123,19 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(unreadable.values, Preferences())
         XCTAssertNotNil(unreadable.error)
         XCTAssertFalse(LocalAgentsConsent.shouldAsk(unreadable), "The setup sheet does not ask over unreadable settings")
-        XCTAssertEqual(try System.read(file), broken, "Loading changes nothing")
+        XCTAssertEqual(try Data(contentsOf: file), broken, "Loading changes nothing")
         var fresh = unreadable.values
         fresh.fontSize = 16
         try unreadable.save(fresh)
         XCTAssertFalse(unreadable.unreadable)
-        let kept = try System.list(directory).filter { $0.hasPrefix("settings.unreadable-") && $0.hasSuffix(".json") }
+        let kept = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("settings.unreadable-") && $0.hasSuffix(".json") }
         XCTAssertEqual(kept.count, 1)
-        XCTAssertEqual(try System.read(directory.appendingPathComponent(kept[0])), broken, "The unreadable file is kept as it was")
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(kept[0])), broken, "The unreadable file is kept as it was")
         XCTAssertEqual(unreadable.error, "Settings that could not be read are kept in \(directory.appendingPathComponent(kept[0]).path).")
         XCTAssertEqual(SettingsStore(file: file).values.fontSize, 16)
         try unreadable.save(fresh)
         XCTAssertNil(unreadable.error)
-        XCTAssertEqual(try System.list(directory).filter { $0.hasPrefix("settings.unreadable-") }.count, 1, "Only that file is moved aside")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("settings.unreadable-") }.count, 1, "Only that file is moved aside")
     }
 
     func testKeyGroupsDefaultsPersistenceAndValidation() throws {
@@ -158,7 +152,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(clashing.keyGroups, KeyGroups())
         XCTAssertEqual(clashing.fontSize, 14)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var preferences = Preferences()
@@ -194,7 +188,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let tint = HostTint(hostID: "remote-highlight-fixture")
         let preview = NSHostingView(rootView: RemoteTabHighlightPreview(highlight: .fade, tint: tint))
         window.contentView = preview; window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         func pixel(_ bitmap: NSBitmapImageRep, y: CGFloat) throws -> NSColor {
             try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: Int(y * CGFloat(bitmap.pixelsHigh) / 160))?.usingColorSpace(.sRGB))
         }
@@ -244,7 +238,7 @@ final class SettingsSynchronizationTests: XCTestCase {
     func testColorblindHostAndChangeColorsStayApartAndReadable() {
         let store = SidebarThemeStore.shared, colors = HostColorStore.shared, chat = ChatThemeStore.shared
         let previous = (store.current, colors.vision, colors.enabled, chat.current)
-        defer { store.current = previous.0; colors.vision = previous.1; colors.enabled = previous.2; chat.current = previous.3 }
+        defer { AppReplay.retire { store.current = previous.0; colors.vision = previous.1; colors.enabled = previous.2; chat.current = previous.3 } }
         colors.enabled = true
         func srgb(_ color: Color, over ground: Color) -> ThemeColor {
             let fill = NSColor(color).usingColorSpace(.sRGB)!, base = NSColor(ground).usingColorSpace(.sRGB)!
@@ -301,7 +295,7 @@ final class SettingsSynchronizationTests: XCTestCase {
     /// listed hues stay far enough apart to tell apart, and automatic hosts get the listed swatches.
     func testHostColorsAreEvenAndReadableInEveryTheme() {
         let store = SidebarThemeStore.shared, original = store.current
-        defer { store.current = original }
+        defer { AppReplay.retire { store.current = original } }
         func rgb(_ color: Color, over ground: Color) -> [Double] {
             let fill = NSColor(color).usingColorSpace(.sRGB)!, base = NSColor(ground).usingColorSpace(.sRGB)!
             let a = fill.alphaComponent
@@ -369,55 +363,28 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Set(tints.prefix(72).map(\.automatic)).count, HostColor.allCases.count * 3 / 4)
     }
 
-    func testLargeSidebarItemsPersistWithoutChangingContentFont() throws {
-        let legacy = try JSONDecoder().decode(Preferences.self, from: Data("{\"fontSize\":16}".utf8))
-        XCTAssertEqual(legacy.sidebarStyle, .icons, "The host picker's rows are the default")
-        XCTAssertEqual(legacy.sidebarFontSize, 15.5, "Icons names follow the content font, half a point smaller")
-        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("settings.json")
-        let store = SettingsStore(file: file)
-        var preferences = legacy
-        preferences.largeSidebarItems = false
-        try store.save(preferences)
-        let restored = SettingsStore(file: file).values
-        XCTAssertEqual(restored, preferences)
-        XCTAssertEqual(restored.sidebarFontSize, 15, "Compact text follows the content font a point smaller")
-        XCTAssertEqual(restored.fontSize, 16)
-        preferences.largeSidebarItems = true
-        try store.save(preferences)
-        XCTAssertEqual(SettingsStore(file: file).values.sidebarFontSize, 17.5)
-    }
-
-    /// Only the current sidebar style is read; a removed switch or unknown style keeps the default.
-    /// A chosen style and the separate branch setting round-trip.
-    func testSidebarStyleIgnoresRemovedSwitchAndRoundTrips() throws {
+    /// The sidebar has one style: a saved `sidebarStyle` (Settings' removed Space size) or the older `largeSidebarItems`
+    /// is ignored and never written back.
+    func testRemovedSidebarStyleIsIgnoredAndNotWritten() throws {
         func decode(_ json: String) throws -> Preferences { try JSONDecoder().decode(Preferences.self, from: Data(json.utf8)) }
-        XCTAssertEqual(try decode("{}").sidebarStyle, .icons, "The host picker's rows are the default")
-        XCTAssertEqual(try decode(#"{"largeSidebarItems":false}"#).sidebarStyle, .icons, "The removed switch is ignored")
-        XCTAssertEqual(try decode(#"{"largeSidebarItems":true}"#).sidebarStyle, .icons, "Large was the old default every save wrote")
-        XCTAssertEqual(try decode(#"{"sidebarStyle":"large"}"#).sidebarStyle, .large)
-        XCTAssertFalse(try decode(#"{"largeSidebarItems":true}"#).showGitBranches, "The removed switch is ignored")
-        XCTAssertEqual(try decode(#"{"sidebarStyle":"icons","largeSidebarItems":false}"#).sidebarStyle, .icons)
-        XCTAssertEqual(try decode(#"{"sidebarStyle":"unknown"}"#).sidebarStyle, .icons)
-        var preferences = try decode("{}")
-        preferences.sidebarStyle = .icons
+        for json in [#"{"sidebarStyle":"large"}"#, #"{"sidebarStyle":"compact"}"#, #"{"largeSidebarItems":false}"#] {
+            XCTAssertEqual(try decode(json), try decode("{}"), json)
+        }
+        XCTAssertEqual(try decode(#"{"largeSidebarItems":true}"#), try decode("{}"), "The removed switch is ignored")
+        var preferences = try decode(#"{"sidebarStyle":"compact","largeSidebarItems":false}"#)
         let json = String(decoding: try JSONEncoder().encode(preferences), as: UTF8.self)
-        XCTAssertTrue(json.contains(#""sidebarStyle":"icons""#))
-        XCTAssertFalse(json.contains("largeSidebarItems"), "One stored choice, not two")
+        XCTAssertFalse(json.contains("sidebarStyle"), json)
+        XCTAssertFalse(json.contains("largeSidebarItems"), json)
         XCTAssertEqual(try decode(json), preferences)
-        // The host picker's rows at the 14-point default: the sidebar font, a 25-point icon disc in a 33-point row
+        // The rows at the 14-point default: the sidebar font, a 25-point icon disc in a 33-point row
         // (22 and 30 at the 12.5 design base), rows 2 points apart.
         let metrics = preferences.sidebarMetrics
-        XCTAssertTrue(metrics.icons)
         XCTAssertEqual(metrics.nameSize, 13.5)
         XCTAssertEqual(metrics.discSize, 25)
         XCTAssertEqual(metrics.rowHeight, 33)
         XCTAssertEqual(metrics.rowSpacing, 2)
         preferences.fontSize = 20
-        XCTAssertEqual(preferences.sidebarMetrics.discSize, 35, "The disc grows with the font like the large tiles")
-        preferences.largeSidebarItems = false
-        XCTAssertEqual(preferences.sidebarStyle, .compact)
+        XCTAssertEqual(preferences.sidebarMetrics.discSize, 35, "The disc grows with the font")
     }
 
     /// With Liquid Glass, the sidebar is AppKit's own sidebar glass, as in Finder and Mail, in a column flush with the
@@ -452,6 +419,12 @@ final class SettingsSynchronizationTests: XCTestCase {
         let originalGlass = LiquidGlassStore.shared.enabled
         defer { LiquidGlassStore.shared.enabled = originalGlass }
         LiquidGlassStore.shared.enabled = true
+        // The sidebar matches a scheme of the app's side (`SidebarFill`); a light scheme under the dark app leaves it
+        // AppKit's glass, which this measures.
+        let originalScheme = ChatThemeStore.shared.current
+        defer { ChatThemeStore.shared.current = originalScheme }
+        var light = originalScheme; light.isDark = false
+        ChatThemeStore.shared.current = light
         let root = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
@@ -473,13 +446,13 @@ final class SettingsSynchronizationTests: XCTestCase {
         return (try brightness(x: bitmap.pixelsWide / 2), try brightness(x: Int(SpaceSidebar.glassInset / 2 * scale)))
     }
 
-    /// The icons style draws spaces as the host picker does, in both orders, flat and glass alike: its rows (30 points at
+    /// The icons style draws spaces in both orders, flat and glass alike: its rows (30 points at
     /// the 12.5 design base) 2 points apart, each led by its host's icon, and tree groups without the indent and rule of the other styles.
     func testIconsSidebarMatchesHostPickerRows() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let workspace = controller.workspace
         workspace.newLocalSpace()
@@ -502,9 +475,9 @@ final class SettingsSynchronizationTests: XCTestCase {
         let root = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         func rows() -> [CGRect] {
             PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
                 .filter { if case .space = $0.configuration.item { return true }; return false }
@@ -515,7 +488,6 @@ final class SettingsSynchronizationTests: XCTestCase {
             var flatStart: CGFloat?
             for order: SpaceOrder in [.flat, .tree] {
                 controller.settings.values.spaceOrder = order
-                controller.settings.values.sidebarStyle = .icons
                 var diagnostic = ""
                 try await TestSupport.eventually(diagnostic: diagnostic) {
                     root.layoutSubtreeIfNeeded()
@@ -539,30 +511,28 @@ final class SettingsSynchronizationTests: XCTestCase {
                                                               in: "sidebar-validation")
             }
         }
-        // Host icons grow with the font in every style: captured at a large size for review.
+        // Host icons grow with the font: captured at a large size for review.
         controller.settings.values.fontSize = 20
-        defer { controller.settings.values.fontSize = Preferences().fontSize }
-        for style in SidebarStyle.allCases {
-            controller.settings.values.sidebarStyle = style
-            for order: SpaceOrder in [.flat, .tree] {
-                controller.settings.values.spaceOrder = order
-                let rowHeight = controller.settings.values.sidebarMetrics.rowHeight
-                try await TestSupport.eventually {
-                    root.layoutSubtreeIfNeeded()
-                    let frames = rows()
-                    return frames.count == 3 && frames.allSatisfy { $0.height >= rowHeight - 1 }
-                }
-                _ = try await PresentationTestSupport.capture(window, named: "host-icons-20-\(style.rawValue)-\(order.rawValue)",
-                                                              in: "sidebar-validation")
+        defer { AppReplay.retire { controller.settings.values.fontSize = Preferences().fontSize } }
+        for order: SpaceOrder in [.flat, .tree] {
+            controller.settings.values.spaceOrder = order
+            let rowHeight = controller.settings.values.sidebarMetrics.rowHeight
+            try await TestSupport.eventually {
+                root.layoutSubtreeIfNeeded()
+                let frames = rows()
+                return frames.count == 3 && frames.allSatisfy { $0.height >= rowHeight - 1 }
             }
+            _ = try await PresentationTestSupport.capture(window, named: "host-icons-20-\(order.rawValue)", in: "sidebar-validation")
         }
     }
 
-    func testLargeSidebarRowsResizeLiveInBothLayouts() async throws {
+    /// The sidebar's rows keep their height while a terminal connects (its spinner takes the activity's slot), and
+    /// "+ space" and "+ local" share one row as wide as the rows', in flat and tree order, flat and on glass.
+    func testSidebarRowsKeepTheirHeightAndNewSpaceFitsInBothLayouts() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let controller = AppDelegate(settings: SettingsStore(file: directory.appendingPathComponent("settings.json")))
         let workspace = controller.workspace
         workspace.newLocalSpace()
@@ -578,7 +548,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         workspace.spaces.append(remote)
         let pending = TerminalRuntime.shared.chat.session(for: terminal)
         pending.approvals = [PendingApproval(key: "sidebar-size", operation: "Run tests?") { _ in }]
-        defer { TerminalRuntime.shared.chat.close(terminal) }
+        defer { AppReplay.retire { TerminalRuntime.shared.chat.close(terminal) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 740),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -586,127 +556,172 @@ final class SettingsSynchronizationTests: XCTestCase {
         let root = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.contentView = root
         window.makeKeyAndOrderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         // New Space is "+ space" and "+ local" under the list in either order, as tall as the glass track (28 points at
         // the 12.5 design base).
         let trackHeight = StripTab.glassTrackHeight(AppTypography(contentSize: controller.settings.values.fontSize))
+        let height = controller.settings.values.sidebarMetrics.rowHeight
+        func spaceRows() -> [ReorderTrackingView] {
+            PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
+                .filter { if case .space = $0.configuration.item { return true }; return false }
+        }
         for glass in [false] + (LiquidGlassStore.supported ? [true] : []) {
             LiquidGlassStore.shared.enabled = glass
             for order: SpaceOrder in [.flat, .tree] {
                 controller.settings.values.spaceOrder = order
-                for large in [false, true, false] {
-                    controller.settings.values.largeSidebarItems = large
-                    // Large's cards are one height in either order: the host sits in their details line. Heights follow
-                    // the content size (21 and 58 points at the 12.5 design base).
-                    let metrics = controller.settings.values.sidebarMetrics(glass: glass)
-                    let heights = [metrics.rowHeight, metrics.rowHeight]
-                    var layoutDiagnostic = ""
-                    try await TestSupport.eventually(diagnostic: layoutDiagnostic) {
-                        let rows = PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
-                            .filter { if case .space = $0.configuration.item { return true }; return false }
-                        layoutDiagnostic = "glass=\(glass), order=\(order), large=\(large), rows=\(rows.map { $0.bounds.height })"
-                            + ", buttons=\(PresentationTestSupport.views(of: NewSpaceNativeButton.self, in: root).map { $0.bounds.height })"
-                        guard rows.count == 2 && zip(rows.map { $0.bounds.height }.sorted(), heights).allSatisfy({ abs($0 - $1) < 1 }) else { return false }
-                        if large {
-                            let buttons = PresentationTestSupport.views(of: NewSpaceNativeButton.self, in: root)
-                                .filter { !$0.isHiddenOrHasHiddenAncestor }
-                                // A chip's + shows only under the pointer (headingPlus), wherever the pointer rests, and
-                                // is smaller than the list's.
-                                .filter { abs($0.bounds.height - trackHeight) < 1 }
-                            guard buttons.count == 2, Set(buttons.map { $0.accessibilityIdentifier() })
-                                    == ["sidebar-new-space", "host-new-space-local"] else { return false }
-                            if order == .tree {
-                                let hosts = PresentationTestSupport.views(of: HostSecondaryClickView.self, in: root)
-                                    .filter { !$0.isHiddenOrHasHiddenAncestor && abs($0.bounds.height - metrics.headerHeight) < 1 }
-                                guard hosts.count == 2 else { return false }
-                            }
-                        }
-                        return true
-                    }
-                    if large {
-                        let localTerminal = try XCTUnwrap(workspace.spaces.first?.tabs.first?.surfaceIDs.first)
-                        for connecting in [true, false] {
-                            if connecting { workspace.hostMoveMotion.connecting.insert(localTerminal) }
-                            else { workspace.hostMoveMotion.connecting.remove(localTerminal) }
-                            // Let the spinner mount/unmount before checking its layout.
-                            try await Task.sleep(for: .milliseconds(100))
-                            let rows = PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
-                                .filter { if case .space = $0.configuration.item { return true }; return false }
-                            XCTAssertEqual(rows.count, 2)
-                            XCTAssertTrue(zip(rows.map { $0.bounds.height }.sorted(), heights).allSatisfy { abs($0 - $1) < 1 },
-                                          "Loading must use the same status slot without resizing \(order) tiles")
-                            if connecting {
-                                _ = try await PresentationTestSupport.capture(window, named: "large-sidebar-loading-" + order.rawValue, in: "sidebar-validation")
-                            }
-                        }
-                        let snapshot = try await PresentationTestSupport.capture(window, named: "large-sidebar-\(glass ? "glass" : "flat")-" + order.rawValue, in: "sidebar-validation")
-                        if order == .tree { XCTAssertTrue(try snapshot.text().contains("LOCAL"), "The local host's chip") }
-                        if order == .flat {
-                            XCTAssertTrue(try snapshot.text().lowercased().contains("fixture"), "The remote card names its host")
-                            for width: CGFloat in [264, 220, 200] {
-                                window.setContentSize(NSSize(width: width, height: 740))
-                                var frames: [NSRect] = []
-                                try await TestSupport.eventually(diagnostic: "New-space buttons at \(width): \(frames)") {
-                                    root.layoutSubtreeIfNeeded()
-                                    let buttons = PresentationTestSupport.views(of: NewSpaceNativeButton.self, in: root)
-                                        .filter { !$0.isHiddenOrHasHiddenAncestor }
-                                    frames = buttons.map { $0.convert($0.bounds, to: root) }.sorted { $0.minX < $1.minX }
-                                    let cards = PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
-                                        .filter { if case .space = $0.configuration.item { return true }; return false }
-                                        .map { $0.convert($0.bounds, to: root) }
-                                    guard buttons.count == 2, let card = cards.first else { return false }
-                                    // "+ space" and "+ local" on one row, splitting the cards' width between them.
-                                    return frames.allSatisfy { abs($0.height - trackHeight) < 1 } && abs(frames[0].midY - frames[1].midY) < 1
-                                        && abs(frames[0].width - frames[1].width) < 1
-                                        && abs(frames[0].minX - card.minX) < 1 && abs(frames[1].maxX - card.maxX) < 1
-                                }
-                                _ = try await PresentationTestSupport.capture(window, named: "large-sidebar-flat-\(Int(width))", in: "sidebar-validation")
-                            }
-                            window.setContentSize(NSSize(width: 300, height: 740))
-                        } else {
-                            workspace.selectSpace(remote.id)
-                            try await Task.sleep(for: .milliseconds(300))
-                            _ = try await PresentationTestSupport.capture(window, named: "large-sidebar-\(glass ? "glass" : "flat")-tree-remote-selected", in: "sidebar-validation")
-                        }
-                    } else {
-                        _ = try await PresentationTestSupport.capture(window, named: "small-sidebar-" + order.rawValue, in: "sidebar-validation")
+                var layoutDiagnostic = ""
+                try await TestSupport.eventually(diagnostic: layoutDiagnostic) {
+                    let rows = spaceRows()
+                    let buttons = PresentationTestSupport.views(of: NewSpaceNativeButton.self, in: root)
+                        .filter { !$0.isHiddenOrHasHiddenAncestor }
+                        // A heading's + shows only under the pointer (headingPlus), and is smaller than the list's.
+                        .filter { abs($0.bounds.height - trackHeight) < 1 }
+                    layoutDiagnostic = "glass=\(glass), order=\(order), rows=\(rows.map { $0.bounds.height })"
+                        + ", buttons=\(buttons.map { $0.bounds.height })"
+                    return rows.count == 2 && rows.allSatisfy { abs($0.bounds.height - height) < 1 } && buttons.count == 2
+                        && Set(buttons.map { $0.accessibilityIdentifier() }) == ["sidebar-new-space", "host-new-space-local"]
+                }
+                let localTerminal = try XCTUnwrap(workspace.spaces.first?.tabs.first?.surfaceIDs.first)
+                for connecting in [true, false] {
+                    if connecting { workspace.hostMoveMotion.connecting.insert(localTerminal) }
+                    else { workspace.hostMoveMotion.connecting.remove(localTerminal) }
+                    // Let the spinner mount/unmount before checking its layout.
+                    try await Task.sleep(for: .milliseconds(100))
+                    let rows = spaceRows()
+                    XCTAssertEqual(rows.count, 2)
+                    XCTAssertTrue(rows.allSatisfy { abs($0.bounds.height - height) < 1 },
+                                  "Loading must use the same status slot without resizing \(order) rows")
+                    if connecting {
+                        _ = try await PresentationTestSupport.capture(window, named: "sidebar-loading-\(glass ? "glass" : "flat")-" + order.rawValue,
+                                                                      in: "sidebar-validation")
                     }
                 }
+                let snapshot = try await PresentationTestSupport.capture(window, named: "sidebar-\(glass ? "glass" : "flat")-" + order.rawValue, in: "sidebar-validation")
+                if order == .tree { XCTAssertTrue(try snapshot.text().contains("LOCAL"), "The local host's heading") }
+                guard order == .flat else { continue }
+                for width: CGFloat in [264, 220, 200] {
+                    window.setContentSize(NSSize(width: width, height: 740))
+                    var frames: [NSRect] = []
+                    try await TestSupport.eventually(diagnostic: "New-space buttons at \(width): \(frames)") {
+                        root.layoutSubtreeIfNeeded()
+                        let buttons = PresentationTestSupport.views(of: NewSpaceNativeButton.self, in: root)
+                            .filter { !$0.isHiddenOrHasHiddenAncestor }
+                        frames = buttons.map { $0.convert($0.bounds, to: root) }.sorted { $0.minX < $1.minX }
+                        guard buttons.count == 2, let row = spaceRows().first?.convert(spaceRows()[0].bounds, to: root) else { return false }
+                        // "+ space" and "+ local" on one row, splitting the rows' width between them.
+                        return frames.allSatisfy { abs($0.height - trackHeight) < 1 } && abs(frames[0].midY - frames[1].midY) < 1
+                            && abs(frames[0].width - frames[1].width) < 1
+                            && abs(frames[0].minX - row.minX) < 1 && abs(frames[1].maxX - row.maxX) < 1
+                    }
+                    _ = try await PresentationTestSupport.capture(window, named: "sidebar-flat-\(Int(width))", in: "sidebar-validation")
+                }
+                window.setContentSize(NSSize(width: 300, height: 740))
             }
         }
     }
 
-    func testOutputWindowDefaultOffAndPersistExplicitChoice() throws {
-        XCTAssertFalse(Preferences().outputWindow)
-        XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).outputWindow)
-        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("settings.json"), store = SettingsStore(file: file)
-        var preferences = Preferences()
-        preferences.outputWindow = true
-        try store.save(preferences)
-        XCTAssertTrue(SettingsStore(file: file).values.outputWindow)
-        try store.save(Preferences())
-        XCTAssertFalse(SettingsStore(file: file).values.outputWindow)
+    /// The setting each helper takes (AppHelper.Settings: Low Power Mode as local.power): off by default, so a helper that
+    /// starts hears nothing of it and recorded sessions are unchanged; then each change, back to off too.
+    func testHelperSettingsAreSaidOnlyOffTheirDefaultThenOnEveryChange() {
+        let off = AppHelper.Settings(), low = AppHelper.Settings(lowPower: true)
+        XCTAssertEqual(off, AppHelper.Settings(lowPower: false))
+        XCTAssertEqual(AppHelper.telling(off, off), [], "a helper started with the defaults hears nothing")
+        XCTAssertEqual(AppHelper.telling(off, low), [.local(.power(Api.LocalPowerParams(enabled: true)))])
+        XCTAssertEqual(AppHelper.telling(low, low), [])
+        XCTAssertEqual(AppHelper.telling(low, off), [.local(.power(Api.LocalPowerParams(enabled: false)))])
     }
 
-    func testModelSlidersDefaultOffAndPersistExplicitChoice() throws {
-        XCTAssertFalse(Preferences().modelTracks)
-        XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).modelTracks)
-        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("settings.json"), store = SettingsStore(file: file)
+    /// Settings removed since (Slow connection mode, Model sliders, branch names) are ignored in a saved file and not
+    /// written back.
+    func testRemovedSettingsAreIgnoredAndNotWritten() throws {
+        let saved = Data(#"{"outputWindow":true,"modelTracks":true,"showGitBranches":true,"tabsOnly":true}"#.utf8)
+        let preferences = try JSONDecoder().decode(Preferences.self, from: saved)
+        XCTAssertTrue(preferences.verticalTabs, "the rest of the file is read")
+        let json = String(decoding: try JSONEncoder().encode(preferences), as: UTF8.self)
+        for key in ["outputWindow", "modelTracks", "showGitBranches"] { XCTAssertFalse(json.contains(key), key) }
+    }
+
+    /// Spec "Server over server": the saved idle-session choice reaches a newly launched helper, including
+    /// removing an inherited value when unset. Exercise the actual Settings menu and reload the saved file; the
+    /// real window and compositor screenshots also expose its restart note without touching account preferences.
+    func testMoshServerNetworkTimeoutSettingGoesToTheHelperLaunchEnvironment() async throws {
+        XCTAssertNil(Preferences().moshServerNetworkTimeout)
         var preferences = Preferences()
-        preferences.modelTracks = true
-        try store.save(preferences)
-        XCTAssertTrue(SettingsStore(file: file).values.modelTracks)
+        preferences.moshServerNetworkTimeout = 3600
+        let saved = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
+        XCTAssertEqual(saved.moshServerNetworkTimeout, 3600)
+        var environment = ["MOSH_SERVER_NETWORK_TMOUT": "5", "PATH": "/usr/bin"]
+        AppHelper.launchEnvironment(&environment, AppHelper.Settings(moshServerNetworkTimeout: saved.moshServerNetworkTimeout))
+        XCTAssertEqual(environment, ["MOSH_SERVER_NETWORK_TMOUT": "3600", "PATH": "/usr/bin"])
+        guard environment["MOSH_SERVER_NETWORK_TMOUT"] == "3600" else { return }
+        AppHelper.launchEnvironment(&environment, AppHelper.Settings())
+        XCTAssertEqual(environment, ["PATH": "/usr/bin"])
+
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let restoreRuntime = TestSupport.preserveRuntime()
+        let helperSettings = AppHelper.currentSettings, hostColorPersistence = HostColorStore.shared.persist
+        defer { AppReplay.retire {
+            restoreRuntime()
+            AppHelper.set { $0 = helperSettings }
+            HostColorStore.shared.persist = hostColorPersistence
+        } }
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let file = directory.appendingPathComponent("settings.json"), store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
+        let controller = AppDelegate(settings: store)
+        let existing = Set(NSApp.windows.map(\.windowNumber))
+        controller.showSettings()
+        let window = try XCTUnwrap(NSApp.windows.first { !existing.contains($0.windowNumber) && $0.title == "Settings" })
+        defer { AppReplay.retire { window.close(); window.contentView = nil }; withExtendedLifetime(controller) {} }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let root = try XCTUnwrap(window.contentView)
+        try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames(label: "Features", in: window).isEmpty }
+        let features = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(label: "Features", in: window).first)
+        try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: features.midX, y: features.midY))
+        _ = try await PresentationTestSupport.capture(window, named: "features-before-options", in: "settings-validation")
+        // SwiftUI inherits the card identifier; identify its Options button by label within that card.
+        try await TestSupport.eventually { !PresentationTestSupport.accessibilityFrames("settings-remote-helper", label: "Options", in: window).isEmpty }
+        let fold = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("settings-remote-helper", label: "Options", in: window).first)
+        try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: fold.midX, y: fold.midY))
+        _ = try await PresentationTestSupport.capture(window, named: "remote-helper-options", in: "settings-validation")
+        var popup: NSPopUpButton?
+        try await TestSupport.eventually {
+            root.layoutSubtreeIfNeeded()
+            popup = PresentationTestSupport.views(of: NSPopUpButton.self, in: root).first {
+                $0.accessibilityIdentifier() == "settings-dropdown-Idle UDP session"
+            }
+            if popup == nil { print("Timeout popup lookup:", PresentationTestSupport.views(of: NSPopUpButton.self, in: root).map { ($0.titleOfSelectedItem ?? "nil", $0.accessibilityIdentifier() ?? "nil") }) }
+            return popup != nil
+        }
+        let menu = try XCTUnwrap(popup)
+        menu.scrollToVisible(menu.bounds.insetBy(dx: 0, dy: -70))
+        let initial = try await PresentationTestSupport.capture(window, named: "idle-udp-default", in: "settings-validation")
+        XCTAssertTrue(try initial.reads(["Idle UDP session"]))
+        XCTAssertTrue(try initial.reads(["after restart"]))
+        XCTAssertEqual(menu.titleOfSelectedItem, "24 hours")
+        for (title, seconds) in [("1 hour", 3600 as Int?), ("8 hours", 28800), ("24 hours", nil), ("7 days", 604800)] {
+            menu.selectItem(withTitle: title)
+            menu.sendAction(menu.action, to: menu.target)
+            try await TestSupport.eventually { store.values.moshServerNetworkTimeout == seconds }
+            let reloaded = SettingsStore(file: file)
+            XCTAssertEqual(reloaded.values.moshServerNetworkTimeout, seconds, "The visible choice survives reopening Settings")
+            XCTAssertEqual(AppHelper.currentSettings.moshServerNetworkTimeout, seconds, "The app forwards saved settings to newly started helpers")
+            var launch = ["MOSH_SERVER_NETWORK_TMOUT": "5", "PATH": "/usr/bin"]
+            AppHelper.launchEnvironment(&launch, AppHelper.currentSettings)
+            XCTAssertEqual(launch["MOSH_SERVER_NETWORK_TMOUT"], seconds.map(String.init))
+            XCTAssertEqual(launch["PATH"], "/usr/bin")
+            menu.scrollToVisible(menu.bounds.insetBy(dx: 0, dy: -70))
+            _ = try await PresentationTestSupport.capture(window, named: "idle-udp-" + title.replacingOccurrences(of: " ", with: "-"), in: "settings-validation")
+        }
     }
 
     /// The icons style grouped by host puts the host's disc in its group's heading: rows keep their height and lead
     /// with a 16-point activity column (at 14), the heading grows to hold the disc, and Liquid Glass's nesting keeps
-    /// all of it. The host picker's icons metrics keep the disc on every row.
+    /// all of it. The icons metrics keep the disc on every row.
     func testIconsTreeMetricsPutHostDiscInHeading() throws {
         let icons = SidebarMetrics.icons(contentSize: 14)
         XCTAssertFalse(icons.hostInHeader)
@@ -718,7 +733,6 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertEqual(headed.headerHeight, icons.discSize + 7)
         XCTAssertEqual(headed.shortcutSize, 11.5)
         XCTAssertEqual(headed.shortcutOpacity, 0.5)
-        XCTAssertEqual(SidebarMetrics.compact(contentSize: 14).shortcutOpacity, 0.7)
         let nested = headed.nested(cornerRadius: 9)
         XCTAssertTrue(nested.hostInHeader)
         XCTAssertEqual(nested.markColumn, headed.markColumn)
@@ -729,7 +743,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         XCTAssertFalse(Preferences().enableDiagnostics)
         XCTAssertFalse(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).enableDiagnostics)
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let file = root.appendingPathComponent("settings.json"), store = SettingsStore(file: root.appendingPathComponent("settings.json"))
         var preferences = Preferences()
         preferences.enableDiagnostics = true
@@ -741,9 +755,9 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testFullscreenSidebarButtonRefreshesWithoutRecreation() async throws {
         // The flat button's theme fills; on Liquid Glass the button is a glass circle instead.
-        let app = try TmuxWalkthrough(liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         let originalTheme = SidebarThemeStore.shared.current
-        defer { SidebarThemeStore.shared.current = originalTheme }
+        defer { AppReplay.retire { SidebarThemeStore.shared.current = originalTheme } }
         app.controller.windowState.isFullScreen = true
         let root = try XCTUnwrap(app.window.contentView)
         try await TestSupport.eventually {
@@ -751,7 +765,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
         let reveal = try XCTUnwrap(PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first)
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         for glass in [false] + (LiquidGlassStore.supported ? [true] : []) {
             LiquidGlassStore.shared.enabled = glass
             for theme: SidebarTheme in [.dark, .light, .nautical, .dark, .light] {
@@ -771,7 +785,7 @@ final class SettingsSynchronizationTests: XCTestCase {
     func testFullscreenRevealHostMarkFollowsTheTextSize() async throws {
         // One tab, a second space and the sidebar hidden: in full screen the edge reveal shows the Mac's mark where a
         // strip would lead with it. It sits over the content, outside its environment, yet takes the text size.
-        let app = try TmuxWalkthrough(server: false, liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(server: false, liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         app.workspace.newLocalSpace()
         app.controller.settings.values.fontSize = 18
         app.controller.windowState.sidebarVisibilityOverride = false
@@ -793,8 +807,11 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testStripTabHoverCardsFollowTheTextSize() async throws {
         // A tab's hover card in the strip takes the tab titles' size, as the sidebar's cards take its rows'.
-        let app = try TmuxWalkthrough(server: false, liquidGlass: false); defer { app.close() }
+        let app = try await TmuxWalkthrough(server: false, liquidGlass: false); defer { await AppReplay.retire { await app.close() } }
         app.workspace.newTab()
+        // The tab is the server's before the sizes are read: a test ending first never sends its create.
+        let added = try XCTUnwrap(app.workspace.activeTab).id
+        try await TestSupport.eventually { app.workspace.current?.tabs.count == 2 && app.runtime.views[added]?.surface != nil }
         let root = try XCTUnwrap(app.window.contentView)
         for size: CGFloat in [14, 18] {
             app.controller.settings.values.fontSize = size
@@ -810,13 +827,15 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
     }
 
-    /// A remote tab alone in full screen: the edge reveal's host mark sits where the two-tab strip puts it, its picker
-    /// is the strip mark's size, and the floating mode switch rides the mark's row at the strip's trailing inset, at
-    /// every text size.
-    func testSingleTabHostMarkPickerAndSwitchMatchTheTwoTabStrip() async throws {
-        for size: CGFloat in [12.5, 18] {
-            let app = try TmuxWalkthrough(server: false, liquidGlass: false)
-            defer { app.close() }
+    /// A remote tab alone in full screen: the edge reveal's host mark sits where the two-tab strip puts it, and the
+    /// floating mode switch rides the mark's row at the strip's trailing inset, at every text size. The strip's mark
+    /// shows the sidebar on a click.
+    func testSingleTabHostMarkAndSwitchMatchTheTwoTabStrip() async throws {
+        let iterations: [CGFloat] = [12.5, 18]
+        for size in iterations {
+            try await AppReplay.lifetime(size == iterations.last) {
+            let app = try await TmuxWalkthrough(server: false, liquidGlass: false)
+            defer { await AppReplay.retire { await app.close() } }
             app.controller.settings.values.fontSize = size
             app.controller.windowState.sidebarVisibilityOverride = false
             app.controller.windowState.isFullScreen = true
@@ -844,19 +863,21 @@ final class SettingsSynchronizationTests: XCTestCase {
             XCTAssertEqual(alone.mark.minX, strip.mark.minX, accuracy: 0.5, "mark x at \(size)")
             XCTAssertEqual(alone.mark.midY, strip.mark.midY, accuracy: 0.5, "mark y at \(size)")
             XCTAssertEqual(alone.mark.width, strip.mark.width, accuracy: 0.5, "mark size at \(size)")
-            XCTAssertEqual(alone.picker.width, strip.picker.width, accuracy: 0.5, "picker width at \(size)")
-            XCTAssertEqual(alone.picker.height, strip.picker.height, accuracy: 0.5, "picker height at \(size)")
             XCTAssertEqual(alone.modeSwitch.midY, alone.mark.midY, accuracy: 1, "switch row at \(size)")
             XCTAssertEqual(strip.modeSwitch.midY, strip.mark.midY, accuracy: 1, "the strip's switch row at \(size)")
             let width = try XCTUnwrap(app.window.contentView).bounds.width
             XCTAssertEqual(alone.modeSwitch.maxX, width - Chrome.stripInset, accuracy: 1, "switch edge at \(size)")
+            try PresentationTestSupport.click(app.window, at: NSPoint(x: strip.mark.midX, y: strip.mark.midY))
+            try await TestSupport.eventually(diagnostic: "the mark's click did not show the sidebar at \(size)") {
+                app.controller.sidebarVisible
+            }
+        }
         }
     }
 
-    /// The host mark's frame once it has scaled in to `mark`, its picker's size once clicked (then closed) and the mode
-    /// switch's frame.
+    /// The host mark's frame once it has scaled in to `mark`, and the mode switch's frame.
     private func chrome(in window: NSWindow, mark size: CGSize, label: String) async throws
-        -> (mark: NSRect, picker: NSSize, modeSwitch: NSRect) {
+        -> (mark: NSRect, modeSwitch: NSRect) {
         var mark = NSRect.zero, modeSwitch = NSRect.zero
         var seen = ""
         try await TestSupport.eventually(diagnostic: "\(label): marks and switches \(seen)") {
@@ -870,25 +891,13 @@ final class SettingsSynchronizationTests: XCTestCase {
             return true
         }
         _ = try await PresentationTestSupport.capture(window, named: label, in: "host-mark-alignment")
-        try PresentationTestSupport.click(window, at: NSPoint(x: mark.midX, y: mark.midY))
-        var picker = NSSize.zero
-        try await TestSupport.eventually(diagnostic: "\(label): no picker") {
-            for other in NSApp.windows where other !== window {
-                if let frame = PresentationTestSupport.accessibilityFrames("strip-space-picker", in: other).first {
-                    picker = frame.size
-                    return true
-                }
-            }
-            return false
-        }
-        for other in NSApp.windows where other !== window && other.isVisible { other.orderOut(nil) }
-        print("host-mark-alignment \(label): mark \(mark) picker \(picker) switch \(modeSwitch)")
-        return (mark, picker, modeSwitch)
+        print("host-mark-alignment \(label): mark \(mark) switch \(modeSwitch)")
+        return (mark, modeSwitch)
     }
 
     func testSidebarHeaderAlignsWithTabsAndFullscreenToggle() async throws {
-        let app = try TmuxWalkthrough()
-        defer { app.close() }
+        let app = try await TmuxWalkthrough()
+        defer { await AppReplay.retire { await app.close() } }
         app.controller.settings.values = Preferences()
         app.controller.settings.values.hideSingleSpace = false
         let root = try XCTUnwrap(app.window.contentView)
@@ -907,7 +916,7 @@ final class SettingsSynchronizationTests: XCTestCase {
             try await TestSupport.eventually { app.controller.windowState.isFullScreen == enabled }
         }
         let originalGlass = LiquidGlassStore.shared.enabled
-        defer { LiquidGlassStore.shared.enabled = originalGlass }
+        defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
         // Full screen hides a lone tab's strip, so every backend has a second tab; splitting moves it beside its pane.
         app.workspace.newTab()
         try await TestSupport.eventually { app.workspace.current?.activePane?.tabs.count == 2 }
@@ -939,103 +948,101 @@ final class SettingsSynchronizationTests: XCTestCase {
                     app.controller.windowState.sidebarVisibilityOverride = sidebar
                     for size in [12.5, 20.0] {
                         app.controller.settings.values.fontSize = size
-                        for large in [false, true] {
-                            app.controller.settings.values.largeSidebarItems = large
-                            // Native and tmux share one row: flat chrome's 30-point strip, or glass's 38-point row, in a
-                            // window and full screen alike.
-                            let height = AppTypography(contentSize: size).expanded(glass ? 38 : 30)
-                            try await TestSupport.eventually {
-                                root.layoutSubtreeIfNeeded()
-                                let reveal = PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first
-                                return fullScreen ? reveal?.rowHeight == height : reveal == nil
+                        // Native and tmux share one row: flat chrome's 30-point strip, or glass's 38-point row, in a
+                        // window and full screen alike.
+                        let height = AppTypography(contentSize: size).expanded(glass ? 38 : 30)
+                        try await TestSupport.eventually {
+                            root.layoutSubtreeIfNeeded()
+                            let reveal = PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first
+                            return fullScreen ? reveal?.rowHeight == height : reveal == nil
+                        }
+                        let split = try XCTUnwrap(PresentationTestSupport.views(of: TerminalSplitView.self, in: root).first(where: \.sidebar))
+                        try await TestSupport.eventually { split.sidebarHidden == !sidebar && !split.sidebarAnimating }
+                        let frame = root.convert(split.bounds, from: split)
+                        let top = root.isFlipped ? frame.minY : root.bounds.height - frame.maxY
+                        let tabRow = try XCTUnwrap(PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).first {
+                            if backend == "native" { return $0.configuration.item == .tab(app.workspace.activeTab!.id) }
+                        if backend == "split" {
+                            let space = app.workspace.current!
+                            return $0.configuration.item == .tab(space.panes.first { $0.id == space.layout.paneIDs.first }!.selected)
+                        }
+                            return $0.configuration.item == .window(app.workspace.current!.activeWindow!.id)
+                        })
+                        let tabFrame = root.convert(tabRow.bounds, from: tabRow)
+                        let tabCenter = root.isFlipped ? tabFrame.midY : root.bounds.height - tabFrame.midY
+                        let context = "glass=\(glass), \(backend), \(size), fullscreen=\(fullScreen), sidebar=\(sidebar)"
+                        XCTAssertEqual(tabCenter, top + height / 2, accuracy: 1, context)
+                        if backend == "split" && (fullScreen || sidebar) {
+                            // With the sidebar showing, left-column strips share one start. Without it only the top strip
+                            // makes room for the full-screen sidebar button; the lower one keeps the full width.
+                            let space = try XCTUnwrap(app.workspace.current)
+                            let lower = try XCTUnwrap(space.panes.first { $0.id != space.layout.paneIDs.first })
+                            let lowerRow = try XCTUnwrap(PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
+                                .first { $0.configuration.item == .tab(lower.selected) })
+                            let lowerStart = root.convert(lowerRow.bounds, from: lowerRow).minX
+                            if sidebar {
+                                XCTAssertEqual(lowerStart, tabFrame.minX, accuracy: 0.5, "Left-column strips: \(context)")
+                            } else {
+                                XCTAssertLessThan(lowerStart, tabFrame.minX - 1, "Lower strip keeps the full width: \(context)")
                             }
-                            try await Task.sleep(for: .milliseconds(100))
-                            let split = try XCTUnwrap(PresentationTestSupport.views(of: TerminalSplitView.self, in: root).first(where: \.sidebar))
-                            try await TestSupport.eventually { split.sidebarHidden == !sidebar && !split.sidebarAnimating }
-                            let frame = root.convert(split.bounds, from: split)
-                            let top = root.isFlipped ? frame.minY : root.bounds.height - frame.maxY
-                            let tabRow = try XCTUnwrap(PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).first {
-                                if backend == "native" { return $0.configuration.item == .tab(app.workspace.activeTab!.id) }
-                            if backend == "split" {
-                                let space = app.workspace.current!
-                                return $0.configuration.item == .tab(space.panes.first { $0.id == space.layout.paneIDs.first }!.selected)
+                            if size == 12.5 {
+                                _ = try await PresentationTestSupport.capture(root, named: "split-\(fullScreen ? "fullscreen" : "windowed")-\(sidebar ? "sidebar" : "nosidebar")-window",
+                                                                       in: "sidebar-header-validation")
                             }
-                                return $0.configuration.item == .window(app.workspace.current!.activeWindow!.id)
-                            })
-                            let tabFrame = root.convert(tabRow.bounds, from: tabRow)
-                            let tabCenter = root.isFlipped ? tabFrame.midY : root.bounds.height - tabFrame.midY
-                            let context = "glass=\(glass), \(backend), \(size), large=\(large), fullscreen=\(fullScreen), sidebar=\(sidebar)"
-                            XCTAssertEqual(tabCenter, top + height / 2, accuracy: 1, context)
-                            if backend == "split" && (fullScreen || sidebar) {
-                                // With the sidebar showing, left-column strips share one start. Without it only the top strip
-                                // makes room for the full-screen sidebar button; the lower one keeps the full width.
-                                let space = try XCTUnwrap(app.workspace.current)
-                                let lower = try XCTUnwrap(space.panes.first { $0.id != space.layout.paneIDs.first })
-                                let lowerRow = try XCTUnwrap(PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
-                                    .first { $0.configuration.item == .tab(lower.selected) })
-                                let lowerStart = root.convert(lowerRow.bounds, from: lowerRow).minX
-                                if sidebar {
-                                    XCTAssertEqual(lowerStart, tabFrame.minX, accuracy: 0.5, "Left-column strips: \(context)")
-                                } else {
-                                    XCTAssertLessThan(lowerStart, tabFrame.minX - 1, "Lower strip keeps the full width: \(context)")
-                                }
-                                if size == 12.5 && !large {
-                                    _ = try await PresentationTestSupport.capture(root, named: "split-\(fullScreen ? "fullscreen" : "windowed")-\(sidebar ? "sidebar" : "nosidebar")-window",
-                                                                           in: "sidebar-header-validation")
-                                }
+                        }
+                        if fullScreen {
+                            // Strip tabs fill the bar, so the selected rule sits at its bottom for local and remote tabs alike.
+                            XCTAssertEqual(tabFrame.height, glass ? AppTypography(contentSize: size).expanded(28) : height, accuracy: 0.5, "Tab height follows chrome: \(context)")
+                        }
+                        if fullScreen && sidebar {
+                            // Upstream search opens above the footer, independently of the header row.
+                            let field = try await PresentationTestSupport.openSpaceSearch(app.controller, in: root)
+                            root.layoutSubtreeIfNeeded()
+                            let fieldFrame = root.convert(field.bounds, from: field)
+                            let fieldCenter = root.isFlipped ? fieldFrame.midY : root.bounds.height - fieldFrame.midY
+                            XCTAssertGreaterThan(fieldCenter, tabCenter, "Sidebar search is below the tabs: \(context)")
+                            XCTAssertTrue(root.bounds.contains(fieldFrame), "Sidebar search remains visible: \(context)")
+                        } else if !fullScreen {
+                            // Windowed, the tabs share the title row with the traffic lights.
+                            let zoom = try XCTUnwrap(app.window.standardWindowButton(.zoomButton))
+                            let zoomFrame = root.convert(zoom.convert(zoom.bounds, to: nil), from: nil)
+                            let zoomCenter = root.isFlipped ? zoomFrame.midY : root.bounds.height - zoomFrame.midY
+                            XCTAssertEqual(zoomCenter, tabCenter, accuracy: 1, "Traffic lights and tab: \(context)")
+                        // Every windowed glass strip uses pills as tall as macOS's tab bar track, in or below the
+                        // title row; flat strips fill their bar.
+                        for tab in PresentationTestSupport.views(of: ReorderTrackingView.self, in: root) where glass {
+                            switch tab.configuration.item {
+                            case .tab, .window:
+                                XCTAssertEqual(root.convert(tab.bounds, from: tab).height, AppTypography(contentSize: size).expanded(28),
+                                               accuracy: 0.5, "Pill tab: \(context)")
+                            default: break
                             }
-                            if fullScreen {
-                                // Strip tabs fill the bar, so the selected rule sits at its bottom for local and remote tabs alike.
-                                XCTAssertEqual(tabFrame.height, glass ? AppTypography(contentSize: size).expanded(28) : height, accuracy: 0.5, "Tab height follows chrome: \(context)")
-                            }
-                            if fullScreen && sidebar {
-                                // Upstream search opens above the footer, independently of the header row.
-                                let field = try await PresentationTestSupport.openSpaceSearch(app.controller, in: root)
-                                root.layoutSubtreeIfNeeded()
-                                let fieldFrame = root.convert(field.bounds, from: field)
-                                let fieldCenter = root.isFlipped ? fieldFrame.midY : root.bounds.height - fieldFrame.midY
-                                XCTAssertGreaterThan(fieldCenter, tabCenter, "Sidebar search is below the tabs: \(context)")
-                                XCTAssertTrue(root.bounds.contains(fieldFrame), "Sidebar search remains visible: \(context)")
-                            } else if !fullScreen {
-                                // Windowed, the tabs share the title row with the traffic lights.
-                                let zoom = try XCTUnwrap(app.window.standardWindowButton(.zoomButton))
-                                let zoomFrame = root.convert(zoom.convert(zoom.bounds, to: nil), from: nil)
-                                let zoomCenter = root.isFlipped ? zoomFrame.midY : root.bounds.height - zoomFrame.midY
-                                XCTAssertEqual(zoomCenter, tabCenter, accuracy: 1, "Traffic lights and tab: \(context)")
-                            // Every windowed glass strip uses pills as tall as macOS's tab bar track, in or below the
-                            // title row; flat strips fill their bar.
-                            for tab in PresentationTestSupport.views(of: ReorderTrackingView.self, in: root) where glass {
-                                switch tab.configuration.item {
-                                case .tab, .window:
-                                    XCTAssertEqual(root.convert(tab.bounds, from: tab).height, AppTypography(contentSize: size).expanded(28),
-                                                   accuracy: 0.5, "Pill tab: \(context)")
-                                default: break
-                                }
-                            }
-                            }
-                            let capture = try await PresentationTestSupport.capture(root)
-                            let scale = CGFloat(capture.bitmap.pixelsWide) / root.bounds.width
-                            let pixels = try XCTUnwrap(capture.bitmap.cgImage?.cropping(to:
-                                CGRect(x: 0, y: top * scale, width: root.bounds.width * scale, height: height * scale)))
-                            let snapshot = PresentationTestSupport.Snapshot(bitmap: NSBitmapImageRep(cgImage: pixels))
-                            if fullScreen {
-                                let reveal = try XCTUnwrap(PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first)
-                                let button = root.convert(reveal.button.bounds, from: reveal.button)
-                                let buttonTop = root.isFlipped ? button.midY : root.bounds.height - button.midY
-                                XCTAssertEqual(buttonTop, top + height / 2, accuracy: 1)
-                            if !sidebar && backend != "split" && !glass && !reveal.suppressed && !reveal.hosted {
-                                // The strip's slot replaces its inset: one 12-point gap after the button, not both. The
-                                // gap leads the strip (the selected tab may be a later one); a strip whose host mark
-                                // stands in for the button has no button to measure from.
-                                let leading = PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
-                                    .map { root.convert($0.bounds, from: $0) }
-                                    .filter { abs($0.midY - tabFrame.midY) < 1 }
-                                    .map(\.minX).min() ?? tabFrame.minX
-                                XCTAssertEqual(leading - button.maxX, 12, accuracy: 1, "Sidebar button gap: \(context)")
-                            }
-                            }
+                        }
+                        }
+                        let capture = try await PresentationTestSupport.capture(root)
+                        let scale = CGFloat(capture.bitmap.pixelsWide) / root.bounds.width
+                        let pixels = try XCTUnwrap(capture.bitmap.cgImage?.cropping(to:
+                            CGRect(x: 0, y: top * scale, width: root.bounds.width * scale, height: height * scale)))
+                        let snapshot = PresentationTestSupport.Snapshot(bitmap: NSBitmapImageRep(cgImage: pixels))
+                        if fullScreen {
+                            let reveal = try XCTUnwrap(PresentationTestSupport.views(of: FullScreenSidebarRevealView.self, in: root).first)
+                            let button = root.convert(reveal.button.bounds, from: reveal.button)
+                            let buttonTop = root.isFlipped ? button.midY : root.bounds.height - button.midY
+                            XCTAssertEqual(buttonTop, top + height / 2, accuracy: 1)
+                        if !sidebar && backend != "split" && !glass && !reveal.suppressed && !reveal.hosted {
+                            // The strip's slot replaces its inset: one 12-point gap after the button, not both. The
+                            // gap leads the strip (the selected tab may be a later one); a strip whose host mark
+                            // stands in for the button has no button to measure from.
+                            let leading = PresentationTestSupport.views(of: ReorderTrackingView.self, in: root)
+                                .map { root.convert($0.bounds, from: $0) }
+                                .filter { abs($0.midY - tabFrame.midY) < 1 }
+                                .map(\.minX).min() ?? tabFrame.minX
+                            XCTAssertEqual(leading - button.maxX, 12, accuracy: 1, "Sidebar button gap: \(context)")
+                        }
+                        }
+                        if PresentationTestSupport.saveOCRInputs {
                             try PresentationTestSupport.save(snapshot.bitmap,
-                                named: "\(glass ? "glass" : "classic")-\(backend)-\(size)-\(large ? "large" : "normal")-\(fullScreen ? "fullscreen" : "windowed")-\(sidebar ? "sidebar" : "nosidebar")",
+                                named: "\(glass ? "glass" : "classic")-\(backend)-\(size)-\(fullScreen ? "fullscreen" : "windowed")-\(sidebar ? "sidebar" : "nosidebar")",
                                 in: "sidebar-header-validation")
                         }
                     }
@@ -1069,9 +1076,9 @@ final class SettingsSynchronizationTests: XCTestCase {
     }
 
     func testAutomaticThemeUpdatesOpenWindowsAndPreservesTerminalSurface() async throws {
-        let app = try TmuxWalkthrough()
+        let app = try await TmuxWalkthrough()
         let originalAppearance = NSApp.appearance
-        defer { NSApp.appearance = originalAppearance; app.close() }
+        defer { await AppReplay.retire { NSApp.appearance = originalAppearance; await app.close() } }
         app.controller.settings.values.appTheme = .automatic
         app.controller.settings.values.theme = "Default"
         app.controller.settings.values.lightTheme = "Default"
@@ -1100,14 +1107,14 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testAppThemePickerUpdatesDefaultTerminalAndChatColors() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let original = runtime.preferences, originalSidebar = SidebarThemeStore.shared.current
         runtime.start(preferences: original)
-        defer { runtime.stop(); SidebarThemeStore.shared.current = originalSidebar }
+        defer { AppReplay.retire { runtime.stop(); SidebarThemeStore.shared.current = originalSidebar } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         var defaults = original
         defaults.theme = "Default"; defaults.lightTheme = "Default"; defaults.appTheme = .automatic
@@ -1116,7 +1123,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let workspace = Workspace()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 740), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let host = NSHostingView(rootView: SettingsView(store: store, workspace: workspace))
         window.contentView = host; window.makeKeyAndOrderFront(nil)
         try await PresentationTestSupport.selectSettingsTab("Theme", in: window)
@@ -1128,7 +1135,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
         // Nautical is an easter egg: its switch shows only once its code unlocks it, which turns it on.
         let originalUnlock = SidebarThemeStore.shared.nauticalUnlocked
-        defer { SidebarThemeStore.shared.nauticalUnlocked = originalUnlock }
+        defer { AppReplay.retire { SidebarThemeStore.shared.nauticalUnlocked = originalUnlock } }
         SidebarThemeStore.shared.nauticalUnlocked = false
         try await TestSupport.eventually { shows("settings-follow-system") }
         XCTAssertFalse(shows("settings-nautical"))
@@ -1166,11 +1173,11 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testExplicitColorSchemesRemainIndependentOfAppTheme() throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         let runtime = TerminalRuntime.shared
         let original = runtime.preferences
         runtime.start(preferences: original)
-        defer { runtime.stop(); SidebarThemeStore.shared.current = original.resolvedSidebarTheme }
+        defer { AppReplay.retire { runtime.stop(); SidebarThemeStore.shared.current = original.resolvedSidebarTheme } }
         var preferences = original
         preferences.theme = "dispatch-black"; preferences.lightTheme = "dispatch-black"
         try runtime.apply(preferences)
@@ -1197,18 +1204,18 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testThemeSelectorsFollowAppearance() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let runtime = TerminalRuntime.shared
         let original = runtime.preferences, originalSidebar = SidebarThemeStore.shared.current
         runtime.start(preferences: original)
-        defer {
+        defer { AppReplay.retire {
             try? runtime.apply(original)
             runtime.stop()
             SidebarThemeStore.shared.current = originalSidebar
-        }
+        } }
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
         // Tall enough to show Style's Theme row.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 760),
@@ -1217,7 +1224,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let content = NSHostingView(rootView: SettingsView(store: store, workspace: Workspace()))
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         // The color schemes are on Theme's own page, unfolded.
         try await PresentationTestSupport.selectSettingsTab("Theme", in: window)
         try await Task.sleep(for: .milliseconds(250))
@@ -1236,7 +1243,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         }
         XCTAssertTrue(expanded.contains("Appearance"), expanded)
         // Each side's first bundled scheme, as the gallery lists it.
-        let listed = ColorSchemes(directory: System.resources.appendingPathComponent("ghostty/themes")).filtered(for: .typical)
+        let listed = ColorSchemes(bundled: BundledThemes.texts).filtered(for: .typical)
         func firstScheme(light: Bool) -> String? {
             let side = light ? listed.light : listed.dark
             return (light ? SchemeGroup.light : SchemeGroup.dark).lazy.compactMap { group in side.first { listed.groups[$0] == group } }.first
@@ -1352,10 +1359,10 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testFontShortcutsSaveAndApplyConfiguredSize() throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent("dispatch-font-shortcuts-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var expected = Preferences()
@@ -1367,11 +1374,11 @@ final class SettingsSynchronizationTests: XCTestCase {
         let previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: false)
         runtime.start(preferences: expected)
-        defer {
+        defer { AppReplay.retire {
             NSApp.mainMenu = previousMenu
             runtime.stop()
             runtime.chat = previousChat
-        }
+        } }
         XCTAssertNil(runtime.error)
         controller.buildMenus()
 
@@ -1404,10 +1411,10 @@ final class SettingsSynchronizationTests: XCTestCase {
 
     func testRetainedSettingsReflectExternalChangesAndPreserveThemWhenEditing() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked()
         let directory = System.temporary.appendingPathComponent("dispatch-settings-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let file = directory.appendingPathComponent("settings.json")
         let store = SettingsStore(file: file)
         var initial = Preferences()
@@ -1418,7 +1425,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         let previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: false)
         runtime.start(preferences: initial)
-        defer { runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { runtime.stop(); runtime.chat = previousChat } }
         XCTAssertNil(runtime.error)
         XCTAssertNotNil(runtime.engine)
 
@@ -1427,7 +1434,7 @@ final class SettingsSynchronizationTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let content = NSHostingView(rootView: SettingsView(store: store, workspace: Workspace()))
         window.contentView = content
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         try await PresentationTestSupport.selectSettingsTab("General", in: window)
@@ -1542,7 +1549,7 @@ extension SettingsSynchronizationTests {
         XCTAssertEqual(AppFont.code(size: 14), .custom("SourceCodePro-Regular", size: 14).weight(.regular))
         store.current = .system
         let system = AppFont.native(size: 14), code = try XCTUnwrap(NSFont(name: "SourceCodePro-Regular", size: 14))
-        XCTAssertEqual(system.familyName, ChatFont.system.systemFont(ofSize: 14)?.familyName, "SF Rounded")
+        XCTAssertEqual(system.familyName, ChatFontChoice.system.systemFont(ofSize: 14)?.familyName, "SF Rounded")
         XCTAssertEqual(AppFont.native(size: 14, semibold: true).familyName, system.familyName)
         let digits = ["1111", "0000"].map { ($0 as NSString).size(withAttributes: [.font: system]).width }
         XCTAssertEqual(digits[0], digits[1], "monospaced digits")

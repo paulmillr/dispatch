@@ -20,6 +20,9 @@ struct LocalReorder: NSViewRepresentable {
     var help: String?
     var spaceHover: SpaceHoverDetails?
     var hoverFontSize: CGFloat = 12
+    /// A rail card's ✕ (`SpaceHoverDetails.Rail.closeLabel`): closes what the row stands for. With it the card takes
+    /// clicks and stays while the pointer crosses to it.
+    var hoverClose: (() -> Void)? = nil
     var dragLabel: String?
     /// The pointer entering and leaving: this view's tracking area takes it from SwiftUI's `onHover` beneath, so a row
     /// that highlights on hover learns it here (`pointerOver`).
@@ -68,7 +71,7 @@ final class ReorderTrackingView: NSView {
         configuration.hovering?(true)
         if configuration.spaceHover != nil { hover.schedule(from: self) }
     }
-    override func mouseExited(with event: NSEvent) { configuration.hovering?(false); hover.dismiss() }
+    override func mouseExited(with event: NSEvent) { configuration.hovering?(false); hover.pointerLeft() }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil { configuration.hovering?(false) }
         hover.dismiss()

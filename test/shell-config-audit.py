@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Real-shell audit using production Swift/Rust startup generators.
+"""Real-shell audit using the production Rust startup generator.
 
 macOS: python3 test/shell-config-audit.py -v
 Optional: AUDIT_FISH=/path/to/fish AUDIT_BASH=/path/to/bash RUSTC=/path/to/rustc
-The S1-S6 findings of the 2026-10-31 audit are ordinary regressions now; AUDIT_STRICT=1 is kept for
+The S1-S6 findings of the audit are ordinary regressions now; AUDIT_STRICT=1 is kept for
 any case marked known_bug later.
 No app, SSH server, agent CLI, user configuration, or package installation needed.
 """
@@ -33,25 +33,11 @@ class ShellConfigAudit(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory(prefix='dispatch-shell-audit-build-')
         cls.addClassCleanup(cls.build.cleanup)
         build = Path(cls.build.name)
-        cls.generator = build / 'native-generator'
         cls.remote = build / 'remote-shell'
-        cache = ['-module-cache-path', str(build / 'swift-cache')]
-        commands = [
-            ['swiftc', '-parse-as-library', '-emit-module', '-emit-object', '-module-name', 'Term',
-             *cache, ROOT / 'test/fixtures/shell-audit-term.swift', '-emit-module-path',
-             build / 'Term.swiftmodule', '-o', build / 'Term.o'],
-            ['swiftc', '-I', build, *cache, build / 'Term.o',
-             ROOT / 'Vendor/Term/Sources/TermApple/Launch.swift',
-             ROOT / 'Dispatch/Terminal/ShellCommandWrapper.swift',
-             ROOT / 'Dispatch/Hosts/NativeSSHEnvironment.swift',
-             ROOT / 'test/fixtures/shell-audit.swift', '-o', cls.generator],
-            [os.environ.get('RUSTC', 'rustc'), '--edition', '2024',
-             ROOT / 'test/fixtures/shell-audit.rs', '-o', cls.remote],
-        ]
-        for command in commands:
-            result = run(command)
-            if result.returncode:
-                raise RuntimeError(result.stdout + result.stderr)
+        result = run([os.environ.get('RUSTC', 'rustc'), '--edition', '2024',
+                      ROOT / 'test/fixtures/shell-audit.rs', '-o', cls.remote])
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='dispatch shell audit ')
@@ -93,31 +79,12 @@ class ShellConfigAudit(unittest.TestCase):
         file.write_text(text)
         return file
 
-    def generate(self):
-        result = run([self.generator, self.root], env=self.env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
-
-    def launch(self, command, env):
-        result = run([self.generator, '--launch', command, RESOURCES], env=env)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
-
     def shell(self, mode, shell, probe):
         env = dict(self.env, SHELL=shell)
-        if mode in ('native', 'local-helper'):
-            env.update(self.generate()['environment'])
-        injected = False
         if mode == 'local-helper':
-            launch = self.launch(shell, env)
-            env, injected = launch['environment'], launch['injected']
-        if mode == 'native':
-            args = [shell, '-l', '-i']
-        else:
-            args = [self.remote, shell, self.home, self.root / 'startup', self.fake]
-            # The app tells the helper to skip its startup files only when Ghostty's integration went in.
-            if injected:
-                args.append('integrated')
+            env['GHOSTTY_RESOURCES_DIR'] = str(RESOURCES)
+        args = [self.remote, shell, self.home, self.root / 'startup', self.fake]
+        # The helper owns startup preparation and detects Ghostty's resources from the environment.
         # Fish's system login configuration may rebuild PATH (macOS path_helper).
         # Restore the fixture PATH before any command probe can resolve a real CLI.
         if Path(shell).name == 'fish':
@@ -136,7 +103,7 @@ class ShellConfigAudit(unittest.TestCase):
             self.skipTest('Set AUDIT_FISH to a Fish binary')
 
     def test_zsh_startup_and_wrapper_controls(self):
-        for mode in ['native', 'local-helper', 'remote']:
+        for mode in ['local-helper', 'remote']:
             with self.subTest(mode=mode):
                 result = self.shell(mode, '/bin/zsh', 'codex "two words" ""')
                 for marker in ['PROFILE\n', 'RC\n', 'LOGIN\n', 'WRAPPED <launch> <codex> <two words> <>']:
@@ -148,17 +115,16 @@ class ShellConfigAudit(unittest.TestCase):
         self.write('.zshenv', 'ZDOTDIR="$HOME/config dir"\n')
         for file in ['.zprofile', '.zshrc', '.zlogin']:
             (config / file).write_text('echo CUSTOM-'+file+'\n')
-        for mode in ['native', 'local-helper', 'remote']:
+        for mode in ['local-helper', 'remote']:
             with self.subTest(mode=mode):
                 result = self.shell(mode, '/bin/zsh', 'typeset -f codex')
                 for file in ['.zprofile', '.zshrc', '.zlogin']:
                     self.output_contains(result, 'CUSTOM-'+file+'\n')
-                self.output_contains(result, 'launch codex' if mode == 'remote' else "'codex'")
+                self.output_contains(result, 'launch codex')
 
     def test_bash_profile_controls(self):
         self.require_bash()
-        for mode, shell in [('native', '/bin/bash'), ('remote', '/bin/bash'),
-                            ('native', BASH), ('remote', BASH), ('local-helper', BASH)]:
+        for mode, shell in [('remote', '/bin/bash'), ('remote', BASH), ('local-helper', BASH)]:
             with self.subTest(mode=mode, shell=shell):
                 result = self.shell(mode, shell, 'codex "two words" ""')
                 self.output_contains(result, 'PROFILE\n')
@@ -167,32 +133,22 @@ class ShellConfigAudit(unittest.TestCase):
     def test_alias_and_function_controls(self):
         for shell in ['/bin/zsh', '/bin/bash']:
             startup = '.zshrc' if shell.endswith('zsh') else '.bash_profile'
-            for mode in ['native', 'remote']:
-                for name in ['codex', 'ssh'] if mode == 'native' else ['codex']:
-                    for setup in [f'alias {name}="printf USER-COMMAND"',
-                                  f'function {name} {{ printf USER-COMMAND; }}']:
-                        with self.subTest(shell=shell, mode=mode, name=name, setup=setup):
-                            self.write(startup, setup + '\n')
-                            self.output_contains(self.shell(mode, shell, name), 'USER-COMMAND')
+            for setup in ['alias codex="printf USER-COMMAND"',
+                          'function codex { printf USER-COMMAND; }']:
+                with self.subTest(shell=shell, setup=setup):
+                    self.write(startup, setup + '\n')
+                    self.output_contains(self.shell('remote', shell, 'codex'), 'USER-COMMAND')
 
     def test_bash_exported_function_control(self):
         self.env['BASH_FUNC_codex%%'] = '() { printf USER-EXPORTED; }'
-        for mode in ['native', 'local-helper', 'remote']:
+        for mode in ['local-helper', 'remote']:
             with self.subTest(mode=mode):
                 self.output_contains(self.shell(mode, '/bin/bash', 'codex'), 'USER-EXPORTED')
-
-    def test_bash_custom_rcfile_with_spaces_control(self):
-        self.require_bash()
-        rc = self.write('custom bash rc', 'echo CUSTOM-RC\n')
-        launch = self.launch(BASH + ' --rcfile "' + str(rc) + '" -i', self.env)
-        result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'exec ' + launch['command']],
-                     env=launch['environment'], input='exit\n')
-        self.output_contains(result, 'CUSTOM-RC\n')
 
     def test_fish_standard_autoload_and_config_controls(self):
         self.require_fish()
         for startup in ['.config/fish/functions/codex.fish', '.config/fish/config.fish']:
-            for mode in ['native', 'local-helper', 'remote']:
+            for mode in ['local-helper', 'remote']:
                 with self.subTest(startup=startup, mode=mode):
                     self.write(startup, 'function codex\n echo USER-CODEX\nend\n')
                     self.output_contains(self.shell(mode, FISH, 'codex'), 'USER-CODEX')
@@ -223,17 +179,14 @@ class ShellConfigAudit(unittest.TestCase):
         self.write('custom-functions/codex.fish', 'function codex\n echo USER-CODEX\nend\n')
         self.write('custom-functions/ssh.fish', 'function ssh\n echo USER-SSH\nend\n')
         for startup in ['.config/fish/config.fish', '.config/fish/conf.d/plugin.fish']:
-            for mode in ['native', 'local-helper']:
-                with self.subTest(startup=startup, mode=mode):
-                    self.write(startup, 'set -p fish_function_path $HOME/custom-functions\n')
-                    self.output_contains(self.shell(mode, FISH, 'codex; ssh'), 'USER-CODEX\nUSER-SSH\n')
+            with self.subTest(startup=startup):
+                self.write(startup, 'set -p fish_function_path $HOME/custom-functions\n')
+                self.output_contains(self.shell('local-helper', FISH, 'codex; ssh'), 'USER-CODEX\nUSER-SSH\n')
             (self.home / startup).unlink()
         # Without a user function the wrappers still run, typed and from scripts.
-        for mode in ['native', 'local-helper']:
-            with self.subTest(mode=mode, user=False):
-                result = self.shell(mode, FISH, 'codex "two words"; ssh')
-                self.output_contains(result, 'WRAPPED <launch> <codex> <two words>')
-                self.output_contains(result, 'WRAPPED <--ssh-launch>')
+        result = self.shell('local-helper', FISH, 'codex "two words"; ssh')
+        self.output_contains(result, 'WRAPPED <launch> <codex> <two words>')
+        self.output_contains(result, 'WRAPPED <ssh>')
 
     def test_remote_zsh_word_split_preserves_startup(self):
         """S3a: the source operand is quoted, so SH_WORD_SPLIT and a folder with spaces keep every file."""
@@ -255,68 +208,9 @@ class ShellConfigAudit(unittest.TestCase):
                 for marker in ['PROFILE\n', 'RC\n', 'LOGIN\n']:
                     self.output_contains(result, marker)
 
-    def test_native_zsh_unset_zdotdir_with_nounset(self):
-        """S4: a user file that unsets ZDOTDIR under nounset falls back to HOME, as zsh does."""
-        for name in ['.zshenv', '.zshrc', '.zlogin']:
-            for mode in ['native', 'local-helper']:
-                with self.subTest(file=name, mode=mode):
-                    self.setUp()
-                    self.write(name, 'unset ZDOTDIR\nsetopt nounset\necho USER' + name + '\n')
-                    result = self.shell(mode, '/bin/zsh', 'typeset -f codex')
-                    self.assertNotIn('ZDOTDIR: parameter not set', result.stderr, result.stderr)
-                    self.output_contains(result, 'USER' + name + '\n')
-                    for marker in {'.zshenv': ['PROFILE\n', 'RC\n', 'LOGIN\n'], '.zshrc': ['LOGIN\n'], '.zlogin': ['RC\n']}[name]:
-                        self.output_contains(result, marker)
-                    self.output_contains(result, 'DISPATCH_HELPER_EXECUTABLE')
-
     def test_remote_zsh_unset_zdotdir_with_nounset_control(self):
         self.write('.zshrc', 'unset ZDOTDIR\nsetopt nounset\n')
         self.output_contains(self.shell('remote', '/bin/zsh', 'typeset -f codex'), 'DISPATCH_SSH_HELPER')
-
-    def test_quoted_bash_executable_can_launch(self):
-        """S5: integration quotes the arguments it rebuilds, so a quoted executable path still launches."""
-        self.require_bash()
-        shell = self.root / 'custom shell' / 'bash'
-        shell.parent.mkdir()
-        shell.symlink_to(BASH)
-        original = '"' + str(shell) + '" -il'
-        control = run(['/bin/bash', '--noprofile', '--norc', '-c', 'exec -l ' + original],
-                      env=self.env, input='echo READY\nexit\n')
-        self.output_contains(control, 'READY\n')
-        launch = self.launch(original, self.env)
-        result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'exec -l ' + launch['command']],
-                     env=launch['environment'], input='echo READY\nexit\n')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.output_contains(result, 'READY\n')
-        # Words the shell expands keep expanding: $HOME, ~ (Ghostty's join never quoted them).
-        # A home without blanks, so the unquoted $HOME of the original command is one word.
-        home = Path(tempfile.mkdtemp(prefix='dshellhome-', dir='/private/tmp'))
-        self.addCleanup(shutil.rmtree, home)
-        (home / 'bin').mkdir()
-        (home / 'bin/bash').symlink_to(BASH)
-        for command in ['$HOME/bin/bash -il', '~/bin/bash -il', '"$HOME/bin/bash" -il']:
-            with self.subTest(command=command):
-                launch = self.launch(command, dict(self.env, HOME=str(home)))
-                result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'exec -l ' + launch['command']],
-                             env=launch['environment'], input='echo READY\nexit\n')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.output_contains(result, 'READY\n')
-
-    def test_fish_tmux_preserves_path_typed_xdg_data_dirs(self):
-        """S6: the tmux wrapper joins a fish path list with colons; unset or empty is the XDG default."""
-        self.require_fish()
-        cases = [
-            ('set --erase XDG_DATA_DIRS', '/native/share:/usr/local/share:/usr/share>'),
-            ('set -gx XDG_DATA_DIRS ""', '/native/share:/usr/local/share:/usr/share>'),
-            ('set -gx --path XDG_DATA_DIRS /fixture/one', '/native/share:/fixture/one>'),
-            ('set --global --export --path XDG_DATA_DIRS /fixture/one /fixture/two', '/native/share:/fixture/one:/fixture/two>'),
-            ('set -gx --path XDG_DATA_DIRS "/fixture/with space" /fixture/two', '/native/share:/fixture/with space:/fixture/two>'),
-            ('set -gx XDG_DATA_DIRS /fixture/one:/fixture/two', '/native/share:/fixture/one:/fixture/two>'),
-        ]
-        for setup, expected in cases:
-            with self.subTest(setup=setup):
-                self.write('.config/fish/config.fish', setup + '\n')
-                self.output_contains(self.shell('native', FISH, 'tmux'), expected)
 
 
 if __name__ == '__main__':

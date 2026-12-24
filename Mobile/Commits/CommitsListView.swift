@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// The Commits mode's texts, apart from the views so the tests read them.
@@ -77,10 +78,10 @@ enum CommitsText {
     }
 }
 
-/// H3: the log under the capsule. A hollow "Uncommitted changes" row on top (it opens Review), then one line per
-/// commit, its subject and its age in mono, over a continuous graph in the gutter: the current branch green, merged
-/// branches slate, rows inside a merged span indented past its lane. No separators. Pages load as the end comes into
-/// sight; pull to refresh reads the refs again.
+/// H3: the log under the capsule. A hollow "Uncommitted changes" row on top (it opens the working tree's changes as a
+/// commit opens, `UncommittedDetailScreen`), then one line per commit, its subject and its age in mono, over a
+/// continuous graph in the gutter: the current branch green, merged branches slate, rows inside a merged span indented
+/// past its lane. No separators. Pages load as the end comes into sight; pull to refresh reads the refs again.
 struct CommitsListView: View {
     let log: CommitsLog
     let context: FilesModeContext
@@ -112,7 +113,8 @@ struct CommitsListView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if let top = graph.top {
-                            CommitsUncommittedRow(row: top, lanes: graph.lanes, height: rowHeight) { context.select(.review) }
+                            CommitsUncommittedRow(row: top, lanes: graph.lanes, height: rowHeight,
+                                                  selected: selection == .uncommitted) { context.push(.uncommitted) }
                         }
                         ForEach(Array(zip(shown.indices, shown)), id: \.1.hash) { index, commit in
                             CommitRow(commit: commit, row: index < graph.rows.count ? graph.rows[index] : nil, lanes: graph.lanes,
@@ -130,7 +132,7 @@ struct CommitsListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .refreshable { await log.refresh() }
-        .task(id: Reading(root: queries?.root, host: queries?.host, generation: queries?.git.identity,
+        .task(id: Reading(root: queries?.root, host: queries?.host, generation: queries?.identity,
                           branch: context.git?.branch)) {
             log.attach(queries)
             await log.refresh()
@@ -423,11 +425,13 @@ private struct CommitRowStyle: ButtonStyle {
     }
 }
 
-/// The hollow ring on top: the work tree's changes, which Review shows.
+/// The hollow ring on top: the work tree's changes, which open as a commit does (`UncommittedDetailScreen`).
 struct CommitsUncommittedRow: View {
     let row: GitGraph.Row
     let lanes: Int
     let height: CGFloat
+    /// The iPad's pane shows them.
+    var selected = false
     let open: () -> Void
 
     var body: some View {
@@ -446,10 +450,12 @@ struct CommitsUncommittedRow: View {
             .padding(.trailing, 20)
             .frame(minHeight: height)
             .contentShape(Rectangle())
+            .background { if selected { Color.lens } }
         }
         .buttonStyle(CommitRowStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel("Uncommitted changes")
-        .accessibilityHint("Opens Review")
+        .accessibilityHint("Shows the changed files")
         .accessibilityIdentifier("commits-uncommitted")
     }
 }

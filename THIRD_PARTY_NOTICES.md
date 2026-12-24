@@ -1,5 +1,8 @@
 # Third-party notices
 
+The Mac app bundles every text in `ThirdPartyLicenses/` as one page, `Licenses.html` (`scripts/pack-licenses.py`); the
+iPhone app bundles the folder.
+
 ## Ghostty
 
 Dispatch bundles Ghostty's unmodified shell-integration resources and themes from Ghostty
@@ -8,8 +11,7 @@ commit 31bdcd5a79639bbac97c1a94e0f41d0f5ff84ca2, vendored in
 The themes are generated from iTerm2-Color-Schemes
 (https://github.com/mbadolato/iTerm2-Color-Schemes), also under the MIT license.
 Ghostty is copyright its contributors and distributed under the MIT license.
-See `ThirdPartyLicenses/Ghostty-MIT.txt` and the copy included in the app's
-Ghostty resource directory. Source: https://github.com/ghostty-org/ghostty.
+See `ThirdPartyLicenses/Ghostty-MIT.txt`. Source: https://github.com/ghostty-org/ghostty.
 
 ## Swift terminal
 
@@ -38,6 +40,11 @@ Font License 1.1. Their original notices are included in
 Source Code Pro is an unmodified copy from the user-provided distribution.
 0xProto is an unmodified copy of the 2.502 release:
 https://github.com/0xType/0xProto/releases/tag/2.502.
+
+Fira Code 6.2 (The Fira Code Project Authors), regular and bold, is an unmodified copy
+under the SIL Open Font License 1.1. Its license text, the source and the files' SHA-256
+are in `ThirdPartyLicenses/FiraCode-OFL.txt`:
+https://github.com/tonsky/FiraCode/releases/tag/6.2.
 
 Departure Mono 1.500 (Helena Zhang), Ioskeley Mono Term 2.1.0 (Ahmed Hatem),
 and JetBrains Mono 2.304 (The JetBrains Mono Project Authors) are bundled
@@ -99,29 +106,28 @@ with its license text in `ThirdPartyLicenses/`:
 Variable files are renamed `<Family>-Variable.ttf` and `<Family>-Italic-Variable.ttf`; Rec Mono drops the version from
 its file names. The fonts themselves are unchanged.
 
-## Rust SSH helper
+## Rust standard library
 
-The helper uses the Rust standard library and the exact crates locked and
-vendored in `Helpers/ssh-helper/`. Their license texts, copyright notices and
-Rust standard-library attribution are preserved in
-`ThirdPartyLicenses/RustSSHHelper/` and bundled with the app.
+The helper (`helper/`) uses the Rust standard library and no other package: its
+lock files name only its own packages. The Rust standard library's license texts,
+copyright notices and attribution are preserved in
+`ThirdPartyLicenses/RustStandardLibrary/` and bundled with the app.
 
-## yyjson transcript parser
+## yyjson
 
-Dispatch uses yyjson 0.12.0, copyright 2020 YaoYuan, under the MIT license
-for selective Codex transcript decoding. `Vendor/yyjson/` includes the source,
-header, license, and a documented backport of upstream number-parser fix
-`1e4b0d830506d99fd94d364613538fbcb72bde35`. The original license is bundled in
-`ThirdPartyLicenses/yyjson-MIT.txt`.
+Dispatch builds and ships no yyjson source. An earlier JSON reader of the helper was a Rust port of yyjson 0.12.0,
+copyright 2020 YaoYuan, under the MIT license. The helper's reader for herdr's JSON
+(`helper/multiplexers/src/json.rs`) keeps a document as one flat list of nodes, as that port did, so the notice stays.
+The license is bundled in `ThirdPartyLicenses/yyjson-MIT.txt`.
 Source: https://github.com/ibireme/yyjson/tree/0.12.0.
 
 ## Zstandard
 
-Dispatch uses Zstandard 1.5.7, copyright Meta Platforms, Inc. and affiliates, under the BSD license: the bundled
-helper compresses the archives that carry copied files between hosts, and the test tooling compresses the replay
-corpus (the app's Debug replays and the helper's capture tool).
-`Vendor/Zstd/` holds the unmodified library sources and license (see `Vendor/Zstd/PROVENANCE.md`). The license is
-bundled in `ThirdPartyLicenses/Zstandard-BSD.txt`. Source: https://github.com/facebook/zstd/tree/v1.5.7.
+Dispatch uses Zstandard 1.5.7, copyright Meta Platforms, Inc. and affiliates, under the BSD license. The helper, on the
+Mac, on hosts and linked into the iPhone app, compresses with it: archives of copied files, datagrams, terminal
+scrollback and chat history. The capture tool compresses the replay corpus with it.
+`Vendor/Zstd/` holds a modified copy of the library sources, with the license; `Vendor/Zstd/PROVENANCE.md` lists the
+changes. The license is bundled in `ThirdPartyLicenses/Zstandard-BSD.txt`. Source: https://github.com/facebook/zstd/tree/v1.5.7.
 
 ## whisper.cpp
 
@@ -135,19 +141,14 @@ copyright 2017 Facebook Inc. and Marat Dukhan, MIT). Which files, and what chang
 Whisper's model weights (OpenAI, MIT license) are not bundled: Settings downloads them on request from
 https://huggingface.co/ggerganov/whisper.cpp.
 
-## iPhone SSH transport (builds with russh enabled)
+## iPhone helper library
 
-This section applies only to a Dispatch for iPhone built with the optional russh SSH engine (`DISPATCH_RUSSH=1`,
-docs/ios.md); the default app, on the Swift SSH engine below, contains none of this code. Such a build's russh engine
-(`Mobile/Transport/Core`, static library `DispatchMobileSSHCore`) links
-russh 0.65.0 (Apache 2.0), modified by `Mobile/Transport/Core/russh.patch`, and its dependency tree, pinned in
-`Mobile/Transport/Core/Cargo.lock`: 125 crates
-under MIT, Apache 2.0, BSD-3-Clause, ISC, Unlicense and Unicode-3.0 terms, among them ring 0.17.14
-(Apache 2.0 and ISC, with BoringSSL-derived code), tokio, and the RustCrypto crates (ssh-key, rsa, p256,
-p384, p521, ed25519-dalek, aes, chacha20, bcrypt-pbkdf, Blowfish and others). Their license files are
-reproduced in `Mobile/Transport/Core/ThirdPartyLicenses/MobileTransport/Dependencies.txt`, written by
-`scripts/mobile-transport-licenses.py` and bundled only with such a build; the Rust standard library's attribution is
-the one in `ThirdPartyLicenses/RustSSHHelper/`.
+The helper linked into Dispatch for iPhone (`helper/linked`, static library `libdispatch_helper.a` in
+`DispatchHelper.xcframework`) has no SSH engine of its own: its SSH connections run on the Swift SSH engine below,
+which it calls through a C ABI. Like the Mac's helper it links the Rust standard library and no other package
+(`helper/linked/Cargo.lock` names only the helper's own packages): key inspection (`ssh.key`) is the helper's own code,
+and the public key of a key the app made is CryptoKit's. The Rust standard library's attribution is the one in
+`ThirdPartyLicenses/RustStandardLibrary/`.
 
 ## iPhone Swift SSH engine
 

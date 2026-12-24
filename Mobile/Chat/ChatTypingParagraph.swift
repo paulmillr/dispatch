@@ -113,6 +113,7 @@ struct ChatTypingParagraph: UIViewRepresentable {
         }
         /// A drawing of the text at one proposed width.
         private struct Drawing {
+            let proposal: CGFloat?
             let size: CGSize
             let image: CGImage?
             let geometry: Geometry
@@ -125,6 +126,10 @@ struct ChatTypingParagraph: UIViewRepresentable {
         private var environment = EnvironmentValues()
         /// The text's drawings by proposed width (SwiftUI may ask for several in one layout), for `key`.
         private var drawings: [CGFloat?: Drawing] = [:]
+        /// How many distinct proposals needed a raster for this text and style (tests).
+        var drawingCount: Int { drawings.count }
+        /// The last sizing pass. Two different line breaks can fit the same rounded image width.
+        private var measured: Drawing?
         /// The drawing on screen: the one whose width the view was given.
         private var shown: Drawing?
         /// The UTF-16 offset after each of the text's first n characters.
@@ -158,6 +163,7 @@ struct ChatTypingParagraph: UIViewRepresentable {
             if key != self.key {
                 self.key = key
                 drawings.removeAll()
+                measured = nil
                 shown = nil
                 offsets = [0]
                 var total = 0
@@ -165,7 +171,7 @@ struct ChatTypingParagraph: UIViewRepresentable {
                 invalidateIntrinsicContentSize()
                 setNeedsLayout()
             }
-            caret.backgroundColor = Color.dispatchPink.resolve(in: environment).cgColor
+            caret.backgroundColor = Color.chatAccent.resolve(in: environment).cgColor
             self.block = block
             if self.reveal !== reveal {
                 self.reveal?.stopsDrawing(for: self)
@@ -183,6 +189,7 @@ struct ChatTypingParagraph: UIViewRepresentable {
         /// The text's width at `width`, and its height down to the line being typed.
         func size(fitting width: CGFloat?) -> CGSize {
             guard let drawing = drawing(width: width) else { return .zero }
+            measured = drawing
             let frame = reveal?.drawnFrame ?? ChatTypingFrame(shown: 0, caret: 0)
             return CGSize(width: drawing.size.width, height: place(frame, in: drawing).height)
         }
@@ -190,7 +197,8 @@ struct ChatTypingParagraph: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             // The drawing SwiftUI sized the view from: the one as wide as the view.
-            let fitting = drawings.values.min { abs($0.size.width - bounds.width) < abs($1.size.width - bounds.width) }
+            let fitting = measured?.size.width == bounds.width ? measured :
+                drawings.values.min { abs($0.size.width - bounds.width) < abs($1.size.width - bounds.width) }
             let drawing = fitting.flatMap { abs($0.size.width - bounds.width) < 0.5 ? $0 : nil } ?? self.drawing(width: bounds.width)
             guard let drawing else { return }
             if shown?.image !== drawing.image {
@@ -208,6 +216,13 @@ struct ChatTypingParagraph: UIViewRepresentable {
         private func drawing(width: CGFloat?) -> Drawing? {
             guard let key else { return nil }
             if let drawing = drawings[width] { return drawing }
+            // SwiftUI can offer a fractional width, then the pixel width we returned (305.68 → 306 at 3×).
+            // Keep the original line breaks for that round trip only. A narrower offer, an ideal size or an
+            // unrelated constraint gets its own layout, even when it would round to the same pixel.
+            if let width, let measured, let proposed = measured.proposal, proposed > 0, proposed < width,
+               measured.size.width == width, (proposed * key.scale).rounded(.up) == width * key.scale {
+                return measured
+            }
             let box = Recorder.Box()
             let content = Text(key.text)
                 .textRenderer(Recorder(box: box))
@@ -217,7 +232,7 @@ struct ChatTypingParagraph: UIViewRepresentable {
             renderer.scale = key.scale
             let image = renderer.cgImage
             let size = CGSize(width: CGFloat(image?.width ?? 0) / key.scale, height: CGFloat(image?.height ?? 0) / key.scale)
-            let drawing = Drawing(size: size, image: image, geometry: box.geometry)
+            let drawing = Drawing(proposal: width, size: size, image: image, geometry: box.geometry)
             if drawings.count >= 4 { drawings.removeAll() }
             drawings[width] = drawing
             return drawing

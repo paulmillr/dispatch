@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 #if canImport(AppKit)
 import AppKit
@@ -234,7 +235,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
             return session.approvals.first(where: \.pending).map { "waiting-" + $0.id.uuidString }
         }
         guard row.urgency == .unread, session.active, !session.busy, !session.inputBlocked,
-              !session.loadingHistory, session.activityCheck == nil,
+              !session.loadingHistory,
               !session.awaitingPromptAck, session.submissionID == nil, session.interruptionID == nil,
               let turn = session.turns.last, turn.ended != nil,
               session.activeTurnID == nil || session.activeTurnID == turn.id,
@@ -304,8 +305,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
             case .table(let rows): source = rows.map { $0.joined(separator: " · ") }.joined(separator: " ")
             default: source = block.text
             }
-            let value = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-            return value.map { String($0.characters) } ?? source
+            return ChatInlineMath.plain(source)
         }.joined(separator: " ")
         let compact = plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let bounded = TextRendering.prefix(compact, scalars: 159)
@@ -338,7 +338,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
         content.title = entry.title
         content.subtitle = event + " · " + entry.place
         // Without text content a banner says only which pane and what happened (it can show on the lock screen).
-        if !TerminalRuntime.shared.preferences.attentionTextContent { (content.body, content.subtitle) = ("", event) }
+        if !TerminalRuntime.shared.preferences.attentionTextContent { (content.title, content.body, content.subtitle) = ("Dispatch", "", event) }
         content.categoryIdentifier = "pane-attention"
         content.threadIdentifier = "pane-\(entry.id)"
         content.userInfo = ["surface": entry.id.uuidString, "conversation": session.sessionID ?? "", "row": rowID, "event": key]

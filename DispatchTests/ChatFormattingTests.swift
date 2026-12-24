@@ -1,15 +1,16 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatFormattingTests: XCTestCase {
+final class ChatFormattingTests: RecordedCase {
     private var opened: [(chat: ChatCoordinator, root: URL)] = []
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for (chat, root) in opened { chat.stop(); try? FileManager.default.removeItem(at: root) }
         opened = []
-    }
+    } }
     /// A codex rollout opened as an archived conversation: the helper parses it (chat.page).
     private func archived(_ data: Data) async throws -> ChatSession {
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
@@ -314,7 +315,7 @@ final class ChatFormattingTests: XCTestCase {
         let item = try await contentItemFixture()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 650), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatToolCard(item: item, expanded: .constant(true), directory: "/tmp")
             .padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Chrome.terminal).foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
@@ -419,7 +420,7 @@ final class ChatFormattingTests: XCTestCase {
             title: "functions.exec", output: #"{"output":"Build complete","exit_code":0}"#)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatToolCard(item: item, expanded: .constant(true), directory: "/tmp")
             .padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Chrome.terminal).foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
@@ -479,7 +480,8 @@ final class ChatFormattingTests: XCTestCase {
         XCTAssertEqual(blocks[0], .init(kind: .heading(2), text: "Heading"))
         XCTAssertTrue(blocks.contains(.init(kind: .list("☑", 0), text: "Done")))
         XCTAssertTrue(blocks.contains(.init(kind: .list("1.", 1), text: "Nested")))
-        XCTAssertTrue(blocks.contains(.init(kind: .table([["Name", "Value"], ["`a|b`", "x\\|y"]]), text: "")))
+        XCTAssertTrue(blocks.contains(.init(kind: .table([["Name", "Value"], ["`a|b`", "x\\|y"]]), text: "",
+                                            alignments: [.unstated, .unstated])))
         XCTAssertTrue(blocks.contains(.init(kind: .code("swift"), text: "let fence = \"```\"")))
         XCTAssertEqual(blocks.last, .init(kind: .code("python"), text: "print('unfinished')"))
         let wide = "| " + String(repeating: "cell | ", count: ChatMarkdownBlock.tableColumnsLimit + 20)
@@ -488,6 +490,12 @@ final class ChatFormattingTests: XCTestCase {
             return XCTFail("Wide table was not parsed")
         }
         XCTAssertEqual(bounded.first?.count, ChatMarkdownBlock.tableColumnsLimit)
+        let tall = wide + "\n| --- |\n" + String(repeating: "|\n", count: 500)
+        guard case .table(let tallRows)? = ChatMarkdownBlock.parse(tall).first?.kind else {
+            return XCTFail("Tall table was not parsed")
+        }
+        XCTAssertLessThanOrEqual(tallRows.count * ChatMarkdownBlock.tableColumnsLimit, ChatMarkdownBlock.tableCellsLimit + ChatMarkdownBlock.tableColumnsLimit)
+        XCTAssertEqual(tallRows.last, ["…"])
         let rich = TextRendering.rich(String(repeating: "line\n", count: TextRendering.richLineLimit + 20))
         XCTAssertTrue(rich.truncated)
         XCTAssertEqual(rich.text.filter { $0 == "\n" }.count, TextRendering.richLineLimit - 1)
@@ -559,7 +567,7 @@ final class ChatFormattingTests: XCTestCase {
         let source = "# Heading\n\n**Bold** *italic* ~~strike~~ `code` [link](https://example.com) café 日本語\n\n> Muted quote\n\n| Column | Value |\n| --- | --- |\n| Row | Cell |"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatMarkdown(text: source).font(theme.typography.body).padding(20))
         window.makeKeyAndOrderFront(nil)
         let root = try XCTUnwrap(window.contentView)
@@ -589,7 +597,7 @@ final class ChatFormattingTests: XCTestCase {
         let columnFont = try XCTUnwrap(column.attributedString().attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
         XCTAssertNotEqual(columnFont.fontName, try font("café").fontName)
         let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
+        defer { AppReplay.retire { board.releaseGlobally() } }
         body.setSelectedRange(NSRange(location: 0, length: text.length))
         XCTAssertEqual(body.selectedRange(), NSRange(location: 0, length: text.length))
         XCTAssertTrue(body.writeSelection(to: board, types: body.writablePasteboardTypes))
@@ -706,10 +714,10 @@ final class ChatFormattingTests: XCTestCase {
         AppFont.register()
         let file = System.temporary.appendingPathComponent(System.uuid().uuidString + ".swift")
         try (1...1500).map { "let line\($0) = \"source citation preview fixture\"" }.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: file) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: file) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatMarkdown(text: "[Code](\(file.path):1305)").padding(20))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(300))
@@ -745,7 +753,7 @@ final class ChatFormattingTests: XCTestCase {
         let markdown = "## Idempotent retries\n\nRetries now use the **event ID**, stored as `event.id`.\n\n- Read the billing handler\n- [x] Apply the retry guard\n\n```swift\n// Stable across retries\nlet key = event.id\nlet message = \"Ready\"\n```\n\n| Check | Result |\n| --- | --- |\n| Formatting | Ready |"
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 880), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         for expanded in [false, true] {
             window.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
                 ChatToolCard(item: search, expanded: .constant(false), directory: "/tmp")

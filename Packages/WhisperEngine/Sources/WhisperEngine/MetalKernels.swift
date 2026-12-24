@@ -9,71 +9,24 @@ import Metal
 /// Compiles the kernel sources into an `MTLLibrary`.
 enum MetalKernelLibrary {
   /// Compilation order: headers first (quoted `#include`s are stripped, so each header appears once, in dependency
-  /// order), then the kernels.
-  static let sourceFiles = [
-    "ggml-metal-impl.h", "common.h", "ggml-common.h", "dequantize.h",
-    "mul_mm.metal", "mul_mv.metal", "norm.metal", "binbcast.metal", "unary.metal", "softmax.metal",
-    "fa_common.metal", "fa_f32.metal", "cpy_get_rows.metal", "whisper.metal",
+  /// order), then the kernels. Package.swift builds each file's text into the code (`PackageResources`).
+  static let sourceFiles: [(name: String, text: [UInt8])] = [
+    ("ggml-metal-impl.h", PackageResources.ggml_metal_impl_h), ("common.h", PackageResources.common_h),
+    ("ggml-common.h", PackageResources.ggml_common_h), ("dequantize.h", PackageResources.dequantize_h),
+    ("mul_mm.metal", PackageResources.mul_mm_metal), ("mul_mv.metal", PackageResources.mul_mv_metal),
+    ("norm.metal", PackageResources.norm_metal), ("binbcast.metal", PackageResources.binbcast_metal),
+    ("unary.metal", PackageResources.unary_metal), ("softmax.metal", PackageResources.softmax_metal),
+    ("fa_common.metal", PackageResources.fa_common_metal), ("fa_f32.metal", PackageResources.fa_f32_metal),
+    ("cpy_get_rows.metal", PackageResources.cpy_get_rows_metal), ("whisper.metal", PackageResources.whisper_metal),
   ]
-
-  /// The package's resource bundle name, as SwiftPM generates it (`<package>_<target>`).
-  static let resourceBundleName = "WhisperEngine_WhisperEngine"
-
-  /// Where the `Kernels` directory may be, in the search order of SwiftPM's generated `Bundle.module` accessor
-  /// (the `PACKAGE_RESOURCE_BUNDLE_PATH` override in debug builds; next to the app's resources; next to the
-  /// resources of the bundle this code is linked into, which is how `swift test` finds it; next to a command-line
-  /// tool), then, in debug builds, the source checkout. `Bundle.module` itself is not used: its accessor
-  /// `fatalError`s when a target linking the package ships without the resource bundle, where this must throw.
-  static func kernelDirectoryCandidates() -> [URL] {
-    final class Finder {}
-    var roots: [URL] = []
-    #if DEBUG
-      if let override = ProcessInfo.processInfo.environment["PACKAGE_RESOURCE_BUNDLE_PATH"]
-        ?? ProcessInfo.processInfo.environment["PACKAGE_RESOURCE_BUNDLE_URL"]
-      {
-        roots.append(URL(fileURLWithPath: override))
-      }
-    #endif
-    let bundleFile = resourceBundleName + ".bundle"
-    for parent in [Bundle.main.resourceURL, Bundle(for: Finder.self).resourceURL, Bundle.main.bundleURL] {
-      if let parent { roots.append(parent.appendingPathComponent(bundleFile)) }
-    }
-    var candidates: [URL] = []
-    for root in roots {
-      // `Bundle(url:)` resolves the platform layout (`Contents/Resources` on macOS, flat on iOS).
-      if let bundle = Bundle(url: root), let url = bundle.url(forResource: "Kernels", withExtension: nil) {
-        candidates.append(url)
-      }
-      candidates.append(root.appendingPathComponent("Kernels"))
-    }
-    #if DEBUG
-      candidates.append(URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Kernels"))
-    #endif
-    return candidates
-  }
-
-  /// The `Kernels` directory, or `.kernelCompileFailed("kernel sources not found")`.
-  static func kernelDirectory() throws -> URL {
-    let probe = sourceFiles[0]
-    for candidate in kernelDirectoryCandidates()
-    where FileManager.default.fileExists(atPath: candidate.appendingPathComponent(probe).path) {
-      return candidate
-    }
-    throw WhisperError.kernelCompileFailed("kernel sources not found (no \(resourceBundleName).bundle with a Kernels directory)")
-  }
 
   /// The concatenated MSL source. Quoted includes and `#pragma once` are blanked (not removed) so compiler
   /// diagnostics keep each file's line numbers; `<metal_stdlib>` and the other system includes stay.
-  static func source() throws -> String {
-    let directory = try kernelDirectory()
+  static func source() -> String {
     var source = ""
-    for name in sourceFiles {
-      let url = directory.appendingPathComponent(name)
-      guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-        throw WhisperError.kernelCompileFailed("kernel source \(name) is missing from the bundle")
-      }
+    for (name, text) in sourceFiles {
       source += "// ---- \(name)\n#line 1 \"\(name)\"\n"
-      for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      for line in String(decoding: text, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("#include \"") || trimmed.hasPrefix("#pragma once") {
           source += "\n"
@@ -96,7 +49,7 @@ enum MetalKernelLibrary {
   static func compile(on device: MTLDevice, tensorAPI: Bool, cacheBuster: String? = nil) throws
     -> (library: MTLLibrary, seconds: TimeInterval)
   {
-    var source = try source()
+    var source = source()
     // Metal caches compiled sources on disk by their text; tests append a unique comment to measure a cold compile.
     if let cacheBuster { source += "\n// \(cacheBuster)\n" }
     let options = MTLCompileOptions()

@@ -79,7 +79,7 @@ progress() {
 # step LABEL LOG COMMAND...: one line with its time; a failure stops the script with the log's tail, the log and how
 # to go on (the same command again: finished steps are skipped).
 # Its locals are step_*, as logged's are: a plain label or log here would be what the command sees under those names
-# (iphone.sh's build name, $label, read "recorded" inside its step and named the record's folder so).
+# (a caller's $label, read inside its step, would be the step's label).
 step() {
   local step_label="$1" step_log="$2" step_begun=$SECONDS
   shift 2

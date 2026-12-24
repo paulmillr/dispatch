@@ -1,16 +1,17 @@
+import DispatchCore
 import Dictation
-import MobileTransport
 import SwiftUI
 
 /// Settings (G1): appearance and the colour scheme, the terminal's font (G2), size, line spacing and contrast, chat's
-/// font (G3) and dictation, notifications (G5) and background refresh, Hosts (host colours, unsafe pastes, the SSH
-/// engine in a build with russh; a host's own choices are in Edit host), the Apple Watch, and last Remove all data. Opened from the end of
+/// font (G3) and dictation, notifications (G5) and background refresh, Hosts (host colours, unsafe pastes; a host's own
+/// choices are in Edit host), the Apple Watch, and last Remove all data. Opened from the end of
 /// Spaces' edit mode, beside Add host, where hosts are managed: the headers of M2a and M3a stay as the mockup draws them.
 struct SettingsView: View {
     let composition: MobileComposition
     @Bindable var settings: MobileSettings
     @Environment(HostSessions.self) private var sessions
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     /// The removal waiting for confirmation: everything, or everything but the SSH keys.
     @State private var confirmingRemoval: MobileComposition.Removal?
     /// Why background refresh stayed off (notifications not allowed).
@@ -19,6 +20,40 @@ struct SettingsView: View {
     @AppStorage(MobileSettings.agentRowLinesKey) private var agentRowLines = 2
     /// The pushed screens (G2 to G5, and Color scheme).
     @State private var path: [Route]
+
+    private var safetyOverview: some View {
+        DisclosureGroup("Safety overview") {
+            ForEach(sessions.ordered) { session in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.host.name).bold()
+                    Text("Saved · \(HelperGrant.summary(Set(HelperGrant.selected(session.host))))")
+                    if session.link.isConnected {
+                        if session.isPlain {
+                            Text("Live · SSH only")
+                        } else if session.route != nil {
+                            Text("Live · \(HelperGrant.summary(session.routeCapabilities))")
+                        } else {
+                            Text("Waiting for helper")
+                        }
+                    } else {
+                        Text("No connected session")
+                    }
+                }
+            }
+            SafetyHistoryView()
+            Text("Commands keep the account’s access. Installed hooks, remote files and queued work may remain after disconnect.")
+            Text(settings.backgroundRefresh ? "Background refresh on for eligible Chat hosts" : "Background refresh off")
+            if let watch = composition.watch {
+                Text(Self.watchFooter(watch.status.pairing))
+            }
+            Text("\(sessions.keys.keys.count) SSH keys · \(composition.cache.entries.count) cached hosts")
+            Text(settings.chatKeepHistory ? "Chat history saving on" : "Chat history saving off")
+            Text("Host settings, login secrets, drafts and cached conversation summaries can persist separately.")
+            Text(settings.notificationText ? "Notification previews on" : "Notification previews off")
+            Text(settings.allowProgramClipboard ? "Plain SSH clipboard writes on" : "Plain SSH clipboard writes off")
+            Text(settings.autoApproveUnsafePastes ? "Unsafe pastes approved automatically" : "Unsafe pastes ask first")
+        }
+    }
 
     /// Settings' pushed screens.
     enum Route: Hashable {
@@ -57,7 +92,7 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         NavigationLink(value: Route.terminalScheme) {
-                            LabeledContent("Color scheme") { Text(TerminalSchemes.title(settings.terminalScheme)) }
+                            LabeledContent("Color scheme") { Text(TerminalSchemes.title(settings[schemeDark: colorScheme == .dark])) }
                         }
                         // As the Mac's: on picks red-green, the most common; the picker below refines it.
                         Toggle("Colorblind-friendly", isOn: Binding(get: { settings.colorVision != .typical },
@@ -70,10 +105,8 @@ struct SettingsView: View {
                     } header: {
                         Text("Appearance")
                     } footer: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if settings.colorVision != .typical {
-                                Text("Host colors, changes and Color scheme's list are made for \(settings.colorVision.title.lowercased()) color blindness (\(settings.colorVision.detail)).")
-                            }
+                        if settings.colorVision != .typical {
+                            Text("Changes host colors, diffs and the color schemes listed (\(settings.colorVision.detail)).")
                         }
                     }
 
@@ -102,7 +135,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Terminal")
                     } footer: {
-                        Text("Terminals open at this size, larger or smaller with the system text size. Pinch a terminal to zoom it; the last size becomes the default.")
+                        Text("Pinching a terminal changes the size too.")
                     }
 
                     Section {
@@ -144,13 +177,8 @@ struct SettingsView: View {
                         Text("Chat")
                     } footer: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("While the agent works, send queues a message for after the turn, or steers it into the turn; its long press offers the other.")
-                            Text("With a hardware keyboard, editor mode's Return adds a line and ⌘Return sends; a multi-line paste turns it on, ⌘E switches it.")
-                            Text("Open agents in picks what an agent tab shows first; the tab's switch shows the other. Esc twice keeps a stray Esc from a hardware keyboard from stopping the agent.")
-                            Text("Swipe the conversation to the left to see when each reply came and what a turn changed, as in Messages.")
-                            Text("Voice is what conversation mode and Read Aloud speak in.")
-                            Text("Agent rows sets how much each row in Agents says: with 3 lines, a working agent's words over its step, and two lines of the last message.")
-                            Text("Keep history saves what each chat showed, so it reads while its host is offline; turning it off deletes it.")
+                            Text("Queue sends after the turn, Steer into it. Hold Send for the other.")
+                            Text("History keeps chats readable while a host is offline. Turning it off deletes it.")
                         }
                     }
 
@@ -169,39 +197,25 @@ struct SettingsView: View {
                         }))
                     } footer: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("About every 15 minutes, as iOS allows, Dispatch connects to the hosts with Chat on and notifies you as Notifications says. Hosts that log in with a Secure Enclave key are skipped: it asks for Face ID, which iOS shows only in the foreground.")
+                            Text("Connects to hosts with Chat on about every 15 minutes, as iOS allows. Hosts with a Secure Enclave key are skipped: they need Face ID.")
                             if let refreshNote { Text(refreshNote).foregroundStyle(.red) }
                         }
                     }
 
                     Section {
+                        safetyOverview
                         if !sessions.ordered.isEmpty {
                             Toggle("Color-code hosts", isOn: $settings.showHostColors)
                         }
                         Toggle("Show git branches", isOn: $showGitBranches)
                             .accessibilityIdentifier("settings-git-branches")
+                        Toggle("Plain SSH programs can copy", isOn: $settings.allowProgramClipboard)
                         Toggle("Automatically approve unsafe pastes", isOn: $settings.autoApproveUnsafePastes)
                             .accessibilityIdentifier("settings-auto-approve-unsafe-pastes")
-                        // Only with an engine to choose: a build with russh (DISPATCH_RUSSH=1) has two.
-                        if MobileSettings.offersSSHEngineChoice {
-                            Picker("SSH engine", selection: $settings.sshEngine) {
-                                ForEach(SSHTransportEngine.allCases, id: \.self) { Text($0.title).tag($0) }
-                            }
-                            .accessibilityIdentifier("settings-ssh-engine")
-                        }
                     } header: {
                         Text("Hosts")
                     } footer: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !sessions.ordered.isEmpty {
-                                Text("With Color-code hosts off, every host is gray.")
-                            }
-                            Text("Show git branches puts each space's branch beside its name in Spaces.")
-                            Text("Turn off unsafe pastes to confirm pastes that could run commands immediately. Ordinary bracketed pastes never ask.")
-                            if MobileSettings.offersSSHEngineChoice {
-                                Text(Self.sshEngineFooter)
-                            }
-                        }
+                        Text("Unsafe pastes could run commands immediately. They ask first unless approved automatically.")
                     }
 
                     if let watch = composition.watch {
@@ -217,7 +231,7 @@ struct SettingsView: View {
                             Button(removal.title, role: .destructive) { confirmingRemoval = removal }
                         }
                     } footer: {
-                        Text(MobileComposition.removeAllMessage + " Except SSH keys keeps your SSH keys and their passphrases.")
+                        Text("Removes Dispatch’s data from this \(MobileDevice.name). Nothing changes on your hosts.")
                     }
                     .confirmationDialog(confirmingRemoval.map { $0.title + "?" } ?? "", isPresented: Binding(
                         get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } }
@@ -253,38 +267,17 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    /// Under the Hosts section's SSH engine row (docs/ios.md, Settings), shown with the row.
-    static var sshEngineFooter: String {
-        var text = "SSH engine is what new connections run on: the Swift engine, or russh, the engine of earlier versions. Hosts already connected keep theirs until they reconnect."
-        #if DEBUG
-        if let forced = SSHTransportEngine.environmentChoice {
-            text += " DISPATCH_SSH_ENGINE runs this launch on \(forced.title)."
-        }
-        #endif
-        return text
-    }
-
     /// Under the Apple Watch row (docs/watch.md, Consent): uninstalling the watch app is the off switch.
     static func watchFooter(_ pairing: WatchPairing) -> String {
         switch pairing {
-        case .notPaired: "Pair an Apple Watch to see your agents and answer them from your wrist."
-        case .notInstalled: "Install Dispatch from the Watch app on this iPhone to see your agents and answer them from your wrist."
-        case .installed: "Your watch shows your agents and spaces. Opening a conversation there connects its host from this iPhone, also in the background; remove Dispatch from the watch to stop that."
+        case .notPaired: "Pair an Apple Watch to answer agents from your wrist."
+        case .notInstalled: "Install Dispatch from the Watch app to answer agents from your wrist."
+        case .installed: "Opening a conversation on the watch connects its host from this iPhone, also in the background. To stop that, remove Dispatch from the watch."
         }
-    }
-}
-
-extension SSHTransportEngine {
-    /// Settings' name for the engine: "Swift", or its raw value (`russh`, in a build that has it). The app names no
-    /// engine but the Swift one, so it builds against MobileTransport with or without russh.
-    var title: String {
-        self == .swift ? "Swift" : rawValue
     }
 }
 
 extension MobileComposition {
-    static let removeAllMessage = Removal.everything.message
-
     /// Settings' two removals.
     enum Removal: String, CaseIterable, Identifiable {
         case everything, keepingKeys
@@ -294,36 +287,27 @@ extension MobileComposition {
         }
         var message: String {
             switch self {
-            case .everything: "Removes every host, the keys and passwords in the Keychain, trusted host keys, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Nothing changes on your hosts."
-            case .keepingKeys: "Removes every host, their passwords, trusted host keys, read markers, cached lists, drafts, review comments, queued messages and remembered models from this \(MobileDevice.name). Your SSH keys and their passphrases stay, for new hosts. Nothing changes on your hosts."
+            case .everything: "Removes every host, the keys and passwords in the Keychain, trusted host keys, decision history, read markers, cached lists, drafts, queued messages and remembered models from this \(MobileDevice.name). Nothing changes on your hosts."
+            case .keepingKeys: "Removes every host, their passwords, trusted host keys, decision history, read markers, cached lists, drafts, queued messages and remembered models from this \(MobileDevice.name). Your SSH keys and their passphrases stay, for new hosts. Nothing changes on your hosts."
             }
         }
     }
 
     /// Settings' Remove all data: every host (its session ends, its password goes), every key and Keychain secret, the
-    /// trusted host keys, which keys logged in where (`key-logins.json`), the seen markers and mutes, the cache, drafts and the outbox, the transcripts kept in memory and saved (`chat-history`),
-    /// the review comments
-    /// (`reviews.json`), the remembered agents and models (`chat-models.json`) and Spaces' per-host values (recent space, collapsed hosts, space order: `spaces.json`, and
+    /// trusted host keys, the seen markers and mutes, the cache, drafts and the outbox, the transcripts kept in memory and saved (`chat-history`),
+    /// the remembered agents and models (`ChatModelMemory`) and Spaces' per-host values (recent space, collapsed hosts, space order: `spaces.json`, and
     /// any left in UserDefaults by an older build); background refresh turns off and its notifications and the badge
-    /// go; a saved SSH engine choice goes (the Swift engine again). Appearance, the theme, the fonts and font sizes, the notification switches and Spaces' menu stay. `keepingKeys`: the SSH keys, their Keychain items (private keys and
+    /// go. Appearance, the theme, the fonts and font sizes, the notification switches and Spaces' menu stay. `keepingKeys`: the SSH keys, their Keychain items (private keys and
     /// passphrases) stay too; host passwords still go.
     func removeAllData(keepingKeys: Bool = false) {
         settings.backgroundRefresh = false
-        settings.resetSSHEngine()
         refresh?.schedule()
         refresh?.notifier.removeAll()
         for record in hosts.store.hosts { hosts.remove(record.id) }
         hosts.knownHosts.removeAll()
         hosts.keyLogins.removeAll()
-        if keepingKeys {
-            // A key's `moving:` copy too: after a move out of Face ID cut short it can be the key's only copy.
-            let kept = Set(hosts.keys.keys.flatMap { [KeyStore.privateAccount($0.id), KeyStore.passphraseAccount($0.id),
-                                                      KeyStore.movingPrefix + KeyStore.privateAccount($0.id)] })
-            try? hosts.keys.vault.removeAll(keeping: kept.contains)
-        } else {
-            for key in hosts.keys.keys { hosts.keys.delete(key.id) }
-            try? hosts.keys.vault.removeAll()
-        }
+        // What the Keychain refuses is said in Spaces, where Settings closes to, with Retry (`KeyStore.removalError`).
+        hosts.keys.removeAllSecrets(keepingKeys: keepingKeys)
         conversations.markers.removeAll()
         conversations.outbox.removeAll()
         // Gone with their hosts already (`ChatConversations.remove`); the saved copies too, and any left.
@@ -333,8 +317,9 @@ extension MobileComposition {
         conversations.drafts.flush()
         cache.removeAll()
         modelMemory.removeAll()
-        review.removeAll()
         tabs.removeDeviceState()
+        SafetyHistory.shared.erase()
         MobileFiles.removeUnreadable()
+        AppLocalStores.wipeAll()
     }
 }

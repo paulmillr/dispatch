@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 
 extension ImportPlan {
@@ -70,10 +71,10 @@ extension ImportPlan {
 /// onto Dispatch's choices.
 enum ImportMapping {
     /// Scrollback in bytes (nil: unlimited) as the nearest Settings choice. Automatic is 50–256 MB, so a limit up to
-    /// 30 MB keeps the small 10 MB, up to 512 MB takes Automatic, and anything larger 1 GB.
+    /// 30 MB takes 10,000 lines, up to 512 MB Automatic, and anything larger Unlimited.
     static func scrollback(bytes: Int?) -> Scrollback {
         guard let bytes else { return .unlimited }
-        return bytes <= 30_000_000 ? .small : bytes <= 512_000_000 ? .automatic : .large
+        return bytes <= 30_000_000 ? .lines10k : bytes <= 512_000_000 ? .automatic : .unlimited
     }
 
     /// Scrollback in lines, at about a kilobyte a line (a wide terminal row of Ghostty's 8-byte cells).

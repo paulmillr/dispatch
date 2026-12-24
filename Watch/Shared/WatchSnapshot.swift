@@ -6,7 +6,7 @@ import Foundation
 /// under the context's payload limit (`WatchCodec.snapshot(_:)` enforces `WatchLimits.snapshotBytes`).
 ///
 /// Built by the phone's `WatchBridge` from `MobileComposition` (its `hosts`, `conversations` and `tabs`) on every sync
-/// whose result differs from the last one pushed (docs/watch.md, When the phone pushes).
+/// whose result differs from the last one pushed (docs/watch.md, Pushing the snapshot).
 struct WatchSnapshot: Codable, Equatable, Sendable {
     var version = WatchProtocol.version
     /// When the phone built it: the watch says "Updated 12 min ago" from this, and drops a context older than what it
@@ -23,12 +23,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var tabs: [WatchTab]
     /// The phone left rows out to fit `WatchLimits.snapshotBytes` (the oldest conversations and tabs go first).
     var truncated = false
-    /// Reviews the phone sent whose undo window is still open (`WatchReviewEvents`), newest last: the watch shows the
-    /// latest with Undo until its deadline.
-    var reviews: [WatchReviewSent] = []
 
     init(generated: Date, phone: WatchPhone, hosts: [WatchHost], conversations: [WatchConversation] = [],
-         spaces: [WatchSpace] = [], tabs: [WatchTab] = [], truncated: Bool = false, reviews: [WatchReviewSent] = []) {
+         spaces: [WatchSpace] = [], tabs: [WatchTab] = [], truncated: Bool = false) {
         self.generated = generated
         self.phone = phone
         self.hosts = hosts
@@ -36,11 +33,10 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.spaces = spaces
         self.tabs = tabs
         self.truncated = truncated
-        self.reviews = reviews
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, generated, phone, hosts, conversations, spaces, tabs, truncated, reviews
+        case version, generated, phone, hosts, conversations, spaces, tabs, truncated
     }
 
     /// Lists decode per entry: one row a newer phone wrote differently drops that row, not the snapshot.
@@ -54,7 +50,6 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         spaces = values.watchList(WatchSpace.self, forKey: .spaces)
         tabs = values.watchList(WatchTab.self, forKey: .tabs)
         truncated = (try? values.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false
-        reviews = values.watchList(WatchReviewSent.self, forKey: .reviews)
     }
 }
 
@@ -97,10 +92,10 @@ struct WatchPhone: Codable, Equatable, Sendable {
     }
 }
 
-/// A host's connection as Spaces shows it (`SpacesHostState`, from `HostLink`).
+/// A host's connection as Spaces shows it (`SpacesHostState`, from `HostLinkState`).
 enum WatchHostState: String, WatchTolerantValue {
     case connected
-    /// Connecting, authenticating, starting the helper or reconnecting (`HostLink.isPending`).
+    /// Connecting, authenticating, starting the helper or reconnecting (`HostLinkState.isPending`).
     case connecting
     /// Disconnected or failed: the last-known spaces and agents stay listed.
     case offline
@@ -108,7 +103,7 @@ enum WatchHostState: String, WatchTolerantValue {
 }
 
 /// Why a host cannot connect without the phone's screen (docs/watch.md, Background): the watch says "Open Dispatch on
-/// your iPhone" (or "Unlock your iPhone") for it instead of retrying.
+/// your iPhone" for it instead of retrying.
 enum WatchHostBlock: String, WatchTolerantValue {
     /// Its key is behind Face ID (`KeyProtection.biometry`, a Secure Enclave key): a background connection cannot
     /// prompt (`interactionNotAllowed`).
@@ -119,9 +114,6 @@ enum WatchHostBlock: String, WatchTolerantValue {
     case hostKeyChanged
     /// It asks a keyboard-interactive question (`HostLoginPrompt`).
     case login
-    /// Reserved: phone builds before passwords read after first unlock sent it for every host while locked; current
-    /// ones never do.
-    case phoneLocked
     case unknown
 }
 
@@ -452,43 +444,6 @@ struct WatchHostStats: Codable, Equatable, Sendable {
         try values.encodeIfPresent(sampled, forKey: .sampled)
         if stale { try values.encode(true, forKey: .stale) }
     }
-}
-
-/// A review the phone just sent to an agent (the Review tab's Send), mirrored on the wrist with Undo until `undoUntil`
-/// (`WatchReviewEvents` on the phone).
-struct WatchReviewSent: Codable, Equatable, Sendable, Identifiable {
-    /// The phone's event id: what `undoReview` names.
-    var id: String
-    var host: String
-    /// The conversation it went to (`WatchConversationKey.node`).
-    var node: String
-    /// "claude", "codex", "pi": the glyph and "then claude reads it".
-    var agent: String?
-    /// The conversation's name, as its Agents row says it.
-    var title: String
-    var comments: Int
-    var files: Int
-    var sent: Date
-    /// Until when Undo takes it back; after it the agent has it.
-    var undoUntil: Date
-
-    init(id: String, host: String, node: String, agent: String? = nil, title: String, comments: Int, files: Int, sent: Date,
-         undoUntil: Date) {
-        self.id = id
-        self.host = host
-        self.node = node
-        self.agent = agent
-        self.title = title
-        self.comments = comments
-        self.files = files
-        self.sent = sent
-        self.undoUntil = undoUntil
-    }
-
-    var key: WatchConversationKey { WatchConversationKey(host: host, node: node) }
-
-    /// Undo still takes it back at `date`.
-    func undoable(at date: Date) -> Bool { date < undoUntil }
 }
 
 extension KeyedDecodingContainer {

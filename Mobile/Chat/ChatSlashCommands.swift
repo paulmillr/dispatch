@@ -21,6 +21,7 @@ struct ChatSlashCommand: Identifiable, Equatable {
         case "claude": return "Claude Code"
         case "codex": return "Codex"
         case "pi": return "Pi"
+        case "agy": return "Antigravity"
         default: return label ?? key ?? "The agent"
         }
     }

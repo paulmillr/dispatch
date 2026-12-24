@@ -20,7 +20,7 @@ enum CodexTestSupport {
         var arguments = ["python3", root.appendingPathComponent("scripts/codex_fixture.py").path,
                          mode, "--state", state.path, "--codex", binary]
         if let resume { arguments += ["--resume", resume] }
-        if hookDriver { arguments += ["--hook-driver"] }
+        if hookDriver { arguments += ["--hook-driver", "--helper", System.resources.appendingPathComponent("dispatch-helper").path] }
         return arguments.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
     }
 
@@ -51,7 +51,7 @@ enum CodexTestSupport {
         return String(decoding: exit.output, as: UTF8.self)
     }
 
-    static func process(_ terminal: TerminalView) -> CodexProcess? {
+    static func process(_ terminal: TerminalView) -> AgentProcess? {
         guard terminal.surface != nil, terminal.foregroundPID > 1 else { return nil }
         let matches = AgentProcess.members(of: pid_t(terminal.foregroundPID)).filter(interactive)
         return matches.count == 1 ? matches[0] : nil
@@ -64,8 +64,8 @@ enum CodexTestSupport {
         return !arguments.dropFirst().contains { services.contains($0) }
     }
 
-    static func conversationRequests(in state: URL) throws -> [[String: Any]] {
-        try String(decoding: System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self)
+    static func conversationRequests(in state: URL) async throws -> [[String: Any]] {
+        try String(decoding: await System.read(state.appendingPathComponent("requests.jsonl")), as: UTF8.self)
             .split(separator: "\n").map {
                 try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
             }.filter { $0["kind"] as? String == "conversation" }
@@ -98,15 +98,19 @@ final class CodexEndpointFixture {
     private let process = Process()
     private let hooks: Bool
 
-    init(prefix: String, delay: Double, hooks: Bool = true, state: URL? = nil) throws {
-        binary = try TestSupport.fixture("codex.binary", input: TestSupport.tool("codex")) {
+    init(prefix: String, delay: Double, hooks: Bool = true, state: URL? = nil) async throws {
+        binary = try await TestSupport.fixture("codex.binary", input: TestSupport.tool("codex")) {
             try CodexTestSupport.requireBinary()
         }
-        self.state = try TestSupport.fixture("codex.directory", input: [prefix, state?.path ?? ""]) {
+        self.state = try await TestSupport.fixture("codex.directory", input: [prefix, state?.path ?? ""]) {
             if let state { return state }
             else {
-                // Codex's control-socket suffix cannot fit below macOS's long per-user temp path.
-                var template = Array(("/private/tmp/" + prefix + "XXXXXX").utf8CString)
+                // Codex's control-socket suffix cannot fit below macOS's long per-user temp path; the run's short private
+                // root can hold it (its "dispatch-" left out, as it is longer than /private/tmp), and a test's helper
+                // writes nowhere else (helper process.rs `contained`).
+                try FileManager.default.createDirectory(at: System.temporary, withIntermediateDirectories: true)
+                let name = prefix.hasPrefix("dispatch-") ? String(prefix.dropFirst("dispatch-".count)) : prefix
+                var template = Array((System.temporary.path + "/" + name + "XXXXXX").utf8CString)
                 return try template.withUnsafeMutableBufferPointer {
                     guard let path = mkdtemp($0.baseAddress!) else { throw POSIXError(.EIO) }
                     return URL(fileURLWithPath: String(cString: path))
@@ -125,7 +129,7 @@ final class CodexEndpointFixture {
         let socket = System.resolve(state.appendingPathComponent("codex-home/app-server-control/app-server-control.sock")).path
         XCTAssertLessThan(socket.utf8.count, MemoryLayout.size(ofValue: sockaddr_un().sun_path),
                           "Codex's control socket exceeds the native path limit: " + socket, file: file, line: line)
-        _ = try await AppReplay.run(kind: "fixture.codex.start", input: AppReplay.value(AppReplay.Launch(process))) {
+        _ = try await AppReplay.call("fixture.codex.start", AppReplay.Launch(process)) {
             try TestSupport.start(self.process)
             try await TestSupport.eventually(timeout: timeout, file: file, line: line,
                                              diagnostic: "Local Codex endpoint did not start: " + self.state.path) {
@@ -140,7 +144,7 @@ final class CodexEndpointFixture {
                 // removes hooks when requested. File existence alone is not readiness.
                 return self.hooks || !FileManager.default.fileExists(atPath: self.state.appendingPathComponent("codex-home/hooks.json").path)
             }
-            return .null
+            return true
         }
     }
 
@@ -151,8 +155,7 @@ final class CodexEndpointFixture {
         let transcript = System.resolve(URL(fileURLWithPath: path)).standardizedFileURL.path
         _ = try XCTUnwrap(transcript.hasPrefix(root + "/") ? true : nil,
                           "Transcript is outside this fixture: " + transcript)
-        let completed = try AppReplay.decode(Bool.self, await AppReplay.run(kind: "fixture.codex.completed",
-            input: AppReplay.value([path, sessionID, turn])) {
+        let completed = try await AppReplay.call("fixture.codex.completed", [path, sessionID, turn]) {
             // Codex's rollout: an event_msg task_complete or turn_aborted carrying the turn's id ends it.
             func ended(_ line: Substring) -> Bool {
                 guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -163,17 +166,18 @@ final class CodexEndpointFixture {
             let deadline = ContinuousClock.now.advanced(by: .seconds(20))
             while ContinuousClock.now < deadline {
                 let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-                if text.split(separator: "\n").contains(where: ended) { return .bool(true) }
+                if text.split(separator: "\n").contains(where: ended) { return true }
                 try await Task.sleep(for: .milliseconds(25))
             }
-            return .bool(false)
-        })
+            return false
+        }
         if !completed { XCTFail("The real agent did not record completion for turn " + turn) }
     }
 
     /// Send a synthetic native hook from a real child of the selected fixture TUI.
     func hook(pid: pid_t, payload: Data) async throws -> Data {
-        AppReplay.bytes(try await AppReplay.run(kind: "fixture.codex.hook", input: .array([.string(String(pid)), .bytes(payload)])) {
+        struct Hook: Encodable { let pid: pid_t; let payload: Data }
+        return try await AppReplay.call("fixture.codex.hook", Hook(pid: pid, payload: payload)) {
             let directory = self.state.appendingPathComponent("hook-\(pid)")
             try await TestSupport.eventually { FileManager.default.fileExists(atPath: directory.path) }
             let request = directory.appendingPathComponent("request.json")
@@ -182,13 +186,13 @@ final class CodexEndpointFixture {
             try await TestSupport.eventually(timeout: .seconds(60)) { FileManager.default.fileExists(atPath: reply.path) }
             let value = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: reply)) as? [String: Any])
             XCTAssertEqual(value["status"] as? Int, 0, "Hook fixture failed: \(value)")
-            return .bytes(Data((try XCTUnwrap(value["output"] as? String)).utf8))
-        })
+            return Data((try XCTUnwrap(value["output"] as? String)).utf8)
+        }
     }
 
-    func stop(removeState: Bool) {
+    func stop(removeState: Bool) async {
         do {
-            let failed = try TestSupport.fixture("codex.stop", input: [state.path, String(removeState)]) {
+            let failed = try await TestSupport.fixture("codex.stop", input: [state.path, String(removeState)]) {
                 if process.isRunning { process.terminate(); process.wait() }
                 let failed = process.processIdentifier > 0 && process.terminationStatus != 0
                 if removeState && !failed { CodexTestSupport.removeFixture(state) }

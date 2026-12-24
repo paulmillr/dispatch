@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 
 class ChatEditorTextView: ChatCaretTextView {
@@ -87,7 +88,7 @@ class ChatEditorTextView: ChatCaretTextView {
         ])
     }
     override func keyDown(with event: NSEvent) {
-        if multilineEditingShortcut(event) || saveShortcut(event) { return }
+        if multilineEditingShortcut(event) { return }
         if event.keyCode == 53, !hasMarkedText(),
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             if !multiline { cancel?() }; return
@@ -112,7 +113,7 @@ class ChatEditorTextView: ChatCaretTextView {
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
-        if multilineEditingShortcut(event) || saveShortcut(event) { return true }
+        if multilineEditingShortcut(event) { return true }
         if modifiedReturnShortcut(event) { return true }
         if event.keyCode == 53, multiline, !hasMarkedText(),
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty { return true }
@@ -123,21 +124,16 @@ class ChatEditorTextView: ChatCaretTextView {
         }
         return super.performKeyEquivalent(with: event)
     }
+    /// Editor bindings the app's split and space-search menu items must not claim (⌘D, ⌘P and their ⇧ forms). The
+    /// tab and space steps (⌘[ ] and ⇧⌘[ ] by default) and ⌘/ are never kept: they switch even while a draft is
+    /// edited (Tab and ⇧Tab indent).
     func reservesMultilineShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard multiline else { return false }
         let flags = modifiers.intersection([.command, .control, .option, .shift])
-        // Reserve familiar editor bindings before the app's split,
-        // tab/space navigation and space-search menu actions can claim them.
-        return (flags == .command || flags == [.command, .shift])
-            && [2, 44, 33, 30, 35].contains(keyCode)
+        return (flags == .command || flags == [.command, .shift]) && [2, 35].contains(keyCode)
     }
     private func multilineEditingShortcut(_ event: NSEvent) -> Bool {
-        guard reservesMultilineShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) else { return false }
-        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if !hasMarkedText(), flags == .command, event.keyCode == 33 || event.keyCode == 30 {
-            indent(outdent: event.keyCode == 33, wholeLines: true)
-        }
-        return true
+        reservesMultilineShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags)
     }
     private func modifiedReturnShortcut(_ event: NSEvent) -> Bool {
         guard !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 else { return false }
@@ -151,14 +147,6 @@ class ChatEditorTextView: ChatCaretTextView {
         } else { return false }
         return true
     }
-    private func saveShortcut(_ event: NSEvent) -> Bool {
-        guard !hasMarkedText(), event.keyCode == 1,
-              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
-        saveDraft()
-        return true
-    }
-    // Ephemeral side drafts remain in place; the main composer keeps a named draft.
-    func saveDraft() {}
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
         guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
         if let replacementString {

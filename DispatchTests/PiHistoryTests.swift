@@ -6,7 +6,7 @@ import XCTest
 /// on, first and earlier pages. A live leaf the pi extension reports (unpersisted navigation), live
 /// appends and replacements are tested with the pi reader.
 @MainActor
-final class PiHistoryTests: XCTestCase {
+final class PiHistoryTests: RecordedCase {
     func testExplicitLeafAppendIsIncrementalAndBranchSwitchInvalidatesOlderPages() throws {
         let session = chat.session(for: System.uuid())
         func records(_ index: Int) -> [HelperChat.Record] {
@@ -100,7 +100,7 @@ final class PiHistoryTests: XCTestCase {
     private func open(_ data: Data, session: String? = nil, opens: Bool = true) async throws -> ChatSession {
         let url = System.temporary.appendingPathComponent("dispatch-pi-history-\(System.uuid()).jsonl")
         try data.write(to: url)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         return try await chat.archived(url, agent: "pi", session: session ?? sessionID, opens: opens)
     }
     private func json(_ root: [String: Any]) throws -> Data {

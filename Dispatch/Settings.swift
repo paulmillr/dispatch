@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import Dictation
 import Observation
@@ -20,25 +21,10 @@ enum AppTheme: String, Codable, CaseIterable {
 
     /// The code that unlocks Nautical when typed in the Settings window. Nautical is an easter egg: Settings shows its
     /// switch once the code is typed, or while it is the theme.
-    static let nauticalCode = "dispatch.yachts"
+    static let nauticalCode: String = "dispatch.yachts"
 }
 
 enum SpaceOrder: String, Codable, CaseIterable { case flat, tree, urgency }
-
-/// How the sidebar draws spaces: the dense compact list, Large's glass cards (host orb, name, details and status), or
-/// the host picker's rows, each led by its host's icon.
-enum SidebarStyle: String, Codable, CaseIterable {
-    case compact, large, icons
-    /// From the densest list to the roomiest, as Settings' space size slider steps through them.
-    static let bySize: [SidebarStyle] = [.compact, .icons, .large]
-    var label: String {
-        switch self {
-        case .compact: "Compact"
-        case .large: "Large"
-        case .icons: "Normal"
-        }
-    }
-}
 
 /// What a first SSH connection to a new host does about the Dispatch helper.
 /// The terminal cursor a program has not chosen (Ghostty's cursor-style).
@@ -104,40 +90,32 @@ enum VoiceKey: String, Codable, CaseIterable {
     }
 }
 
-/// Each new terminal's scrollback: sized from the Mac's memory, a fixed size, unlimited, or a number of lines (which
-/// keeps the memory-sized limit too: whichever is reached first).
+/// Each new terminal's scrollback: sized from the Mac's memory, 10,000 lines (which keeps the memory-sized limit too:
+/// whichever is reached first), or unlimited.
 enum Scrollback: String, Codable, CaseIterable {
-    case automatic, small, large, unlimited, lines10k = "lines10000", lines100k = "lines100000"
+    case automatic, lines10k = "lines10000", unlimited
+    /// A saved choice. Settings once also offered 10 MB (about 10,000 lines), 1 GB and 100,000 lines (within Automatic's
+    /// size): each reads as the choice nearest it, 1 GB as the one that keeps no less.
+    init?(saved: String) {
+        switch saved {
+        case "small": self = .lines10k
+        case "large": self = .unlimited
+        case "lines100000": self = .automatic
+        default: self.init(rawValue: saved)
+        }
+    }
     var title: String {
         switch self {
         case .automatic: "Automatic"
-        case .small: "10 MB"
-        case .large: "1 GB"
-        case .unlimited: "Unlimited"
         case .lines10k: "10,000 lines"
-        case .lines100k: "100,000 lines"
+        case .unlimited: "Unlimited"
         }
     }
-    /// scrollback-limit-bytes; `automatic` and the line counts take the memory-sized default.
-    func limit(automatic: Int) -> String {
-        switch self {
-        case .automatic, .lines10k, .lines100k: String(automatic)
-        case .small: String(10_000_000)
-        case .large: String(1_000_000_000)
-        case .unlimited: "unlimited"
-        }
-    }
+    /// scrollback-limit-bytes; `automatic` and the line count take the memory-sized default.
+    func limit(automatic: Int) -> String { self == .unlimited ? "unlimited" : String(automatic) }
     /// scrollback-limit-lines (nil: no line limit). Ghostty counts lines besides the screen, soft-wrapped ones each,
     /// and drops whole pages: a terminal keeps up to this many, at most a page (a few hundred lines) fewer.
-    var lines: Int? {
-        switch self {
-        case .lines10k: 10_000
-        case .lines100k: 100_000
-        case .automatic, .small, .large, .unlimited: nil
-        }
-    }
-    /// The sizes, then the line counts (the dropdown's two groups).
-    static let sizes: [Scrollback] = [.automatic, .small, .large, .unlimited], lineCounts: [Scrollback] = [.lines10k, .lines100k]
+    var lines: Int? { self == .lines10k ? 10_000 : nil }
 }
 
 /// Settings › Features › Remote helper and its Auto-confirm uploads, as one choice: ask on a new host, grant every
@@ -153,8 +131,6 @@ enum RemoteTabHighlight {
 
     @MainActor static var current: Self { LiquidGlassStore.shared.active ? .fade : .border }
 }
-
-typealias ChatFont = ChatFontChoice
 
 extension ChatFontChoice {
 
@@ -179,7 +155,7 @@ extension ChatFontChoice {
     /// so emphasis draws San Francisco's italic at its size and weight. nil for every other face.
     static func italic(for font: CTFont) -> CTFont? {
         guard !CTFontGetSymbolicTraits(font).contains(.traitItalic),
-              CTFontCopyFamilyName(font) as String == ChatFont.system.systemFont(ofSize: 12)?.familyName else { return nil }
+              CTFontCopyFamilyName(font) as String == ChatFontChoice.system.systemFont(ofSize: 12)?.familyName else { return nil }
         let weight = (CTFontCopyTraits(font) as? [CFString: Any])?[kCTFontWeightTrait] as? CGFloat ?? 0
         let upright = NSFont.systemFont(ofSize: CTFontGetSize(font), weight: NSFont.Weight(weight))
         return CTFontCreateCopyWithSymbolicTraits(upright, CTFontGetSize(font), nil, .traitItalic, .traitItalic)
@@ -220,181 +196,147 @@ enum InterfaceFont: String, Codable, CaseIterable {
 }
 
 struct Preferences: Codable, Equatable {
-    var spaceOrder = SpaceOrder.flat
+    /// The sidebar's order: spaces under a header per host by default (tree), or one list (flat, urgency).
+    var spaceOrder: SpaceOrder = .tree
     /// Tabs follow the agent's conversation, a running program's title, then the folder.
-    var automaticTabNames = true
-    var fontFamily = TerminalFontCatalog.defaultFamily
+    var automaticTabNames: Bool = true
+    var fontFamily: String = TerminalFontCatalog.defaultFamily
     /// The code font's ligatures (`->` as an arrow, in Hasklig, Fira Code…) in terminals, code and the file preview.
-    var fontLigatures = true
-    var chatFont = ChatFont.system
-    var interfaceFont = InterfaceFont.system
+    var fontLigatures: Bool = true
+    var chatFont: ChatFontChoice = .system
+    var interfaceFont: InterfaceFont = .system
     /// Terminal and interface text: Source Code Pro at 14 has the lowercase height of the system's 13-point text, and
     /// every terminal font draws at that apparent size (`TerminalFontScale`). Layouts grow from a 12.5 design base
     /// (`AppTypography.expanded`).
-    var fontSize = 14.0
-    /// The host picker's rows are the default.
-    var sidebarStyle = SidebarStyle.icons
-    /// Any but the dense, compact sidebar; setting it picks large or compact.
-    var largeSidebarItems: Bool {
-        get { sidebarStyle != .compact }
-        set { sidebarStyle = newValue ? .large : .compact }
-    }
-    /// Branch names beside each space; used to come with large sidebar items.
-    var showGitBranches = false
-    /// Branch names show only while git is on.
-    var showsGitBranches: Bool { showGitBranches && gitEnabled }
+    var fontSize: Double = 14.0
     /// macOS 26 Liquid Glass for the chat input, tab strips and sidebar, the same in a window and full screen.
     /// On by default; earlier systems ignore it and keep the flat chrome.
-    var liquidGlass = true
+    var liquidGlass: Bool = true
     /// Colors chosen for SSH hosts, by HostTint.machine; others keep their automatic color.
     var hostColors: [String: HostColor] = [:]
     /// Off draws remote hosts in neutral gray: they stay marked, but not by hue.
-    var showHostColors = true
-    /// Match sidebar to terminal (Theme › Appearance): the sidebar in the terminal's and chat's background in place of
-    /// its glass or flat fill (`SidebarFill`).
-    var sidebarFollowsTerminal = false
+    var showHostColors: Bool = true
     /// Enable animations (Theme › Appearance): off, the app moves as under the system's Reduce Motion (`MotionStore`).
-    var animations = true
-    var sidebarMetrics: SidebarMetrics { sidebarMetrics(glass: false) }
-    func sidebarMetrics(glass: Bool) -> SidebarMetrics {
-        switch sidebarStyle {
-        case .compact: .compact(contentSize: fontSize)
-        case .large: .large(contentSize: fontSize, glass: glass)
-        case .icons: .icons(contentSize: fontSize)
-        }
-    }
-    var sidebarFontSize: Double { sidebarMetrics.nameSize }
-    // Reserve the activity slot even when idle so loading never resizes a tile.
-    var sidebarRowHeight: Double { sidebarMetrics.rowHeight }
-    var appTheme = AppTheme.automatic
-    var theme = "Default"
-    var lightTheme = "Default"
-    var textContrast = TextContrast.lightThemes
+    var animations: Bool = true
+    /// The sidebar's one style, the host picker's rows. A `sidebarStyle` saved while Settings offered Space size
+    /// (Compact, Normal, Large) is ignored.
+    var sidebarMetrics: SidebarMetrics { .icons(contentSize: fontSize) }
+    var appTheme: AppTheme = .automatic
+    var theme: String = "Default"
+    var lightTheme: String = "Default"
+    var textContrast: TextContrast = .lightThemes
     /// Contrast on every scheme; off leaves the light-theme default (imports, which can't say which side they mean).
     var improveTextContrast: Bool {
         get { textContrast == .always }
         set { textContrast = newValue ? .always : .lightThemes }
     }
     /// Colorblind-friendly: the scheme pickers offer only schemes made for this vision, and new schemes are made for it.
-    var colorVision = ColorVision.typical
+    var colorVision: ColorVision = .typical
     /// The dark and light schemes chosen before colorblind mode replaced them, which turning it off brings back; nil
     /// outside colorblind mode (`ColorSchemes.conform`).
     var typicalTheme: String?
     var typicalLightTheme: String?
     /// How opaque terminals' backgrounds are, `terminalOpacityRange`; below 1 the desktop shows through terminals only.
-    var terminalOpacity = 1.0
+    var terminalOpacity: Double = 1.0
     /// Lower and text over a busy desktop stops reading, whatever the scheme.
-    static let terminalOpacityRange = 0.6...1.0
+    static let terminalOpacityRange: ClosedRange<Double> = 0.6...1.0
     /// Left only by default: the left Option key is Alt for the shell (⌥B, ⌥F), the right one still types é, @, { and [ on
     /// layouts that need it (German, French, Nordic), as iTerm2 and Ghostty users usually set it.
-    var optionAsAlt = OptionKeys.left
-    var cursor = TerminalCursor.block
-    var cursorBlink = true
-    var bell = TerminalBell.sound
+    var optionAsAlt: OptionKeys = .left
+    var cursor: TerminalCursor = .block
+    var cursorBlink: Bool = true
+    var bell: TerminalBell = .sound
     /// The terminal's rows and chat's lines together (Settings › General › Text).
-    var lineSpacing = LineSpacing.normal
-    var scrollback = Scrollback.automatic
+    var lineSpacing: LineSpacing = .normal
+    var scrollback: Scrollback = .automatic
     /// Which spaces answer ⌃B prefix keys: tmux and herdr spaces their own tool's, native spaces tmux's. Native
     /// spaces are left out by default because ⌃B is a shell and editor key there.
-    var prefixKeys = PrefixSpaces.multiplexers
+    var prefixKeys: PrefixSpaces = .multiplexers
     /// The modifiers for choosing spaces, tabs and layouts with the digit keys.
-    var keyGroups = KeyGroups()
-    var enableDiagnostics = false
-    /// Settings › Experimental › Slow connection mode: helpers started from then on keep at most 256 KB of terminal output in
-    /// flight to this app (`terminals.window`, HelperOutputWindow), so a keystroke or a reply never waits behind megabytes
-    /// parked in SSH and TCP buffers on a slow link. Off: output streams as before.
-    var outputWindow = false
-    /// Settings › Experimental › Model sliders: Chat's model picker as two tracks when the agent's models allow it
-    /// (`ChatModelPicker.tracksEnabled`). Off: the two lists.
-    var modelTracks = false
-    var hideSingleSpace = true
+    var keyGroups: KeyGroups = KeyGroups()
+    var enableDiagnostics: Bool = false
+    var hideSingleSpace: Bool = true
     /// Vertical tabs: no tab strips. The sidebar goes into the shown space and lists its tabs (a tmux or herdr space's
     /// windows, their panes a line each), with Back to the spaces; each pane keeps a title row for its tab.
-    var verticalTabs = false
+    var verticalTabs: Bool = false
     /// Per multiplexer (the helper's name): open its sessions started in terminals as spaces.
     var spaces: [String: Bool] = [:]
     /// Kitty's terminal image protocol. Disabled unless the user explicitly opts in.
-    var enableKittyGraphics = false
-    var rememberHosts = true
+    var enableKittyGraphics: Bool = false
+    var rememberHosts: Bool = true
     /// Plain local and SSH tabs' output, saved as the app quits for the next launch (with rememberHosts).
-    var restoreTerminalOutput = false
+    var restoreTerminalOutput: Bool = false
     /// Off means Plain SSH for new hosts: the helper is never uploaded.
-    var enableHostDetection = true
-    /// With the helper allowed, new hosts get every feature instead of the consent sheet.
-    var autoGrantNewHosts = false
+    var enableHostDetection: Bool = true
+    /// With the helper allowed, new hosts get the sheet defaults, excluding UDP.
+    var autoGrantNewHosts: Bool = false
     /// Programs in any tab, local or remote, can set the clipboard (OSC 52, kitty clipboard, tmux buffers). Stored under
     /// its old name, from when it covered helper hosts only.
-    var allowClipboardWrites = true
-    /// Preserve the existing paste behavior; off asks before an unsafe clipboard paste.
-    var autoApproveUnsafePastes = true
+    var allowClipboardWrites: Bool = false
+    /// Unsafe clipboard pastes require confirmation unless explicitly allowed.
+    var autoApproveUnsafePastes: Bool = false
     /// A helper connection lost while Dispatch runs logs back in by itself, with keys or the SSH agent only.
-    var autoReconnectSSH = false
+    var autoReconnectSSH: Bool = false
+    /// mosh's MOSH_SERVER_NETWORK_TMOUT (spec "Server over server"), in seconds: how long a host's UDP helper
+    /// outlives a connection it no longer hears from. nil is the helper's own 24 hours (AppHelper.launchEnvironment).
+    var moshServerNetworkTimeout: Int? = nil
     /// Keystrokes kept from other apps whenever Dispatch is active; off, only at a password prompt (SecureKeyboardEntry).
-    var secureKeyboardEntry = false
+    var secureKeyboardEntry: Bool = false
     /// nil until onboarding is answered; both nil and false make no automatic update requests.
     var automaticUpdates: Bool? = nil
     /// The first-launch setup sheet (LocalAgentsConsent) has been shown on this Mac, by this build or another sharing
     /// these settings: it is not shown again, whether or not it was answered.
-    var setupShown = false
+    var setupShown: Bool = false
     var newHostPolicy: NewHostPolicy {
         get { !enableHostDetection ? .plain : autoGrantNewHosts ? .full : .ask }
         set { enableHostDetection = newValue != .plain; autoGrantNewHosts = newValue == .full }
     }
-    var attentionNotifications = true
-    var attentionDockBadge = true
-    var attentionSound = true
+    var attentionNotifications: Bool = true
+    var attentionDockBadge: Bool = true
+    var attentionSound: Bool = true
     /// Banners carry the agent's text and where the tab is (its space and host); off, only the tab and what happened.
-    var attentionTextContent = true
+    var attentionTextContent: Bool = false
     /// Nautical only: a ship's double bell, instead of the attention sound, when an agent finishes in the background.
-    var shipsBell = false
-    var startingDirectory = System.home.path
+    var shipsBell: Bool = false
+    var startingDirectory: String = System.home.path
     /// What a new local tab runs: empty for the login shell, else a program (by full path) and its arguments.
-    var shell = ""
+    var shell: String = ""
     /// The shell's program, its first word; nil for the login shell.
     var shellProgram: String? {
         let command = shell.trimmingCharacters(in: .whitespaces)
         return command.isEmpty ? nil : String(command.split(separator: " ", maxSplits: 1)[0])
     }
     /// A line typed into each new local shell as it starts (iTerm's "send text at start"); empty types nothing.
-    var startupCommand = ""
+    var startupCommand: String = ""
     /// Files mode itself. Off, no tab offers it and tabs showing it return to their terminals.
-    var filesEnabled = true
+    var filesEnabled: Bool = true
     /// Files mode: copy in from Finder, out to Finder, or onto a terminal as paths.
-    var filesDragAndDrop = true
-    /// Each tab's ⇧⌘. overrides this for that tab only (FilesSession.showHidden).
-    var filesShowHidden = true
+    var filesDragAndDrop: Bool = true
     /// The Files tab's preview. Off, no file's contents are read to show it: the list spans the view and ⌥⌘P does
-    /// nothing there (Review's and Commits' diffs still show).
-    var filesPreviews = true
-    /// The file preview's line numbers.
-    var filesLineNumbers = true
-    /// The file preview wraps long lines; each tab's wrap button overrides it for that tab (FilesSession.previewWrap).
-    var filesWrapLines = true
-    /// The file preview shows Markdown rendered rather than as its source; each tab's eye button overrides it for that
-    /// tab (FilesSession.previewRendered).
-    var filesRenderMarkdown = true
-    /// Git in files mode (the Review and Commits tabs) and the sidebar's branch names. Off, Dispatch reads nothing of any repository.
-    var gitEnabled = true
+    /// nothing there (Commits' diffs still show).
+    var filesPreviews: Bool = true
+    /// Git in files mode (the Commits tab). Off, Dispatch reads nothing of any repository.
+    var gitEnabled: Bool = true
     /// Chat's Return while the agent works: queue the message (⌥⌘⏎ steers) or steer it into the turn (⌥⌘⏎ queues).
-    var chatSendWhileWorking = ChatSendWhileWorking.queue
+    var chatSendWhileWorking: ChatSendWhileWorking = .queue
     /// A tab whose terminal starts an agent shows Chat, or stays on the terminal (`ChatCoordinator.agentStart`).
-    var chatAgentStart = ChatAgentStart.chat
+    var chatAgentStart: ChatAgentStart = .chat
     /// How tool groups show in the transcript until opened or closed (`ChatSession.toolSteps`).
-    var chatToolSteps = ChatToolGroupDisclosure.current
+    var chatToolSteps: ChatToolGroupDisclosure = .current
     /// Chat dictation's engine, and the Whisper model it uses when Whisper is chosen (DictationModelStore downloads it,
     /// and Parakeet's).
     /// Chat's microphone beside Send. Off, the composer shows none.
-    var dictationEnabled = true
+    var dictationEnabled: Bool = true
     /// Hold this key to dictate into the active chat (release inserts, ↩ sends); tap it to dictate hands-free.
-    var dictationKey = VoiceKey.rightCommand
+    var dictationKey: VoiceKey = .rightCommand
     /// "Dispatch, …" switches spaces and tabs (VoiceNavigation) instead of becoming text.
-    var dictationNavigation = true
+    var dictationNavigation: Bool = true
     /// Conversation mode reads its chat's replies aloud and says when other agents finish or need you.
-    var dictationReadReplies = true
+    var dictationReadReplies: Bool = true
     /// The words "Dispatch, …" commands start with (WakeWords checks them).
-    var dictationWakeWords = VoiceCommand.defaultWakeWords
-    var dictationEngine = DictationEngine.apple
-    var whisperModel = WhisperModel.small
+    var dictationWakeWords: [String] = VoiceCommand.defaultWakeWords
+    var dictationEngine: DictationEngine = .apple
+    var whisperModel: WhisperModel = .small
 
     func resolvedTheme(systemIsDark: Bool) -> String {
         let selected = appTheme.isDark(systemIsDark: systemIsDark) ? theme : lightTheme
@@ -416,21 +358,19 @@ struct Preferences: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case automaticUpdates, setupShown
         case enableHostDetection, autoGrantNewHosts, autoReconnectSSH, secureKeyboardEntry, autoApproveUnsafePastes, attentionNotifications, attentionDockBadge, attentionSound, attentionTextContent, shipsBell
+        case moshServerNetworkTimeout
         case spaceOrder, automaticTabNames, fontFamily, fontLigatures, chatFont, fontSize, appTheme, theme, lightTheme, cursor, cursorBlink, lineSpacing, scrollback
         case keyGroups
         // Stored under the key of the mode it replaced (tabs only, "Vertical tabs, no spaces"): a choice made there carries over.
         case verticalTabs = "tabsOnly"
         case hideSingleSpace, startingDirectory, shell, startupCommand, rememberHosts, restoreTerminalOutput
-        case enableDiagnostics, outputWindow, modelTracks
-        case sidebarStyle, showGitBranches, liquidGlass, hostColors, showHostColors, sidebarFollowsTerminal, animations
+        case enableDiagnostics
+        case liquidGlass, hostColors, showHostColors, animations
         case textContrast, colorVision, typicalTheme, typicalLightTheme, terminalOpacity
         case spaces, enableKittyGraphics
-        case filesEnabled, filesDragAndDrop, filesPreviews, filesLineNumbers, filesWrapLines, filesRenderMarkdown, gitEnabled
+        case filesEnabled, filesDragAndDrop, filesPreviews, gitEnabled
         case chatSendWhileWorking, chatAgentStart, chatToolSteps
         case dictationEnabled, dictationKey, dictationNavigation, dictationReadReplies, dictationWakeWords, dictationEngine, whisperModel
-        // Stored under a new name since hidden files show by default: every save wrote the old key, so its `false`
-        // was usually the old default rather than a choice.
-        case filesShowHidden = "filesShowHiddenFiles"
         // Renamed when San Francisco became the default: every save had written the old default under the old key.
         case interfaceFont = "interfaceTypeface"
         case allowClipboardWrites = "allowRemoteClipboardWrites"
@@ -448,6 +388,7 @@ struct Preferences: Codable, Equatable {
         allowClipboardWrites = try fields.decodeIfPresent(Bool.self, forKey: .allowClipboardWrites) ?? allowClipboardWrites
         autoApproveUnsafePastes = try fields.decodeIfPresent(Bool.self, forKey: .autoApproveUnsafePastes) ?? autoApproveUnsafePastes
         autoReconnectSSH = try fields.decodeIfPresent(Bool.self, forKey: .autoReconnectSSH) ?? autoReconnectSSH
+        moshServerNetworkTimeout = try fields.decodeIfPresent(Int.self, forKey: .moshServerNetworkTimeout)
         secureKeyboardEntry = try fields.decodeIfPresent(Bool.self, forKey: .secureKeyboardEntry) ?? secureKeyboardEntry
         attentionNotifications = try fields.decodeIfPresent(Bool.self, forKey: .attentionNotifications) ?? attentionNotifications
         attentionDockBadge = try fields.decodeIfPresent(Bool.self, forKey: .attentionDockBadge) ?? attentionDockBadge
@@ -460,18 +401,14 @@ struct Preferences: Codable, Equatable {
         fontFamily = try fields.decodeIfPresent(String.self, forKey: .fontFamily) ?? fontFamily
         fontLigatures = try fields.decodeIfPresent(Bool.self, forKey: .fontLigatures) ?? fontLigatures
         // Removed font choices fall back without discarding the other settings.
-        chatFont = try fields.decodeIfPresent(String.self, forKey: .chatFont).flatMap(ChatFont.init(rawValue:)) ?? chatFont
+        chatFont = try fields.decodeIfPresent(String.self, forKey: .chatFont).flatMap(ChatFontChoice.init(rawValue:)) ?? chatFont
         interfaceFont = try fields.decodeIfPresent(String.self, forKey: .interfaceFont).flatMap(InterfaceFont.init(saved:)) ?? interfaceFont
         fontSize = try fields.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
-        sidebarStyle = try fields.decodeIfPresent(String.self, forKey: .sidebarStyle).flatMap(SidebarStyle.init(rawValue:))
-            ?? sidebarStyle
-        showGitBranches = try fields.decodeIfPresent(Bool.self, forKey: .showGitBranches) ?? showGitBranches
         liquidGlass = try fields.decodeIfPresent(Bool.self, forKey: .liquidGlass) ?? liquidGlass
         // An unknown color drops only that host's choice.
         hostColors = try fields.decodeIfPresent([String: String].self, forKey: .hostColors)?
             .compactMapValues(HostColor.init(rawValue:)) ?? hostColors
         showHostColors = try fields.decodeIfPresent(Bool.self, forKey: .showHostColors) ?? showHostColors
-        sidebarFollowsTerminal = try fields.decodeIfPresent(Bool.self, forKey: .sidebarFollowsTerminal) ?? sidebarFollowsTerminal
         animations = try fields.decodeIfPresent(Bool.self, forKey: .animations) ?? animations
         // A removed or unknown theme resets only this choice, preserving the rest of the file.
         appTheme = try fields.decodeIfPresent(String.self, forKey: .appTheme).flatMap(AppTheme.init(rawValue:)) ?? appTheme
@@ -491,15 +428,13 @@ struct Preferences: Codable, Equatable {
         cursorBlink = try fields.decodeIfPresent(Bool.self, forKey: .cursorBlink) ?? cursorBlink
         bell = try fields.decodeIfPresent(String.self, forKey: .bell).flatMap(TerminalBell.init(rawValue:)) ?? bell
         lineSpacing = try fields.decodeIfPresent(String.self, forKey: .lineSpacing).flatMap(LineSpacing.init(rawValue:)) ?? lineSpacing
-        scrollback = try fields.decodeIfPresent(String.self, forKey: .scrollback).flatMap(Scrollback.init(rawValue:)) ?? scrollback
+        scrollback = try fields.decodeIfPresent(String.self, forKey: .scrollback).flatMap(Scrollback.init(saved:)) ?? scrollback
         prefixKeys = try fields.decodeIfPresent(String.self, forKey: .prefixKeys).flatMap(PrefixSpaces.init(rawValue:))
             ?? prefixKeys
         keyGroups = try fields.decodeIfPresent(KeyGroups.self, forKey: .keyGroups) ?? keyGroups
         rememberHosts = try fields.decodeIfPresent(Bool.self, forKey: .rememberHosts) ?? rememberHosts
         restoreTerminalOutput = try fields.decodeIfPresent(Bool.self, forKey: .restoreTerminalOutput) ?? restoreTerminalOutput
         enableDiagnostics = try fields.decodeIfPresent(Bool.self, forKey: .enableDiagnostics) ?? false
-        outputWindow = try fields.decodeIfPresent(Bool.self, forKey: .outputWindow) ?? false
-        modelTracks = try fields.decodeIfPresent(Bool.self, forKey: .modelTracks) ?? false
         hideSingleSpace = try fields.decodeIfPresent(Bool.self, forKey: .hideSingleSpace) ?? hideSingleSpace
         verticalTabs = try fields.decodeIfPresent(Bool.self, forKey: .verticalTabs) ?? verticalTabs
         spaces = try fields.decodeIfPresent([String: Bool].self, forKey: .spaces) ?? [:]
@@ -509,11 +444,7 @@ struct Preferences: Codable, Equatable {
         startupCommand = try fields.decodeIfPresent(String.self, forKey: .startupCommand) ?? startupCommand
         filesEnabled = try fields.decodeIfPresent(Bool.self, forKey: .filesEnabled) ?? filesEnabled
         filesDragAndDrop = try fields.decodeIfPresent(Bool.self, forKey: .filesDragAndDrop) ?? filesDragAndDrop
-        filesShowHidden = try fields.decodeIfPresent(Bool.self, forKey: .filesShowHidden) ?? filesShowHidden
         filesPreviews = try fields.decodeIfPresent(Bool.self, forKey: .filesPreviews) ?? filesPreviews
-        filesLineNumbers = try fields.decodeIfPresent(Bool.self, forKey: .filesLineNumbers) ?? filesLineNumbers
-        filesWrapLines = try fields.decodeIfPresent(Bool.self, forKey: .filesWrapLines) ?? filesWrapLines
-        filesRenderMarkdown = try fields.decodeIfPresent(Bool.self, forKey: .filesRenderMarkdown) ?? filesRenderMarkdown
         gitEnabled = try fields.decodeIfPresent(Bool.self, forKey: .gitEnabled) ?? gitEnabled
         chatSendWhileWorking = try fields.decodeIfPresent(String.self, forKey: .chatSendWhileWorking)
             .flatMap(ChatSendWhileWorking.init(rawValue:)) ?? chatSendWhileWorking
@@ -560,15 +491,22 @@ enum Home {
     }
 
     /// While testing, this process's own environment moves to the test home (HOME there, the test PATH, no
-    /// variables that move an agent's home): every process it starts, however, inherits it. Nor does it keep what
+    /// variables that move an agent's or a shell's files elsewhere): every process it starts, however, inherits it. Only
+    /// login(1) would set the account's own HOME again: neither the helper's terminals nor the app's own start it while
+    /// testing (helper native.rs `logs_in`, `System.Machine.launch`). Nor does it keep what
     /// names this Mac or the account's login session (Xcode's run destination: the device's UDID and name; the
     /// session's SSH agent socket): nothing a test runs needs them, and every recording would keep them.
     static func isolate() {
         guard System.testing else { return }
         try? FileManager.default.createDirectory(at: System.home, withIntermediateDirectories: true)
         setenv("HOME", System.home.path, 1)
+        setenv("ZDOTDIR", System.home.path, 1)
+        setenv("DISPATCH_SSH_ZDOTDIR", "/var/empty", 1)
         setenv("PATH", System.path, 1)
-        for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "RUN_DESTINATION_DEVICE_NAME",
+        // The XDG base directories default to the home's (~/.config, ~/.local/...): one the runner set names the
+        // account's own, where an agent or a shell would then write.
+        for name in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+                     "XDG_CACHE_HOME", "HISTFILE", "RUN_DESTINATION_DEVICE_NAME",
                      "RUN_DESTINATION_DEVICE_UDID", "RUN_DESTINATION_DEVICE_PLATFORM_IDENTIFIER", "SSH_AUTH_SOCK"] { unsetenv(name) }
     }
 }
@@ -580,12 +518,12 @@ extension UserDefaults {
 
 @MainActor @Observable
 final class SettingsStore {
-    var values = Preferences()
+    var values: Preferences = Preferences()
     var error: String?
     /// The file is there but could not be read (not JSON, a value of the wrong type, no permission): `values` are
     /// the defaults, and the first save moves the file aside (`settings.unreadable-<time>-<id>.json`) before writing, so
     /// what it held is never lost to defaults.
-    private(set) var unreadable = false
+    private(set) var unreadable: Bool = false
     @ObservationIgnored var onSave: ((Preferences) -> Void)?
     private let file: URL
 
@@ -618,6 +556,15 @@ final class SettingsStore {
         let data = try encoder.encode(preferences)
         let kept = unreadable ? try keepUnreadable() : nil
         try PrivateFile.write(data, to: file)
+        let history = SafetyHistory.shared
+        history.changed(.clipboard, from: values.allowClipboardWrites, to: preferences.allowClipboardWrites)
+        history.changed(.unsafePaste, from: values.autoApproveUnsafePastes, to: preferences.autoApproveUnsafePastes)
+        history.changed(.helper, from: values.enableHostDetection, to: preferences.enableHostDetection)
+        history.changed(.automaticGrants, from: values.autoGrantNewHosts, to: preferences.autoGrantNewHosts)
+        history.changed(.reconnect, from: values.autoReconnectSSH, to: preferences.autoReconnectSSH)
+        history.changed(.keyboard, from: values.secureKeyboardEntry, to: preferences.secureKeyboardEntry)
+        history.changed(.previews, from: values.attentionTextContent, to: preferences.attentionTextContent)
+        history.changed(.terminalHistory, from: values.restoreTerminalOutput, to: preferences.restoreTerminalOutput)
         values = preferences
         unreadable = false
         error = kept.map { "Settings that could not be read are kept in \($0.path)." }
@@ -626,13 +573,13 @@ final class SettingsStore {
 
     /// Moves the unreadable file aside under a name of its own; nil when it is gone already.
     private func keepUnreadable() throws -> URL? {
-        guard System.exists(file) else { return nil }
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyyMMdd-HHmmss"
         let name = "settings.unreadable-\(format.string(from: System.date()))-\(System.uuid().uuidString.prefix(8)).json"
         let target = file.deletingLastPathComponent().appendingPathComponent(name)
-        try System.move(file, to: target)
+        try FileManager.default.moveItem(at: file, to: target)
         return target
     }
 

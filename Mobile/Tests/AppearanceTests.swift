@@ -7,7 +7,7 @@ import XCTest
 /// mockup states (L1a, L2a: white on the light user bubble clears 4.5:1, labels read on the canvas, the dots show on
 /// both canvases), in the spirit of the Mac's `test/contrast.swift`.
 @MainActor
-final class MobileColorTests: XCTestCase {
+final class MobileColorTests: RecordedCase {
     enum Scheme: CaseIterable { case light, dark }
 
     struct RGBA { var r, g, b, a: Double }
@@ -140,7 +140,7 @@ final class MobileColorTests: XCTestCase {
 
 /// The `appearance` default (Settings writes it): dark unless it says otherwise, applied live at the root.
 @MainActor
-final class MobileAppearanceTests: XCTestCase {
+final class MobileAppearanceTests: RecordedCase {
     func testTheStoredValueChoosesTheScheme() {
         XCTAssertEqual(MobileAppearance(stored: nil), .dark, "Dark by default, as the mockup draws the app")
         XCTAssertEqual(MobileAppearance(stored: "light").colorScheme, .light)
@@ -154,7 +154,7 @@ final class MobileAppearanceTests: XCTestCase {
     func testTheRootFollowsTheDefaultLive() async throws {
         let defaults = UserDefaults.standard
         let saved = defaults.object(forKey: MobileAppearance.key)
-        defer { defaults.set(saved, forKey: MobileAppearance.key) }
+        defer { AppReplay.retire { defaults.set(saved, forKey: MobileAppearance.key) } }
         defaults.removeObject(forKey: MobileAppearance.key)
         let found = await TestSupport.windowScene()
         let scene = try XCTUnwrap(found)
@@ -162,7 +162,7 @@ final class MobileAppearanceTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
         window.rootViewController = UIHostingController(rootView: Color.canvas.mobileAppearance())
         window.isHidden = false
-        defer { window.isHidden = true }
+        defer { AppReplay.retire { window.isHidden = true } }
         try await TestSupport.eventually { window.traitCollection.userInterfaceStyle == .dark }
         defaults.set("light", forKey: MobileAppearance.key)
         try await TestSupport.eventually { window.traitCollection.userInterfaceStyle == .light }

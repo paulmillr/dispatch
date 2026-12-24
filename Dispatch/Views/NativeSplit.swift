@@ -17,6 +17,12 @@ struct NativeSplit: NSViewRepresentable {
     var firstHidden = false
     /// The sidebar column's width while shown; a divider drag writes it back.
     var sidebarWidth: Binding<CGFloat>?
+    /// The sidebar's rail (SpaceSidebar's rail): its width, and whether it shows in place of the column. A drag under
+    /// half the column's minimum snaps to it and writes `rail` back; one out past that point snaps to the column.
+    var railWidth: CGFloat?
+    var rail: Binding<Bool>?
+    /// How far down the sidebar's divider starts: beside the rail the title row runs across it.
+    var dividerTopInset: CGFloat = 0
     var initialFraction: CGFloat = 0.5
     var controlledFraction: CGFloat?
     var onDividerChange: ((CGFloat) -> Void)?
@@ -47,6 +53,10 @@ struct NativeSplit: NSViewRepresentable {
         split.addArrangedSubview(sidebar ? SidebarClipView(host: first) : first)
         split.addArrangedSubview(second)
         split.onSidebarResize = sidebarWidth.map { width in { width.wrappedValue = $0 } }
+        split.railWidth = railWidth
+        split.onRailChange = rail.map { rail in { rail.wrappedValue = $0 } }
+        split.dividerTopInset = dividerTopInset
+        split.applyRail(rail?.wrappedValue ?? false)
         if let sidebarWidth { split.applySidebarWidth(sidebarWidth.wrappedValue) }
         split.setSidebarHidden(firstHidden)
         return split
@@ -57,6 +67,13 @@ struct NativeSplit: NSViewRepresentable {
         split.fractionChanged = fractionChanged
         split.onDividerChange = onDividerChange
         split.onSidebarResize = sidebarWidth.map { width in { width.wrappedValue = $0 } }
+        split.onRailChange = rail.map { rail in { rail.wrappedValue = $0 } }
+        split.dividerTopInset = dividerTopInset
+        if split.railWidth != railWidth {
+            split.railWidth = railWidth
+            split.resizeSubviews(withOldSize: split.bounds.size)
+        }
+        split.applyRail(rail?.wrappedValue ?? false)
         if let sidebarWidth { split.applySidebarWidth(sidebarWidth.wrappedValue) }
         if let clip = split.arrangedSubviews[0] as? SidebarClipView { clip.host.rootView = styledFirst }
         else { (split.arrangedSubviews[0] as? NSHostingView<AnyView>)?.rootView = styledFirst }
@@ -93,6 +110,16 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     private var resizing = false
     private(set) var sidebarHidden = false
     private var sidebarWidth: CGFloat = 264
+    /// The rail's width; nil: this sidebar has none.
+    var railWidth: CGFloat?
+    /// The sidebar shows as its rail (`railWidth` wide), its column's width kept in `sidebarWidth`.
+    private(set) var rail = false
+    /// A divider drag snapped to or from the rail.
+    var onRailChange: ((Bool) -> Void)?
+    /// How far down the divider starts (flipped: from the top).
+    var dividerTopInset: CGFloat = 0 {
+        didSet { if dividerTopInset != oldValue { needsDisplay = true } }
+    }
     private var sidebarAnimation: SidebarSlide?
     private var animatedWidth: CGFloat?
     /// The narrower of the sidebar's widths before and after the slide: the content keeps the width beside it for
@@ -108,12 +135,29 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     func splitViewDidResizeSubviews(_ notification: Notification) {
         if sidebar, draggingDivider {
             userDidResize()
-            if !sidebarHidden, !sidebarAnimating, arrangedSubviews.count == 2, let onSidebarResize {
-                sidebarWidth = arrangedSubviews[0].frame.width
-                let width = sidebarWidth
-                DispatchQueue.main.async { onSidebarResize(width) }
+            if !sidebarHidden, !sidebarAnimating, arrangedSubviews.count == 2 {
+                let width = arrangedSubviews[0].frame.width
+                // The drag's constraint puts the divider either at the rail or within the column's range.
+                let snapped = railWidth.map { abs(width - $0) < 0.5 } ?? false
+                if snapped != rail {
+                    rail = snapped
+                    if let onRailChange { DispatchQueue.main.async { onRailChange(snapped) } }
+                }
+                if !snapped, let onSidebarResize {
+                    sidebarWidth = width
+                    DispatchQueue.main.async { onSidebarResize(width) }
+                }
             }
         }
+    }
+
+    /// Takes the rail chosen elsewhere (a relaunch, the column opened for search). It snaps, as a drag does: the rail
+    /// and the column are different layouts, and neither reads laid out at the other's width mid-slide.
+    func applyRail(_ on: Bool) {
+        guard sidebar, !draggingDivider, railWidth != nil, on != rail else { return }
+        rail = on
+        guard positioned, !sidebarHidden, !sidebarAnimating, arrangedSubviews.count == 2 else { return }
+        resizeSubviews(withOldSize: bounds.size)
     }
 
     /// Only a placement from outside a resize (a drag, a test) moves a pane divider's share: AppKit's own layout passes
@@ -132,7 +176,7 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     func applySidebarWidth(_ width: CGFloat) {
         guard sidebar, !draggingDivider, width != sidebarWidth else { return }
         sidebarWidth = width
-        guard positioned, !sidebarHidden, !sidebarAnimating, arrangedSubviews.count == 2 else { return }
+        guard positioned, !sidebarHidden, !rail, !sidebarAnimating, arrangedSubviews.count == 2 else { return }
         setPosition(clamped(width, length: bounds.width - dividerThickness), ofDividerAt: 0)
     }
 
@@ -202,25 +246,39 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
         if hidden == sidebarHidden {
             if !animated, sidebarAnimating {
                 sidebarAnimation?.invalidate(); sidebarAnimation = nil; animatedWidth = nil
-                if !hidden { arrangedSubviews[0].setFrameSize(NSSize(width: sidebarWidth, height: bounds.height)) }
+                if !hidden { arrangedSubviews[0].setFrameSize(NSSize(width: columnWidth, height: bounds.height)) }
                 arrangedSubviews[0].isHidden = hidden
                 resizeSubviews(withOldSize: bounds.size)
             }
             return
         }
         let start = arrangedSubviews[0].frame.width
-        if hidden, !sidebarAnimating, start > 0, start != sidebarWidth {
+        if hidden, !rail, !sidebarAnimating, start > 0, start != sidebarWidth {
             // The column reopens at the width it closed with; the shared width learns it too, or its next update
             // would restore the older one.
             sidebarWidth = start
             if let onSidebarResize { DispatchQueue.main.async { onSidebarResize(start) } }
         }
-        sidebarAnimation?.invalidate(); sidebarAnimation = nil
         sidebarHidden = hidden
+        slide(from: start, to: hidden ? 0 : columnPosition(length: bounds.width - super.dividerThickness), hidden: hidden,
+              animated: animated)
+    }
+
+    /// The sidebar's width as shown: the rail's, or the column's.
+    private var columnWidth: CGFloat { rail ? railWidth ?? sidebarWidth : sidebarWidth }
+
+    /// Where the sidebar's divider goes in `length`: the rail's width as it is, the column's within its range.
+    private func columnPosition(length: CGFloat) -> CGFloat {
+        if rail, let railWidth { return min(railWidth, max(0, length)) }
+        return clamped(sidebarWidth, length: length)
+    }
+
+    /// Moves the sidebar's edge from `start` to `target`, sliding on the display's refreshes when animated.
+    private func slide(from start: CGFloat, to target: CGFloat, hidden: Bool, animated: Bool) {
+        sidebarAnimation?.invalidate(); sidebarAnimation = nil
         // Divider layers have their own AppKit layout; resizing our two hosts
         // alone leaves the old divider composited over the expanded terminal.
         needsLayout = true
-        let target = hidden ? 0 : clamped(sidebarWidth, length: bounds.width - super.dividerThickness)
         guard animated, window != nil, bounds.width > 0 else {
             animatedWidth = nil
             arrangedSubviews[0].isHidden = hidden
@@ -250,7 +308,7 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         guard arrangedSubviews.count == 2 else { super.resizeSubviews(withOldSize: oldSize); return }
         if let clip = arrangedSubviews[0] as? SidebarClipView {
-            clip.pinnedWidth = sidebarHidden || sidebarAnimating ? clamped(sidebarWidth, length: bounds.width - super.dividerThickness) : nil
+            clip.pinnedWidth = sidebarHidden || sidebarAnimating ? columnPosition(length: bounds.width - super.dividerThickness) : nil
         }
         if let width = animatedWidth {
             let position = min(max(0, width), bounds.width)
@@ -276,10 +334,10 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
         let length = (isVertical ? bounds.width : bounds.height) - dividerThickness
         guard length > 0 else { return }
         // The sidebar returns to its chosen width whenever the window has room for it again.
-        let position = sidebar ? sidebarWidth : length * (share ?? initialFraction)
         resizing = true; defer { resizing = false }
         super.resizeSubviews(withOldSize: oldSize)
-        setPosition(clamped(position, length: length), ofDividerAt: 0)
+        setPosition(sidebar ? columnPosition(length: length) : clamped(length * (share ?? initialFraction), length: length),
+                    ofDividerAt: 0)
         positioned = true
     }
 
@@ -298,7 +356,24 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     }
 
     func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        clamped(proposedPosition, length: (isVertical ? bounds.width : bounds.height) - dividerThickness)
+        let length = (isVertical ? bounds.width : bounds.height) - dividerThickness
+        if sidebar, let railWidth, proposedPosition < Self.railSnap(rail: railWidth, column: max(200, firstMinimumSize.width)) {
+            return min(railWidth, max(0, length))
+        }
+        return clamped(proposedPosition, length: length)
+    }
+
+    /// Where a drag snaps between the rail and the column: halfway between the rail's width and the column's minimum.
+    static func railSnap(rail: CGFloat, column: CGFloat) -> CGFloat { (rail + column) / 2 }
+
+    /// Beside the rail the window's title row runs across the sidebar: the divider starts under it.
+    override func drawDivider(in rect: NSRect) {
+        guard sidebar, dividerTopInset > 0 else { super.drawDivider(in: rect); return }
+        var line = rect
+        line.size.height = max(0, rect.height - dividerTopInset)
+        if isFlipped { line.origin.y = rect.minY + dividerTopInset }
+        dividerColor.setFill()
+        line.fill()
     }
 
     func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool { sidebarHidden }

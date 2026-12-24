@@ -3,6 +3,7 @@
 import CryptoKit
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// Requirement 2 against OpenSSH 10.3's default policy: every key type from OpenSSH files (plain and

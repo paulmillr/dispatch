@@ -17,8 +17,6 @@ final class WatchRequestServer {
     /// "Open on iPhone": shows the conversation (the bridge's: its thread in the foreground, else a local notification
     /// that opens it) and says what it did.
     private let show: @MainActor (ChatConversationKey) async -> WatchOpenOutcome
-    /// Reviews the watch may undo.
-    var reviews: WatchReviewEvents?
 
     /// How long one request may wait for a host and its conversation: under the bridge's `WatchLimits.phoneBudget`, so
     /// the phone answers with what it has rather than the bridge timing out.
@@ -34,12 +32,10 @@ final class WatchRequestServer {
     private var waiting: [String: [CheckedContinuation<WatchReply, Never>]] = [:]
 
     init(composition: MobileComposition, hold: @escaping @MainActor (UUID) async -> Void,
-         show: @escaping @MainActor (ChatConversationKey) async -> WatchOpenOutcome = { _ in .unavailable },
-         reviews: WatchReviewEvents? = nil) {
+         show: @escaping @MainActor (ChatConversationKey) async -> WatchOpenOutcome = { _ in .unavailable }) {
         self.composition = composition
         self.hold = hold
         self.show = show
-        self.reviews = reviews
     }
 
     /// Serves one request within `WatchLimits.phoneBudget` (the bridge races it with a timeout). `snapshot` builds the
@@ -145,12 +141,6 @@ final class WatchRequestServer {
                 return .failure(Self.noConversation)
             }
             return .opened(await show(chat))
-        case .undoReview(let id):
-            switch await reviews?.undo(id) ?? .failure(.unknown) {
-            case .success: return .done
-            case .failure(.tooLate): return .failure(Self.reviewRead)
-            case .failure(.unknown): return .failure(Self.reviewGone)
-            }
         case .unknown:
             return .failure(.unsupported)
         }
@@ -245,7 +235,7 @@ final class WatchRequestServer {
         case .opening: return false
         case .detached:
             if host.link.isPending { return false }
-            return !host.link.isConnected || (host.topologyIsLive && session.binding == nil)
+            return !host.link.isConnected || (host.topologyIsLive && session.chat == nil)
         }
     }
 
@@ -274,11 +264,11 @@ final class WatchRequestServer {
     /// Why a conversation that must be live is not.
     private func notLive(_ session: MobileChatSession, snapshot: @MainActor () -> WatchSnapshot) -> WatchFailure {
         if case .paused(let reason) = session.phase {
-            return session.binding == nil ? WatchFailure(.noConversation, reason) : WatchFailure(.failed, reason)
+            return session.chat == nil ? WatchFailure(.noConversation, reason) : WatchFailure(.failed, reason)
         }
         if let host = composition.hosts.session(session.key.host) {
             if let failure = hostFailure(host, snapshot: snapshot) { return failure }
-            if host.topologyIsLive, session.binding == nil { return Self.noConversation }
+            if host.topologyIsLive, session.chat == nil { return Self.noConversation }
         }
         return WatchFailure(.timedOut, "\(session.agentName) on \(session.hostName) didn't answer in time.")
     }
@@ -289,8 +279,7 @@ final class WatchRequestServer {
         // The snapshot builder decides what blocks a host (Face ID, trust, a changed key, a login): one rule for both.
         switch snapshot().hosts.first(where: { $0.id == host.id.uuidString })?.blocked {
         case .faceID, .trustHostKey, .hostKeyChanged, .login: return .openPhone(host: host.host.name)
-        // Reserved: the builder no longer marks a host blocked by the lock, so `WatchFailure.phoneLocked` is never sent.
-        case .phoneLocked, .unknown, nil: break
+        case .unknown, nil: break
         }
         if case .failed(let reason) = host.link { return WatchFailure(.hostOffline, reason) }
         return WatchFailure(.hostOffline, host.problem ?? "\(host.host.name) isn't connected.")
@@ -328,12 +317,12 @@ final class WatchRequestServer {
         var answers: [String: String] = [:]
         for question in approval.interaction.questions {
             if let text = answer.texts[question.id], !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                answers[question.text] = text
+                answers[question.id] = text
             } else {
                 let chosen = Set(answer.options[question.id] ?? [])
                 let labels = question.options.indices.filter(chosen.contains).map { question.options[$0].label }
                 guard !labels.isEmpty, question.multiple || labels.count == 1 else { return Self.unanswerable }
-                answers[question.text] = labels.joined(separator: ", ")
+                answers[question.id] = labels.joined(separator: ", ")
             }
         }
         guard approval.pending.questions?.accepts(answers) == true else { return Self.unanswerable }
@@ -403,8 +392,6 @@ final class WatchRequestServer {
     }
 
     static let noConversation = WatchFailure(.noConversation, "This conversation isn't on your iPhone any more.")
-    static let reviewRead = WatchFailure(.requestEnded, "Too late to undo: the agent has the review.")
-    static let reviewGone = WatchFailure(.requestEnded, "This review can't be undone from here any more.")
     static let requestEnded = WatchFailure(.requestEnded, "This was already answered or is no longer waiting.")
     static let unanswerable = WatchFailure(.invalid, "That answer doesn't fit the question. Answer it on your iPhone.")
     /// What a request that lost to the budget returns (the watch already has `timedOut`; never cached, so a retry runs).

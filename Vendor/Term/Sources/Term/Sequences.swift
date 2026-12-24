@@ -13,6 +13,10 @@ public struct Mode: Equatable, Sendable {
 
 public struct DeviceStatusRequest { public let index: Int; public var name: String { deviceStatusTable[index].name } }
 public struct MouseShape { public let index: Int; public var name: String { mouseShapeNames[index] } }
+extension MouseShape {
+    /// The shape OSC 22 numbers `index` (its list's order, a helper's pty pointer), if there is one.
+    public init?(pointer index: Int) { guard mouseShapeNames.indices.contains(index) else { return nil }; self.init(index: index) }
+}
 
 extension Stream {
     mutating func csiDispatch(_ c: UInt8, _ p: UnsafeBufferPointer<UInt16>) {

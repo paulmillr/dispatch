@@ -1,10 +1,11 @@
 import AppKit
+import DispatchCore
 
 /// The permission store owns prompt deduplication and persistence. Only Save or
 /// Connect commits the draft; closing the sheet never implies an installation grant.
 @MainActor
 enum SSHIntegrationConsent {
-    static func presentHooks(_ agent: SSHHookAgent, scope: SSHIntegrationScope) async -> Bool? {
+    static func presentHooks(_ agent: HostHookAgent, scope: HostIntegrationScope) async -> Bool? {
         guard !Task.isCancelled, let window = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
         let alert = NSAlert()
         alert.messageText = "Set up \(agent.rawValue) Chat on \(scope.destination)?"
@@ -29,23 +30,24 @@ enum SSHIntegrationConsent {
     }
 
     struct ConnectionState: Equatable {
-        var grants: [SSHIntegrationGrant] = []
-        var requirements: Set<SSHIntegrationFeature> = []
+        var grants: [HostGrant] = []
+        var requirements: Set<HostIntegrationFeature> = []
         var status: String {
             grants.first.map { "Connected · helper running · \($0.selectedFeatures.count) features on" }
                 ?? "Disconnected · remembered for this SSH config"
         }
     }
 
-    static func present(_ scope: SSHIntegrationScope, current: SSHIntegrationGrant? = nil,
-                        agents: [SSHHookAgent: Bool] = [:],
+    static func present(_ scope: HostIntegrationScope, current: HostGrant? = nil,
+                        agents: [HostHookAgent: Bool] = [:],
                         window requestedWindow: NSWindow? = nil,
                         status: String? = nil, reconnect: (() -> Void)? = nil,
-                        reconnectRequirements: Set<SSHIntegrationFeature> = [],
-                        activeGrants: [SSHIntegrationGrant]? = nil,
-                        connectionState: (() -> ConnectionState)? = nil) async -> SSHIntegrationSelection? {
+                        reconnectRequirements: Set<HostIntegrationFeature> = [],
+                        activeGrants: [HostGrant]? = nil,
+                        connectionState: (() -> ConnectionState)? = nil) async -> HostIntegrationSelection? {
         let candidate = requestedWindow ?? NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow
-        guard !Task.isCancelled, let window = candidate else { return nil }
+        // A window put away (ordered out or closed) gets no sheet: attaching one would bring it back on screen.
+        guard !Task.isCancelled, let window = candidate, window.isVisible || window.isMiniaturized else { return nil }
         let sheet = ConsentSheet(scope: scope, current: current, agents: agents, status: status, allowsReconnect: reconnect != nil, reconnectRequirements: reconnectRequirements, activeGrants: activeGrants, connectionState: connectionState)
         let closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak sheet] _ in
             MainActor.assumeIsolated { sheet?.cancelOperation(nil) }
@@ -93,18 +95,38 @@ enum SSHIntegrationConsent {
     }
 
     private final class ConsentSheet: NSPanel {
-        /// Two permissions, then one row per agent answering its Chat-hook
-        /// question up front. Chat transcripts, tmux and herdr come with the helper.
-        private typealias Row = SSHIntegrationDraft.Choice
-        private(set) var selection: SSHIntegrationSelection?
+        /// The helper's permissions. Files answers for copying in too, and Agents for Chat and every agent's hooks up
+        /// front (Settings › Hosts has them apart). tmux and herdr come with the helper.
+        private enum Row: CaseIterable {
+            case stats, files, agents, udp
+
+            var title: String {
+                switch self {
+                case .stats: HostIntegrationDraft.Choice.stats.title
+                case .files: HostIntegrationDraft.Choice.files.title
+                case .agents: "Agents"
+                case .udp: HostIntegrationDraft.Choice.udp.title
+                }
+            }
+
+            var detail: String {
+                switch self {
+                case .stats: HostIntegrationDraft.Choice.stats.detail
+                case .files: "list, read, copy in and out as you"
+                case .agents: "chat and hooks for codex, claude, pi, agy"
+                case .udp: HostIntegrationDraft.Choice.udp.detail
+                }
+            }
+        }
+        private(set) var selection: HostIntegrationSelection?
         private(set) var reconnectRequested = false
         private(set) var helper: ChoiceButton!
         private var choices: [Row: ChoiceButton] = [:]
-        private var draft: SSHIntegrationDraft
+        private var draft: HostIntegrationDraft
         private var reconnectButton: NSButton?
         private var defaultsButton: NSButton?
-        private var reconnectRequirements: Set<SSHIntegrationFeature>
-        private var activeGrants: [SSHIntegrationGrant]
+        private var reconnectRequirements: Set<HostIntegrationFeature>
+        private var activeGrants: [HostGrant]
         private let connectionState: (() -> ConnectionState)?
         private var lastConnectionState: ConnectionState?
         private var connectionLabel: NSTextField?
@@ -112,11 +134,11 @@ enum SSHIntegrationConsent {
 
         override var canBecomeKey: Bool { true }
 
-        init(scope: SSHIntegrationScope, current: SSHIntegrationGrant?, agents: [SSHHookAgent: Bool], status: String?, allowsReconnect: Bool, reconnectRequirements: Set<SSHIntegrationFeature>, activeGrants: [SSHIntegrationGrant]?, connectionState: (() -> ConnectionState)?) {
+        init(scope: HostIntegrationScope, current: HostGrant?, agents: [HostHookAgent: Bool], status: String?, allowsReconnect: Bool, reconnectRequirements: Set<HostIntegrationFeature>, activeGrants: [HostGrant]?, connectionState: (() -> ConnectionState)?) {
             self.connectionState = connectionState
             self.reconnectRequirements = reconnectRequirements
             self.activeGrants = activeGrants ?? current.map { [$0] } ?? []
-            draft = SSHIntegrationDraft(current: current, agents: agents)
+            draft = HostIntegrationDraft(current: current, agents: agents)
             super.init(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
             isReleasedWhenClosed = false
             isOpaque = false
@@ -196,16 +218,18 @@ enum SSHIntegrationConsent {
             helper.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
             helper.heightAnchor.constraint(equalToConstant: 76).isActive = true
             rows.addArrangedSubview(helper)
-            for row in Row.all {
-                let button = ChoiceButton(title: row.title, detail: row.detail, last: row == Row.all.last, nested: row == .filesWrite)
+            for row in Row.allCases {
+                let button = ChoiceButton(title: row.title, detail: row.detail, last: row == Row.allCases.last)
                 button.target = self
                 button.action = #selector(toggleFeature(_:))
                 button.setAccessibilityIdentifier(Self.identifier(row))
-                if case .agent(let agent) = row {
-                    button.toolTip = "Install \(row.title) Chat hooks in this account’s \(agent.rawValue) configuration when it starts."
+                // Answers that differ in Settings › Hosts (reading without copying in, some agents only) show as a dash.
+                button.allowsMixedState = row == .files || row == .agents
+                if row == .agents {
+                    button.toolTip = "Read these agents’ conversations, send them messages, and install Chat hooks in this account’s Codex, Claude, Pi and Antigravity configuration. Settings › Hosts has Chat and each agent’s hooks apart."
                 }
-                if row == .filesWrite {
-                    button.toolTip = "Write files into this account’s folders: drop or paste from Finder and other tabs. Needs Files."
+                if row == .files {
+                    button.toolTip = "Read this account’s files and Git, and create or replace files you drop or paste. Settings › Hosts can turn copying in off."
                 }
                 button.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
                 button.heightAnchor.constraint(equalToConstant: 36).isActive = true
@@ -215,8 +239,9 @@ enum SSHIntegrationConsent {
             stack.addArrangedSubview(rows)
             let explanation = label((current == nil ? "Uncheck the helper to connect with plain SSH." :
                 "Reductions apply now. Additions apply on your next connection. The helper stays cached when disabled.")
-                + " Chat transcripts, tmux and herdr integration come with the helper."
-                + " Agent hooks edit that agent’s configuration in your home folder.", size: 11)
+                + " tmux and herdr integration come with the helper."
+                + " Agent hooks edit each agent’s configuration in your home folder."
+                + " " + HostIntegrationDraft.statsNote, size: 11)
             explanation.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
             stack.addArrangedSubview(explanation)
             let separator = NSBox()
@@ -275,8 +300,8 @@ enum SSHIntegrationConsent {
             switch row {
             case .stats: "ssh-feature-statistics"
             case .files: "ssh-feature-files"
-            case .filesWrite: "ssh-feature-files-write"
-            case .agent(let agent): "ssh-agent-" + agent.rawValue
+            case .agents: "ssh-feature-agents"
+            case .udp: "ssh-feature-udp"
             }
         }
         func updateConnectionState() {
@@ -292,7 +317,7 @@ enum SSHIntegrationConsent {
             let focusedButton = firstResponder as? NSButton
             let usingDefaults = draft.isDefault
             defaultsButton?.isEnabled = !usingDefaults
-            defaultsButton?.toolTip = usingDefaults ? "Already using defaults" : "Select all features. Save to apply."
+            defaultsButton?.toolTip = usingDefaults ? "Already using defaults" : "Select the default features without UDP. Save to apply."
             defaultsButton?.needsDisplay = true
             let needsReconnect = draft.needsReconnect(activeGrants)
             reconnectButton?.isHidden = !needsReconnect
@@ -302,9 +327,14 @@ enum SSHIntegrationConsent {
             helper.state = draft.helper ? .on : .off
             helper.needsDisplay = true
             for (row, button) in choices {
-                button.state = draft.checked.contains(row) ? .on : .off
-                // Copying in needs Files: it dims under Files when Files is off (checking it turns Files on).
-                button.isEnabled = draft.helper && (row != .filesWrite || draft.checked.contains(.files))
+                let on: Bool? = switch row {
+                case .stats: draft.checked.contains(.stats)
+                case .files: draft.fileAccess
+                case .agents: draft.agentAccess
+                case .udp: draft.checked.contains(.udp)
+                }
+                button.state = on.map { $0 ? .on : .off } ?? .mixed
+                button.isEnabled = draft.helper
                 button.needsDisplay = true
             }
             if let focusedButton, focusedButton.isHiddenOrHasHiddenAncestor || !focusedButton.isEnabled { makeFirstResponder(helper) }
@@ -317,7 +347,12 @@ enum SSHIntegrationConsent {
 
         @objc private func toggleFeature(_ sender: NSButton) {
             guard let row = choices.first(where: { $0.value === sender })?.key else { return }
-            draft.toggle(row)
+            switch row {
+            case .stats: draft.toggle(.stats)
+            case .files: draft.toggleFileAccess()
+            case .agents: draft.toggleAgentAccess()
+            case .udp: draft.toggle(.udp)
+            }
             refresh()
         }
 
@@ -345,11 +380,29 @@ enum SSHIntegrationConsent {
             parent.endSheet(self, returnCode: .cancel)
         }
 
+        /// When the sheet first took the keyboard (seconds since boot, as event timestamps).
+        private var appeared: TimeInterval?
+        override func becomeKey() {
+            super.becomeKey()
+            if appeared == nil { appeared = ProcessInfo.processInfo.systemUptime }
+        }
+
+        /// Whether a Return is the user's answer to the sheet: pressed once it showed and was seen a moment, not one typed
+        /// with the `ssh` line (`ssh host⏎⏎`) or held down, which would otherwise accept the default grant.
+        static func takesReturn(at timestamp: TimeInterval, appeared: TimeInterval?, repeated: Bool) -> Bool {
+            guard let appeared, !repeated else { return false }
+            return timestamp >= appeared + returnDelay
+        }
+        static let returnDelay: TimeInterval = 0.3
+
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             if [36, 76, 53].contains(event.keyCode),
                !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty { return true }
             if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-                if event.keyCode == 36 || event.keyCode == 76 { save(nil); return true }
+                if event.keyCode == 36 || event.keyCode == 76 {
+                    if Self.takesReturn(at: event.timestamp, appeared: appeared, repeated: event.isARepeat) { save(nil) }
+                    return true
+                }
                 if event.keyCode == 53 { cancelOperation(nil); return true }
             }
             return super.performKeyEquivalent(with: event)
@@ -361,7 +414,9 @@ enum SSHIntegrationConsent {
                 super.keyDown(with: event)
                 return
             }
-            if event.keyCode == 36 || event.keyCode == 76 { save(nil) }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                if Self.takesReturn(at: event.timestamp, appeared: appeared, repeated: event.isARepeat) { save(nil) }
+            }
             else if event.keyCode == 53 { cancelOperation(nil) }
             else { super.keyDown(with: event) }
         }
@@ -411,19 +466,16 @@ enum SSHIntegrationConsent {
         private let last: Bool
         private let note: String?
         private let radio: Bool
-        /// A child of the row above it (Copy files in under Files): one level further in on the tree.
-        private let nested: Bool
         private var hovered = false
         private var tracking: NSTrackingArea?
 
         init(title: String, detail: String, parent: Bool = false, last: Bool = false,
-             note: String? = "opens no ports · keeps its own files in ~/.dispatch", radio: Bool = false, nested: Bool = false) {
+             note: String? = "uses SSH unless UDP is selected · stores files in ~/.dispatch", radio: Bool = false) {
             self.detail = detail
             self.parent = parent
             self.last = last
             self.note = note
             self.radio = radio
-            self.nested = nested
             super.init(frame: .zero)
             self.title = title
             isBordered = false
@@ -474,36 +526,36 @@ enum SSHIntegrationConsent {
                 tree.lineWidth = 1.5
                 tree.move(to: NSPoint(x: 28, y: 0))
                 tree.line(to: NSPoint(x: 28, y: last ? bounds.midY : bounds.maxY))
-                if nested {
-                    // The parent's branch continues past this row; this row hangs off the parent's checkbox.
-                    tree.move(to: NSPoint(x: 60, y: 0)); tree.line(to: NSPoint(x: 60, y: bounds.midY))
-                    tree.move(to: NSPoint(x: 60, y: bounds.midY)); tree.line(to: NSPoint(x: 71, y: bounds.midY))
-                } else {
-                    tree.move(to: NSPoint(x: 28, y: bounds.midY)); tree.line(to: NSPoint(x: 39, y: bounds.midY))
-                }
+                tree.move(to: NSPoint(x: 28, y: bounds.midY)); tree.line(to: NSPoint(x: 39, y: bounds.midY))
                 tree.stroke()
             }
-            let box = NSRect(x: parent ? 22 : nested ? 80 : 52, y: bounds.midY - 8, width: 16, height: 16)
+            let box = NSRect(x: parent ? 22 : 52, y: bounds.midY - 8, width: 16, height: 16)
             let path = radio ? NSBezierPath(ovalIn: box) : NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
             if state == .on && radio {
                 accent.withAlphaComponent(enabled).setFill(); path.fill()
                 background.withAlphaComponent(enabled).setFill()
                 NSBezierPath(ovalIn: box.insetBy(dx: 5, dy: 5)).fill()
-            } else if state == .on {
+            } else if state != .off {
                 accent.withAlphaComponent(enabled).setFill(); path.fill()
                 background.withAlphaComponent(enabled).setStroke()
                 let check = NSBezierPath()
                 check.lineWidth = 1.8
                 check.lineCapStyle = .round
-                check.move(to: NSPoint(x: box.minX + 4, y: box.minY + 8))
-                check.line(to: NSPoint(x: box.minX + 7, y: box.minY + 11))
-                check.line(to: NSPoint(x: box.minX + 12, y: box.minY + 5)); check.stroke()
+                if state == .mixed {
+                    check.move(to: NSPoint(x: box.minX + 4.5, y: box.midY))
+                    check.line(to: NSPoint(x: box.maxX - 4.5, y: box.midY))
+                } else {
+                    check.move(to: NSPoint(x: box.minX + 4, y: box.minY + 8))
+                    check.line(to: NSPoint(x: box.minX + 7, y: box.minY + 11))
+                    check.line(to: NSPoint(x: box.minX + 12, y: box.minY + 5))
+                }
+                check.stroke()
             } else {
                 foreground.withAlphaComponent(0.25 * enabled).setStroke(); path.lineWidth = 1.5; path.stroke()
             }
-            let x: CGFloat = parent ? 50 : nested ? 108 : 80
+            let x: CGFloat = parent ? 50 : 80
             let nameAttributes: [NSAttributedString.Key: Any] = [.font: SSHIntegrationConsent.font(size: 12.5, bold: parent),
-                .foregroundColor: (state == .on ? foreground : NSColor(Chrome.muted)).withAlphaComponent(enabled)]
+                .foregroundColor: (state == .off ? NSColor(Chrome.muted) : foreground).withAlphaComponent(enabled)]
             let detailAttributes: [NSAttributedString.Key: Any] = [.font: SSHIntegrationConsent.font(size: 11, bold: false), .foregroundColor: muted.withAlphaComponent(enabled)]
             let nameHeight = (title as NSString).size(withAttributes: nameAttributes).height
             let top: CGFloat = parent ? (note == nil ? -18 : -27) : -nameHeight / 2

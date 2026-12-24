@@ -1,10 +1,13 @@
+import DispatchCore
+import Term
+import TermApple
 import XCTest
 @testable import DispatchApp
 
 /// Settings for people coming from other terminals: the cursor, scrollback, which Option keys are Alt, and the
 /// shell new local tabs run.
 @MainActor
-final class TerminalSettingsTests: XCTestCase {
+final class TerminalSettingsTests: RecordedCase {
     func testDefaultsAndRoundTrip() throws {
         let fresh = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertEqual(fresh.cursor, .block)
@@ -25,14 +28,13 @@ final class TerminalSettingsTests: XCTestCase {
 
     func testScrollbackLimitsAndOptionKeysInGhosttysTerms() {
         XCTAssertEqual(Scrollback.automatic.limit(automatic: 123), "123")
-        XCTAssertEqual(Scrollback.small.limit(automatic: 123), "10000000")
         XCTAssertEqual(Scrollback.unlimited.limit(automatic: 123), "unlimited")
         XCTAssertEqual(OptionKeys.allCases.map(\.ghostty), ["true", "left", "right", "false"])
     }
 
     func testOnlyARunnableShellReplacesTheLoginShell() {
         let runtime = TerminalRuntime.shared, preferences = runtime.preferences
-        defer { runtime.preferences = preferences }
+        defer { AppReplay.retire { runtime.preferences = preferences } }
         runtime.preferences.shell = ""
         XCTAssertNil(runtime.shellCommand)
         runtime.preferences.shell = "  /bin/sh -l "
@@ -43,6 +45,16 @@ final class TerminalSettingsTests: XCTestCase {
         XCTAssertNil(runtime.shellCommand, "only a full path: a bare name can't be checked before it runs")
     }
 
+    /// Settings › Tabs & spaces › Startup command: a new plain local tab types it into its shell, which runs it at its first
+    /// prompt (upstream HelperWorkspace typed it once the terminal was made; lost in our helper port until 0.1.6).
+    func testANewLocalTabRunsTheStartupCommand() async throws {
+        let app = try await TmuxWalkthrough(server: false); defer { await AppReplay.retire { await app.close() } }
+        app.runtime.preferences.startupCommand = "printf 'STARTUP_%s\\n' RAN"
+        app.workspace.newTab()
+        let surface = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { app.runtime.views[surface].map { TerminalTestSupport.screen(terminal: $0).contains("STARTUP_RAN") } == true }
+    }
+
     func testColorSchemesSortByTheirBackground() {
         XCTAssertEqual(ColorSchemes.side("background = #1e1e2e\nforeground = #cdd6f4"), false, "dark")
         XCTAssertEqual(ColorSchemes.side("background = #eff1f5\nforeground = #4c4f69"), true, "light")
@@ -51,8 +63,32 @@ final class TerminalSettingsTests: XCTestCase {
         XCTAssertEqual(ColorSchemes.side("background = #fff"), true, "three-digit colors")
     }
 
+    /// The app bundles its themes in one file: every theme of the checkout, its text as it is there, and nothing else. The
+    /// terminal finds one by its name, as it did a file; a name in no place keeps Ghostty's diagnostic.
+    func testTheBundledThemesAreOnePack() throws {
+        let root = System.checkout, ghostty = root.appendingPathComponent("Vendor/Term/Resources/ghostty/themes")
+        var files = try FileManager.default.contentsOfDirectory(at: ghostty, includingPropertiesForKeys: nil)
+        files += ["dispatch", "dispatch-black"].map { root.appendingPathComponent("extras/ghostty/\($0)") }
+        XCTAssertEqual(BundledThemes.names, Set(files.map(\.lastPathComponent)))
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)
+            XCTAssertEqual(BundledThemes.texts[file.lastPathComponent]?.trimmingCharacters(in: .newlines), text, file.lastPathComponent)
+        }
+        let resources = System.resources.appendingPathComponent("ghostty")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: resources.appendingPathComponent("themes").path), "no file per theme")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: resources.appendingPathComponent("shell-integration/zsh/ghostty-integration").path))
+        var diagnostics: [String] = []
+        let nord = Config.theme("Nord", resources: resources.path, environment: ["HOME": "/nonexistent"], diagnostics: &diagnostics)
+        XCTAssertEqual(nord.map { String(decoding: $0, as: UTF8.self) }, BundledThemes.texts["Nord"])
+        XCTAssertEqual(diagnostics, [])
+        XCTAssertNil(Config.theme("No Such", resources: resources.path, environment: ["HOME": "/nonexistent"], diagnostics: &diagnostics))
+        XCTAssertEqual(diagnostics.count, 2, "where it looked: \(diagnostics)")
+        XCTAssertEqual(ThemePack(text: "").themes, [:])
+        XCTAssertEqual(ThemePack(text: "[A (1)]\nx = 1\n[B]\ny = 2").themes, ["A (1)": "x = 1\n", "B": "y = 2"])
+    }
+
     func testSchemeAuditFindsProblems() {
-        let schemes = ColorSchemes(directory: System.resources.appendingPathComponent("ghostty/themes"), custom: [])
+        let schemes = ColorSchemes(bundled: BundledThemes.texts, custom: [])
         XCTAssertNil(schemes.problems["iTerm2 Solarized Light"], "classics are left alone")
         XCTAssertNil(schemes.problems["Monokai Soda"], "a repeated color isn't marked")
         XCTAssertNil(schemes.problems["Dracula"])
@@ -67,7 +103,7 @@ final class TerminalSettingsTests: XCTestCase {
     }
 
     func testSchemesHaveTheirSections() {
-        let schemes = ColorSchemes(directory: System.resources.appendingPathComponent("ghostty/themes"), custom: [])
+        let schemes = ColorSchemes(bundled: BundledThemes.texts, custom: [])
         XCTAssertEqual(Set(schemes.dark + schemes.light + schemes.either), Set(SchemeGroup.bundled.keys), "every bundled scheme placed by hand")
         XCTAssertEqual(schemes.groups["vim-vantablack"], .graphite)
         XCTAssertEqual(schemes.groups["Dracula"], .neon)

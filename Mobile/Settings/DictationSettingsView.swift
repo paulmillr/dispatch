@@ -9,42 +9,46 @@ struct DictationSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Picker("Engine", selection: $settings.dictationEngine) {
-                    ForEach(DictationEngine.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } footer: {
-                switch settings.dictationEngine {
-                case .apple: Text(AppleTranscriber.summary + ".")
-                case .whisper: Text("Whisper runs on this \(MobileDevice.name) with a model you download.")
-                case .parakeet:
-                    Text("Parakeet runs on this \(MobileDevice.name)’s Neural Engine with models you download: English and 24 more European languages.")
-                }
-            }
-            if settings.dictationEngine == .whisper {
+            Group {
                 Section {
-                    ForEach(WhisperModel.allCases) { model in
-                        MobileDictationModelRow(model: .whisper(model), selected: settings.whisperModel == model) {
-                            settings.whisperModel = model
-                        }
+                    Picker("Engine", selection: $settings.dictationEngine) {
+                        ForEach(DictationEngine.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                } header: {
-                    Text("Whisper models")
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 } footer: {
-                    Text("Models download from huggingface.co and stay on this \(MobileDevice.name), out of its backups. Tap one to use it; a large model needs Wi-Fi and a few seconds more per message.")
+                    switch settings.dictationEngine {
+                    case .apple: Text(AppleTranscriber.summary + ".")
+                    case .whisper: Text("Runs on this \(MobileDevice.name) with a model you download.")
+                    case .parakeet:
+                        Text("Runs on this \(MobileDevice.name) with a model you download. 25 European languages.")
+                    }
                 }
-            } else if settings.dictationEngine == .parakeet {
-                Section {
-                    MobileDictationModelRow(model: .parakeet, selected: true) {}
-                } header: {
-                    Text("Parakeet model")
-                } footer: {
-                    Text("NVIDIA’s Parakeet TDT 0.6B v3 (CC BY 4.0) as Core ML models converted by FluidInference. They download from huggingface.co (Wi-Fi recommended) and stay on this \(MobileDevice.name), out of its backups.")
+                if settings.dictationEngine == .whisper {
+                    Section {
+                        ForEach(WhisperModel.allCases) { model in
+                            MobileDictationModelRow(model: .whisper(model), selected: settings.whisperModel == model) {
+                                settings.whisperModel = model
+                            }
+                        }
+                    } header: {
+                        Text("Whisper models")
+                    } footer: {
+                        Text("Downloaded from huggingface.co, kept out of backups. Larger models take a few seconds more per message.")
+                    }
+                } else if settings.dictationEngine == .parakeet {
+                    Section {
+                        MobileDictationModelRow(model: .parakeet, selected: true) {}
+                    } header: {
+                        Text("Parakeet model")
+                    } footer: {
+                        Text("NVIDIA’s Parakeet TDT 0.6B v3 (CC BY 4.0), converted by FluidInference. Downloaded from huggingface.co, kept out of backups.")
+                    }
                 }
             }
+            .schemeRows()
         }
+        .schemeForm()
         .navigationTitle("Dictation")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -126,33 +130,37 @@ struct SpeechVoiceSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                row(id: "", title: "Spoken Content", detail: "The Settings app’s voice, speed and pitch")
-            } footer: {
-                Text("Spoken Content uses what the Settings app sets in Accessibility › Spoken Content › Voices, where more voices download, Premium and Enhanced ones among them: they sound far more natural than the default ones.")
-            }
-            ForEach(groups, id: \.title) { group in
-                Section(group.title) {
-                    ForEach(group.voices, id: \.identifier) { voice in
-                        row(id: voice.identifier, title: voice.name, detail: SpeechVoice.language(voice))
-                    }
-                }
-            }
-            if personalVoice == .notDetermined {
+            Group {
                 Section {
-                    Button("Use Personal Voice") {
-                        AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
-                            Task { @MainActor in
-                                personalVoice = status
-                                reload()
-                            }
+                    row(id: "", title: "Spoken Content", detail: "The Settings app’s voice, speed and pitch")
+                } footer: {
+                    Text("Download more natural voices (Premium, Enhanced) in the Settings app: Accessibility › Spoken Content › Voices.")
+                }
+                ForEach(groups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.voices, id: \.identifier) { voice in
+                            row(id: voice.identifier, title: voice.name, detail: SpeechVoice.language(voice))
                         }
                     }
-                } footer: {
-                    Text("A Personal Voice made on this \(MobileDevice.name) (Accessibility › Personal Voice) can read replies once you allow it.")
+                }
+                if personalVoice == .notDetermined {
+                    Section {
+                        Button("Use Personal Voice") {
+                            AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
+                                Task { @MainActor in
+                                    personalVoice = status
+                                    reload()
+                                }
+                            }
+                        }
+                    } footer: {
+                        Text("Reads replies in the voice you made in Accessibility › Personal Voice.")
+                    }
                 }
             }
+            .schemeRows()
         }
+        .schemeForm()
         .navigationTitle("Voice")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)

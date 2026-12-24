@@ -1,20 +1,21 @@
+import DispatchCore
 import XCTest
 @testable import DispatchMobile
 
 /// docs/security.md (Dispatch for iPhone): every file the app keeps is owner-only and out of device backups, so a
 /// backup restored onto another phone brings no host, key, trusted host key, cache or activity along.
 @MainActor
-final class ReleasePrivacyTests: XCTestCase {
+final class ReleasePrivacyTests: RecordedCase {
     private var directory: URL!
 
-    override func setUp() async throws {
+    override func setUpCase() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("privacy-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         try? FileManager.default.removeItem(at: directory)
-    }
+    } }
 
     private func assertPrivate(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -33,15 +34,17 @@ final class ReleasePrivacyTests: XCTestCase {
         XCTAssertEqual(values.isExcludedFromBackup, true, url.lastPathComponent, file: file, line: line)
     }
 
+    /// The cache database (tab activity, the launch cache, model menus) and its WAL sidecars.
     func testTabActivityIsPrivateAndOutOfBackups() throws {
-        let url = directory.appendingPathComponent("tab-activity.json")
+        let url = directory.appendingPathComponent("cache.sqlite")
         let host = UUID(), now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
-        let store = TabActivityStore(url: url)
+        let store = TabActivityStore(store: try SQLiteKeyValueStore(url: url, disposable: true))
         store.note(host: host, key: "%1", at: now)
         store.save()
-        try assertPrivate(url)
-        XCTAssertEqual(TabActivityStore(url: url).date(host: host, key: "%1"), now)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["tab-activity.json"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertTrue(files.contains("cache.sqlite"), "\(files)")
+        for name in files { try assertPrivate(directory.appendingPathComponent(name)) }
+        XCTAssertEqual(TabActivityStore(store: try SQLiteKeyValueStore(url: url, disposable: true)).date(host: host, key: "%1"), now)
     }
 
     func testStoreDocumentsArePrivateAndOutOfBackups() throws {

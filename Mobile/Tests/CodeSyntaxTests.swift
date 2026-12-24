@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchMobile
 
 /// The desktop palette on the phone (M5d, M5e): which role each word of a sample gets.
-final class CodeSyntaxTests: XCTestCase {
+final class CodeSyntaxTests: RecordedCase {
     /// The role of each listed word (its first occurrence at or after the previous word).
     private func roles(_ code: String, _ language: String, _ words: [String]) -> [String: CodeSyntax.Role] {
         let tokens = CodeSyntax.tokens(code, language: language)
@@ -134,5 +134,9 @@ final class CodeSyntaxTests: XCTestCase {
         XCTAssertEqual(lines[3].runs.first?.foregroundColor, CodeSyntax.Role.keyword.color)
         XCTAssertEqual(String(CodeSyntax.lines("let safe = 1 // \u{202E} hidden", language: "swift")[0].characters),
                        "let safe = 1 // ⟦RLO⟧ hidden")
+        let dense = String(repeating: "1,", count: 10_000)
+        let denseLines = CodeSyntax.lines(dense, language: "js")
+        XCTAssertEqual(denseLines.count, 1)
+        XCTAssertEqual(String(denseLines[0].characters), dense)
     }
 }

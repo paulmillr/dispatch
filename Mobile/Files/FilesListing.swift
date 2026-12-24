@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
@@ -28,6 +29,11 @@ enum FilesText {
     /// "1 item", "3 items", "10,000+ items".
     static func items(_ count: Int, truncated: Bool = false) -> String {
         "\(FilesFormatting.count(count))\(truncated ? "+" : "") \(count == 1 && !truncated ? "item" : "items")"
+    }
+
+    /// A listing's footer: "3 items"; for a listing the helper cut, that the folder holds more than is shown.
+    static func footer(_ count: Int, truncated: Bool) -> String {
+        truncated ? "The first \(items(count)) · the folder holds more" : items(count)
     }
 
     /// A row's second line: "3 items · 4m" for a folder (its age alone until its count is read), "2.4 KB · 2d" for a
@@ -287,7 +293,7 @@ struct FilesListingView: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
                     row(entry, last: index == rows.count - 1, now: now)
                 }
-                Text(listing.truncated ? "The first \(FilesText.items(listing.entries.count))" : FilesText.items(listing.entries.count))
+                Text(FilesText.footer(listing.entries.count, truncated: listing.truncated))
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .padding(.top, 14)
@@ -527,7 +533,7 @@ struct FilesLoadingView: View {
 }
 
 /// A file's preview pushed from its row zooms out of the row and, on the way back, into it, as Photos opens a photo;
-/// pushed from anywhere else (Review's and Commits' changes, a folder's breadcrumb) it slides in as every push does.
+/// pushed from anywhere else (Commits' changes, a folder's breadcrumb) it slides in as every push does.
 /// One per navigation stack (`filesZoomScope`), around it, so the rows and the screens it pushes share the namespace.
 struct FilesZoom {
     let namespace: Namespace.ID
@@ -572,7 +578,7 @@ private struct FilesZoomSource: ViewModifier {
 
 /// A pushed Files screen (`TabsDestination`): it zooms when its path is the row just tapped (`FilesZoomTap`). The
 /// choice is kept from the first draw, so a redraw mid-way or on the way back never changes the transition, and the
-/// tap is forgotten once the screen shows: a later push of the same path from Review slides in.
+/// tap is forgotten once the screen shows: a later push of the same path from elsewhere slides in.
 struct FilesZoomed<Content: View>: View {
     let path: String?
     @ViewBuilder var content: Content

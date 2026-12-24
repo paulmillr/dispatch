@@ -1,10 +1,11 @@
+import DispatchCore
 import SwiftUI
 
 /// M5d: a turn's changes, pushed from a Patch step in message details (M5b). Files stack as collapsible sections with
 /// their +/− counts; an open one shows its unified hunks with line numbers, tinted added and removed rows and the
 /// desktop syntax palette. Pinch zooms the code (kept like the terminal's size); the trailing pill switches the open
 /// files to the whole file (`files.text`) with the hunks marked inside it. Revert under a long press on a hunk is
-/// left out: the helper has no operation to reverse a patch (docs/ios.md, Code).
+/// left out: the helper has no operation to reverse a patch.
 struct DiffView: View {
     @State private var model: DiffViewModel
     private let back: String

@@ -1,0 +1,1180 @@
+command vim -u NONE -N -i NONE fuzz.txt
+size 120 40 0
+out 80 2079
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;40r[?12h[?12l[22;2t[22;1t
+out 54 2273
+[27m[23m[29m[m[H[2J[?25l[40;1H"fuzz.txt" [New]
+wait 8 2364
+fuzz.txt
+key 1 2661
+i
+out 4095 2698
+[2;1H▽[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[2;1H[94m~                                                                                                                       [3;1H~                                                                                                                       [4;1H~                                                                                                                       [5;1H~                                                                                                                       [6;1H~                                                                                                                       [7;1H~                                                                                                                       [8;1H~                                                                                                                       [9;1H~                                                                                                                       [10;1H~                                                                                                                       [11;1H~                                                                                                                       [12;1H~                                                                                                                       [13;1H~                                                                                                                       [14;1H~                                                                                                                       [15;1H~                                                                                                                       [16;1H~                                                                                                                       [17;1H~                                                                                                                       [18;1H~                                                                                                                       [19;1H~                                                                                                                       [20;1H~                                                                                                                       [21;1H~                                                                                                                       [22;1H~                                                                                                                       [23;1H~                                                                                                                       [24;1H~                                                                                                                       [25;1H~                                                                                                                       [26;1H~                                                                                                                       [27;1H~                                                                                                                       [28;1H~                                                                                                                       [29;1H~                                                                                                                       [30;1H~                                                                                                                       [31;1H~                                                                                                                       [32;1H~                                                                                                                       [33;1H~                                                                      
+reply 22 2714
+[2;2R[3;1R[>1;10;0c
+out 886 2717
+                                                 [34;1H~                                                                                                                       [35;1H~                                                                                                                       [36;1H~                                                                                                                       [37;1H~                                                                                                                       [38;1H~                                                                                                                       [39;1H~                                                                                                                       [1;1H[?25h[?4m[?25l[m[40;1H[1m-- INSERT --[m[40;13H[K[1;1H[?25h
+out 7 2741
+[?12$p
+reply 9 2744
+[?12;2$y
+key 3 122985
+OF
+key 1 373347
+g
+out 13 373556
+[?25lg[?25h
+key 1 453794
+r
+out 13 453966
+[?25lr[?25h
+key 1 534199
+e
+out 13 534367
+[?25le[?25h
+key 1 614602
+p
+out 13 614772
+[?25lp[?25h
+key 1 694955
+ 
+out 13 695097
+[?25l [?25h
+key 1 775299
+-
+out 13 775465
+[?25l-[?25h
+key 1 855666
+n
+out 13 855783
+[?25ln[?25h
+key 1 936023
+
+out 27 936203
+[?25l[1;7H[K[1;7H[?25h
+key 1 1186607
+l
+out 13 1186777
+[?25ll[?25h
+key 1 1266913
+s
+out 13 1267051
+[?25ls[?25h
+key 1 1347253
+
+out 27 1347428
+[?25l[1;8H[K[1;8H[?25h
+key 3 1427664
+OC
+out 1 1427793
+
+key 1 1467993
+
+out 27 1468168
+[?25l[1;7H[K[1;7H[?25h
+key 1 1718571
+"
+out 13 1718736
+[?25l"[?25h
+key 1 1733919
+q
+out 13 1734056
+[?25lq[?25h
+key 1 1749241
+"
+out 13 1749376
+[?25l"[?25h
+key 4 1764562
+[3~
+key 3 1844795
+OC
+key 1 2095173
+
+out 27 2095353
+[?25l[2;1H[K[2;1H[?25h
+key 3 2175582
+OF
+key 3 2255817
+OD
+out 1 2255945
+
+key 1 2406248
+l
+out 13 2406415
+[?25ll[?25h
+key 1 2486606
+s
+out 13 2486786
+[?25ls[?25h
+key 1 2567004
+ 
+out 13 2567185
+[?25l [?25h
+key 1 2817589
+
+out 13 2817758
+[?25l[?25h
+key 1 2897939
+
+out 27 2898115
+[?25l[2;2H[K[2;2H[?25h
+key 1 2938315
+
+out 27 2938499
+[?25l[3;1H[K[3;1H[?25h
+key 4 3188862
+[3~
+out 1 3188975
+
+key 4 3204160
+[3~
+key 1 3244371
+e
+out 13 3244486
+[?25le[?25h
+key 1 3324714
+c
+out 13 3324851
+[?25lc[?25h
+key 1 3405043
+h
+out 13 3405183
+[?25lh[?25h
+key 1 3485417
+o
+out 13 3485579
+[?25lo[?25h
+key 1 3565778
+
+out 27 3565948
+[?25l[3;4H[K[3;4H[?25h
+key 1 3581146
+$
+out 13 3581305
+[?25l$[?25h
+key 1 3831680
+v
+out 13 3831793
+[?25lv[?25h
+key 1 4082199
+a
+out 13 4082337
+[?25la[?25h
+key 1 4162567
+
+out 27 4162745
+[?25l[3;6H[K[3;6H[?25h
+key 1 4313017
+
+out 27 4313191
+[?25l[3;5H[K[3;5H[?25h
+key 3 4353396
+語
+out 15 4353554
+[?25l語[?25h
+key 1 4603968
+c
+out 13 4604139
+[?25lc[?25h
+key 1 4644342
+c
+out 13 4644505
+[?25lc[?25h
+key 1 4684713
+c
+out 13 4684883
+[?25lc[?25h
+key 1 4725086
+ 
+out 13 4725240
+[?25l [?25h
+key 4 4975642
+[3~
+out 1 4975771
+
+key 1 5226164
+x
+out 13 5226328
+[?25lx[?25h
+key 1 5306555
+ 
+out 13 5306722
+[?25l [?25h
+key 1 5386905
+y
+out 13 5387064
+[?25ly[?25h
+key 1 5467277
+-
+out 13 5467438
+[?25l-[?25h
+key 1 5547675
+-
+out 13 5547840
+[?25l-[?25h
+key 1 5628074
+f
+out 13 5628239
+[?25lf[?25h
+key 1 5708471
+l
+out 13 5708636
+[?25ll[?25h
+key 1 5788865
+a
+out 13 5789027
+[?25la[?25h
+key 1 5869232
+g
+out 13 5869418
+[?25lg[?25h
+key 1 5949659
+$
+out 13 5949830
+[?25l$[?25h
+key 1 5965032
+v
+out 13 5965190
+[?25lv[?25h
+key 1 5980391
+-
+out 13 5980539
+[?25l-[?25h
+key 1 6130814
+-
+out 13 6130986
+[?25l-[?25h
+key 1 6281286
+f
+out 13 6281468
+[?25lf[?25h
+key 1 6431767
+l
+out 13 6431902
+[?25ll[?25h
+key 1 6582205
+a
+out 13 6582377
+[?25la[?25h
+key 1 6732688
+g
+out 13 6732861
+[?25lg[?25h
+key 3 6883133
+OH
+out 1 6883226
+
+key 4 6923400
+[3~
+out 55 6923557
+[?25lch$語ccc x y--flag$v--flag[3;27H[K[3;1H[?25h
+key 2 7173965
+é
+out 53 7174113
+[?25lé[3;2Hch$語ccc x y--flag$v--flag[3;2H[?25h
+key 3 7324394
+OC
+out 1 7324499
+c
+key 2 7474806
+é
+out 52 7474974
+[?25lé[3;4Hh$語ccc x y--flag$v--flag[3;4H[?25h
+key 1 7625284
+
+out 69 7625440
+[?25l[3;4H[K[4;1Hh$語ccc x y--flag$v--flag[4;26H[K[4;1H[?25h
+key 3 7775723
+OC
+out 1 7775830
+h
+key 1 7816004
+
+out 54 7816161
+[?25l$語ccc x y--flag$v--flag[4;25H[K[4;1H[?25h
+key 1 7966472
+"
+out 40 7966647
+[?25l"$語ccc x y--flag$v--flag"[?25h
+key 1 8006862
+q
+out 41 8007010
+[?25lq$語ccc x y--flag$v--flag"q[?25h
+key 1 8047164
+"
+out 42 8047321
+[?25l"$語ccc x y--flag$v--flag"q"[?25h
+key 3 8087532
+語
+out 46 8087699
+[?25l語$語ccc x y--flag$v--flag[4;6H[?25h
+key 1 8102910
+"
+out 44 8103053
+[?25l"$語ccc x y--flag$v--flag[4;7H[?25h
+key 1 8183260
+q
+out 44 8183443
+[?25lq$語ccc x y--flag$v--flag[4;8H[?25h
+key 1 8263685
+"
+out 44 8263865
+[?25l"$語ccc x y--flag$v--flag[4;9H[?25h
+key 1 8344105
+"
+out 45 8344288
+[?25l"$語ccc x y--flag$v--flag[4;10H[?25h
+key 1 8494553
+q
+out 45 8494720
+[?25lq$語ccc x y--flag$v--flag[4;11H[?25h
+key 1 8645026
+"
+out 45 8645196
+[?25l"$語ccc x y--flag$v--flag[4;12H[?25h
+key 1 8795503
+
+out 69 8795678
+[?25l[4;12H[K[5;1H$語ccc x y--flag$v--flag[5;25H[K[5;1H[?25h
+key 4 8875910
+[3~
+out 52 8876083
+[?25l語ccc x y--flag$v--flag[5;24H[K[5;1H[?25h
+key 4 9026388
+[3~
+out 49 9026569
+[?25lccc x y--flag$v--flag[5;22H[K[5;1H[?25h
+key 1 9106808
+
+out 174 9107026
+[?25l[4;12Hccc x y--flag$v--flag
+[94m~                                                                                                                       [4;12H[?25h
+key 1 9257333
+
+out 54 9257506
+[?25l[mccc x y--flag$v--flag[4;32H[K[4;11H[?25h
+key 1 9407818
+1
+out 41 9407983
+[?25l1ccc x y--flag$v--flag[4;12H[?25h
+key 1 9558273
+2
+out 41 9558428
+[?25l2ccc x y--flag$v--flag[4;13H[?25h
+key 1 9708685
+3
+out 41 9708842
+[?25l3ccc x y--flag$v--flag[4;14H[?25h
+key 1 9859087
+4
+out 41 9859204
+[?25l4ccc x y--flag$v--flag[4;15H[?25h
+key 1 10009475
+
+out 65 10009629
+[?25l[4;15H[K[5;1Hccc x y--flag$v--flag[5;22H[K[5;1H[?25h
+key 1 10049829
+$
+out 36 10049989
+[?25l$ccc x y--flag$v--flag$[?25h
+key 1 10300392
+v
+out 37 10300558
+[?25lvccc x y--flag$v--flag$v[?25h
+key 1 10550915
+x
+out 38 10551049
+[?25lxccc x y--flag$v--flag$vx[?25h
+key 1 10631255
+ 
+out 39 10631424
+[?25l ccc x y--flag$v--flag$vx [?25h
+key 1 10711664
+y
+out 40 10711827
+[?25lyccc x y--flag$v--flag$vx y[?25h
+key 3 10792067
+OD
+out 1 10792192
+
+key 1 10942493
+
+out 51 10942671
+[?25lyccc x y--flag$v--flag[5;26H[K[5;4H[?25h
+key 1 11022912
+l
+out 40 11023058
+[?25llyccc x y--flag$v--flag$vxl[?25h
+key 1 11273459
+s
+out 41 11273591
+[?25lsyccc x y--flag$v--flag$vxls[?25h
+key 3 11523963
+語
+out 43 11524143
+[?25l語yccc x y--flag$v--flag[5;8H[?25h
+key 3 11564309
+日
+out 44 11564484
+[?25l日yccc x y--flag$v--flag[5;10H[?25h
+key 3 11814863
+本
+out 44 11815033
+[?25l本yccc x y--flag$v--flag[5;12H[?25h
+key 1 12065439
+-
+out 42 12065607
+[?25l-yccc x y--flag$v--flag[5;13H[?25h
+key 1 12145812
+-
+out 42 12145975
+[?25l-yccc x y--flag$v--flag[5;14H[?25h
+key 1 12226168
+f
+out 42 12226347
+[?25lfyccc x y--flag$v--flag[5;15H[?25h
+key 1 12306545
+l
+out 42 12306729
+[?25llyccc x y--flag$v--flag[5;16H[?25h
+key 1 12386887
+a
+out 42 12387064
+[?25layccc x y--flag$v--flag[5;17H[?25h
+key 1 12467270
+g
+out 42 12467445
+[?25lgyccc x y--flag$v--flag[5;18H[?25h
+key 1 12547632
+a
+out 42 12547802
+[?25layccc x y--flag$v--flag[5;19H[?25h
+key 1 12798155
+
+out 66 12798340
+[?25l[5;19H[K[6;1Hyccc x y--flag$v--flag[6;23H[K[6;1H[?25h
+key 3 12838504
+語
+out 43 12838667
+[?25l語yccc x y--flag$v--flag[6;3H[?25h
+key 1 13089034
+
+out 51 13089216
+[?25lyccc x y--flag$v--flag[6;23H[K[6;1H[?25h
+key 1 13339626
+c
+out 37 13339765
+[?25lcyccc x y--flag$v--flagc[?25h
+key 1 13490065
+c
+out 38 13490222
+[?25lcyccc x y--flag$v--flagcc[?25h
+key 1 13640494
+c
+out 39 13640660
+[?25lcyccc x y--flag$v--flagccc[?25h
+key 1 13790909
+
+out 65 13791060
+[?25l[6;4H[K[7;1Hyccc x y--flag$v--flag[7;23H[K[7;1H[?25h
+key 4 13871234
+[3~
+out 49 13871408
+[?25lccc x y--flag$v--flag[7;22H[K[7;1H[?25h
+key 1 13911618
+1
+out 36 13911776
+[?25l1ccc x y--flag$v--flag1[?25h
+key 1 13951978
+2
+out 37 13952139
+[?25l2ccc x y--flag$v--flag12[?25h
+key 1 13992341
+3
+out 38 13992499
+[?25l3ccc x y--flag$v--flag123[?25h
+key 1 14032729
+4
+out 39 14032895
+[?25l4ccc x y--flag$v--flag1234[?25h
+key 3 14073052
+OD
+out 1 14073845
+
+key 1 14088986
+
+out 51 14089167
+[?25l4ccc x y--flag$v--flag[7;25H[K[7;3H[?25h
+key 4 14239440
+[3~
+out 49 14239595
+[?25lccc x y--flag$v--flag[7;24H[K[7;3H[?25h
+key 2 14254794
+é
+out 45 14254944
+[?25lé[7;6Hc x y--flag$v--flag[7;4H[?25h
+key 1 14505342
+1
+out 40 14505482
+[?25l1ccc x y--flag$v--flag[7;5H[?25h
+key 1 14520668
+2
+out 40 14520850
+[?25l2ccc x y--flag$v--flag[7;6H[?25h
+key 1 14535989
+3
+out 40 14536179
+[?25l3ccc x y--flag$v--flag[7;7H[?25h
+key 1 14551338
+4
+out 40 14551511
+[?25l4ccc x y--flag$v--flag[7;8H[?25h
+key 1 14566673
+ 
+out 40 14566850
+[?25l ccc x y--flag$v--flag[7;9H[?25h
+key 1 14647055
+
+out 50 14647214
+[?25lccc x y--flag$v--flag[7;29H[K[7;8H[?25h
+key 3 14797479
+OD
+out 1 14797619
+
+key 1 14812780
+ 
+out 41 14812956
+[?25l 4ccc x y--flag$v--flag[7;8H[?25h
+key 1 14853118
+
+out 51 14853290
+[?25l4ccc x y--flag$v--flag[7;29H[K[7;7H[?25h
+key 1 15003595
+b
+out 41 15003767
+[?25lb4ccc x y--flag$v--flag[7;8H[?25h
+key 1 15154069
+b
+out 41 15154215
+[?25lb4ccc x y--flag$v--flag[7;9H[?25h
+key 3 15304516
+OD
+out 1 15304646
+
+key 1 15454907
+
+out 66 15455092
+[?25l[7;8H[K[8;1Hb4ccc x y--flag$v--flag[8;24H[K[8;1H[?25h
+key 1 15535297
+l
+out 38 15535457
+[?25llb4ccc x y--flag$v--flagl[?25h
+key 1 15615692
+s
+out 39 15615826
+[?25lsb4ccc x y--flag$v--flagls[?25h
+key 1 15695980
+
+out 52 15696124
+[?25lb4ccc x y--flag$v--flag[8;25H[K[8;2H[?25h
+key 1 15711291
+-
+out 39 15711376
+[?25l-b4ccc x y--flag$v--flagl-[?25h
+key 1 15791602
+-
+out 40 15791744
+[?25l-b4ccc x y--flag$v--flagl--[?25h
+key 1 15871969
+f
+out 41 15872098
+[?25lfb4ccc x y--flag$v--flagl--f[?25h
+key 1 15952326
+l
+out 42 15952462
+[?25llb4ccc x y--flag$v--flagl--fl[?25h
+key 1 16032694
+a
+out 42 16032837
+[?25lab4ccc x y--flag$v--flag[8;7H[?25h
+key 1 16113067
+g
+out 42 16113210
+[?25lgb4ccc x y--flag$v--flag[8;8H[?25h
+key 1 16193441
+c
+out 42 16193583
+[?25lcb4ccc x y--flag$v--flag[8;9H[?25h
+key 1 16343883
+c
+out 43 16344050
+[?25lcb4ccc x y--flag$v--flag[8;10H[?25h
+key 1 16494323
+c
+out 43 16494436
+[?25lcb4ccc x y--flag$v--flag[8;11H[?25h
+key 3 16644745
+OD
+out 1 16644878
+
+key 4 16660066
+[3~
+out 52 16660230
+[?25lb4ccc x y--flag$v--flag[8;33H[K[8;10H[?25h
+key 3 16910632
+OD
+out 1 16910745
+
+key 1 17161150
+l
+out 44 17161294
+[?25llcb4ccc x y--flag$v--flag[8;10H[?25h
+key 1 17241493
+s
+out 44 17241639
+[?25lscb4ccc x y--flag$v--flag[8;11H[?25h
+key 3 17321841
+OC
+out 1 17321950
+c
+key 1 17362118
+1
+out 43 17362269
+[?25l1b4ccc x y--flag$v--flag[8;13H[?25h
+key 1 17377435
+2
+out 43 17377581
+[?25l2b4ccc x y--flag$v--flag[8;14H[?25h
+key 1 17392743
+3
+out 43 17392911
+[?25l3b4ccc x y--flag$v--flag[8;15H[?25h
+key 1 17408061
+4
+out 43 17408204
+[?25l4b4ccc x y--flag$v--flag[8;16H[?25h
+key 1 17423379
+g
+out 43 17423541
+[?25lgb4ccc x y--flag$v--flag[8;17H[?25h
+key 1 17438715
+r
+out 43 17438913
+[?25lrb4ccc x y--flag$v--flag[8;18H[?25h
+key 1 17454119
+e
+out 43 17454246
+[?25leb4ccc x y--flag$v--flag[8;19H[?25h
+key 1 17469417
+p
+out 43 17469559
+[?25lpb4ccc x y--flag$v--flag[8;20H[?25h
+key 1 17484706
+ 
+out 43 17484839
+[?25l b4ccc x y--flag$v--flag[8;21H[?25h
+key 1 17500009
+-
+out 43 17500167
+[?25l-b4ccc x y--flag$v--flag[8;22H[?25h
+key 1 17515312
+n
+out 43 17515448
+[?25lnb4ccc x y--flag$v--flag[8;23H[?25h
+key 3 17530646
+OD
+out 1 17530741
+
+key 1 17681042
+"
+out 44 17681188
+[?25l"nb4ccc x y--flag$v--flag[8;23H[?25h
+key 1 17721393
+q
+out 44 17721539
+[?25lqnb4ccc x y--flag$v--flag[8;24H[?25h
+key 1 17761742
+"
+out 44 17761885
+[?25l"nb4ccc x y--flag$v--flag[8;25H[?25h
+key 3 17802057
+日
+out 46 17802200
+[?25l日nb4ccc x y--flag$v--flag[8;27H[?25h
+key 3 17817385
+本
+out 46 17817506
+[?25l本nb4ccc x y--flag$v--flag[8;29H[?25h
+key 3 17832694
+日
+out 46 17832820
+[?25l日nb4ccc x y--flag$v--flag[8;31H[?25h
+key 3 17872987
+本
+out 46 17873109
+[?25l本nb4ccc x y--flag$v--flag[8;33H[?25h
+key 1 17913320
+
+out 55 17913465
+[?25lnb4ccc x y--flag$v--flag[8;55H[K[8;31H[?25h
+key 3 17953671
+OD
+out 2 17953783
+
+key 3 18104056
+OD
+out 2 18104161
+
+key 3 18354558
+OC
+out 4 18354672
+[2C
+key 1 18504974
+
+out 58 18505128
+[?25l日nb4ccc x y--flag$v--flag[8;53H[K[8;27H[?25h
+key 3 18545336
+OC
+out 4 18545455
+[2C
+key 3 18560657
+OC
+out 1 18560749
+n
+key 1 18600952
+x
+out 43 18601101
+[?25lxb4ccc x y--flag$v--flag[8;31H[?25h
+key 1 18851503
+ 
+out 43 18851647
+[?25l b4ccc x y--flag$v--flag[8;32H[?25h
+key 1 19102042
+y
+out 43 19102168
+[?25lyb4ccc x y--flag$v--flag[8;33H[?25h
+key 1 19352537
+
+out 53 19352667
+[?25lb4ccc x y--flag$v--flag[8;55H[K[8;32H[?25h
+key 3 19603044
+OC
+out 1 19603154
+b
+key 4 19643325
+[3~
+out 50 19643482
+[?25lccc x y--flag$v--flag[8;54H[K[8;33H[?25h
+key 1 19723714
+1
+out 41 19723825
+[?25l1ccc x y--flag$v--flag[8;34H[?25h
+key 1 19764019
+2
+out 41 19764153
+[?25l2ccc x y--flag$v--flag[8;35H[?25h
+key 1 19804317
+3
+out 41 19804449
+[?25l3ccc x y--flag$v--flag[8;36H[?25h
+key 1 19844657
+4
+out 41 19844823
+[?25l4ccc x y--flag$v--flag[8;37H[?25h
+key 1 19885021
+l
+out 41 19885157
+[?25llccc x y--flag$v--flag[8;38H[?25h
+key 1 19925354
+s
+out 41 19925491
+[?25lsccc x y--flag$v--flag[8;39H[?25h
+key 3 19965685
+語
+out 43 19965818
+[?25l語ccc x y--flag$v--flag[8;41H[?25h
+key 3 19981002
+日
+out 43 19981112
+[?25l日ccc x y--flag$v--flag[8;43H[?25h
+key 3 19996295
+本
+out 43 19996402
+[?25l本ccc x y--flag$v--flag[8;45H[?25h
+key 1 20011589
+c
+out 41 20011695
+[?25lcccc x y--flag$v--flag[8;46H[?25h
+key 1 20262061
+c
+out 41 20262203
+[?25lcccc x y--flag$v--flag[8;47H[?25h
+key 1 20512575
+c
+out 41 20512748
+[?25lcccc x y--flag$v--flag[8;48H[?25h
+key 1 20763108
+"
+out 41 20763231
+[?25l"ccc x y--flag$v--flag[8;49H[?25h
+key 1 21013598
+q
+out 41 21013776
+[?25lqccc x y--flag$v--flag[8;50H[?25h
+key 1 21263998
+"
+out 41 21264141
+[?25l"ccc x y--flag$v--flag[8;51H[?25h
+key 3 21514546
+OD
+out 1 21514684
+
+key 3 21554863
+OC
+out 1 21554972
+"
+key 1 21805333
+
+out 51 21805521
+[?25lccc x y--flag$v--flag[8;71H[K[8;50H[?25h
+key 1 21820678
+ 
+out 41 21820847
+[?25l ccc x y--flag$v--flag[8;51H[?25h
+key 1 22071211
+ 
+out 41 22071395
+[?25l ccc x y--flag$v--flag[8;52H[?25h
+key 1 22111548
+e
+out 41 22111741
+[?25leccc x y--flag$v--flag[8;53H[?25h
+key 1 22261993
+c
+out 41 22262170
+[?25lcccc x y--flag$v--flag[8;54H[?25h
+key 1 22412428
+h
+out 41 22412600
+[?25lhccc x y--flag$v--flag[8;55H[?25h
+key 1 22562867
+o
+out 41 22563009
+[?25loccc x y--flag$v--flag[8;56H[?25h
+key 4 22713288
+🙂
+out 50 22713470
+[?25l🙂[8;59Hcc x y--flag$v--flag[8;58H[?25h
+key 3 22753673
+OC
+out 1 22753815
+c
+key 1 22769021
+a
+out 40 22769196
+[?25lacc x y--flag$v--flag[8;60H[?25h
+key 3 22849427
+OH
+out 1 22849558
+
+key 1 22889734
+
+out 244 22889944
+[?25l[7;8Hl--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;65Hcacc x y--flag$v--flag
+[94m~                                                                                                                       [7;8H[?25h
+key 1 22970121
+
+out 125 22970276
+[?25l[ml--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;64Hcacc x y--flag$v--flag[7;86H[K[7;7H[?25h
+key 3 23050472
+OD
+out 1 23050602
+
+key 1 23130834
+
+out 123 23131035
+[?25l3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;63Hcacc x y--flag$v--flag[7;85H[K[7;5H[?25h
+key 3 23381447
+日
+out 115 23381605
+[?25l日3l--flagclsc1234grep -"q"[2C日nx b1234ls語日本ccc"q  echo🙂[7;66Hacc x y--flag$v--flag[7;7H[?25h
+key 3 23396769
+本
+out 115 23396906
+[?25l本3l--flagclsc1234grep -"q"[2C日nx b1234ls語日本ccc"q  echo🙂[7;68Hacc x y--flag$v--flag[7;9H[?25h
+key 3 23412056
+語
+out 116 23412209
+[?25l語3l--flagclsc1234grep -"q"[2C日nx b1234ls語日本ccc"q  echo🙂[7;70Hacc x y--flag$v--flag[7;11H[?25h
+key 3 23427412
+日
+out 116 23427561
+[?25l日3l--flagclsc1234grep -"q"[2C日nx b1234ls語日本ccc"q  echo🙂[7;72Hacc x y--flag$v--flag[7;13H[?25h
+key 3 23442703
+本
+out 116 23442896
+[?25l本3l--flagclsc1234grep -"q"[2C日nx b1234ls語日本ccc"q  echo🙂[7;74Hacc x y--flag$v--flag[7;15H[?25h
+key 2 23458046
+é
+out 122 23458197
+[?25lé[7;16H3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;74Hcacc x y--flag$v--flag[7;16H[?25h
+key 1 23538407
+l
+out 114 23538556
+[?25ll3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;75Hcacc x y--flag$v--flag[7;17H[?25h
+key 1 23553767
+s
+out 114 23553900
+[?25ls3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;76Hcacc x y--flag$v--flag[7;18H[?25h
+key 1 23569104
+-
+out 114 23569230
+[?25l-3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;77Hcacc x y--flag$v--flag[7;19H[?25h
+key 1 23584407
+-
+out 114 23584531
+[?25l-3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;78Hcacc x y--flag$v--flag[7;20H[?25h
+key 1 23599741
+f
+out 114 23600562
+[?25lf3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;79Hcacc x y--flag$v--flag[7;21H[?25h
+key 1 23615771
+l
+out 114 23615925
+[?25ll3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;80Hcacc x y--flag$v--flag[7;22H[?25h
+key 1 23631107
+a
+out 114 23631261
+[?25la3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;81Hcacc x y--flag$v--flag[7;23H[?25h
+key 1 23646472
+g
+out 114 23646624
+[?25lg3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;82Hcacc x y--flag$v--flag[7;24H[?25h
+key 1 23661835
+
+out 125 23661992
+[?25l3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;81Hcacc x y--flag$v--flag[7;103H[K[7;23H[?25h
+key 1 23677199
+$
+out 114 23677353
+[?25l$3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;82Hcacc x y--flag$v--flag[7;24H[?25h
+key 1 23757591
+v
+out 114 23757746
+[?25lv3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;83Hcacc x y--flag$v--flag[7;25H[?25h
+key 1 23837991
+g
+out 114 23838149
+[?25lg3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;84Hcacc x y--flag$v--flag[7;26H[?25h
+key 1 24088556
+r
+out 114 24088693
+[?25lr3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;85Hcacc x y--flag$v--flag[7;27H[?25h
+key 1 24339073
+e
+out 114 24339209
+[?25le3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;86Hcacc x y--flag$v--flag[7;28H[?25h
+key 1 24589614
+p
+out 114 24589749
+[?25lp3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;87Hcacc x y--flag$v--flag[7;29H[?25h
+key 1 24839999
+ 
+out 114 24840183
+[?25l 3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;88Hcacc x y--flag$v--flag[7;30H[?25h
+key 1 25090580
+-
+out 114 25090760
+[?25l-3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;89Hcacc x y--flag$v--flag[7;31H[?25h
+key 1 25341160
+n
+out 114 25341337
+[?25ln3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;90Hcacc x y--flag$v--flag[7;32H[?25h
+key 1 25591748
+g
+out 114 25591932
+[?25lg3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;91Hcacc x y--flag$v--flag[7;33H[?25h
+key 1 25632131
+r
+out 114 25632295
+[?25lr3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;92Hcacc x y--flag$v--flag[7;34H[?25h
+key 1 25672469
+e
+out 114 25672633
+[?25le3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;93Hcacc x y--flag$v--flag[7;35H[?25h
+key 1 25712807
+p
+out 114 25712988
+[?25lp3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;94Hcacc x y--flag$v--flag[7;36H[?25h
+key 1 25753186
+ 
+out 114 25753349
+[?25l 3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;95Hcacc x y--flag$v--flag[7;37H[?25h
+key 1 25793551
+-
+out 114 25793722
+[?25l-3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;96Hcacc x y--flag$v--flag[7;38H[?25h
+key 1 25833921
+n
+out 114 25834086
+[?25ln3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[7;97Hcacc x y--flag$v--flag[7;39H[?25h
+key 1 25874268
+
+out 138 25874461
+[?25l[7;39H[K[8;1H3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;59Hcacc x y--flag$v--flag[8;81H[K[8;1H[?25h
+key 1 25914664
+
+out 137 25914848
+[?25l[8;1H[K[9;1H3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;59Hcacc x y--flag$v--flag[9;81H[K[9;1H[?25h
+key 1 26065160
+
+out 245 26065357
+[?25l[8;1H3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;59Hcacc x y--flag$v--flag
+[94m~                                                                                                                       [8;1H[?25h
+key 1 26215665
+
+out 140 26215854
+[?25l[m[8;1H[K[9;1H3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;59Hcacc x y--flag$v--flag[9;81H[K[9;1H[?25h
+key 4 26366161
+🙂
+out 122 26366345
+[?25l🙂[9;3H3l--flagclsc1234grep -"q"[2C日nx b1234ls語日本ccc"q  echo🙂[9;62Hacc x y--flag$v--flag[9;3H[?25h
+key 1 26446581
+-
+out 113 26446762
+[?25l-3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;62Hcacc x y--flag$v--flag[9;4H[?25h
+key 1 26461951
+-
+out 113 26462083
+[?25l-3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;63Hcacc x y--flag$v--flag[9;5H[?25h
+key 1 26477273
+f
+out 113 26477413
+[?25lf3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;64Hcacc x y--flag$v--flag[9;6H[?25h
+key 1 26492604
+l
+out 113 26492748
+[?25ll3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;65Hcacc x y--flag$v--flag[9;7H[?25h
+key 1 26507940
+a
+out 113 26508082
+[?25la3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;66Hcacc x y--flag$v--flag[9;8H[?25h
+key 1 26523244
+g
+out 113 26523379
+[?25lg3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[9;67Hcacc x y--flag$v--flag[9;9H[?25h
+key 3 26538571
+OH
+out 1 26538673
+
+key 1 26553858
+
+out 261 26554017
+[?25l[8;1H🙂[8;3H--flag3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;67Hcacc x y--flag$v--flag
+[94m~                                                                                                                       [8;1H[?25h
+key 1 26569209
+x
+out 127 26569339
+[?25l[mx🙂[8;5H-flag3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;68Hcacc x y--flag$v--flagx[?25h
+key 1 26584526
+ 
+out 125 26584657
+[?25l 🙂[8;6H-flag3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;69Hcacc x y--flag$v--flagx [?25h
+key 1 26599844
+y
+out 126 26599975
+[?25ly🙂[8;7H-flag3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;70Hcacc x y--flag$v--flagx y[?25h
+key 1 26615136
+
+out 139 26615272
+[?25l🙂[8;5H--flag3l--flagclsc1234grep -"q"日日nx b1234ls語日本ccc"q  echo🙂[8;69Hcacc x y--flag$v--flag[8;91H[K[8;3H[?25h
+key 3 26765579
+OC
+out 4 26765723
+[2C
+key 3 27015984
+OF
+out 5 27016099
+[86C
+key 3 27056307
+OC
+out 1 27056408
+
+key 1 27096617
+b
+out 13 27096768
+[?25lb[?25h
+key 1 27111960
+b
+out 13 27112090
+[?25lb[?25h
+key 1 27127252
+c
+out 13 27127369
+[?25lc[?25h
+key 1 27207597
+c
+out 13 27207745
+[?25lc[?25h
+key 1 27287978
+c
+out 13 27288126
+[?25lc[?25h
+key 3 27368359
+OF
+key 1 27618737
+b
+out 13 27618930
+[?25lb[?25h
+key 1 27659113
+b
+out 13 27659233
+[?25lb[?25h
+key 1 27699437
+$
+out 13 27699610
+[?25l$[?25h
+key 1 27739814
+v
+out 13 27739990
+[?25lv[?25h
+key 3 27780193
+OD
+out 1 27780333
+
+key 1 28030735
+g
+out 15 28030924
+[?25lgv[?25h
+key 1 28071095
+r
+out 15 28071215
+[?25lrv[?25h
+key 1 28111420
+e
+out 15 28111567
+[?25lev[?25h
+key 1 28151771
+p
+out 15 28151938
+[?25lpv[?25h
+key 1 28192113
+ 
+out 15 28192265
+[?25l v[?25h
+key 1 28232433
+-
+out 15 28232603
+[?25l-v[?25h
+key 1 28272775
+n
+out 15 28272918
+[?25lnv[?25h
+key 1 28313112
+
+out 33 28313290
+[?25lv[8;106H[K[8;105H[?25h
+key 1 28353508
+
+out 33 28353659
+[?25lv[8;105H[K[8;104H[?25h

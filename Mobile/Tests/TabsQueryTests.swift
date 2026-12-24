@@ -5,11 +5,33 @@ import XCTest
 
 /// P1's filter, the needs-you count, a tab's line and the row times.
 @MainActor
-final class TabsQueryTests: XCTestCase {
+final class TabsQueryTests: RecordedCase {
+    func testRecentSpace() {
+        let (model, _) = model()
+        XCTAssertNil(model.recentSpace, "no connected host")
+        let route: UInt64 = 1
+        model.workspace(TabsFixtures.host.id)?.connect(route)
+        XCTAssertEqual(model.recentSpace?.name, "app")
+        model.visited(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
+        XCTAssertEqual(model.recentSpace?.name, "docs")
+    }
+
+    func testNewSpaceChoosesItsHostBeforeTheFirstFrame() {
+        let route: UInt64 = 1
+        let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "a", tint: .blue), activity: TabActivityStore())
+        let online = MobileWorkspace(host: TabsHost(id: UUID(), name: "b", tint: .blue), route: route,
+                                     activity: TabActivityStore())
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: offline.id), offline.id)
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: UUID()), online.id, "asked for a host not listed")
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: nil), online.id)
+        XCTAssertEqual(NewSpaceSheet.initialHost([offline], asked: nil), offline.id)
+        XCTAssertNil(NewSpaceSheet.initialHost([], asked: nil))
+    }
+
     private func model(_ urgency: [String: TabUrgency] = [:]) -> (MobileTabs, [UInt64: String]) {
         let defaults = UserDefaults(suiteName: "tabs-query-tests")!
         defaults.removePersistentDomain(forName: "tabs-query-tests")
-        let store = TabActivityStore(url: nil)
+        let store = TabActivityStore()
         let model = MobileTabs(activity: store, defaults: defaults)
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         let other = TabsHost(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B2")!, name: "ai", tint: .purple, home: "/home/alex")
@@ -76,7 +98,7 @@ final class TabsQueryTests: XCTestCase {
 
     /// Tabs with no time yet go after the timed ones, among themselves in server order.
     func testTabsWithoutATimeGoLast() throws {
-        let store = TabActivityStore(url: nil)
+        let store = TabActivityStore()
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         let sketch = TopologySketch(backend: 1, first: 900, spaces: [
             .init(key: "herdr:ops", name: "ops", tabs: [
@@ -148,12 +170,12 @@ final class TabsQueryTests: XCTestCase {
         let (model, _) = model()
         let claude = try XCTUnwrap(model.tab(TabRef(host: TabsFixtures.host.id, key: "herdr:app:1")))
         let usual = model.label(of: claude, host: nil)
-        model.filesName = { _, mode in mode == .files ? "auth/token.ts" : "Review main" }
+        model.filesName = { _, mode in mode == .files ? "auth/token.ts" : "Commits main" }
         XCTAssertEqual(model.label(of: claude, host: nil), usual, "not on Files")
         model.segments[claude.ref] = .files
         XCTAssertEqual(model.label(of: claude, host: nil), "auth/token.ts")
-        model.filesModes[claude.ref] = .review
-        XCTAssertEqual(model.label(of: claude, host: nil), "Review main")
+        model.filesModes[claude.ref] = .commits
+        XCTAssertEqual(model.label(of: claude, host: nil), "Commits main")
         model.segments[claude.ref] = .chat
         XCTAssertEqual(model.label(of: claude, host: nil), usual)
     }
@@ -187,13 +209,13 @@ final class TabsQueryTests: XCTestCase {
     func testFilterAndOfflineGroupAreRemembered() {
         let defaults = UserDefaults(suiteName: "tabs-menu-tests")!
         defaults.removePersistentDomain(forName: "tabs-menu-tests")
-        let first = MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults)
+        let first = MobileTabs(activity: TabActivityStore(), defaults: defaults)
         XCTAssertTrue(first.showOffline)
         XCTAssertFalse(first.offlineFolded)
         first.query = TabsQuery(filter: .agents)
         first.showOffline = false
         first.offlineFolded = true
-        let second = MobileTabs(activity: TabActivityStore(url: nil), defaults: defaults)
+        let second = MobileTabs(activity: TabActivityStore(), defaults: defaults)
         XCTAssertEqual(second.query, TabsQuery(filter: .agents))
         XCTAssertFalse(second.showOffline)
         XCTAssertTrue(second.offlineFolded)
@@ -222,33 +244,6 @@ final class TabsQueryTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0.matches(.needsYou) }.map(\.tab.name), ["dev"], "nor listed under Needs you")
     }
 
-    /// New space (M7a) chooses its host before the first frame: the one asked for while it is listed, else the first
-    /// connected one, else the first.
-    func testNewSpaceChoosesItsHostBeforeTheFirstFrame() {
-        let helper = ScriptedHelper.scripted { _ in nil }
-        defer { helper.close() }
-        let offline = MobileWorkspace(host: TabsHost(id: UUID(), name: "a", tint: .blue), activity: TabActivityStore(url: nil))
-        let online = MobileWorkspace(host: TabsHost(id: UUID(), name: "b", tint: .blue), client: helper.client,
-                                     activity: TabActivityStore(url: nil))
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: offline.id), offline.id)
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: UUID()), online.id, "asked for a host not listed")
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline, online], asked: nil), online.id)
-        XCTAssertEqual(NewSpaceSheet.initialHost([offline], asked: nil), offline.id)
-        XCTAssertNil(NewSpaceSheet.initialHost([], asked: nil))
-    }
-
-    /// New tab goes to the last space opened on the phone, else the most active one, on a connected host.
-    func testRecentSpace() {
-        let (model, _) = model()
-        XCTAssertNil(model.recentSpace, "no connected host")
-        let helper = ScriptedHelper.scripted { _ in nil }
-        defer { helper.close() }
-        model.workspace(TabsFixtures.host.id)?.connect(helper.client)
-        XCTAssertEqual(model.recentSpace?.name, "app")
-        model.visited(SpaceRef(host: TabsFixtures.host.id, key: "herdr:docs"))
-        XCTAssertEqual(model.recentSpace?.name, "docs")
-    }
-
     /// Messages' times: now, the time today, Yesterday, the weekday, a date.
     func testTimeLabels() {
         var calendar = Calendar(identifier: .gregorian)
@@ -268,7 +263,7 @@ final class TabsQueryTests: XCTestCase {
 }
 
 /// M7a's folder times ("2h ago", "Yesterday", "Mon").
-final class TabsFolderTimeTests: XCTestCase {
+final class TabsFolderTimeTests: RecordedCase {
     func testAgoLabels() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

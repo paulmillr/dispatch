@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 extension MobileComposition {
@@ -17,8 +18,8 @@ extension MobileComposition {
             if sample { return FilesSample.shared }
             #endif
             guard let session = hosts?.session(id), session.host.files, !session.plainSSH, session.link.isConnected,
-                  let client = session.client else { return nil }
-            return HelperMobileFilesSource(client: client, host: session.host.name)
+                  let route = session.route else { return nil }
+            return HelperMobileFilesSource(route: route, host: session.host.name)
         }
         browsers.alive = { [weak tabs] in Set(tabs?.workspaces.flatMap { $0.tabs.map(\.ref) } ?? []) }
         slot.body = { context in
@@ -40,7 +41,7 @@ extension MobileComposition {
     }
 
     /// F2 for a file, a folder's listing for a folder (`detail` "directory", or a path that turns out to be one). A
-    /// relative path is the repository's (Review's and Commits' changes).
+    /// relative path is the repository's (Commits' changes).
     private func filesDestination(_ ref: TabRef, _ route: FilesRoute) -> AnyView {
         guard let raw = route.path, let workspace = tabs.workspace(ref.host) else { return AnyView(FilesModePlaceholder(mode: .files)) }
         let host = workspace.host
@@ -91,12 +92,12 @@ extension MobileComposition {
     /// tab's Files screen is still the one shown and the caller was not cancelled (the screen left: nothing more is typed
     /// or shown). Returns why it did nothing (or how the send went, never retried), nil when it typed.
     func filesOpenInTerminal(_ tab: MobileTab, folder: String) -> (() async -> String?)? {
-        guard FilesAsk.typable(folder), tab.atShell, let session = hosts.session(tab.ref.host), session.client != nil,
-              TerminalScrollback(multiplexer: session.following) != .server else { return nil }
+        guard FilesAsk.typable(folder, shell: tab.program), tab.atShell, let session = hosts.session(tab.ref.host), session.route != nil,
+              session.following?.lowercased() != "herdr" else { return nil }
         let ref = tab.ref, navigator = navigator, tabs = tabs, hosts = hosts, presences = presences
         return {
             guard let tab = tabs.tab(ref), let pane = tab.activePane, let session = hosts.session(ref.host),
-                  let client = session.client, session.topologyIsLive else {
+                  let route = session.route, session.topologyIsLive else {
                 return "The tab is not connected."
             }
             // This tab's Files screen still shown, the same pane, still a shell without an agent, on the same
@@ -104,19 +105,19 @@ extension MobileComposition {
             let shown = { if case .files(let shown, _)? = navigator.path.last { shown == ref } else { false } }
             let ready = {
                 guard shown(), let tab = tabs.tab(ref), let now = tab.activePane, now.key == pane.key, now.id == pane.id,
-                      hosts.session(ref.host)?.client === client else { return false }
-                return FilesAsk.ready(program: tab.program, agent: now.agent != nil, alternate: false)
+                      hosts.session(ref.host)?.route == route else { return false }
+                return FilesAsk.ready(program: tab.program, agent: now.chat != nil, alternate: false)
             }
             guard ready() else { return FilesTerminalTyping.busy }
             let key = TerminalPresences.Key(host: ref.host, node: pane.key)
-            let presence = presences.current(key, pane: pane, session: session, client: client)
-            presences.retain(key, showing: true)
-            let terminal = pane.id
-            let failure = await FilesTerminalTyping.type(folder, into: presence, ready: ready, send: { bytes in
-                try await client.input(HelperClient.Output(terminal: terminal, bytes: bytes))
+            let presence = presences.current(key, pane: pane, session: session, route: route)
+            presences.retain(key)
+            guard let feed = presence.feed as? MobilePaneFeed else { return "The tab is not connected." }
+            let failure = await FilesTerminalTyping.type(folder, shell: tabs.tab(ref)?.program, into: presence, ready: ready, send: { bytes in
+                try await feed.sendConfirmed(bytes)
             })
             guard failure == nil, !Task.isCancelled, shown() else {
-                presences.release(key, showing: true)
+                presences.release(key)
                 return failure
             }
             TabSegment.requestSwitch(ref, to: .terminal)
@@ -124,7 +125,7 @@ extension MobileComposition {
             // The Terminal segment about to show takes the attachment over; this use lets go once it has.
             Task {
                 try? await Task.sleep(for: Self.openInTerminalHandover)
-                presences.release(key, showing: true)
+                presences.release(key)
             }
             return nil
         }
@@ -156,7 +157,7 @@ extension TabSegment {
         (note.userInfo?["segment"] as? String).flatMap(TabSegment.init(rawValue:))
     }
 
-    /// Shows Files on `mode` in `tab` (the View menu's Review Changes, Commits, Switch Terminal / Files).
+    /// Shows Files on `mode` in `tab` (the View menu's Commits, Switch Terminal / Files).
     @MainActor static func requestSwitch(_ tab: TabRef, to mode: FilesMode) {
         NotificationCenter.default.post(name: switchRequested, object: nil,
                                         userInfo: ["tab": tab, "segment": TabSegment.files.rawValue, "mode": mode.rawValue])
@@ -178,12 +179,10 @@ enum FilesAsk {
         if path != navigator.path { navigator.path = path }
     }
 
-    /// A folder Open in Terminal may type: no C0 or C1 control character, DEL or line break, which a shell's line editor
-    /// would act on (^C, Return, an escape sequence) instead of reading as the name.
-    static func typable(_ path: String) -> Bool {
-        !path.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || (0x80...0x9F).contains($0.value)
-            || $0 == "\u{2028}" || $0 == "\u{2029}" }
-    }
+    /// A folder Open in Terminal may type into `shell` (the pane's program; nil: not known): no C0 or C1 control
+    /// character, DEL or line break, which a shell's line editor would act on (^C, Return, an escape sequence) instead of
+    /// reading as the name; and for a shell that is not a POSIX one, no `'` or `\` (`ShellPathTyping`).
+    static func typable(_ path: String, shell: String?) -> Bool { ShellPathTyping.typable(path, shell: shell) }
 
     /// Whether the pane can be typed into: its program (the window's, as tmux names it after the foreground program) is
     /// a shell, no agent is bound there, and no full-screen program holds the emulator's screen.
@@ -191,12 +190,12 @@ enum FilesAsk {
         !agent && !alternate && program.map(MobileTab.isShell) == true
     }
 
-    /// What Open in Terminal sends: ^U (the shell's line cleared), `cd '<folder>'` (single-quoted for sh, bash, zsh and
-    /// fish; a bracketed paste when the shell asked for one, so its editor takes it as text) and Return. Nil for a
-    /// folder that is not `typable`.
-    static func typing(_ folder: String, bracketed: Bool) -> Data? {
-        guard typable(folder) else { return nil }
-        let line = Array(("cd '" + folder.replacingOccurrences(of: "'", with: "'\\''") + "'").utf8)
+    /// What Open in Terminal sends: ^U (the shell's line cleared), `cd '<folder>'` (POSIX single quotes, which every
+    /// shell reads literally for a folder `typable` there; a bracketed paste when the shell asked for one, so its editor
+    /// takes it as text) and Return. Nil for a folder that is not `typable` into `shell`.
+    static func typing(_ folder: String, bracketed: Bool, shell: String?) -> Data? {
+        guard typable(folder, shell: shell) else { return nil }
+        let line = Array(("cd " + ShellPathTyping.quoted(folder)).utf8)
         var bytes: [UInt8] = [0x15]
         bytes += bracketed ? Array("\u{1B}[200~".utf8) + line + Array("\u{1B}[201~".utf8) : line
         bytes.append(0x0D)
@@ -272,7 +271,7 @@ enum FilesDebug {
 }
 #endif
 
-/// A folder pushed over the tab (a route to a folder: Review's, a deep link's, a path that turned out to be one): its
+/// A folder pushed over the tab (a route to a folder: a deep link's, a path that turned out to be one): its
 /// breadcrumb row and listing, the back pill naming the screen before it.
 struct FilesFolderScreen: View {
     @State private var browser: FilesBrowser

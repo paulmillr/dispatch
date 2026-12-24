@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The stat strip (W1a): CPU, memory and disk in a row as Stocks' key stats, over one 15-minute sparkline of the chosen
-/// metric. Tapping CPU or Memory chooses the chart (and the process card's order); dragging across the chart reads a
+/// metric. Tapping one chooses the chart (and CPU or Memory the process card's order); dragging across the chart reads a
 /// bar's value and time in the caption (W3). Dimmed while the numbers are not current (W5).
 struct StatStripCard: View {
     let stats: HostStatistics
@@ -25,13 +25,15 @@ struct StatStripCard: View {
                      warn: HostStatsFormat.memoryHigh(sample?.memoryPercent))
                 divider
                 let free = HostStatsFormat.size(stats.disk?.free)
-                stat(nil, title: "Disk", value: free.value, unit: free.unit,
+                stat(.disk, title: "Disk", value: free.value, unit: free.unit,
                      sub: stats.disk?.usedPercent.map { "free · \(HostStatsFormat.percent($0))% used" } ?? "free",
                      warn: HostStatsFormat.diskHigh(stats.disk?.usedPercent))
             }
             .padding(.vertical, 12)
             // The timeline steps the grid every 15 s while nothing comes in; each sample redraws the chart at its own
-            // time, so the newest bar follows the 5 s samples (a tick older than the sample left it out).
+            // time, so the newest bar follows the 2 s samples (a tick older than the sample left it out).
+            // The timeline's own date (upstream): a view's body runs whenever SwiftUI draws it, so a recorded clock read
+            // there is read at no fixed place (a replay read one while a later case without any date ran).
             TimelineView(.periodic(from: .now, by: HostStatistics.barSpan)) { context in
                 chart(at: Self.chartDate(context.date, stats: stats))
             }
@@ -82,11 +84,10 @@ struct StatStripCard: View {
     }
 
     private var divider: some View {
-        Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5, height: 44)
+        Rectangle().fill(Color.separatorLine).frame(width: 0.5, height: 44)
     }
 
-    @ViewBuilder
-    private func stat(_ choice: HostStatistics.Metric?, title: String, value: String, unit: String, sub: String, warn: Bool) -> some View {
+    private func stat(_ choice: HostStatistics.Metric, title: String, value: String, unit: String, sub: String, warn: Bool) -> some View {
         let selected = choice == metric
         let column = VStack(spacing: 2) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(selected ? tint : .secondary)
@@ -100,21 +101,19 @@ struct StatStripCard: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        if let choice {
-            Button {
-                withAnimation(.snappy) { metric = choice }
-            } label: { column }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityValue("\(value) \(unit), \(sub)")
-            .accessibilityHint("Shows \(title == "CPU" ? "CPU" : "memory") in the chart and orders the processes by it")
-            .accessibilityAddTraits(selected ? .isSelected : [])
-        } else {
-            column
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(title)
-                .accessibilityValue("\(value) \(unit) \(sub)")
+        let hint = switch choice {
+        case .cpu: "Shows CPU in the chart and orders the processes by it"
+        case .memory: "Shows memory in the chart and orders the processes by it"
+        case .disk: "Shows disk use in the chart"
         }
+        return Button {
+            withAnimation(.snappy) { metric = choice }
+        } label: { column }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue("\(value) \(unit), \(sub)")
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -227,10 +226,10 @@ struct HostProcessesCard: View {
     var tint: Color
 
     var body: some View {
-        let top = stats.top(metric)
-        let values = top.map { metric == .cpu ? ($0.cpu ?? 0) : Double($0.memory) }
+        let top = stats.top(metric), memory = metric == .memory
+        let values = top.map { memory ? Double($0.memory) : $0.cpu ?? 0 }
         let largest = max(values.max() ?? 0, 1)
-        HostStatsCard(title: "Top processes", trailing: metric == .cpu ? "by CPU" : "by memory") {
+        HostStatsCard(title: "Top processes", trailing: memory ? "by memory" : "by CPU") {
             if top.isEmpty {
                 Text(stats.sample == nil ? "No processes yet" : "No processes")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -238,7 +237,7 @@ struct HostProcessesCard: View {
                 VStack(spacing: 12) {
                     ForEach(Array(zip(top, values)), id: \.0.id) { process, value in
                         HostProcessRow(name: process.name,
-                                       value: metric == .cpu ? "\(HostStatsFormat.percent(process.cpu))%" : HostStatsFormat.sizeText(process.memory),
+                                       value: memory ? HostStatsFormat.sizeText(process.memory) : "\(HostStatsFormat.percent(process.cpu))%",
                                        fraction: value / largest, color: tint)
                     }
                 }
@@ -309,7 +308,7 @@ struct HostStatsListRow: View {
 struct HostStatsHairline: View {
     var inset: CGFloat = 16
     var body: some View {
-        Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5).padding(.leading, inset)
+        Rectangle().fill(Color.separatorLine).frame(height: 0.5).padding(.leading, inset)
     }
 }
 

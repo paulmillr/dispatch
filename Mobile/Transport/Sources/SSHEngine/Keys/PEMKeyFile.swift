@@ -3,7 +3,7 @@ import Foundation
 import Security
 
 /// Unencrypted PEM key files: `RSA PRIVATE KEY` (PKCS#1, RFC 8017 A.1.2), `EC PRIVATE KEY` (SEC1, RFC 5915) and
-/// `PRIVATE KEY` (PKCS#8 / RFC 5958 holding RSA, EC or Ed25519 per RFC 8410). None carries a comment.
+/// `PRIVATE KEY` (PKCS#8 / RFC 5958 holding RSA, EC, Ed25519 or ML-DSA seeds). None carries a comment.
 ///
 /// What Apple's importers do, and what is parsed here instead:
 /// - RSA: Security.framework imports the PKCS#1 structure itself (`SecKeyCreateWithData`). Here: only the version,
@@ -23,6 +23,8 @@ enum PEMKeyFile {
   enum OID {
     static let rsaEncryption: [UInt8] = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01]  // 1.2.840.113549.1.1.1
     static let ecPublicKey: [UInt8] = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]  // 1.2.840.10045.2.1
+    static let mldsa65: [UInt8] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12]
+    static let mldsa87: [UInt8] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]
     static let ed25519: [UInt8] = [0x2B, 0x65, 0x70]  // 1.3.101.112
     static let dsa: [UInt8] = [0x2A, 0x86, 0x48, 0xCE, 0x38, 0x04, 0x01]  // 1.2.840.10040.4.1
   }
@@ -70,6 +72,28 @@ enum PEMKeyFile {
       let contents = try inner.read(DERReader.sequence)
       try inner.expectEnd()
       return try ec(der, contents: contents, curve: curve, publicKey: publicKey)
+    case OID.mldsa65, OID.mldsa87:
+      // RFC 9881: absent parameters and the seed [0] IMPLICIT OCTET STRING choice.
+      try algorithm.expectEnd()
+      guard inner.nextTag == 0x80 else { throw KeyFileRefusal.keyType.error }
+      let seed = try inner.read(0x80)
+      try inner.expectEnd()
+      guard seed.count == 32 else { throw KeyFileProblem.damaged.error }
+      let raw: [UInt8]
+      let material: FileKey.Material
+      do {
+        if oid == OID.mldsa65 {
+          let key = try MLDSA65.PrivateKey(seedRepresentation: der[seed], publicKey: nil)
+          raw = Array(key.publicKey.rawRepresentation)
+          material = .mldsa65(key)
+        } else {
+          let key = try MLDSA87.PrivateKey(seedRepresentation: der[seed], publicKey: nil)
+          raw = Array(key.publicKey.rawRepresentation)
+          material = .mldsa87(key)
+        }
+      } catch { throw KeyFileProblem.damaged.error }
+      if let publicKey, !der[publicKey].elementsEqual(raw) { throw KeyFileProblem.mismatchedHalves.error }
+      return FileKey(material: material, publicKey: oid == OID.mldsa65 ? .mldsa65(raw) : .mldsa87(raw), comment: "")
     case OID.ed25519:
       try algorithm.expectEnd()
       let seed = try inner.read(DERReader.octetString)

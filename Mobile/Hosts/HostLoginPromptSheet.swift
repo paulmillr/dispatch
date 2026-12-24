@@ -17,29 +17,33 @@ struct HostLoginPromptSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                let challenge = prompt.challenge
-                Section {
-                    ForEach(Array(challenge.prompts.enumerated()), id: \.offset) { index, item in
-                        let label = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        Group {
-                            if item.echo {
-                                TextField(label, text: $answers[index])
-                            } else {
-                                SecureField(label, text: $answers[index])
+                Group {
+                    let challenge = prompt.challenge
+                    Section {
+                        ForEach(Array(challenge.prompts.enumerated()), id: \.offset) { index, item in
+                            let label = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Group {
+                                if item.echo {
+                                    TextField(label, text: $answers[index])
+                                } else {
+                                    SecureField(label, text: $answers[index])
+                                }
                             }
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focused, equals: index)
+                            .submitLabel(index == challenge.prompts.count - 1 ? .done : .next)
+                            .onSubmit { index == challenge.prompts.count - 1 ? submit() : (focused = index + 1) }
                         }
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focused, equals: index)
-                        .submitLabel(index == challenge.prompts.count - 1 ? .done : .next)
-                        .onSubmit { index == challenge.prompts.count - 1 ? submit() : (focused = index + 1) }
+                    } header: {
+                        Text(challenge.name.isEmpty ? "Log in" : challenge.name)
+                    } footer: {
+                        if !challenge.instruction.isEmpty { Text(challenge.instruction) }
                     }
-                } header: {
-                    Text(challenge.name.isEmpty ? "Log in" : challenge.name)
-                } footer: {
-                    if !challenge.instruction.isEmpty { Text(challenge.instruction) }
                 }
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle(prompt.hostName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -53,6 +57,7 @@ struct HostLoginPromptSheet: View {
             .onAppear { focused = 0 }
         }
         .interactiveDismissDisabled()
+        .privacyCovered()
     }
 
     private func submit() { sessions.answer(prompt, with: answers) }

@@ -1,55 +1,5 @@
 import AppKit
 
-/// Confirmed server history and one coalesced drag; native pane lookup belongs to the helper.
-@MainActor
-final class TerminalHistory {
-    private let seek: (UInt64) async throws -> Void
-    private let changed: (TerminalScrollState) -> Void
-    private var state = TerminalScrollState()
-    private var active = false
-    private var pending: UInt64?
-    private var task: Task<Void, Never>?
-    private var generation = System.uuid()
-
-    init(seek: @escaping (UInt64) async throws -> Void, changed: @escaping (TerminalScrollState) -> Void) {
-        self.seek = seek; self.changed = changed
-    }
-
-    func setActive(_ value: Bool) {
-        guard value != active else { return }
-        active = value
-        if !value {
-            generation = System.uuid()
-            task?.cancel(); task = nil; pending = nil
-            changed(state)
-        }
-    }
-
-    func update(_ value: TerminalScrollState) {
-        state = value
-        if task == nil { changed(state) }
-    }
-
-    func scroll(to row: UInt64) {
-        guard active, state.canScroll else { return }
-        pending = state.maximum - min(row, state.maximum)
-        guard task == nil else { return }
-        let token = generation
-        task = Task { [weak self] in
-            guard let self else { return }
-            defer { if generation == token { task = nil; changed(state) } }
-            for _ in 0... {
-                guard active, generation == token, !Task.isCancelled, let offset = pending else { return }
-                pending = nil
-                do { try await seek(offset) } catch {
-                    if generation == token { pending = nil }
-                    return
-                }
-            }
-        }
-    }
-}
-
 /// AppKit owns knob dragging, page clicks, and accessibility. A transparent track
 /// overlays the terminal's right padding without changing its cell grid.
 @MainActor

@@ -1,0 +1,175 @@
+{
+  "backend": 562949953421314,
+  "key": null,
+  "nodes": [
+    {
+      "id": 562949953421315,
+      "parent": 562949953421314,
+      "key": "w1",
+      "kind": "workspace",
+      "name": "home",
+      "renamed": null,
+      "cwd": null,
+      "size": null,
+      "agent": null,
+      "tty": null,
+      "detached": false
+    },
+    {
+      "id": 562949953421316,
+      "parent": 562949953421315,
+      "key": "w1:t1",
+      "kind": "tab",
+      "name": "1",
+      "renamed": false,
+      "cwd": null,
+      "size": { "columns": 120, "rows": 40 },
+      "agent": null,
+      "tty": null,
+      "detached": false
+    },
+    {
+      "id": 562949953421317,
+      "parent": 562949953421316,
+      "key": "term_65e879e00adc11",
+      "kind": "terminal",
+      "name": "",
+      "renamed": null,
+      "cwd": "/private/tmp/dt-journal/home",
+      "size": {
+        "columns": 103,
+        "rows": 25
+      },
+      "agent": null,
+      "tty": 268435462,
+      "detached": false
+    },
+    {
+      "id": 562949953421320,
+      "parent": 562949953421316,
+      "key": "term_65e879e061d9b3",
+      "kind": "terminal",
+      "name": "",
+      "renamed": null,
+      "cwd": "/private/tmp/dt-journal/home",
+      "size": {
+        "columns": 40,
+        "rows": 27
+      },
+      "agent": null,
+      "tty": 268435464,
+      "detached": false
+    },
+    {
+      "id": 562949953421318,
+      "parent": 562949953421316,
+      "key": "term_65e879e046f662",
+      "kind": "terminal",
+      "name": "",
+      "renamed": null,
+      "cwd": "/private/tmp/dt-journal/home",
+      "size": {
+        "columns": 146,
+        "rows": 13
+      },
+      "agent": null,
+      "tty": 268435463,
+      "detached": false
+    }
+  ],
+  "targets": [
+    [
+      562949953421315,
+      "w1"
+    ],
+    [
+      562949953421316,
+      "w1:t1"
+    ],
+    [
+      562949953421317,
+      "w1:p1"
+    ],
+    [
+      562949953421320,
+      "w1:p3"
+    ],
+    [
+      562949953421318,
+      "w1:p2"
+    ]
+  ],
+  "layouts": [
+    {
+      "container": 562949953421316,
+      "full": {
+        "id": 562949953421319,
+        "axis": "rows",
+        "children": [
+          {
+            "weight": 20,
+            "split": {
+              "id": 562949953421321,
+              "axis": "columns",
+              "children": [
+                {
+                  "weight": 60,
+                  "split": {
+                    "terminal": 562949953421317
+                  }
+                },
+                {
+                  "weight": 60,
+                  "split": {
+                    "terminal": 562949953421320
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "weight": 20,
+            "split": {
+              "terminal": 562949953421318
+            }
+          }
+        ]
+      },
+      "visible": {
+        "id": 562949953421319,
+        "axis": "rows",
+        "children": [
+          {
+            "weight": 20,
+            "split": {
+              "id": 562949953421321,
+              "axis": "columns",
+              "children": [
+                {
+                  "weight": 60,
+                  "split": {
+                    "terminal": 562949953421317
+                  }
+                },
+                {
+                  "weight": 60,
+                  "split": {
+                    "terminal": 562949953421320
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "weight": 20,
+            "split": {
+              "terminal": 562949953421318
+            }
+          }
+        ]
+      },
+      "focus": 562949953421317
+    }
+  ],
+  "focus": 562949953421317
+}

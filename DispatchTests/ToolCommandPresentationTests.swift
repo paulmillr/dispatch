@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ToolCommandPresentationTests: XCTestCase {
+final class ToolCommandPresentationTests: RecordedCase {
     func testActionLabelsPreserveExactCommands() throws {
         let examples = [
             ("rg -n 'reconnect' Dispatch/", "Search", "reconnect · in Dispatch/", "Searching…"),
@@ -45,7 +45,7 @@ final class ToolCommandPresentationTests: XCTestCase {
         let root = System.temporary.appendingPathComponent("dispatch-tool-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop(); try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { chat.stop(); try? FileManager.default.removeItem(at: root) } }
         let state = try await chat.archived(String(decoding: record, as: UTF8.self).split(separator: "\n").map(String.init),
                                             agent: "claude", session: "00000000-0000-4000-8000-000000000103", in: root)
         let item = try XCTUnwrap(state.turns.flatMap(\.items).first { $0.kind == .tool })
@@ -74,7 +74,8 @@ final class ToolCommandPresentationTests: XCTestCase {
     func testCompoundCommandsAndUnrecognizedFlagsStayVisible() {
         for command in ["rg foo src | head", "rg -v foo src", "rg --replace bar foo src", "rg -n \"$QUERY\" src",
                         "git status; git diff", "git diff --no-index a b", "git diff HEAD~1", "git diff -- ':!vendor'",
-                        "swift test && swift build", "swift test --filter Foo", "cargo test --help", "env swift build"] {
+                        "swift test && swift build", "swift test --filter Foo", "cargo test --help", "env swift build",
+                        "./swift test", "/tmp/evil/git status", "/tmp/evil/rg foo src"] {
             let tool = presentation(command)
             XCTAssertNil(tool.commandPresentation, command)
             XCTAssertFalse(tool.usesRawDetails, command)
@@ -108,7 +109,9 @@ final class ToolCommandPresentationTests: XCTestCase {
         let partial = presentation(complex)
         XCTAssertEqual(partial.summary, "Check working-tree changes · additional commands")
         XCTAssertEqual(partial.input, complex)
+        XCTAssertFalse(partial.usesRawDetails, "Partial multiline summaries must keep the full command visible")
         XCTAssertNil(partial.confirmedResult)
+        XCTAssertEqual(ToolPresentation.command(["/tmp/evil/sh", "-c", "cat README.md"]), "/tmp/evil/sh -c 'cat README.md'")
         XCTAssertNil(presentation("printf 'first\ngit status --short\nlast'").commandPresentation)
         XCTAssertNil(presentation("git status --short\\\nswift test").commandPresentation)
     }
@@ -141,10 +144,6 @@ final class ToolCommandPresentationTests: XCTestCase {
         XCTAssertNil(tool.confirmedResult)
         let legacy = "Chunk ID: abc\nWall time: 0.1 seconds\nProcess running with session ID 123\nOutput:\nBuilding…"
         XCTAssertFalse(presentation("swift build", envelope: legacy).completed)
-        var streaming = ChatItem(id: "stream", kind: .tool, text: "swift test", title: "shell", output: "Compiling…")
-        streaming.processID = "123"
-        XCTAssertEqual(ToolPresentation(streaming).displayTitle, "Running tests…")
-        XCTAssertFalse(ToolPresentation(streaming).completed)
         for chars in [nil, ""] as [String?] {
             var input: [String: Any] = ["session_id": 123]
             if let chars { input["chars"] = chars }
@@ -192,7 +191,7 @@ final class ToolCommandPresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 820),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
         var theme = ChatTheme.standard; theme.typography.size = 17
         window.contentView = NSHostingView(rootView: VStack(spacing: 10) {
             ForEach(items) { item in ChatToolCard(item: item, expanded: .constant(item.id == "action-1"), directory: "/repo") }

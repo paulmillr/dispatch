@@ -90,7 +90,7 @@ struct ChatBubbleWidth: PreferenceKey {
 }
 
 /// The swipe: a pan that begins only for a drag toward the leading edge, so the thread's vertical scrolling keeps
-/// working (as `ReviewSwipeGesture`); nothing begins while the setting is off.
+/// working; nothing begins while the setting is off.
 struct ChatRevealPan: UIGestureRecognizerRepresentable {
     let reveal: ChatReveal
     /// How far the thread slides: the times' column and its gap.

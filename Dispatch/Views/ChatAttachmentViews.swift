@@ -160,7 +160,7 @@ struct ChatAttachmentChip: View {
                         }
                     }.frame(maxWidth: 160, alignment: .leading)
                 }
-            }.buttonStyle(DraftButtonStyle(foreground: theme.ink, hover: theme.ink))
+            }.buttonStyle(ChatChipButtonStyle(foreground: theme.ink, hover: theme.ink))
                 .help(failure ?? (attachment.sizeText.isEmpty ? attachment.name : "\(attachment.name) · \(attachment.sizeText)"))
             if uploading, let sent, sent < 1 {
                 // Determinate while the bytes go out; all written, the host stores them and the spinner takes over.
@@ -170,12 +170,12 @@ struct ChatAttachmentChip: View {
                 ProgressView().controlSize(.mini).accessibilityLabel("Uploading")
             } else if let retry, failure != nil {
                 Button(action: retry) { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(DraftButtonStyle(foreground: theme.muted, hover: theme.ink))
+                    .buttonStyle(ChatChipButtonStyle(foreground: theme.muted, hover: theme.ink))
                     .help("Try again").accessibilityLabel("Upload \(attachment.name) again")
             }
             if let remove {
                 Button(action: remove) { Image(systemName: "xmark").imageScale(.small) }
-                    .buttonStyle(DraftButtonStyle(foreground: theme.muted, hover: theme.ink))
+                    .buttonStyle(ChatChipButtonStyle(foreground: theme.muted, hover: theme.ink))
                     .help("Remove").accessibilityLabel("Remove \(attachment.name)")
                     .accessibilityIdentifier("chat-attachment-remove-\(attachment.id)")
             }
@@ -500,5 +500,21 @@ struct ChatComposerDropWell<Surface: View>: ViewModifier {
         let names = drag.items.map(\.name).joined(separator: ", ")
         if tooMany { return "Add to message: \(names). " + ChatAttachmentError.tooMany.localizedDescription }
         return "Add to message: \(names)" + (host.map { ", uploaded to \($0.name)" } ?? "")
+    }
+}
+
+/// An attachment chip's buttons: the label in `foreground`, `hover` under the pointer, dimmed while pressed or disabled.
+struct ChatChipButtonStyle: ButtonStyle {
+    let foreground: Color
+    let hover: Color
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(hovering && isEnabled ? hover : foreground)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.5)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }

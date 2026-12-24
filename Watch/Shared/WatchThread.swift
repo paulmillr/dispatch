@@ -12,7 +12,7 @@ struct WatchThread: Codable, Equatable, Sendable {
     var title: String
     /// "Claude Code", "Codex" (`MobileChatSession.agentName`).
     var agent: String?
-    /// The model as the phone names it ("opus-5.5", `MobileChatSession.modelLabel`).
+    /// The model as the phone names it ("opus 5.5", `MobileChatSession.modelLabel`).
     var model: String?
     var phase: WatchPhase
     /// Why input is paused (`MobileChatSession.Phase.paused`), or the host's problem while offline.
@@ -224,7 +224,7 @@ enum WatchChoiceRole: String, WatchTolerantValue {
 }
 
 /// One approval chip: which option of the helper's question it answers (`ApprovalChoice.index`; option 0 allows,
-/// 1 denies, helper/PROTOCOL.md).
+/// 1 denies).
 struct WatchChoice: Codable, Equatable, Sendable, Identifiable {
     var index: Int
     /// "Allow", "Deny", "This session" (`ApprovalChoice.label`).

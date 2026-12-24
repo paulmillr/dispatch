@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// Recognizes literal, single-file reads for display only. Never runs a shell
@@ -33,8 +34,8 @@ struct ToolReadCommand: Sendable, Equatable {
     }
 
     init?(_ command: String) {
-        guard var words = ToolCommandWords.parse(command), !words.isEmpty else { return nil }
-        let executable = (words.removeFirst() as NSString).lastPathComponent
+        guard var words = ToolCommandWords.parse(command), !words.isEmpty,
+              let executable = ToolCommandWords.systemCommand(words.removeFirst()) else { return nil }
         let selection: Selection
         switch executable {
         case "cat": selection = .all

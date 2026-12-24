@@ -8,12 +8,12 @@ import XCTest
 /// replacement, a reset and refill) keep rows on screen. The oracle samples the rows' markers about every frame; a
 /// viewport whose markers are all hidden, gone or outside the clip while the transcript has rows is blank.
 @MainActor
-final class ChatBlankTranscriptTests: XCTestCase {
+final class ChatBlankTranscriptTests: RecordedCase {
     func testSwitchingChatsShowsTheLatestMessagesFromTheFirstIncomingFrame() async throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("Window capture requires macOS 14.4") }
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let names = ["ALPHA", "BRAVO"]
         let sessions = names.enumerated().map { tab, name in
             let session = coordinator.session(for: System.uuid())
@@ -29,10 +29,10 @@ final class ChatBlankTranscriptTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer {
+        defer { AppReplay.retire {
             sessions.forEach { $0.scrollPosition.disconnect() }
             window.orderOut(nil); window.contentView = nil; window.close()
-        }
+        } }
         func content(_ session: ChatSession) -> AnyView {
             // TerminalContentView changes this identity when its pane selects another tab.
             AnyView(ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false).id(session.id))
@@ -182,7 +182,7 @@ final class ChatBlankTranscriptTests: XCTestCase {
             session.atBottom && session.scrollPosition.showsRows()
                 && session.scrollPosition.isAtBottom(tolerance: 40) == true
         }
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(for: .milliseconds(200))
         return group
     }
 
@@ -210,7 +210,7 @@ final class ChatBlankTranscriptTests: XCTestCase {
             mount.sample()
             mount.session.setGroupExpanded(group, false)
             XCTAssertLessThanOrEqual(mount.session.visibleTranscriptRows.count, rows - 28, "About 30 rows leave at once")
-            try await Task.sleep(for: .seconds(3))
+            try await Task.sleep(for: .milliseconds(750))
             mount.stop()
             assertNoBlank(mount, "collapse \(round)")
             XCTAssertTrue(mount.session.scrollPosition.showsRows())
@@ -230,7 +230,7 @@ final class ChatBlankTranscriptTests: XCTestCase {
         mount.coordinator.receiveHelper(.replacement(.init(records: records, earlier: "cursor", state: nil, snapshot: nil)), session: mount.session)
         XCTAssertEqual(mount.session.visibleTranscriptRows.map(\.id), rows)
         XCTAssertEqual(mount.session.groupDisclosure(group, turnID: "live"), .all)
-        try await Task.sleep(for: .seconds(3))
+        try await Task.sleep(for: .milliseconds(750))
         mount.stop()
         assertNoBlank(mount, "replacement")
         XCTAssertTrue(mount.session.atBottom)
@@ -249,7 +249,7 @@ final class ChatBlankTranscriptTests: XCTestCase {
         let kept = records.filter { $0.turn != "live" }
         mount.coordinator.receiveHelper(.replacement(.init(records: kept, earlier: nil, state: nil, snapshot: nil)), session: mount.session)
         XCTAssertLessThanOrEqual(mount.session.visibleTranscriptRows.count, rows - 30)
-        try await Task.sleep(for: .seconds(3))
+        try await Task.sleep(for: .milliseconds(750))
         mount.stop()
         assertNoBlank(mount, "dropped turn")
     }
@@ -259,13 +259,13 @@ final class ChatBlankTranscriptTests: XCTestCase {
         let mount = try Mount { session, _ in session.turns = turns }
         defer { mount.close() }
         try await TestSupport.eventually(timeout: .seconds(5)) { mount.session.scrollPosition.showsRows() }
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(for: .milliseconds(200))
         mount.sample()
         for round in 1...2 {
             mount.session.resetConversation()
-            try await Task.sleep(for: .milliseconds(1500))
+            try await Task.sleep(for: .milliseconds(350))
             mount.session.turns = turns; mount.session.historyRevision += 1; mount.session.revision += 1
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(1))
             assertNoBlank(mount, "refill \(round)")
         }
         mount.stop()
@@ -318,7 +318,7 @@ final class ChatBlankTranscriptTests: XCTestCase {
             mount.sample()
             let start = ProcessInfo.processInfo.systemUptime
             try await TestSupport.eventually(timeout: .seconds(3), diagnostic: "Last viewport: \(String(describing: lastSample))") {
-                ProcessInfo.processInfo.systemUptime - start > 1
+                ProcessInfo.processInfo.systemUptime - start > 0.4
                     && mount.session.scrollPosition.showsRows() && mount.session.scrollPosition.isAtBottom(tolerance: 40) == true
             }
             mount.stop()

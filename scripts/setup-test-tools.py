@@ -13,6 +13,9 @@ import tempfile
 from setup_consent import ROOT, environment, load_script, show_consent
 
 LOCK = json.loads((ROOT / 'scripts/test-tools.lock.json').read_text())
+# On Linux (the helper's Rust tests, the Linux VM) the tools pinned for its architecture: herdr and tmux.
+if platform.system() != 'Darwin':
+    LOCK = {name: record for name, record in LOCK.items() if platform.machine() in record['archives']}
 tools = load_script('setup-build-tools')
 
 
@@ -93,8 +96,6 @@ def main():
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--dry-run', action='store_true', help='show pinned downloads, builds and links without changing files')
     args = parser.parse_args()
-    if platform.system() != 'Darwin':
-        parser.error('Dispatch test tools require macOS and full Xcode')
     if args.dry_run:
         prepare(dry_run=True)
         return

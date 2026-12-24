@@ -1,0 +1,18 @@
+[package]
+name = "dispatch-protocol-predict"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bench]]
+name = "bench"
+path = "benches/bench.rs"
+harness = false
+
+[dependencies]
+term = { package = "dispatch-protocol-term", path = "../term" }

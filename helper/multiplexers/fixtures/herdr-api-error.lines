@@ -1,0 +1,4 @@
+out control 74
+{"id":"missing-pane","method":"pane.get","params":{"pane_id":"w999:p999"}}
+in control 92
+{"id":"missing-pane","error":{"code":"pane_not_found","message":"pane w999:p999 not found"}}

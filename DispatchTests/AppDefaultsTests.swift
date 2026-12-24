@@ -1,11 +1,12 @@
 import AppKit
+import DispatchCore
 import XCTest
 @testable import DispatchApp
 
 /// The test host is the app itself (same bundle identifier): whatever its stores persist lands in
 /// the user's own defaults. While testing, the app's stores must persist nothing there.
 @MainActor
-final class AppDefaultsTests: XCTestCase {
+final class AppDefaultsTests: RecordedCase {
     func testStateTracksMainAndVisibleWindowGeometry() {
         for style: NSWindow.StyleMask in [.titled, .borderless, .resizable] {
             for visible in [false, true] {
@@ -58,7 +59,7 @@ final class AppDefaultsTests: XCTestCase {
         XCTAssertNil(UserDefaults.app)
         guard System.testing, UserDefaults.app == nil else { return }
         // The stores with their default defaults, through what the tests do with them.
-        let scope = try XCTUnwrap(SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "defaults-test", configuration: "hostname machine\nuser alice\n"))
+        let scope = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "defaults-test", configuration: "hostname machine\nuser alice\n"))
         let permissions = TerminalRuntime.shared.ssh.permissions
         permissions.save(.init(profile: .full, hooks: true), for: scope)
         permissions.saveHooks(true, for: scope, agent: .codex)

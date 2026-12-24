@@ -57,7 +57,7 @@ struct PaneView: View {
     /// has the layout picker beside it, as its strip would. In a server window, the window's top-right pane, in the
     /// top-right window group when the windows are split.
     private var floatingLayout: Space? {
-        guard workspace.verticalTabs, !controller.sidebarVisible, space.layoutTabCount > 1 else { return nil }
+        guard workspace.verticalTabs, !controller.sidebarExpanded, space.layoutTabCount > 1 else { return nil }
         guard let window else { return pane.id == space.layout.topRightPaneID ? space : nil }
         guard window.arrangement.layout.topRightPaneID == pane.id else { return nil }
         if let presentation = space.windowPresentation, presentation.groups.count > 1,
@@ -72,6 +72,13 @@ struct PaneView: View {
                             && (!space.structured || space.windows.count <= 1))
     }
     private var stripLeading: CGFloat { placement.leading(controller.windowState, sidebarVisible: controller.sidebarVisible) }
+    /// Beside the rail the title row runs across the window, the traffic lights over the rail and the top-left pane's
+    /// corner: there the pane's edge leaves out the row up to its strip, so the lights never sit on its border (it starts
+    /// under the row, as the sidebar's divider does).
+    private var lightsNotch: CGSize? {
+        guard titlebar?.leading == true, controller.sidebarRail, !controller.windowState.isFullScreen else { return nil }
+        return CGSize(width: stripLeading, height: tabBarHeight)
+    }
 
     var body: some View {
         // Under a glass strip the banner floats just below it instead of pushing the content down.
@@ -115,12 +122,14 @@ struct PaneView: View {
         .overlay {
             if space.panes.count > 1 && !shortcutBadgeShown {
                 Rectangle().strokeBorder(Chrome.accent.opacity(space.focusedPane == pane.id ? 0.35 : 0), lineWidth: 1)
+                    .mask(NotchedRectangle(notch: lightsNotch))
                     .allowsHitTesting(false)
                     .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.14), value: space.focusedPane)
             }
         }
         .modifier(PaneFocusHighlight(workspace: workspace,
-                                     paneID: !space.structured && space.focusedPane == pane.id && !shortcutBadgeShown ? pane.id : nil))
+                                     paneID: !space.structured && space.focusedPane == pane.id && !shortcutBadgeShown ? pane.id : nil,
+                                     notch: lightsNotch))
         .overlay {
             LocalReorder(edge: .pane, accepts: { item in
                 guard case .tab(let id) = item else { return false }

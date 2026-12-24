@@ -1,3 +1,5 @@
+import DispatchCore
+import DispatchWire
 import Foundation
 import Observation
 import Synchronization
@@ -58,26 +60,21 @@ final class HostSessions {
     let keys: KeyStore
     let knownHosts: KnownHostStore
     @ObservationIgnored let driver: any HostSessionDriver
-    /// Which keys logged in where (the driver's, when it is the SSH driver): kept to the saved hosts' endpoints.
-    @ObservationIgnored let keyLogins: KeyLogins
     /// Steps every session runs after each connection is ready, in order. The transport integration adds Pi's
-    /// `installation.install {launch, enabled: true}` here (the helper keeps that state per connection).
+    /// chat.setup (enabled) here (the helper keeps that state per connection).
     @ObservationIgnored var postConnect: [HostPostConnectStep] = [] {
         didSet { for case let session? in sessionOf.values.map(\.session) { session.postConnect = postConnect } }
     }
     /// Called on the main actor whenever a saved host or its session changed (the composition root syncs the areas).
     @ObservationIgnored var changed: (() -> Void)?
-    /// The helper's command line per host: the grant, and in Debug test runs a private environment
-    /// (`DISPATCH_MOBILE_HOST_ENV`, docs/ios.md, Testing).
-    @ObservationIgnored var launch: (HostRecord) -> HelperLaunch = { _ in HelperLaunch() }
-    /// Called when a session's client goes away (`HostSession.clientEnded`); the integration stops the host's terminal
+    /// Called when a session's route goes away (`HostSession.routeEnded`); the integration stops the host's terminal
     /// presences here.
-    @ObservationIgnored var clientEnded: ((HostSession) -> Void)? {
-        didSet { for case let session? in sessionOf.values.map(\.session) { session.clientEnded = clientEnded } }
+    @ObservationIgnored var routeEnded: ((HostSession) -> Void)? {
+        didSet { for case let session? in sessionOf.values.map(\.session) { session.routeEnded = routeEnded } }
     }
-    /// Called when a session's helper says an agent changed (`HostSession.agentActivity`).
-    @ObservationIgnored var agentActivity: ((HostSession) -> Void)? {
-        didSet { for case let session? in sessionOf.values.map(\.session) { session.agentActivity = agentActivity } }
+    /// Called when a session's helper pushes its chat list (`HostSession.chatList`).
+    @ObservationIgnored var chatList: ((HostSession, Api.ChatList) -> Void)? {
+        didSet { for case let session? in sessionOf.values.map(\.session) { session.chatList = chatList } }
     }
     /// Where every session's shell tabs keep their presences (the composition's `TerminalPresences`).
     @ObservationIgnored var presences: TerminalPresences = .shared {
@@ -116,7 +113,11 @@ final class HostSessions {
     @ObservationIgnored private var sessionOf: [UUID: Weak] = [:]
     private struct Weak { weak var session: HostSession? }
 
-    /// `active` connects every host at once, so the first frame already shows them connecting.
+    /// Which keys logged in where (KeyLogins, upstream 0.1.10): the linked helper's SSH asks it; forgets removed hosts.
+    @ObservationIgnored let keyLogins: KeyLogins
+
+    /// `active` connects every host at once, so the first frame already shows them connecting. `keyLogins`: for the
+    /// run only unless given the app's (key-logins.json).
     init(store: HostStore, keys: KeyStore, knownHosts: KnownHostStore, driver: any HostSessionDriver,
          keyLogins: KeyLogins = KeyLogins(), active: Bool = false) {
         self.store = store
@@ -125,8 +126,6 @@ final class HostSessions {
         self.driver = driver
         self.keyLogins = keyLogins
         self.active = active
-        // What a launch finds of hosts no longer saved (one tried in Add host and never added, a login that finished
-        // after its host was removed).
         keyLogins.keep(store.hosts)
         sync()
     }
@@ -153,8 +152,6 @@ final class HostSessions {
             if active { for session in ordered { session.retryNow() } }
             return
         }
-        // Foregrounding: a host that lingered looks for its multiplexer's server again at once.
-        if active { for session in ordered { session.rediscover() } }
         self.active = active
         // Foreground: every host connects interactively, so no hold is left to expire; background: everything
         // disconnects, holds included, connected hosts after `lingerLength`.
@@ -209,22 +206,27 @@ final class HostSessions {
     /// Connect or the next launch.
     func isParked(_ id: UUID) -> Bool { sessions[id]?.parked ?? false }
 
-    /// Frugal mode changed (`Frugal.changed`): each host's stats take its cadence (`HostStatistics.cadence`).
+    /// Frugal mode changed (`Frugal.changed`): each host's stats take its cadence (`HostStatistics.cadence`), and the
+    /// phone's helper hears it (`frugalToHelper`).
     func frugalChanged() {
-        for session in ordered {
-            session.stats.frugalChanged()
-            Self.pace(session)
+        for session in ordered { session.stats.frugalChanged() }
+        Self.frugalToHelper()
+    }
+
+    /// Tells the phone's helper whether the phone is frugal (spec "Low-power mode": `local.power`, one factor for every
+    /// background period of that helper and its hosts; interactive commands stay immediate). Upstream's per-connection
+    /// `notify.pace` has no counterpart: ours sends latest states at the helper's rate (spec "State machines", "Stats").
+    static func frugalToHelper(_ frugal: Bool = Frugal.active) {
+        let latest = frugalTask
+        frugalTask = Task {
+            await latest?.value
+            // A failure leaves the helper at its last rate; the next change sends again.
+            _ = try? await AppHelper.call(Api.Commands.LocalPower.self, .init(enabled: frugal))
         }
     }
 
-    /// How long a frugal phone lets its helpers hold the notifications nothing waits for (`HostSession.notificationPace`,
-    /// docs/ios.md, Frugal mode): one of the shared clock's ticks, whose requests release them anyway.
-    static let frugalPace: Duration = HostTraffic.interval
-
-    /// Paces `session`'s notifications while the phone is frugal, and stops pacing them when it is not.
-    static func pace(_ session: HostSession) {
-        session.notificationPace = Frugal.active ? frugalPace : nil
-    }
+    /// The latest `local.power` request; each waits for the one before, so the helper gets them in order.
+    private static var frugalTask: Task<Void, Never>?
 
     /// A watch request needs this saved host (docs/watch.md, Background). In the background its own session connects
     /// quietly (Keychain reads that may not prompt, already-trusted host keys only, no keyboard-interactive) and stays
@@ -272,7 +274,7 @@ final class HostSessions {
     }
 
     /// Connected, ended, or a retry that moved on from where the hold found it.
-    private static func settled(_ link: HostLink, from start: HostLink) -> Bool {
+    private static func settled(_ link: HostLinkState, from start: HostLinkState) -> Bool {
         switch link {
         case .connected, .failed, .disconnected: true
         case .reconnecting: link != start
@@ -288,10 +290,9 @@ final class HostSessions {
         guard active else { return }
         let start = System.date()
         let sessions = ordered
-        let links = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.link) })
+        let links = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.link) }) // unique-keys: one session per host id
         for session in sessions {
             session.retryNow()
-            session.rediscover()
         }
         let deadline = ContinuousClock.now + timeout
         func answered(_ session: HostSession) -> Bool {
@@ -364,6 +365,8 @@ final class HostSessions {
     /// Whether this iPhone has a usable network, for what the hosts say while they cannot connect.
     private(set) var networkUnavailable = false
     @ObservationIgnored private var probes: [Weak] = []
+    @ObservationIgnored private var made: [Weak] = []
+    var all: [HostSession] { made.compactMap(\.session) }
 
     /// Each reading of the network path (`NetworkPathWatcher.observed`).
     func networkPath(satisfied: Bool) {
@@ -403,12 +406,14 @@ final class HostSessions {
             }
             // Keychain reads that may not prompt: a key behind Face ID fails at once and the host is skipped.
             let quiet = self.context(for: session, interactive: false)
-            return HostSessionContext(launch: quiet.launch,
+            return HostSessionContext(capabilities: quiet.capabilities,
                                       verifyHostKey: { [weak self] offer in await self?.trusted(offer) ?? false },
                                       key: quiet.key, password: quiet.password, retries: quiet.retries,
                                       keyboardInteractive: { _ in nil }, keyAvailable: quiet.keyAvailable)
         }
         session.refusal = { [weak self] in self?.connectionRefusal }
+        made.removeAll { $0.session == nil }
+        made.append(Weak(session: session))
         return session
     }
 
@@ -437,9 +442,9 @@ final class HostSessions {
     func add(_ record: HostRecord, probe: HostSession? = nil) {
         store.add(record)
         guard let saved = store.record(record.id) else { return }
+        SafetyHistory.shared.record(.host, .saved, scope: saved.id.uuidString, capabilities: HelperGrant.selected(saved))
         if let probe, probe.id == record.id {
             probe.stats.active = active
-            Self.pace(probe)
             probe.update(saved)
             sessions[record.id] = probe
         }
@@ -449,9 +454,8 @@ final class HostSessions {
 
     /// Saves an edit: the session keeps its connection unless the address, port, user or authentication changed. A new
     /// multiplexer preference is followed on the live connection. Chat or Files & git turned off withdraws their
-    /// capabilities (hooks and the agents', `git.read`) from the running helper (`permissions.reduce`; a reconnect when
-    /// that fails); turned on, the session reconnects, as a helper's grant only ever shrinks. The Helper switch reconnects (plain SSH or the helper), unless it
-    /// goes off while the connection is already plain.
+    /// capabilities from the running helper with `permission.set`. Turning them back on reuses the route if the login
+    /// authorized them. The Helper switch reconnects unless it goes off while the connection is already plain.
     func update(_ record: HostRecord) {
         guard let previous = store.record(record.id) else { return }
         // Disconnect is the session's, not the edit's: a sheet opened before it carries the old value.
@@ -460,14 +464,19 @@ final class HostSessions {
         store.update(record)
         keyLogins.keep(store.hosts)
         guard let saved = store.record(record.id), let session = sessions[record.id] else { return }
+        if !previous.sameConnection(as: saved) || HelperGrant.selected(previous) != HelperGrant.selected(saved) {
+            SafetyHistory.shared.record(.host, .saved, scope: saved.id.uuidString, capabilities: HelperGrant.selected(saved))
+        }
         if previous.sameConnection(as: saved) {
             session.update(saved)
             // The Helper switch decides at each connection (plain SSH or the helper): a new run, except when it goes off on a
             // connection that is already plain ("Use plain SSH for this host"): that one stays, and so do its shells.
             if previous.helper != saved.helper {
                 if saved.helper || !session.isPlain { reconnect(session) }
+            } else if previous.udp != saved.udp, session.route != nil || session.link.isPending {
+                reconnect(session)
             } else if previous.chat != saved.chat || previous.files != saved.files {
-                grantChanged(session, widened: (saved.chat && !previous.chat) || (saved.files && !previous.files))
+                grantChanged(session, restoringChat: saved.chat && !previous.chat)
             }
         } else {
             session.disconnect()
@@ -483,8 +492,8 @@ final class HostSessions {
         changed?()
     }
 
-    /// Forgets the host, its password, its host key unless another host uses the same address and port, and which key
-    /// logged in there (`KeyLogins`) unless another host has the same address, port and user. Nothing changes on the host.
+    /// Forgets the host, its password, and its host key unless another host uses the same address and port. Nothing
+    /// changes on the host.
     func remove(_ id: UUID) {
         guard let record = store.record(id) else { return }
         sessions[id]?.disconnect()
@@ -492,6 +501,7 @@ final class HostSessions {
         quietRefusals[id] = nil
         withdrawQuestions(of: id, mismatches: true)
         store.remove(id)
+        SafetyHistory.shared.record(.host, .removed, scope: id.uuidString)
         keyLogins.keep(store.hosts)
         keys.removePassword(for: id)
         if !store.hosts.contains(where: { $0.address.lowercased() == record.address.lowercased() && $0.port == record.port }) {
@@ -501,18 +511,34 @@ final class HostSessions {
         changed?()
     }
 
-    private func grantChanged(_ session: HostSession, widened: Bool) {
-        guard !widened, let client = session.client else {
-            if session.client != nil || session.link.isPending { reconnect(session) }
+    /// Serialize edits on one route. The host returns the effective set, so a
+    /// capability outside the login grant triggers a fresh authenticated connection.
+    private func grantChanged(_ session: HostSession, restoringChat: Bool) {
+        guard let route = session.route else {
+            if session.link.isPending { reconnect(session) }
             return
         }
-        let reduced = HelperGrant.capabilities(chat: session.host.chat, files: session.host.files).sorted()
-        Task { [weak self, weak session] in
-            do {
-                let _: HelperClient.Empty = try await client.connection.request("permissions.reduce", params: ["capabilities": reduced])
-            } catch {
-                guard let self, let session, session.client === client else { return }
+        let epoch = AppHelper.objects.epoch
+        let requested = HelperGrant.selected(session.host).sorted()
+        guard HostGrant.permitsLiveCapabilityChange(
+            authorized: session.loginCapabilities,
+            current: session.routeCapabilities,
+            requested: Set(requested)
+        ) else {
+            reconnect(session)
+            return
+        }
+        let previous = session.grantChange
+        session.grantChange = Task { [weak self, weak session] in
+            await previous?.value
+            guard let self, let session, !Task.isCancelled, session.route == route, AppHelper.objects.epoch == epoch else { return }
+            let applied = try? await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: requested), route: route, epoch: epoch)
+            guard !Task.isCancelled, session.route == route, AppHelper.objects.epoch == epoch else { return }
+            if applied?.capabilities.sorted() != requested {
                 self.reconnect(session)
+            } else {
+                session.routeCapabilities = Set(requested)
+                if restoringChat && session.host.chat { session.configureHelper(route) }
             }
         }
     }
@@ -551,7 +577,7 @@ final class HostSessions {
             let offer = request.offer
             switch knownHosts.verify(host: offer.host, port: offer.port, algorithm: offer.algorithm, key: offer.key) {
             case .unknown:
-                knownHosts.trust(host: offer.host, port: offer.port, algorithm: offer.algorithm, key: offer.key)
+                knownHosts.trust(host: offer.host, port: offer.port, algorithm: offer.algorithm, key: offer.key, fingerprint: offer.fingerprint)
                 trusted = true
             case .match:
                 trusted = true
@@ -563,6 +589,9 @@ final class HostSessions {
                 break
             }
         }
+        if request.kind == .unknown {
+            SafetyHistory.shared.record(.trust, trusted ? .allow : .deny, scope: request.hostID.uuidString, operation: request.offer.fingerprint)
+        }
         waiting.removeValue(forKey: request.id)?.resume(returning: trusted)
     }
 
@@ -570,6 +599,7 @@ final class HostSessions {
     /// key as on first use.
     func removeAndRetry(_ request: HostTrustRequest) {
         trustRequests.removeAll { $0.id == request.id }
+        SafetyHistory.shared.record(.trust, .removed, scope: request.hostID.uuidString)
         knownHosts.forget(host: request.offer.host, port: request.offer.port)
         guard let session = sessionOf[request.hostID]?.session ?? sessions[request.hostID] else { return }
         // The refused run may still be ending: start a fresh one (the user asked: a Disconnect is lifted).
@@ -591,6 +621,8 @@ final class HostSessions {
     }
 
     private func verify(_ offer: HostKeyOffer, for session: HostSession) async -> Bool {
+        do { try await knownHosts.hydrate(host: offer.host, port: offer.port) }
+        catch { return false }
         switch knownHosts.verify(host: offer.host, port: offer.port, algorithm: offer.algorithm, key: offer.key) {
         case .match:
             return true
@@ -671,17 +703,16 @@ final class HostSessions {
             self?.context(for: session) ?? HostSessionContext(verifyHostKey: { _ in false }, key: { nil },
                                                                password: { nil }, retries: AsyncStream { $0.finish() })
         }
-        session.helloReceived = { [weak self] session, hello in self?.received(hello, on: session) }
+        session.opened = { [weak self] session, machine in self?.received(machine, on: session) }
         session.plainConnected = { [weak self] session in self?.connectedPlain(session) }
         session.parkChanged = { [weak self] session in self?.parkChanged(session) }
         session.refusal = { [weak self] in self?.connectionRefusal }
         session.postConnect = postConnect
-        session.clientEnded = clientEnded
-        session.agentActivity = agentActivity
+        session.routeEnded = routeEnded
+        session.chatList = chatList
         session.shells.presences = presences
         session.networkUnavailable = networkUnavailable
         session.stats.active = active
-        Self.pace(session)
         session.changed = { [weak self] session in
             guard let self, self.sessions[session.id] === session else { return }
             // Disconnected (backgrounded, or the user's own disconnect): no run is left to take an answer.
@@ -690,6 +721,8 @@ final class HostSessions {
             self.changed?()
         }
         sessionOf[record.id] = Weak(session: session)
+        made.removeAll { $0.session == nil }
+        made.append(Weak(session: session))
         return session
     }
 
@@ -698,12 +731,8 @@ final class HostSessions {
     /// takes over asks again as usual.
     private func context(for session: HostSession, interactive fixed: Bool? = nil) -> HostSessionContext {
         let auth = session.host.auth, id = session.id
-        var launch = launch(session.host)
-        if !session.host.chat || !session.host.files {
-            launch.capabilities = HelperGrant.capabilityList(chat: session.host.chat, files: session.host.files)
-        }
         return HostSessionContext(
-            launch: launch,
+            capabilities: HelperGrant.selected(session.host),
             verifyHostKey: { [weak self, weak session] offer in
                 guard let self, let session else { return false }
                 return await self.verify(offer, for: session)
@@ -756,10 +785,10 @@ final class HostSessions {
         if let saved = store.record(record.id) { session.update(saved) }
     }
 
-    private func received(_ hello: HelperSession.Info, on session: HostSession) {
+    private func received(_ machine: Api.SshHost?, on session: HostSession) {
         guard var record = store.record(session.id) else { return }
-        if let identity = hello.identity {
-            record.system = HostSystem(os: identity.os, distribution: identity.distribution, name: identity.os_name)
+        if let identity = machine?.identity {
+            record.system = HostSystem(os: identity.os, distribution: identity.distribution, name: identity.osName)
             record.osLabel = HostRecord.osLabel(identity)
         }
         record.lastConnected = Date()

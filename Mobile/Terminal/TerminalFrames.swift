@@ -76,6 +76,13 @@ final class TerminalFrames: NSObject, @unchecked Sendable {
     /// The output pace, frames a second (0: none).
     var paced: Int { demand.paced }
 
+    /// The shortest time between two frames of output alone now, in seconds: none while input is recent (frames at the
+    /// display's rate) or without a pace, else the pace's interval. Any thread.
+    var outputInterval: Double {
+        let paced = demand.paced
+        return paced == 0 || demand.fast(at: CACurrentMediaTime()) ? 0 : 1 / Double(paced)
+    }
+
     /// The pace the link asks the display for: its own rate after input, the output's otherwise.
     private func rate(_ link: CADisplayLink, at now: CFTimeInterval) {
         let fast = demand.fast(at: now)

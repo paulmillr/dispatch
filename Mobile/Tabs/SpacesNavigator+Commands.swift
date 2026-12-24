@@ -61,11 +61,11 @@ extension SpacesNavigator {
             if segment == .terminal || (segment == .chat && tab.isChat) {
                 enabled.formUnion([.find, .findNext, .findPrevious])
             }
-            // The Files modes where the strip offers them (`PadMode.available`): Files where the host serves it, Review
-            // and Commits inside a repository.
+            // The Files modes where the strip offers them (`PadMode.available`): Files where the host serves it, Commits
+            // inside a repository.
             let modes = model.modes(tab, facts: gitFacts).available
             if modes.contains(.files) { enabled.insert(.switchFiles) }
-            if modes.contains(.review) { enabled.formUnion([.reviewChanges, .commits]) }
+            if modes.contains(.commits) { enabled.insert(.commits) }
             if tab.isShell {
                 enabled.insert(.closeTab)
             } else {
@@ -112,7 +112,7 @@ extension SpacesNavigator {
         return tab.isChat && shownSegment(tab) == .chat
     }
 
-    private func connected(_ host: UUID) -> Bool { model.workspace(host)?.client != nil }
+    private func connected(_ host: UUID) -> Bool { model.workspace(host)?.route != nil }
 
     /// New Tab (⌘T): as the Mac's, in the space on screen (a shell in a plain host's Shell space); elsewhere as the tab
     /// bar's New (the most recent space, else the space picker).
@@ -125,11 +125,11 @@ extension SpacesNavigator {
     }
 
     /// Spaces (⌘1) and Agents (⌘2) show the tab bar: the stack goes back to it; the split's sidebar does (and comes
-    /// back if it was hidden), and the detail column keeps its tab.
-    func showRoot() {
+    /// back if it was hidden, unfolded for Agents, `whole`), and the detail column keeps its tab.
+    func showRoot(whole: Bool = false) {
         if split {
             setSidebar([])
-            showSidebar()
+            showSidebar(whole: whole)
         } else {
             path = []
         }

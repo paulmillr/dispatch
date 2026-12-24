@@ -1,0 +1,19 @@
+[package]
+name = "dispatch-protocol-git"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+name = "git"
+path = "src/lib.rs"
+
+# The states, and the git part's generated protocol types (messages::api).
+[dependencies]
+state = { package = "dispatch-protocol-state", path = "../../protocol/state" }
+messages = { package = "dispatch-protocol-messages", path = "../../protocol/messages" }
+
+[lints.rust]
+unsafe_code = "deny"

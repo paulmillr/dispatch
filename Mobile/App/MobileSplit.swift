@@ -31,6 +31,8 @@ enum MobileSplit {
     /// points in every full-screen iPad either way up and in a 13-inch's two thirds; the window less 448 between 728 and
     /// 768 wide, 296 on an iPad mini upright). Not the rest of the window: on a 13-inch in landscape that was 970 points.
     static let padSidebar: CGFloat = 320
+    /// The iPad's sidebar folded (`PadRail`): 44-point discs with room for a space's name under them.
+    static let padRail: CGFloat = 84
     /// What the system keeps for the detail column while it narrows the sidebar.
     static let padDetailReserve: CGFloat = 448
     /// The iPad sidebar's narrowest: the system's own narrowest tiled sidebar (its width at 728 points), and what the
@@ -62,6 +64,15 @@ enum MobileSplit {
         var sidebar: CGFloat
         var gap: CGFloat
         var tab: CGFloat
+
+        /// What the iPad's sidebar takes before the tab, in each of its forms.
+        func leading(_ form: PadSidebarForm) -> CGFloat {
+            switch form {
+            case .full: sidebar + gap
+            case .rail: padRail + gap
+            case .hidden: 0
+            }
+        }
     }
 
     /// Laptop posture (taller than wide, the fold across both columns whatever they do): the tab keeps a phone's

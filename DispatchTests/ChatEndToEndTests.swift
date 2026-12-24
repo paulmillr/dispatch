@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
@@ -5,37 +6,39 @@ import Term
 @testable import DispatchApp
 
 @MainActor
-final class ChatEndToEndTests: XCTestCase {
+final class ChatEndToEndTests: RecordedCase {
     private var observedTerminal: TerminalView?
     func testOfflineDemoResumePublishesHistoryThroughInstalledCodexLauncher() async throws {
         try DesktopTestSupport.requireUnlocked()
         let installed = TestSupport.tool("codex")
         guard FileManager.default.isExecutableFile(atPath: installed) else { throw XCTSkip("Requires the installed Codex launcher") }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-offline-resume-", delay: 0.001, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-offline-resume-", delay: 0.001, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         let seed = Process()
         seed.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         seed.arguments = [CodexTestSupport.root.appendingPathComponent("scripts/seed-codex-history.py").path,
                           "--state", fixture.state.path, "--turns", "3", "--paragraphs", "2", "--codex", fixture.binary]
         seed.standardError = FileHandle.nullDevice
-        XCTAssertEqual(try System.run(seed).status, 0)
-        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: System.read(fixture.state.appendingPathComponent("history.json"))) as? [String: Any])
+        let got = try await System.run(seed)
+        XCTAssertEqual(got.status, 0)
+        let got2 = try await System.read(fixture.state.appendingPathComponent("history.json"))
+        let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: got2) as? [String: Any])
         let conversation = try XCTUnwrap(metadata["session_id"] as? String)
         try await fixture.start(timeout: .seconds(10))
         let runtime = TerminalRuntime.shared, previous = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previous }
-        let app = try TmuxWalkthrough(autoClose: true)
-        defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(autoClose: true)
+        defer { await AppReplay.retire { await app.close() } }
         let id = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { runtime.views[id]?.surface != nil }
         let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
-        defer {
+        defer { AppReplay.retire {
             if !passed {
                 print("Offline resume: \(session.sessionID ?? "none") / \(session.status ?? "none") / binding=\(session.binding.map { String(describing: $0) } ?? "none")\n\(terminal.agentMenuScreen)")
             }
-        }
+        } }
         let command = ["/usr/bin/python3", CodexTestSupport.root.appendingPathComponent("scripts/offline-codex-demo.py").path,
                        "resume", "--state", fixture.state.path, "--codex", installed].map(HerdrLaunch.quote).joined(separator: " ")
         TerminalTestSupport.send("env PATH=\(TestSupport.path):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin " + command, to: terminal)
@@ -51,6 +54,504 @@ final class ChatEndToEndTests: XCTestCase {
         passed = true
     }
 
+    func testAntigravityChatSendsAndApprovesThroughTerminal() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
+        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure")\n\(terminal.agentMenuScreen)"
+        }
+        // agy has no conversation before its first message; Chat opens by itself once its prompt shows.
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("? for shortcuts") && session.showChat
+        }
+        XCTAssertNil(session.sessionID)
+        session.draft = "hello from Dispatch"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text == "Antigravity fixture reply: hello from Dispatch"
+            }
+        }
+        // agy shows a paste this large as "[Pasted text #1 +16 lines]" in its prompt, and Return sends the text.
+        let paste = (1...16).map { "pasted row \($0)" }.joined(separator: "\n")
+        session.draft = paste
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text.hasPrefix("Antigravity fixture reply: pasted row 1\n") && $0.text.hasSuffix("pasted row 16")
+            }
+        }
+        XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == paste }, diagnostic())
+        // An attached file goes as its stored path after the text (the text fallback: agy reads it with its own tools).
+        let note = state.appendingPathComponent("notes.txt")
+        try await System.write(Data("fixture notes\n".utf8), to: note)
+        runtime.chat.attach([.file(note)], to: session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.draftUploads.isEmpty && session.drafts.current.attachments.map(\.name) == ["notes.txt"]
+        }
+        session.draft = "read the notes"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text.hasPrefix("Antigravity fixture reply: read the notes\n\n") && $0.text.contains("/notes.txt")
+            }
+        }
+        XCTAssertNil(session.submissionFailure, diagnostic())
+        runtime.chat.openModelPicker(session, column: .model)
+        let picker = try XCTUnwrap(session.modelPicker)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        let neon = try XCTUnwrap(picker.models.first { picker.displayName($0) == "neon 4" }, diagnostic())
+        XCTAssertEqual(neon.name, "Gemini 4 Neon")
+        picker.selectModel(neon.name)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        XCTAssertEqual(picker.efforts.map(\.name), ["low", "medium", "high", "xhigh"])
+        XCTAssertTrue(terminal.agentMenuScreen.contains("Gemini 3.1 Pro · low"), "Browsing must leave the model unchanged")
+        picker.selectEffort(try XCTUnwrap(picker.efforts.first { $0.name == "high" }))
+        try await TestSupport.eventually(diagnostic: diagnostic()) {
+            session.modelPicker == nil && session.model == neon.name && session.effort == "high"
+                && terminal.agentMenuScreen.contains("Gemini 4 Neon · high")
+        }
+        XCTAssertEqual(ChatModelControls.label(for: session.model), "neon 4")
+        session.draft = "tool please"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.approvals.contains { $0.pending }
+        }
+        let card = try XCTUnwrap(session.approvals.first { $0.pending })
+        XCTAssertTrue(card.operation.contains("echo fixture-tool-ran"))
+        card.resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text == "The tool finished."
+            }
+        }
+        XCTAssertTrue(session.showChat)
+
+        // agy's own tools show as the other agents' do, not under their raw names: a written file and an edit as
+        // patches with their diffs, a read by its file and lines, its steps checklist by the step under way.
+        for (prompt, approved) in [("write file", true), ("read file", false), ("edit file", true), ("steps", false)] {
+            let replies = session.turns.flatMap(\.items).filter { $0.kind == .assistant && $0.text == "The tool finished." }.count
+            session.draft = prompt
+            runtime.chat.sendFromComposer(session)
+            if approved {
+                try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+                try XCTUnwrap(session.approvals.first { $0.pending }).resolve(.allow)
+            }
+            try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "\(prompt): \(diagnostic())") {
+                !session.busy && session.turns.flatMap(\.items).filter { $0.kind == .assistant && $0.text == "The tool finished." }.count == replies + 1
+            }
+        }
+        let steps = session.turns.flatMap(\.items).filter { $0.kind == .tool }.map(ToolPresentation.init).suffix(4)
+        XCTAssertEqual(steps.map(\.title), ["Patch", "Read", "Patch", "Steps"])
+        XCTAssertEqual(steps.map(\.summary), ["fixture-written.txt", "fixture-written.txt · line 1", "fixture-written.txt",
+                                              "Write the summary · 1 of 3 done"])
+        XCTAssertEqual(steps.map { $0.documents.map(\.diff) }, [["@@ Written content @@\n+Antigravity fixture file"], [],
+                                                                ["@@ Replacement @@\n-fixture\n+edited"], []])
+        XCTAssertTrue(steps.allSatisfy(\.completed))
+
+        // /fork moves the presence lock before the new transcript exists.
+        let original = try XCTUnwrap(session.sessionID)
+        runtime.chat.chooseChat(false, session: session)
+        terminal.surface?.text("/fork")
+        try await TestSupport.eventually(diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("/fork") }
+        key(36, "\r", terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.sessionID.map { !$0.isEmpty && $0 != original } == true
+        }
+        runtime.chat.chooseChat(true, session: session)
+        session.draft = "after fork"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains { $0.text == "Antigravity fixture reply: after fork" }
+        }
+
+        // A second process can open the original history before sending anything.
+        app.workspace.newTab()
+        let resumedID = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[resumedID]?.surface != nil }
+        let second = try XCTUnwrap(runtime.views[resumedID])
+        let resumed = runtime.chat.session(for: resumedID)
+        TerminalTestSupport.send((command + ["--", "--resume", original]).map(HerdrLaunch.quote).joined(separator: " "), to: second)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: second.agentMenuScreen) {
+            resumed.active && resumed.sessionID == original
+        }
+        runtime.chat.chooseChat(true, session: resumed)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: second.agentMenuScreen) {
+            resumed.turns.flatMap(\.items).contains { $0.text == "Antigravity fixture reply: hello from Dispatch" }
+        }
+        XCTAssertFalse(resumed.turns.flatMap(\.items).contains { $0.text == "after fork" })
+    }
+
+    /// A new agy has no conversation before its first message. Chat opens by itself once agy's prompt shows, not
+    /// before: in a folder agy does not trust yet it asks first, which only Terminal can answer. From then, before
+    /// any message, Chat names the model agy's footer shows and its picker reads agy's menu.
+    func testAntigravityOpensChatOnceItsPromptShows() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary, "--untrusted"]
+        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+"\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure") / chat \(session.showChat) / model \(session.model)\n\(terminal.agentMenuScreen)"
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("Do you trust the contents of this project?")
+        }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(session.showChat, "agy's own question is answered in Terminal: \(diagnostic())")
+        key(36, "\r", terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.showChat && terminal.agentMenuScreen.contains("? for shortcuts")
+        }
+        XCTAssertNil(session.sessionID, "No conversation before the first message")
+
+        // The model and effort of agy's footer, not the agent's name.
+        try await TestSupport.eventually(diagnostic: diagnostic()) { session.reportsModel && session.effort == "low" }
+        XCTAssertEqual(session.model, "Gemini 3.1 Pro")
+        XCTAssertNil(runtime.chat.modelPickBlockReason(session), diagnostic())
+        runtime.chat.openModelPicker(session, column: .model)
+        let picker = try XCTUnwrap(session.modelPicker, diagnostic())
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        XCTAssertEqual(picker.models.first(where: \.current)?.name, "Gemini 3.1 Pro")
+        // Reading the menu ran agy's /model, which agy records in a new conversation ("Exited /model command") up to
+        // a second before the helper's discovery names it. The choice made at once goes into that same chat (the
+        // helper refused it: "The Antigravity conversation changed."), and so does the message after it.
+        let neon = try XCTUnwrap(picker.models.first { $0.name == "Gemini 4 Neon" }, "\(picker.models.map(\.name))")
+        picker.selectModel(neon.name)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        picker.selectEffort(try XCTUnwrap(picker.efforts.first { $0.name == "high" }, "\(picker.efforts.map(\.name))"))
+        try await TestSupport.eventually(diagnostic: "\(picker.error ?? "no picker error") / \(diagnostic())") {
+            session.modelPicker == nil && session.model == neon.name && session.effort == "high"
+        }
+        XCTAssertNil(session.submissionFailure, diagnostic())
+
+        session.draft = "hello before any conversation"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.sessionID != nil && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text == "Antigravity fixture reply: hello before any conversation"
+            }
+        }
+        XCTAssertTrue(session.showChat)
+        // The tab takes the name agy gives the conversation after its first reply, not the message, and follows /rename.
+        func label() -> String? { app.workspace.activeTab.map { runtime.label(for: $0, automatic: true) } }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "\(label() ?? "no tab") / \(diagnostic())") { label() == "Fixture Conversation" }
+        TerminalTestSupport.send("/rename Harbour plans", to: terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "\(label() ?? "no tab") / \(diagnostic())") { label() == "Harbour plans" }
+    }
+
+    /// agy's background tasks are Chat's shells while they run and no longer once stopped. The agent's own kill says
+    /// so in its result at once. One killed in agy's /tasks is in the transcript only with the next turn: until then
+    /// agy's footer counts the tasks that run and its panel lists them, which is what Chat shows. Before, a stopped
+    /// task stayed a shell for good (five shells for the one dev server still running).
+    func testAntigravityStoppedTasksAreNoLongerShells() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
+        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure") / busy \(session.busy) / shells "
+                + "\(session.shells.map { $0.command ?? $0.id })\n\(terminal.agentMenuScreen)"
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("? for shortcuts") && session.showChat
+        }
+        let commands = (1...3).map { "sleep 90; echo fixture-background-\($0)" }
+        for number in 1...3 {
+            session.draft = "background task \(number)"
+            runtime.chat.sendFromComposer(session)
+            try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+            try XCTUnwrap(session.approvals.first { $0.pending }).resolve(.allow)
+            try await TestSupport.eventually(timeout: .seconds(30), diagnostic: diagnostic()) {
+                !session.busy && session.shells.compactMap(\.command) == Array(commands.prefix(number))
+            }
+        }
+        XCTAssertTrue(terminal.agentMenuScreen.contains("3 task(s)"), diagnostic())
+
+        // The agent stops the newest: its result says so, before any other turn.
+        session.draft = "kill task"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: diagnostic()) {
+            !session.busy && session.shells.compactMap(\.command) == Array(commands.prefix(2))
+        }
+
+        // The second is killed in agy's own /tasks (its rows newest first, the stopped one still listed): nothing in
+        // the transcript yet, but the footer counts one and the panel lists the first.
+        runtime.chat.chooseChat(false, session: session)
+        terminal.surface?.text("/tasks")
+        try await TestSupport.eventually(diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("> /tasks") }
+        key(36, "\r", terminal)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("k Kill Task") }
+        key(125, "\u{F701}", terminal)
+        try await TestSupport.eventually(diagnostic: diagnostic()) {
+            terminal.agentMenuScreen.split(separator: "\n").contains { $0.hasPrefix(">") && $0.contains("fixture-background-2") }
+        }
+        key(40, "k", terminal)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("1 task(s)") }
+        key(53, "\u{1B}", terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            terminal.agentMenuScreen.contains("? for shortcuts") && session.shells.compactMap(\.command) == [commands[0]]
+        }
+        runtime.chat.chooseChat(true, session: session)
+
+        // The next turn brings the transcript's own word of both; the first still runs.
+        session.draft = "hello after the kills"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.flatMap(\.items).contains {
+                $0.kind == .assistant && $0.text == "Antigravity fixture reply: hello after the kills"
+            }
+        }
+        XCTAssertEqual(session.shells.compactMap(\.command), [commands[0]], diagnostic())
+    }
+
+    /// A message sent while agy works waits in the host's queue and goes to agy once the turn ends.
+    func testAntigravityQueuedMessageSendsAfterTheTurn() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
+        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure") / busy \(session.busy) / queue "
+                + "\(session.queuedMessages.map { "\($0.text) pending=\($0.pending) held=\($0.held) pause=\(String(describing: $0.pause))" }) "
+                + "error \(session.queueError ?? "none") paused \(String(describing: session.queuePaused))\n\(terminal.agentMenuScreen)"
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("? for shortcuts")
+        }
+        runtime.chat.chooseChat(true, session: session)
+        session.draft = "slow please"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.busy }
+        session.draft = "queued message"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: diagnostic()) {
+            session.queuedMessages.contains { $0.text == "queued message" }
+        }
+        try await TestSupport.eventually(timeout: .seconds(80), diagnostic: diagnostic()) {
+            session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "Antigravity fixture reply: queued message" }
+        }
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: diagnostic()) { session.queuedMessages.isEmpty }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !session.busy }
+
+        // Two behind one turn: each goes once the turn before it ends.
+        session.draft = "slow again"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.busy }
+        for text in ["first queued", "second queued"] {
+            session.draft = text
+            runtime.chat.sendFromComposer(session)
+            try await TestSupport.eventually(timeout: .seconds(10), diagnostic: diagnostic()) {
+                session.queuedMessages.contains { $0.text == text }
+            }
+        }
+        for text in ["first queued", "second queued"] {
+            try await TestSupport.eventually(timeout: .seconds(80), diagnostic: diagnostic()) {
+                session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "Antigravity fixture reply: \(text)" }
+            }
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.queuedMessages.isEmpty && !session.busy }
+
+        // One queued behind an approval: it waits for the answer and the turn's end.
+        session.draft = "tool please"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+        session.draft = "after approval"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: diagnostic()) {
+            session.queuedMessages.contains { $0.text == "after approval" }
+        }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertTrue(session.queuedMessages.contains { $0.text == "after approval" }, "Held while the approval waits: \(diagnostic())")
+        try XCTUnwrap(session.approvals.first { $0.pending }).resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(40), diagnostic: diagnostic()) {
+            session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "Antigravity fixture reply: after approval" }
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.queuedMessages.isEmpty && !session.busy }
+
+        // One sent while an allowed shell command runs: it waits for the command and the turn, then goes.
+        session.draft = "sleepy tool please"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+        try XCTUnwrap(session.approvals.first { $0.pending }).resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.approvals.contains { $0.pending } && terminal.agentMenuScreen.contains("sleep 8")
+        }
+        try await Task.sleep(for: .seconds(1))
+        let running = diagnostic()
+        session.draft = "during the command"
+        runtime.chat.sendFromComposer(session)
+        try await Task.sleep(for: .seconds(1))
+        let sent = diagnostic()
+        // Past its WaitMsBeforeAsync (5 s) the command is a background task: the composer counts it while it runs
+        // (agy 1.6.1 draws its panel under the prompt, which Chat still finds), then it goes once it finishes.
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("1 task(s)") }
+        let panel = terminal.agentMenuScreen
+        try await TestSupport.eventually(timeout: .seconds(5), diagnostic: "shells \(session.shells)\n\(panel)") {
+            session.shells.contains { $0.command == "sleep 8; echo fixture-slow-tool-ran" && $0.id.contains("/task-") }
+        }
+        try await TestSupport.eventually(timeout: .seconds(60), diagnostic: "while running:\n\(running)\n\nafter sending:\n\(sent)\n\nnow:\n\(diagnostic())") {
+            session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "Antigravity fixture reply: during the command" }
+        }
+        // agy ended the turn early and started one by itself once the command finished: the row met no prompt between
+        // them (not ready), waited, and went; it was never paused for an edit.
+        XCTAssertNil(session.submissionFailure, diagnostic())
+        XCTAssertNil(session.queuePaused, diagnostic())
+        XCTAssertTrue(session.queuedMessages.isEmpty, diagnostic())
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "shells \(session.shells)") { session.shells.isEmpty }
+    }
+
+    /// agy 1.6.1's subagents run in the background, past the turn that launched them: Chat lists them while they run (the
+    /// transcript's launch and the screen's panel), keeps working for them, and a message sent meanwhile goes at once.
+    func testAntigravitySubagentsShowWhileTheyRun() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
+        TerminalTestSupport.send(command.map(HerdrLaunch.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "busy \(session.busy) / agents \(session.subagents.map(\.kind)) / queue \(session.queuedMessages.map(\.text)) / "
+                + "blocked \(runtime.chat.inputBlockReason(session) ?? "no") / \(session.status ?? "no status") / "
+                + "\(session.submissionFailure ?? "no failure")\n\(terminal.agentMenuScreen)"
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("? for shortcuts")
+        }
+        runtime.chat.chooseChat(true, session: session)
+        session.draft = "subagent please"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.subagents.map(\.kind) == ["research"] }
+        // The launching turn ends at once; the subagent works on, and so does the chat.
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !session.busy }
+        XCTAssertEqual(session.subagents.map(\.kind), ["research"], diagnostic())
+        XCTAssertTrue(AgentWorkingState.isWorking(session), diagnostic())
+        // agy takes a prompt while only subagents run: once the last send settled, input is ready, and it goes now, not to
+        // the queue.
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: diagnostic()) { runtime.chat.inputReady(session) }
+        XCTAssertEqual(session.subagents.map(\.kind), ["research"], diagnostic())
+        session.draft = "sent meanwhile"
+        runtime.chat.sendFromComposer(session)
+        XCTAssertTrue(session.queuedMessages.isEmpty, diagnostic())
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "Antigravity fixture reply: sent meanwhile" }
+        }
+        XCTAssertEqual(session.subagents.map(\.kind), ["research"], "Still running: \(diagnostic())")
+        // Once it goes idle agy reports it to its parent, which answers in a turn of its own.
+        try await TestSupport.eventually(timeout: .seconds(40), diagnostic: diagnostic()) {
+            session.subagents.isEmpty && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "The subagent finished." }
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !AgentWorkingState.isWorking(session) }
+    }
+
     func testRealCodexLocalEndpointThroughShippingBridgeAndTerminalComposer() async throws {
         try await shippingBridgeWalkthrough()
     }
@@ -63,10 +564,10 @@ final class ChatEndToEndTests: XCTestCase {
     /// so instead of showing nothing. Approving in Terminal finishes the turn and Chat works again.
     func testCodexApprovalWithoutHooksPointsToTerminal() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005, hooks: false)
+        defer { AppReplay.retire { restoreRuntime() } }
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(10))
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -81,7 +582,7 @@ final class ChatEndToEndTests: XCTestCase {
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil } }
         let id = workspace.activeTab!.id
         try await eventually { runtime.views[id]?.surface != nil }
         let terminal = runtime.views[id]!
@@ -116,11 +617,11 @@ final class ChatEndToEndTests: XCTestCase {
 
     private func shippingBridgeWalkthrough(codeModeApprovals: Bool = false) async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005)
+        defer { AppReplay.retire { restoreRuntime() } }
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-e2e-", delay: 0.005)
         let state = fixture.state
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(10))
         if codeModeApprovals {
             let catalog = state.appendingPathComponent("models.json")
@@ -128,11 +629,11 @@ final class ChatEndToEndTests: XCTestCase {
                 "display_name": "Dispatch fixture", "supported_reasoning_levels": [["effort": "medium", "description": "Fixture"]],
                 "shell_type": "unified_exec", "visibility": "list", "supported_in_api": true, "priority": 1,
                 "support_verbosity": false, "truncation_policy": ["mode": "bytes", "limit": 10000], "experimental_supported_tools": []]
-            try System.write(JSONSerialization.data(withJSONObject: ["models": [model]]), to: catalog)
+            try await System.write(JSONSerialization.data(withJSONObject: ["models": [model]]), to: catalog)
             let config = state.appendingPathComponent("codex-home/config.toml")
             let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes
             let setting = String(decoding: try encoder.encode(catalog.path), as: UTF8.self)
-            try System.write(Data(("model_catalog_json = " + setting + "\n" + String(decoding: try System.read(config), as: UTF8.self)).utf8), to: config)
+            try await System.write(Data(("model_catalog_json = " + setting + "\n" + String(decoding: try await System.read(config), as: UTF8.self)).utf8), to: config)
         }
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -147,7 +648,7 @@ final class ChatEndToEndTests: XCTestCase {
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat; observedTerminal = nil } }
         let id = workspace.activeTab!.id
         try await eventually { runtime.views[id]?.surface != nil }
         let terminal = runtime.views[id]!
@@ -163,7 +664,7 @@ final class ChatEndToEndTests: XCTestCase {
         key(17, "t", terminal)
         try await eventually { ["Press enter to view hooks", "enter details"].contains { self.screen(terminal).contains($0) } }
         try await eventually {
-            let config = try? String(decoding: try System.read(state.appendingPathComponent("codex-home/config.toml")), as: UTF8.self)
+            let config = try? String(decoding: try await System.read(state.appendingPathComponent("codex-home/config.toml")), as: UTF8.self)
             return (config?.components(separatedBy: "trusted_hash").count ?? 0) == 4  // codex_fixture.py EVENTS: three hooks
         }
         key(53, "\u{1b}", terminal)
@@ -232,7 +733,7 @@ final class ChatEndToEndTests: XCTestCase {
             }
             try await eventually { !session.busy }
             XCTAssertTrue(session.approvals.allSatisfy { $0.decision == .allow })
-            let hooks = try String(decoding: try System.read(state.appendingPathComponent("hooks.jsonl")), as: UTF8.self)
+            let hooks = try String(decoding: try await System.read(state.appendingPathComponent("hooks.jsonl")), as: UTF8.self)
                 .split(separator: "\n").compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
             XCTAssertEqual(hooks.filter { $0["hook_event_name"] as? String == "PermissionRequest" }.count, 2)
             passed = true
@@ -309,7 +810,7 @@ final class ChatEndToEndTests: XCTestCase {
     private func screen(_ terminal: TerminalView) -> String {
         TerminalTestSupport.screen(terminal: terminal)
     }
-    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+    private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(10), file: file, line: line,
                                          diagnostic: "Local Codex condition timed out: " + (observedTerminal.map(screen) ?? ""), condition)
     }

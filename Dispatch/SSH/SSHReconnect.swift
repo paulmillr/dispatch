@@ -1,6 +1,27 @@
+import DispatchCore
 import AppKit
 import Network
 import Observation
+
+/// A prompt ssh asks a host's login (relayed by the helper's askpass), answered in the reconnect strip.
+struct SSHAskpassRequest: Sendable, Equatable {
+    let id: UUID
+    /// ssh's prompt, as it gives it (`dev@host's password:`, a key's passphrase, a host key question).
+    let prompt: String
+    /// `SSH_ASKPASS_PROMPT`: `confirm` (yes or no), `none` (a notice, as a security key's touch); nil asks for text.
+    var hint: String? = nil
+
+    enum Kind: Sendable, Equatable { case secret, confirm, notice }
+    /// A question OpenSSH asks as text but answers yes or no (an unknown host key's `(yes/no/[fingerprint])`) is a
+    /// confirmation too: its answer is the word.
+    var kind: Kind {
+        switch hint {
+        case "confirm": .confirm
+        case "none": .notice
+        default: prompt.lowercased().contains("(yes/no") ? .confirm : .secret
+        }
+    }
+}
 
 /// Why an automatic reconnect stopped short. An unreachable host, and a login whose later steps did not finish in time
 /// (`interrupted`: a slow link), are tried again by themselves; a refusal (a password or passphrase, a changed host key,
@@ -22,15 +43,15 @@ enum SSHAutomaticFailure: LocalizedError {
     }
 
     /// Whether a recovery step after the login failed in a way another attempt may pass: a step or the whole setup ran
-    /// out of time, a setup step's transient failure (`SSHSetupFailure.transient`), or the replacement shell or its
-    /// spaces not ready in time (`SSHRecoveryIncomplete`). Never a cancellation, a permanent setup failure, a changed
-    /// host, grant or launcher.
+    /// out of time, or the replacement shell or its spaces not ready in time (`SSHRecoveryIncomplete`). Never a
+    /// cancellation, a permanent setup failure, a changed host, grant or launcher. The helper's setup says its upload
+    /// stalled (25 s, helper/bin/src/bootstrap.rs UPLOAD_STALL) or its answer timed out in these words, after its own retry.
     static func transient(_ error: Error) -> Bool {
         if error is CancellationError { return false }
         if error is SSHRecoveryIncomplete { return true }
-        if let failure = error as? SSHSetupFailure { return failure.reason == SSHSetupFailure.timedOut || SSHSetupFailure.transient(failure) }
+        if let failure = error as? SSHSetupFailure { return failure.reason == SSHSetupFailure.timedOut }
         if let failure = error as? HerdrFailure {
-            return [SSHTimeout.message, SSHCommand.timedOut, SSHCommand.stalled(SSHBootstrap.uploadStall)].contains(failure.message)
+            return [SSHTimeout.message, SSHCommand.timedOut, SSHCommand.stalled(25)].contains(failure.message)
         }
         return false
     }
@@ -51,7 +72,7 @@ final class SSHReconnectController {
         let connection: SSHConnectionID
         let host: HostID
         let shell: SSHShell
-        let scope: SSHIntegrationScope?
+        let scope: HostIntegrationScope?
         var accountUID: UInt32? = nil
         var boot: String? = nil
         let origin: UUID
@@ -65,6 +86,20 @@ final class SSHReconnectController {
         func isLogin(machine: String, uid: UInt32) -> Bool {
             guard let accountUID else { return host == .authenticated(machine, uid: uid) || host == .authenticated(machine) }
             return accountUID == uid && host == .authenticated(machine, uid: uid)
+        }
+
+        /// Whether a helper's boot ID is the one this connection was made in (docs/security.md, Reconnect): a host
+        /// that restarted since has none of the sessions a reconnect reattaches. A recipe saved without one passes.
+        func sameBoot(_ boot: String?) -> Bool {
+            guard let saved = self.boot, !saved.isEmpty else { return true }
+            return boot == saved
+        }
+
+        /// The host a restore reached is this recipe's: its login (machine and account) and its boot, refused with
+        /// a reconnect's words otherwise.
+        func verify(machine: String, uid: UInt32, boot: String?) throws {
+            guard isLogin(machine: machine, uid: uid) else { throw HerdrFailure("The authenticated host or account changed. Open a new connection.") }
+            guard sameBoot(boot) else { throw HerdrFailure("The host restarted since this connection was made. Open a new connection.") }
         }
     }
     struct State: Equatable {
@@ -82,7 +117,7 @@ final class SSHReconnectController {
         /// What the attempt is doing now, for the strip (checking the configuration, logging in, restoring spaces).
         var step: String?
     }
-    /// A prompt ssh asks a host's login through `SSHAskpassCommand`, answered in the strip.
+    /// A prompt ssh asks a host's login through the helper's askpass, answered in the strip.
     struct Prompt: Equatable {
         let request: SSHAskpassRequest
         /// The same question again after an answer: ssh refused it (a wrong password).
@@ -100,25 +135,15 @@ final class SSHReconnectController {
     }
     /// What ssh asks each host's login now.
     private(set) var prompts: [HostID: Prompt] = [:]
+    /// Where the answer to a question the helper relayed goes (`ask(_:prompt:hint:)`), by its request.
+    @ObservationIgnored private var replies: [UUID: (String?) -> Void] = [:]
     /// Each host's reconnect log, newest last (at most `logLimit` lines), kept until its connections recover.
     private(set) var logs: [HostID: [LogLine]] = [:]
     static let logLimit = 400
-    /// Hosts whose login ssh asks on its own terminal (one without SSH_ASKPASS_REQUIRE): the strip points at the log.
-    private(set) var awaitingTerminal: Set<HostID> = []
     /// Surfaces whose strip shows its host's log.
     var logShown: Set<UUID> = []
     /// Where each host's current attempt was asked from: its prompt takes the keyboard there.
     private(set) var sources: [HostID: UUID] = [:]
-    /// Hosts whose login terminal runs, so the log can type into it.
-    private(set) var loginsRunning: Set<HostID> = []
-    /// A login terminal's identity (what its ssh asks under), its host and the exact ssh executable it starts.
-    private struct Login { let host: HostID; let executable: String }
-    @ObservationIgnored private var logins: [UUID: Login] = [:]
-    @ObservationIgnored private var loginInputs: [HostID: (Data) -> Void] = [:]
-    /// Ends a login terminal (Cancel), by its identity.
-    @ObservationIgnored private var loginClosers: [UUID: () -> Void] = [:]
-    /// The login output's unfinished last line: a prompt ssh asks on its terminal ends there.
-    @ObservationIgnored private var partial: [HostID: String] = [:]
     /// The prompt last answered for a host, to tell ssh asking it again.
     @ObservationIgnored private var answered: [HostID: String] = [:]
     @ObservationIgnored private var logCount = 0
@@ -231,7 +256,7 @@ final class SSHReconnectController {
         states[id]?.error = error is CancellationError ? nil : error.localizedDescription
     }
     /// An automatic attempt never prompts and covers only lost connections; your own takes over from it.
-    func reconnect(hostID: HostID, sourceSurfaceID: UUID, scope: SSHIntegrationScope? = nil, automatic: Bool = false) {
+    func reconnect(hostID: HostID, sourceSurfaceID: UUID, scope: HostIntegrationScope? = nil, automatic: Bool = false) {
         guard operations[hostID] == nil,
               runtime?.workspace?.hosts.terminals[sourceSurfaceID]?.host == hostID else { return }
         var ids = recipes.values.filter { $0.host == hostID && (scope == nil || $0.scope == scope) }.map(\.connection)
@@ -317,11 +342,11 @@ final class SSHReconnectController {
         if recent { schedule(host, after: backoff(host)) }
         else { failures[host] = nil; schedule(host, after: .seconds(1)) }
     }
-    /// 2, 4, 8… seconds apart, at most a minute; waking or a network change tries sooner.
+    /// `ReconnectBackoff.hostReconnect` (2, 4, 8… seconds apart, at most a minute); waking or a network change tries sooner.
     private func backoff(_ host: HostID) -> Duration {
         let count = (failures[host] ?? 0) + 1
         failures[host] = count
-        return .seconds(min(60, 1 << min(count, 6)))
+        return ReconnectBackoff.hostReconnect.delay(attempt: count)
     }
     /// The Mac woke or its network changed: pending retries run now rather than after their backoff.
     func retryNow() {
@@ -384,8 +409,6 @@ final class SSHReconnectController {
         epochs[hostID] = nil
         if operations.removeValue(forKey: hostID).map({ $0.cancel() }) != nil { log(hostID, "cancelled", kind: .step) }
         endLogin(hostID)
-        // A login no attempt of this controller runs (a detached space's restore) ends with its terminal.
-        for (identity, login) in logins where login.host == hostID { loginClosers[identity]?() }
         for recipe in recipes.values where recipe.host == hostID {
             var state = states[recipe.connection] ?? State()
             state.reconnecting = false; state.attempted = true; state.error = nil; state.step = nil
@@ -433,42 +456,47 @@ final class SSHReconnectController {
         automatic = false
         losses.removeAll(); failures.removeAll(); dropped.removeAll()
         recipes.removeAll(); replacements.removeAll(); states.removeAll(); completed.removeAll(); launchingShells.removeAll(); launchingHistory.removeAll()
-        logs.removeAll(); logShown.removeAll(); sources.removeAll(); partial.removeAll(); answered.removeAll()
+        logs.removeAll(); logShown.removeAll(); sources.removeAll(); answered.removeAll()
     }
 
     // MARK: Login: prompts and log
 
-    /// The host a login terminal's ssh (`SSHAskpassRequest.tabID`) or a restored tab's (`terminal`) asks for, while it
-    /// logs in.
-    func host(asking request: SSHAskpassRequest) -> HostID? {
-        if let terminal = request.terminal {
-            guard let recipe = launchingShells[terminal], request.isFromSSH(executable: recipe.shell.executable) else { return nil }
-            return runtime?.workspace?.hosts.terminals[terminal]?.host
+    /// A question the helper relays for `host`'s Reconnect (the ssh of its authentication terminal asks through the
+    /// helper's askpass: ssh.keyboard_interactive), in the strip; nil: refused, cancelled, or the login ended.
+    func ask(_ host: HostID, prompt: String, hint: String?) async -> String? {
+        let request = SSHAskpassRequest(id: System.uuid(), prompt: prompt, hint: hint)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                replies[request.id] = { done.resume(returning: $0) }
+                show(request, host: host)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if prompts[host]?.request.id == request.id { prompts[host] = nil }
+                replies.removeValue(forKey: request.id)?(nil)
+            }
         }
-        guard let login = logins[request.tabID], request.isFromSSH(executable: login.executable) else { return nil }
-        return login.host
     }
 
-    /// ssh asks: the strip of every tab of the host shows it (`orphan` when none is open). An ssh that is no login of
-    /// this app's, or of a restored tab logging in again, is refused.
-    func ask(_ request: SSHAskpassRequest) {
-        guard let host = host(asking: request), let directory = runtime?.herdrLaunch.directory else {
-            if let directory = runtime?.herdrLaunch.directory { SSHAskpass.reply(request, directory: directory, answer: nil) }
-            return
-        }
-        if let previous = prompts[host], previous.request.id != request.id { SSHAskpass.reply(previous.request, directory: directory, answer: nil) }
+    /// The answer to `request`: to the helper that relayed it.
+    private func reply(_ request: SSHAskpassRequest, _ answer: String?) {
+        replies.removeValue(forKey: request.id)?(answer)
+    }
+
+    private func show(_ request: SSHAskpassRequest, host: HostID) {
+        if let previous = prompts[host], previous.request.id != request.id { reply(previous.request, nil) }
         // ssh asking again after an answer: the same question (a password), or a key's own retry wording.
         let retry = request.kind == .secret && answered[host] != nil
             && (answered[host] == request.prompt || request.prompt.lowercased().hasPrefix("bad passphrase"))
         prompts[host] = Prompt(request: request, retry: retry)
-        awaitingTerminal.remove(host)
         log(host, request.prompt, kind: .prompt)
     }
 
     /// The strip's answer to `host`'s prompt; nil refuses it (No to a confirmation that takes no word).
     func answer(_ host: HostID, _ value: String?) {
-        guard let prompt = prompts.removeValue(forKey: host), let directory = runtime?.herdrLaunch.directory else { return }
-        SSHAskpass.reply(prompt.request, directory: directory, answer: value)
+        guard let prompt = prompts.removeValue(forKey: host) else { return }
+        reply(prompt.request, value)
         answered[host] = value == nil ? nil : prompt.text
     }
 
@@ -482,59 +510,6 @@ final class SSHReconnectController {
     /// Shows or hides the log under `surface`'s strip.
     func toggleLog(_ surface: UUID) {
         if logShown.remove(surface) == nil { logShown.insert(surface) }
-    }
-
-    /// Types `text` and Return into `host`'s login terminal: for an ssh that asks there.
-    func type(_ host: HostID, _ text: String) {
-        loginInputs[host]?(Data((text + "\r").utf8))
-        partial[host] = nil
-        awaitingTerminal.remove(host)
-    }
-
-    func loginStarted(_ identity: UUID, host: HostID, executable: String,
-                      input: @escaping (Data) -> Void, close: @escaping () -> Void) {
-        logins[identity] = Login(host: host, executable: executable)
-        loginInputs[host] = input
-        loginClosers[identity] = close
-        loginsRunning.insert(host)
-    }
-
-    func loginEnded(_ identity: UUID) {
-        loginClosers[identity] = nil
-        guard let login = logins.removeValue(forKey: identity) else { return }
-        let host = login.host
-        if !logins.values.contains(where: { $0.host == host }) {
-            loginInputs[host] = nil
-            loginsRunning.remove(host)
-            awaitingTerminal.remove(host)
-            if let rest = partial.removeValue(forKey: host), !rest.isEmpty { log(host, rest, kind: .output) }
-        }
-    }
-
-    /// A login's terminal output, as text lines (escape sequences dropped, a carriage return starting the line again).
-    /// An unfinished line ending as a question does (`:` or `?`) is ssh asking on its terminal.
-    func loginOutput(_ host: HostID, _ bytes: Data) {
-        var line = partial[host] ?? ""
-        for character in Self.plain(String(decoding: bytes, as: UTF8.self)) {
-            switch character {
-            case "\n", "\r\n": log(host, line, kind: .output); line = ""
-            case "\r": line = ""
-            default: line.append(character)
-            }
-        }
-        partial[host] = String(line.suffix(2048))
-        let asking = line.trimmingCharacters(in: .whitespaces).last.map { $0 == ":" || $0 == "?" } == true
-        if asking, prompts[host] == nil { awaitingTerminal.insert(host) } else { awaitingTerminal.remove(host) }
-    }
-
-    /// Where the host's log stands now, for `lastOutput(_:since:)`.
-    var logMark: Int { logCount }
-
-    /// The last line a login printed after `mark` (its unfinished line included), for a failure to quote.
-    func lastOutput(_ host: HostID, since mark: Int) -> String? {
-        let rest = partial[host]?.trimmingCharacters(in: .whitespaces) ?? ""
-        if !rest.isEmpty { return rest }
-        return logs[host]?.last { $0.id > mark && $0.kind == .output }?.text.trimmingCharacters(in: .whitespaces)
     }
 
     /// What the attempt does now: on the strip of each of the host's connections, and in its log.
@@ -554,7 +529,7 @@ final class SSHReconnectController {
     }
 
     private func clearLog(_ host: HostID) {
-        logs[host] = nil; partial[host] = nil; answered[host] = nil
+        logs[host] = nil; answered[host] = nil
         let surfaces = runtime?.workspace?.hosts.terminals.filter { $0.value.host == host }.map(\.key) ?? []
         logShown.subtract(surfaces)
     }
@@ -564,247 +539,15 @@ final class SSHReconnectController {
     func orphan(for surface: UUID) -> HostID? {
         guard let workspace = runtime?.workspace, workspace.activeSurfaceID == surface else { return nil }
         let open = workspace.allSurfaceIDs
-        return Set(prompts.keys).union(awaitingTerminal).sorted { $0.rawValue < $1.rawValue }.first { host in
+        return prompts.keys.sorted { $0.rawValue < $1.rawValue }.first { host in
             !workspace.hosts.terminals.contains { $0.value.host == host && open.contains($0.key) }
         }
     }
 
     /// An attempt ended: a prompt still open is refused (its ssh has gone or goes now).
     private func endLogin(_ host: HostID) {
-        if let prompt = prompts.removeValue(forKey: host), let directory = runtime?.herdrLaunch.directory {
-            SSHAskpass.reply(prompt.request, directory: directory, answer: nil)
-        }
+        if let prompt = prompts.removeValue(forKey: host) { reply(prompt.request, nil) }
         sources[host] = nil
         answered[host] = nil
-        awaitingTerminal.remove(host)
-    }
-
-    /// Text without terminal escape sequences (CSI, OSC and two-character ones) or other control characters.
-    nonisolated static func plain(_ text: String) -> String {
-        var result = "", escape = false, sequence: Character?
-        for character in text {
-            if let kind = sequence {
-                // CSI ends at a final byte (@ to ~); OSC at BEL or ST (ESC \\, whose ESC starts a new sequence).
-                if kind == "[" ? character.asciiValue.map({ (0x40...0x7E).contains($0) }) == true : character == "\u{07}" { sequence = nil }
-                else if character == "\u{1B}" { sequence = nil; escape = true }
-                continue
-            }
-            if escape {
-                escape = false
-                if character == "[" || character == "]" { sequence = character }
-                continue
-            }
-            if character == "\u{1B}" { escape = true; continue }
-            if character == "\n" || character == "\r" || character == "\r\n" || character == "\t" { result.append(character); continue }
-            if character.unicodeScalars.allSatisfy({ $0.properties.generalCategory == .control }) { continue }
-            result.append(character)
-        }
-        return result
-    }
-}
-
-/// A reconnect's login runs in a terminal of a private helper: never a workspace tab, a space or a sheet. OpenSSH asks
-/// its prompts through `SSH_ASKPASS` (`SSHAskpass`), which the strip answers; the terminal's output goes to the host's
-/// reconnect log, whose field types into it for an ssh that asks there. No password or key material is kept in a recipe,
-/// argv or app field: an answer goes once from the strip's field to the process ssh asked. The private master is fresh
-/// each time.
-@MainActor
-enum SSHReconnectLogin {
-    /// A command in a terminal of a private helper (`--stdio`), its output in `host`'s reconnect log.
-    @MainActor final class Terminal {
-        /// The identity its processes ask under (`DISPATCH_HERDR_TAB`).
-        let identity: UUID
-        let host: HostID
-        private let session: HelperSession
-        private let client: HelperClient
-        private let node: UInt64
-        private(set) var exited = false
-        private(set) var status: Int32?
-        private(set) var failure: (any Error)?
-        private var sending: Task<Void, Never>?
-        /// Closed: by its owner when done, or by Cancel (`SSHReconnectController.cancel`).
-        private(set) var closed = false
-
-        private init(identity: UUID, host: HostID, session: HelperSession, client: HelperClient, node: UInt64) {
-            self.identity = identity; self.host = host; self.session = session; self.client = client; self.node = node
-        }
-
-        /// `logged`: its output goes to the log (a login's); a resumed login shell's does not.
-        static func start(command: String, executable: String, directory: String?, host: HostID,
-                          logged: Bool = true) async throws -> Terminal {
-            let process = Process()
-            process.executableURL = HelperApp.executable
-            guard process.executableURL != nil else { throw HerdrFailure("The bundled helper is missing.") }
-            process.arguments = ["--stdio"]
-            // Authentication starts from the account home, independently of the active workspace.
-            process.currentDirectoryURL = System.home
-            let session = try await HelperSession(process: process)
-            do {
-                let client = HelperClient(session.connection)
-                guard let backend = try await client.backends().first(where: { $0.key == "native" }) else {
-                    throw HerdrFailure("The native terminal backend is unavailable.")
-                }
-                let (opened, ready) = AsyncThrowingStream<UInt64, any Error>.makeStream()
-                _ = try await client.open(backend.route) { result in
-                    switch result {
-                    case .success(.opened(let id)): ready.yield(id); ready.finish()
-                    case .failure(let error): ready.finish(throwing: error)
-                    default: break
-                    }
-                }
-                var iterator = opened.makeAsyncIterator()
-                guard let parent = try await iterator.next() else { throw HerdrFailure("The native terminal backend closed.") }
-                let id = try AppReplay.identity(kind: "ssh.authentication", value: UUID())
-                let runtime = TerminalRuntime.shared
-                // Its own launch capability (the token askpass posts with) and the askpass program.
-                var variables = runtime.herdrLaunch.environment(for: id)
-                variables.merge(SSHAskpass.environment(directory: runtime.herdrLaunch.directory)) { _, new in new }
-                if System.testing {
-                    variables.merge(["HOME": System.home.path, "GHOSTTY_ZSH_ZDOTDIR": "/var/empty", "DISPATCH_TESTING": "1"]) { _, new in new }
-                }
-                let identity = variables["DISPATCH_HERDR_TAB"].flatMap(UUID.init(uuidString:)) ?? id
-                // ssh runs where the connection was typed (`SSHShell.directory`): its relative paths resolve as they did.
-                let node = try await client.create(.init(parent: parent, beside: nil, cwd: directory ?? System.home.path, launch: nil,
-                    command: command, environment: variables.sorted { $0.key < $1.key }.map { $0.key + "=" + $0.value }))
-                let terminal = Terminal(identity: identity, host: host, session: session, client: client, node: node)
-                runtime.hosts.reconnect.loginStarted(identity, host: host, executable: executable,
-                                                     input: { [weak terminal] bytes in terminal?.type(bytes) },
-                                                     close: { [weak terminal] in terminal?.close() })
-                _ = try await client.attach(.init(terminal: node, size: .init(columns: 120, rows: 32), takeover: false)) { [weak terminal] result in
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard let terminal, !terminal.closed else { return }
-                            switch result {
-                            case .success(.output(let output)): if logged { runtime.hosts.reconnect.loginOutput(host, output.bytes) }
-                            case .success(.exit(let exit)): terminal.status = exit.status; terminal.exited = true
-                            case .failure(let error): terminal.failure = error; terminal.exited = true
-                            default: break
-                            }
-                        }
-                    }
-                }
-                return terminal
-            } catch {
-                session.close()
-                throw error
-            }
-        }
-
-        func type(_ bytes: Data) {
-            guard !closed else { return }
-            let previous = sending, client = client, node = node
-            sending = Task {
-                await previous?.value
-                guard !Task.isCancelled else { return }
-                do { try await client.input(.init(terminal: node, bytes: bytes)) } catch {}
-            }
-        }
-
-        /// Ends the terminal's processes with the private helper.
-        func close() {
-            guard !closed else { return }
-            closed = true
-            sending?.cancel()
-            let runtime = TerminalRuntime.shared
-            runtime.hosts.reconnect.loginEnded(identity)
-            runtime.herdrLaunch.close(identity)
-            session.close()
-        }
-    }
-
-    /// `configuration`: the connection's `ssh -G`, which decides the master's keepalive (`SSHKeepalive`).
-    static func authenticate(shell: SSHShell, master: SSHMaster, host: HostID, configuration: String? = nil) async throws {
-        let arguments = interactiveArguments(shell: shell, master: master, configuration: configuration)
-        let command = ([shell.executable] + arguments).map(HerdrLaunch.quote).joined(separator: " ")
-        let mark = TerminalRuntime.shared.hosts.reconnect.logMark
-        let terminal = try await Terminal.start(command: command, executable: shell.executable,
-                                                directory: shell.workingDirectory, host: host)
-        defer { terminal.close() }
-        let controller = TerminalRuntime.shared.hosts.reconnect
-        // A login waiting for an answer has as long as it needs; one waiting for nothing gives up after two minutes.
-        var deadline = ContinuousClock.now.advanced(by: .seconds(120))
-        // `ssh -f` leaves once the master is in the background: its exit is a failure only while no master answers.
-        var exitedAt: ContinuousClock.Instant?
-        // Whether the master's control socket ever appeared: a socket that does not answer, or none at all.
-        var socket = false
-        while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
-            if terminal.closed { throw CancellationError() }
-            if controller.prompts[host] != nil || controller.awaitingTerminal.contains(host) {
-                deadline = ContinuousClock.now.advanced(by: .seconds(120))
-            }
-            if let error = terminal.failure { throw error }
-            let ready = try AppReplay.query(kind: "observe.ssh.master.ready", input: .string(master.controlPath)) {
-                .bool(FileManager.default.fileExists(atPath: master.controlPath))
-            }
-            if try AppReplay.decode(Bool.self, ready) {
-                socket = true
-                let result = try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("check"), timeout: 3)
-                if result.status == 0 { return }
-            }
-            if terminal.exited {
-                if terminal.status.map({ $0 != 0 }) ?? true { throw HerdrFailure("SSH authentication failed. Retry to log in again.") }
-                let now = ContinuousClock.now
-                if let exitedAt, exitedAt.duration(to: now) > .seconds(3) {
-                    throw HerdrFailure(notReady(socket: socket, said: controller.lastOutput(host, since: mark)))
-                }
-                if exitedAt == nil { exitedAt = now }
-            }
-            try await System.sleep(for: .milliseconds(100), "authentication")
-        }
-        throw HerdrFailure("SSH authentication timed out. Retry to authenticate again.")
-    }
-    /// Keys and the SSH agent only: an automatic reconnect never prompts. OpenSSH refusing the login
-    /// (a password or passphrase it would ask for, a changed host key) is `.refused`; the rest `.unreachable`.
-    static func authenticateSilently(shell: SSHShell, master: SSHMaster, configuration: String? = nil) async throws {
-        let arguments = silentArguments(shell: shell, master: master, configuration: configuration)
-        let result: SSHCommand.Result
-        do { result = try await SSHCommand.run(executable: shell.executable, arguments: arguments, timeout: 30, errors: true, directory: shell.workingDirectory) }
-        catch {
-            try Task.checkCancellation()
-            throw SSHAutomaticFailure.unreachable(error.localizedDescription)
-        }
-        guard result.status == 0 else {
-            let errors = String(decoding: result.errors ?? Data(), as: UTF8.self)
-            let message = errors.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) }
-            let refusals = ["permission denied", "host key verification failed", "host identification has changed",
-                            "too many authentication failures", "no more authentication methods"]
-            if refusals.contains(where: errors.lowercased().contains) {
-                throw SSHAutomaticFailure.refused(message ?? "SSH refused the login.")
-            }
-            throw SSHAutomaticFailure.unreachable(message ?? "SSH could not reach \(shell.destination).")
-        }
-        // The backgrounded master answers on its control socket once it is ready.
-        for _ in 0..<30 {
-            if try await SSHCommand.run(executable: master.executable, arguments: master.controlArguments("check"), timeout: 3).status == 0 { return }
-            try await System.sleep(for: .milliseconds(100), "master")
-        }
-        let socket = try AppReplay.decode(Bool.self, try AppReplay.query(kind: "observe.ssh.master.ready", input: .string(master.controlPath)) {
-            .bool(FileManager.default.fileExists(atPath: master.controlPath))
-        })
-        let errors = String(decoding: result.errors ?? Data(), as: UTF8.self)
-        let said = errors.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) }
-        throw SSHAutomaticFailure.unreachable(notReady(socket: socket, said: said))
-    }
-    /// Why a login whose ssh succeeded left no connection to use: the master's control socket missing (its background
-    /// process ended after logging in, or never listened) or not answering, and the last line ssh printed (a refused
-    /// forward, a proxy that closed): what the user needs to fix it, or to know a retry will do.
-    nonisolated static func notReady(socket: Bool, said: String?) -> String {
-        let reason = socket ? "its control socket did not answer" : "ssh's background connection ended or never opened its control socket"
-        let said = said.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
-        let quote = said.map { "; ssh said “" + ($0.count > 200 ? $0.prefix(200) + "…" : $0) + "”" } ?? ""
-        return "SSH logged in, but its connection did not become ready: " + reason + quote + "."
-    }
-    /// The interactive login's master: the connection's own options, whose prompts reach the strip through askpass.
-    nonisolated static func interactiveArguments(shell: SSHShell, master: SSHMaster, configuration: String?) -> [String] {
-        ["-o", "ControlMaster=yes", "-o", "ControlPersist=yes", "-S", master.controlPath,
-         "-f", "-N"] + shell.options + SSHKeepalive.options(configuration: configuration) + ["--", shell.destination]
-    }
-    /// The first value given for an option wins, so BatchMode and the rest hold over the connection's own options; the
-    /// keepalive comes after them, so the connection's own keepalive holds over it.
-    nonisolated static func silentArguments(shell: SSHShell, master: SSHMaster, configuration: String?) -> [String] {
-        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMaster=yes", "-o", "ControlPersist=yes",
-         "-S", master.controlPath, "-f", "-N"] + shell.options + SSHKeepalive.options(configuration: configuration)
-            + ["--", shell.destination]
     }
 }

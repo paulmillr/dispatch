@@ -28,13 +28,13 @@ struct ShellTabEntry: Codable, Equatable, Sendable {
 }
 
 /// The shell tabs the phone made on one plain SSH host (docs/ios.md, Plain SSH), held by its `HostSession`: each tab is
-/// a PTY channel on the host's own connection, shown in the host's one synthetic space, "Shell" (`MobileTabs.sync`).
+/// a shell on the host's ordinary route (a pane the app's helper serves, `ShellOpener`), shown in the host's one
+/// synthetic space, "Shell" (`MobileTabs.sync`).
 ///
 /// A tab's presence (`TerminalPresences`, key `Key(host, node: "shell:<uuid>")`) is opened when the tab is made and kept
-/// attached by this object for as long as the tab exists: detaching a plain shell's feed closes its channel, so the
-/// Terminal segment's own use coming and going must not end it. A tab ends with its shell (the presence's `ended`: an
-/// exit status, or a failed open) or with the connection (`connectionEnded`, every live tab `.ended(nil)`), and stays
-/// as a card with its last screen until it is closed. Nothing reopens an ended shell; New tab makes another.
+/// attached by this object for as long as the tab exists. A tab ends with its shell (the presence's `ended`: an exit
+/// status) or with the connection (`connectionEnded`, every live tab `.ended(nil)`), and stays as a card with its last
+/// screen until it is closed; closing a live tab ends its shell. Nothing reopens an ended shell; New tab makes another.
 @MainActor @Observable
 final class ShellSessions {
     enum State: Equatable, Sendable {
@@ -101,6 +101,8 @@ final class ShellSessions {
     @ObservationIgnored private var next = 1
     /// The tabs whose presence this object holds a use of.
     @ObservationIgnored private var held: Set<UUID> = []
+    /// The live tabs' shells: the opener (its connection's) and the pane.
+    @ObservationIgnored private var shells: [UUID: (opener: any ShellOpener, pane: UInt16)] = [:]
 
     init(host: UUID) { self.host = host }
 
@@ -110,29 +112,29 @@ final class ShellSessions {
     /// The presence key of a tab.
     func presenceKey(_ id: UUID) -> TerminalPresences.Key { .init(host: host, node: Self.key(for: id)) }
 
-    /// New tab: a live tab whose presence opens a shell through the current connection (`PlainShellFeed`) and stays
-    /// attached until the tab closes. Nil when the host is not plain-connected.
-    @discardableResult
-    func newTab() -> ShellTab? {
+    /// New tab: a shell opened on the current connection, its tab live and listed, its presence attached until the tab
+    /// closes. Nil when the host is not plain-connected (or stopped being so while the shell opened); a shell that does
+    /// not open throws.
+    func newTab() async throws -> ShellTab? {
         guard let opener = opener() else { return nil }
+        let pane = try await opener.open()
+        guard self.opener() != nil else { return nil }
         let id = System.uuid(for: "shell")
         let tab = ShellTab(id: id, number: next, title: nil, created: now(), lastOutput: nil, state: .live)
         next += 1
         tabs.append(tab)
-        let now = now
-        let feed = ShellTabFeed(PlainShellFeed(opener: opener), now: now) { [weak self] date in
-            Task { @MainActor in self?.noteOutput(id, at: date) }
-        }
+        let output = ShellOutput(now: now) { [weak self] date in Task { @MainActor in self?.noteOutput(id, at: date) } }
         let key = presenceKey(id)
-        let presence = presences.open(key, feed: feed)
+        let presence = presences.open(key, feed: MobilePaneFeed(route: opener.route, terminal: UInt64(pane), clipboardWrite: true) { output.note() })
         presences.retain(key)
         held.insert(id)
+        shells[id] = (opener, pane)
         watch(id, presence)
         changed?()
         return tab
     }
 
-    /// Close tab: the tab goes, and its shell with it when live (its presence closes, which closes the channel).
+    /// Close tab: the tab goes, and its shell with it when live.
     func close(_ id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
         tabs.removeAll { $0.id == id }
@@ -158,6 +160,7 @@ final class ShellSessions {
     /// ends with no status and stays as a card with its last screen. The host session reports the change.
     func connectionEnded() {
         guard tabs.contains(where: \.state.isLive) else { return }
+        shells = [:]
         for index in tabs.indices where tabs[index].state.isLive {
             tabs[index].state = .ended(nil)
             // Detached now, not when the transport notices: a view shown later starts nothing (the feed refuses a
@@ -182,15 +185,21 @@ final class ShellSessions {
         guard other !== self, other.host == host else { return }
         tabs = other.tabs + tabs
         held.formUnion(other.held)
+        shells.merge(other.shells) { mine, _ in mine }
         next = max(next, other.next)
         other.tabs = []
         other.held = []
+        other.shells = [:]
         for tab in tabs { if let presence = presences.presence(presenceKey(tab.id)) { watch(tab.id, presence) } }
     }
 
     private func release(_ id: UUID) {
         held.remove(id)
         presences.close(presenceKey(id))
+        if let shell = shells.removeValue(forKey: id) {
+            let admitted = try! AppReplay.request()
+            Task { defer { AppReplay.complete(admitted) }; await shell.opener.close(shell.pane) }
+        }
     }
 
     private func noteOutput(_ id: UUID, at date: Date) {
@@ -224,6 +233,7 @@ final class ShellSessions {
             case .exited(let status): tab.state = .ended(status)
             default: tab.state = .ended(nil)
             }
+            shells[id] = nil
         }
         guard tab != tabs[index] else { return }
         tabs[index] = tab
@@ -231,40 +241,19 @@ final class ShellSessions {
     }
 }
 
-/// A plain shell's feed as its tab sees it: everything is the `PlainShellFeed`'s, and output also dates the tab, at most
-/// every `ShellSessions.outputGranularity` (one hop to the main actor per date, none per output). Events are read only
-/// as the presence takes them, so the presence's backpressure still reaches the channel.
-final class ShellTabFeed: TerminalFeed {
-    let shell: PlainShellFeed
+/// A shell's output dating its tab, at most every `ShellSessions.outputGranularity` (one hop to the main actor per date,
+/// none per state).
+private final class ShellOutput: Sendable {
     private let now: @Sendable () -> Date
     private let output: @Sendable (Date) -> Void
     private let last = Mutex<Date?>(nil)
 
-    init(_ shell: PlainShellFeed, now: @escaping @Sendable () -> Date, output: @escaping @Sendable (Date) -> Void) {
-        self.shell = shell
+    init(now: @escaping @Sendable () -> Date, output: @escaping @Sendable (Date) -> Void) {
         self.now = now
         self.output = output
     }
 
-    var scrollback: TerminalScrollback { shell.scrollback }
-    var clipboardWrite: Bool { shell.clipboardWrite }
-
-    func attach(_ size: TerminalFeedSize) -> AsyncStream<TerminalFeedEvent> {
-        let events = Events(shell.attach(size).makeAsyncIterator())
-        return AsyncStream(unfolding: { [weak self] in
-            let event = await events.next()
-            if case .output? = event { self?.noteOutput() }
-            return event
-        })
-    }
-
-    func detach() { shell.detach() }
-    func send(_ input: Data) { shell.send(input) }
-    func resize(_ size: TerminalFeedSize) { shell.resize(size) }
-    func scroll(_ request: TerminalScrollRequest) async -> TerminalScrollResult { await shell.scroll(request) }
-    func publish(_ screen: TerminalScreen) { shell.publish(screen) }
-
-    private func noteOutput() {
+    func note() {
         let date = now()
         let due = last.withLock { last -> Bool in
             if let previous = last, date.timeIntervalSince(previous) < ShellSessions.outputGranularity { return false }
@@ -272,16 +261,5 @@ final class ShellTabFeed: TerminalFeed {
             return true
         }
         if due { output(date) }
-    }
-
-    /// The shell feed's events, read by one consumer at a time (AsyncStream's single iterator).
-    private final class Events: @unchecked Sendable {
-        private var iterator: AsyncStream<TerminalFeedEvent>.Iterator
-        init(_ iterator: AsyncStream<TerminalFeedEvent>.Iterator) { self.iterator = iterator }
-        func next() async -> TerminalFeedEvent? {
-            var iterator = self.iterator
-            defer { self.iterator = iterator }
-            return await iterator.next()
-        }
     }
 }

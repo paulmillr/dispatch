@@ -1,6 +1,7 @@
+import DispatchCore
 import Foundation
 
-/// Settings › Extra › Export: one folder that carries everything. `config` is Ghostty's syntax, so Ghostty (or
+/// Settings › General › Import & export › Export: one folder that carries everything. `config` is Ghostty's syntax, so Ghostty (or
 /// Dispatch's Ghostty import) reads it as is; `themes/` holds every scheme it names that isn't bundled with both apps;
 /// `dispatch-settings.json` is Dispatch's own settings, which Import Dispatch Settings restores exactly.
 enum SettingsExport {
@@ -43,8 +44,7 @@ enum SettingsExport {
         switch p.scrollback {
         case .automatic: break
         case .unlimited: lines.append("scrollback-limit-bytes = unlimited")
-        case .lines10k, .lines100k: lines.append("scrollback-limit-lines = \(p.scrollback.lines ?? 0)")
-        case .small, .large: lines.append("scrollback-limit-bytes = \(p.scrollback.limit(automatic: 0))")
+        case .lines10k: lines.append("scrollback-limit-lines = \(p.scrollback.lines ?? 0)")
         }
         if !p.shell.isEmpty { lines.append("command = \(p.shell)") }
         lines.append("working-directory = \(p.startingDirectory == System.home.path ? "home" : p.startingDirectory)")
@@ -65,8 +65,7 @@ enum SettingsExport {
             }
         }
         for chosen in Set([themeName(p.theme), themeName(p.lightTheme)]) where !names.contains(chosen) {
-            let url = System.resources.appendingPathComponent("ghostty/themes").appendingPathComponent(chosen)
-            if chosen.hasPrefix("dispatch"), let text = try? String(contentsOf: url, encoding: .utf8),
+            if chosen.hasPrefix("dispatch"), let text = BundledThemes.texts[chosen],
                let theme = TerminalTheme(text: text) { themes.append((chosen, theme)) }
         }
         return themes.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
@@ -91,13 +90,12 @@ enum SettingsExport {
             skip.insert("startingDirectory")
         }
         let themes = folder.appendingPathComponent(themesName, isDirectory: true)
-        let bundled = Set((try? FileManager.default.contentsOfDirectory(atPath: System.resources.appendingPathComponent("ghostty/themes").path)) ?? [])
         for name in ((try? FileManager.default.contentsOfDirectory(atPath: themes.path)) ?? []).sorted() where CustomThemes.valid(name) {
             guard !name.hasPrefix("dispatch"), let text = try? String(contentsOf: themes.appendingPathComponent(name), encoding: .utf8),
                   let theme = TerminalTheme(text: text) else { continue }
             var saved = CustomThemes.sanitized(name), note: String?
             if let mine = CustomThemes.theme(named: saved), mine.text != theme.text {
-                saved = CustomThemes.uniqueName(saved, taken: bundled)
+                saved = CustomThemes.uniqueName(saved, taken: BundledThemes.names)
                 note = "saved as “\(saved)”: your “\(name)” is kept"
                 if imported.theme == name { imported.theme = saved }
                 if imported.lightTheme == name { imported.lightTheme = saved }
@@ -118,7 +116,7 @@ enum SettingsExport {
         "shell": "runs in every new local tab",
         "autoApproveUnsafePastes": "pastes can run commands without asking",
         "allowRemoteClipboardWrites": "programs can replace your clipboard",
-        "enableKittyGraphics": "output can make Dispatch open files",
+        "enableKittyGraphics": "programs can show images in the terminal",
         "secureKeyboardEntry": "who can read your keystrokes",
         "autoGrantNewHosts": "new SSH hosts get every helper feature",
         "enableHostDetection": "whether the helper goes to SSH hosts",
@@ -136,17 +134,16 @@ enum SettingsExport {
         "cursor": "Cursor", "cursorBlink": "Blinking cursor", "lineSpacing": "Line spacing", "scrollback": "Scrollback",
         "keyGroups": "Number keys", "tabsOnly": "Vertical tabs", "hideSingleSpace": "Hide the sidebar with one space",
         "startingDirectory": "Starting folder", "shell": "Shell", "startupCommand": "Startup command", "rememberHosts": "Reopen spaces",
-        "restoreTerminalOutput": "Reopen history", "enableDiagnostics": "Diagnostics", "outputWindow": "Slow connection mode", "modelTracks": "Model sliders",
-        "sidebarStyle": "Space size", "showGitBranches": "Show git branch in spaces", "liquidGlass": "Liquid Glass",
-        "hostColors": "Host colors", "showHostColors": "Color-code remote hosts", "sidebarFollowsTerminal": "Match sidebar to terminal", "animations": "Enable animations", "textContrast": "Improve text contrast",
+        "restoreTerminalOutput": "Reopen history", "enableDiagnostics": "Diagnostics",
+        "liquidGlass": "Liquid Glass",
+        "hostColors": "Host colors", "showHostColors": "Color-code remote hosts", "animations": "Enable animations", "textContrast": "Improve text contrast",
         "colorVision": "Colorblind-friendly", "terminalOpacity": "Terminal opacity", "spaces": "Tmux & herdr sessions as spaces",
         "enableKittyGraphics": "Kitty graphics", "filesEnabled": "Files", "filesDragAndDrop": "Drag and drop",
-        "filesPreviews": "File previews", "filesLineNumbers": "Line numbers", "filesWrapLines": "Wrap lines",
-        "filesRenderMarkdown": "Render Markdown", "gitEnabled": "Git", "chatSendWhileWorking": "While the agent works",
+        "filesPreviews": "File previews", "gitEnabled": "Git", "chatSendWhileWorking": "While the agent works",
         "chatAgentStart": "Open agents in", "chatToolSteps": "Tool steps",
         "dictationEnabled": "Dictation", "dictationKey": "Dictate key", "dictationNavigation": "Navigate by voice",
         "dictationReadReplies": "Read replies aloud", "dictationWakeWords": "Wake words", "dictationEngine": "Dictation engine",
-        "whisperModel": "Whisper model", "filesShowHiddenFiles": "Show hidden files", "interfaceTypeface": "Interface font",
+        "whisperModel": "Whisper model", "interfaceTypeface": "Interface font",
         "allowRemoteClipboardWrites": "Programs can copy", "optionKeysAsAlt": "Option as Alt", "prefixSpaces": "Prefix keys",
     ]
 

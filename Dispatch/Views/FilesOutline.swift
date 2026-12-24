@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -10,6 +11,9 @@ enum FilesColumns {
     static func size(_ typography: AppTypography) -> CGFloat { typography.expanded(72) }
     /// The names' room before a narrow list gives up a column for them.
     static func nameMinimum(_ typography: AppTypography) -> CGFloat { typography.expanded(220) }
+    /// The column header's sort menu, which takes the hidden columns' place at the end (`FilesColumnHeader`): with
+    /// Size hidden, Modified's values end this far before the trailing margin, under its title.
+    static func sortMenuRoom(_ typography: AppTypography) -> CGFloat { typography.expanded(28) }
 
     /// The columns a list `width` wide shows beside the names, which keep `name` at least: Size goes first, then
     /// Modified.
@@ -49,6 +53,7 @@ struct FilesOutlineStyle: Equatable {
     var sizeWidth: CGFloat
     /// What the names keep before Size, then Modified, give way (`FilesColumns.shown`).
     var nameMinimum: CGFloat
+    var sortMenuRoom: CGFloat
     var indent: CGFloat
     var iconSize: CGFloat
 
@@ -70,6 +75,7 @@ struct FilesOutlineStyle: Equatable {
         modifiedWidth = FilesColumns.modified(typography)
         sizeWidth = FilesColumns.size(typography)
         nameMinimum = FilesColumns.nameMinimum(typography)
+        sortMenuRoom = FilesColumns.sortMenuRoom(typography)
         indent = FilesColumns.indent(typography)
         iconSize = typography.expanded(14)
     }
@@ -349,6 +355,8 @@ final class FilesOutlineView: NSOutlineView {
     static func forget(_ tab: UUID) { answeredFocus[tab] = nil }
 
     private var configuration: Configuration?
+    /// The room after Modified's values: none beside Size; with Size hidden, the margin and the header's sort menu.
+    private var modifiedTrailing: CGFloat = 0
     private weak var outline: FilesOutlineView?
     private weak var container: FilesOutlineContainer?
     private var nodes: [String: Node] = [:]
@@ -410,18 +418,39 @@ final class FilesOutlineView: NSOutlineView {
         outline.menu = menu
     }
 
-    /// Hides Size, then Modified, when the list is too narrow to keep the names readable beside them.
+    /// Hides Size, then Modified, when the list is too narrow to keep the names readable beside them, and fits the
+    /// names to the rest: AppKit leaves the outline as wide as it was when a column hides, which put Modified past the
+    /// clip's edge. With Size hidden, Modified also ends before the header's sort menu (`modifiedTrailing`).
     func fitColumns() {
         guard let outline, let style, let width = outline.enclosingScrollView?.contentSize.width, width > 0 else { return }
         let shown = FilesColumns.shown(width: width, name: style.nameMinimum, modified: style.modifiedWidth,
                                        size: style.sizeWidth)
-        for column in outline.tableColumns {
+        let trailing = shown.size ? 0 : FilesColumns.trailing + style.sortMenuRoom
+        var fixed: CGFloat = 0
+        for (index, column) in outline.tableColumns.enumerated() {
             let hidden = switch column.identifier {
             case Self.modifiedColumn: !shown.modified
             case Self.sizeColumn: !shown.size
             default: false
             }
             if column.isHidden != hidden { column.isHidden = hidden }
+            if column.identifier == Self.modifiedColumn {
+                let columnWidth = style.modifiedWidth + trailing
+                if column.width != columnWidth {
+                    column.minWidth = columnWidth; column.maxWidth = columnWidth; column.width = columnWidth
+                }
+                if modifiedTrailing != trailing {
+                    modifiedTrailing = trailing
+                    if outline.numberOfRows > 0 {
+                        outline.reloadData(forRowIndexes: IndexSet(0..<outline.numberOfRows), columnIndexes: [index])
+                    }
+                }
+            }
+            if !hidden, column.identifier != Self.nameColumn { fixed += column.width }
+        }
+        if let name = outline.tableColumns.first(where: { $0.identifier == Self.nameColumn }) {
+            let nameWidth = max(name.minWidth, width - fixed)
+            if name.width != nameWidth { name.width = nameWidth }
         }
     }
 
@@ -450,7 +479,9 @@ final class FilesOutlineView: NSOutlineView {
             for column in outline.tableColumns {
                 switch column.identifier {
                 case Self.modifiedColumn:
-                    column.minWidth = style.modifiedWidth; column.maxWidth = style.modifiedWidth; column.width = style.modifiedWidth
+                    // `fitColumns` adds the room after it while Size is hidden.
+                    let width = style.modifiedWidth + modifiedTrailing
+                    column.minWidth = width; column.maxWidth = width; column.width = width
                 case Self.sizeColumn:
                     let width = style.sizeWidth + FilesColumns.trailing
                     column.minWidth = width; column.maxWidth = width; column.width = width
@@ -746,7 +777,8 @@ final class FilesOutlineView: NSOutlineView {
             let size = tableColumn.identifier == Self.sizeColumn
             let reuse = size ? FilesValueCell.sizeReuse : FilesValueCell.modifiedReuse
             let cell = outlineView.makeView(withIdentifier: reuse, owner: nil) as? FilesValueCell ?? FilesValueCell(reuse: reuse)
-            cell.configure(size ? node.row.size : node.row.modified, style: style, trailing: size ? FilesColumns.trailing : 0)
+            cell.configure(size ? node.row.size : node.row.modified, style: style,
+                           trailing: size ? FilesColumns.trailing : modifiedTrailing)
             return cell
         default:
             return nil

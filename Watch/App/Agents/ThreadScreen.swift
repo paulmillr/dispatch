@@ -99,7 +99,6 @@ struct ThreadScreen: View {
         .onChange(of: Self.stopKey(thread)) { _, now in
             if confirmStop, now != stopFor { confirmStop = false }
         }
-        .onChange(of: question != nil || reply != nil || confirmStop || composing) { _, open in router.childSheet = open }
         .onDisappear { model.close(key) }
     }
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -31,7 +32,7 @@ def write(path, value):
 
 # An acknowledgement avoids downloading unchanged bytes; the writer's source is never removed.
 REMOTE = r'''
-import fcntl,hashlib,json,os,platform,sys,tarfile,time
+import fcntl,hashlib,json,os,platform,signal,subprocess,sys,tarfile,time
 from pathlib import Path
 root=Path(sys.argv[1]).expanduser()
 receipt=root/'.acknowledged.json'
@@ -45,12 +46,37 @@ def writing(p):
  with p.open('rb') as f:
   try:fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB);return False
   except BlockingIOError:return True
+def holders(p):
+ # The processes with the capture open: /proc where there is one (Linux), lsof otherwise (macOS).
+ if Path('/proc/self/fd').is_dir():
+  found=set()
+  for fd in Path('/proc').glob('[0-9]*/fd/*'):
+   try:
+    if os.readlink(fd)==str(p):found.add(int(fd.parent.parent.name))
+   except OSError:pass
+  return found
+ try:return {int(pid) for pid in subprocess.run(['lsof','-t','--',str(p)],capture_output=True,text=True,timeout=10).stdout.split()}
+ except (OSError,subprocess.SubprocessError,ValueError):return set()
+def command(pid):
+ try:return subprocess.run(['ps','-o','args=','-p',str(pid)],capture_output=True,text=True,timeout=10).stdout.strip()
+ except (OSError,subprocess.SubprocessError):return ''
 if sys.argv[2]=='export':
- # A helper still writing holds its capture locked; its test just closed its connection, so it ends within
- # seconds. One still running after that is copied as it is (a cut snapshot).
+ # A helper still writing holds its capture locked. Its test is over, but a host's helper may outlive it by design
+ # (a UDP server that heard its client waits for a reconnect): each helper still writing here is told to end (SIGTERM,
+ # as the local test server's leftovers are), and finishes its capture. One still running after that is copied as it
+ # is (a cut snapshot), named on stderr with what holds it: a cut capture is a helper that did not end.
+ captures=[p for p in sorted(root.glob('*.rpl.zst')) if p.is_file() and not p.is_symlink()]
+ for pid in sorted({pid for p in captures if writing(p) for pid in holders(p)}-{os.getpid()}):
+  if 'dispatch-helper' in command(pid):
+   try:os.kill(pid,signal.SIGTERM)
+   except OSError:pass
  deadline=time.monotonic()+10
- for p in sorted(root.glob('*.rpl.zst')):
-  while p.is_file() and not p.is_symlink() and writing(p) and time.monotonic()<deadline:time.sleep(0.05)
+ for p in captures:
+  while p.is_file() and writing(p) and time.monotonic()<deadline:time.sleep(0.05)
+ for p in captures:
+  if p.is_file() and writing(p):
+   held=', '.join(f'{pid} ({command(pid) or "?"})' for pid in sorted(holders(p)-{os.getpid()})) or 'an unknown process'
+   print(f'capture {p.name} is still being written by {held}: copied cut',file=sys.stderr)
  files=[p for p in sorted(root.glob('*.rpl.zst')) if p.is_file() and not p.is_symlink()]
  hashes={p.name:digest(p) for p in files}
  files=[p for p in files if acknowledged.get(p.name)!=hashes[p.name]]
@@ -87,8 +113,11 @@ def collect(command, directory, target):
             stage = Path(temporary)
             archive = stage/'capture.tar'
             with archive.open('wb') as output:
-                subprocess.run([*command,shlex.join(['python3','-c',REMOTE,directory,'export'])],
-                               stdout=output,check=True,timeout=60)
+                exported=subprocess.run([*command,shlex.join(['python3','-c',REMOTE,directory,'export'])],
+                                        stdout=output,stderr=subprocess.PIPE,text=True,check=True,timeout=60)
+            # A capture copied while its helper still wrote it: said here and kept beside the captures.
+            cut=[line for line in exported.stderr.splitlines() if line.startswith('capture ')]
+            if exported.stderr: print(exported.stderr,file=sys.stderr,end='')
             with tarfile.open(archive) as bundle:
                 members=bundle.getmembers()
                 if any(not m.isfile() or Path(m.name).name!=m.name for m in members):
@@ -114,6 +143,7 @@ def collect(command, directory, target):
                 if not destination.exists(): (stage/name).replace(destination)
             previous['files'].update(published)
             previous['platform']=manifest['platform']
+            if cut: previous.setdefault('cut',[]).extend(cut)
             write(receipt,previous)
             descriptor=os.open(target,os.O_RDONLY)
             try: os.fsync(descriptor)

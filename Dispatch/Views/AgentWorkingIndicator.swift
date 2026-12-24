@@ -1,80 +1,58 @@
+import DispatchCore
 import SwiftUI
 
-/// A snapshot of reported activity; historical reasoning never becomes live
-/// merely because a new request is waiting for the agent to acknowledge it.
+/// The agent's activity as the Mac shows it: the words every surface shares (`ChatActivity`: "thinking" while a turn
+/// runs, "working" while only subagents do, else what it waits for) and the clock beside them. Historical reasoning never
+/// becomes live merely because a new request is waiting for the agent to acknowledge it.
 @MainActor
 struct AgentWorkingState: Equatable {
+    let activity: ChatActivity
     var visible: Bool
     var waiting: Bool
     let loading: Bool
-    var fragment: String
     let started: Date?
     private let usesLocalClock: Bool
     var label: String
     var finishedAt: Date?
-    struct Detail: Identifiable, Equatable {
-        let id: String
-        let title: String
-        let text: String
+
+    /// The shared rule, read from the session without its transcript.
+    static func activity(_ session: ChatSession) -> ChatActivity {
+        // Discovering the first rollout can start a history read after Submit.
+        // Keep that submitted turn visible while its acknowledgement is loading.
+        ChatActivity(connected: session.active, turnRunning: session.busy, subagents: session.subagents.count,
+                     loading: session.loadingHistory && !session.awaitingPromptAck,
+                     question: session.waitingForAnswer || session.approvals.contains { $0.pending && $0.questions != nil },
+                     approval: session.approvals.contains(where: \.pending), stopping: session.interruptionID != nil)
     }
-    let details: [Detail]
 
     /// `visible && !loading` without reading the transcript, for views that only place or frame the activity:
     /// a new record must not re-render them.
     static func isWorking(_ session: ChatSession) -> Bool {
-        session.active && (session.busy || !session.subagents.isEmpty) && !(session.loadingHistory && !session.awaitingPromptAck)
+        let activity = activity(session)
+        return activity.visible && activity.state != .loading
     }
 
     /// `waiting`, likewise without the transcript.
     static func isWaiting(_ session: ChatSession) -> Bool {
         !(session.loadingHistory && !session.awaitingPromptAck) && (session.approvals.contains(where: \.pending)
-            || session.waitingForAnswer || (session.questions.isEmpty && session.nativePrompt != nil))
+            || session.waitingForAnswer)
     }
 
-    /// `details: false` leaves `details` empty, for views that never show them (the composer footer).
-    init(_ session: ChatSession, details includesDetails: Bool = true) {
-        // Discovering the first rollout can start a history read after Submit.
-        // Keep that submitted turn visible while its acknowledgement is loading.
-        loading = session.loadingHistory && !session.awaitingPromptAck
-        // Background subagents keep the row while the agent itself is idle.
-        visible = loading || (session.active && (session.busy || !session.subagents.isEmpty))
-        waiting = !loading && (session.approvals.contains(where: \.pending) || session.waitingForAnswer
-            || (session.questions.isEmpty && session.nativePrompt != nil))
+    init(_ session: ChatSession) {
+        activity = Self.activity(session)
+        loading = activity.state == .loading
+        visible = activity.visible
+        waiting = activity.waiting
+        label = activity.label
         let turn: ChatTurn?
         if let id = session.activeTurnID { turn = session.turns.last { $0.id == id } }
         else { turn = session.turns.last }
         let current = turn != nil && turn?.ended == nil && !session.awaitingPromptAck
-        // A record without a time starts its turn at the epoch: unknown, so count from when the session started
-        // working, as when the turn has ended but its subagents still run.
+        // A turn that has ended while its subagents still run counts from when the session started working.
         let reported = turn.flatMap { current && $0.started.timeIntervalSince1970 > 0 ? $0.started : nil }
-        started = loading ? nil : (session.submittedThinkingAt ?? reported ?? session.workingSince)
+        started = loading ? nil : ChatActivity.started(submitted: session.submittedThinkingAt, turnStarted: reported,
+                                                       workingSince: session.workingSince)
         usesLocalClock = loading || reported == nil || session.submittedThinkingAt != nil
-        let items = visible && current && !loading ? (turn?.items ?? []) : []
-        details = !includesDetails ? [] : items.lazy.filter { $0.kind == .tool }.suffix(3).map { item in
-            Detail(id: item.id, title: item.completed ? "Completed tool" : "Tool activity",
-                   text: Self.toolDescription(item).text)
-        }
-        if loading {
-            label = "loading conversation…"; fragment = ""
-        } else if waiting {
-            let question = session.waitingForAnswer || session.nativePrompt != nil || session.approvals.contains { $0.pending && $0.questions != nil }
-            label = question ? "waiting for your answer…" : "waiting for your approval…"; fragment = ""
-        } else if items.last?.kind == .reasoning {
-            label = "thinking"; fragment = ""
-        } else if let tool = items.last(where: { $0.kind == .tool && !$0.completed }) {
-            let activity = Self.toolDescription(tool)
-            label = activity.label; fragment = Self.preview(activity.text)
-        } else {
-            label = "thinking"; fragment = ""
-        }
-        // Running subagents name the activity while the agent waits on them (its Agent tool) or is idle; the
-        // footer's agents badge counts them.
-        let agentTool = items.last { $0.kind == .tool && !$0.completed }.map { ["Agent", "Task"].contains($0.title) } ?? false
-        if !loading, !waiting, !session.subagents.isEmpty, agentTool || !session.busy {
-            label = "waiting on agents"
-            var seen = Set<String>()
-            fragment = session.subagents.map(\.kind).filter { seen.insert($0).inserted }.joined(separator: ", ")
-        }
     }
 
     func finished(at date: Date, label: String, receivedAt: Date = .now) -> Self {
@@ -84,46 +62,6 @@ struct AgentWorkingState: Equatable {
         // A local start must also finish on the local clock, as must an end without a time.
         value.finishedAt = usesLocalClock || date.timeIntervalSince1970 <= 0 ? receivedAt : date
         return value
-    }
-
-    private static func preview(_ text: String) -> String {
-        TextRendering.visible(TextRendering.prefix(text, scalars: 180).text)
-            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    /// By `presentationID`, which changes with the item: each record rebuilds the state in every footer variant.
-    private static var toolDescriptions: [UUID: (label: String, text: String)] = [:]
-
-    private static func toolDescription(_ item: ChatItem) -> (label: String, text: String) {
-        if let cached = toolDescriptions[item.presentationID] { return cached }
-        if toolDescriptions.count >= 256 { toolDescriptions.removeAll(keepingCapacity: true) }
-        let description = describeTool(item)
-        toolDescriptions[item.presentationID] = description
-        return description
-    }
-
-    private static func describeTool(_ item: ChatItem) -> (label: String, text: String) {
-        // Status updates must not format full tool outputs or parse huge payloads.
-        let value = item.text.utf8.count <= 32_768 ? ToolPresentation.json(item.text) : nil
-        let object = value as? [String: Any]
-        let command = ToolPresentation.command(object?["cmd"] ?? object?["command"] ?? value)
-        let name = item.title.components(separatedBy: ".").last?.lowercased() ?? ""
-        let rawShell = ["shell", "bash", "exec_command", "shell_command"].contains(name) && object == nil
-        if let command = command ?? (rawShell ? item.text : nil) {
-            let directory = object?["workdir"] as? String ?? object?["cwd"] as? String ?? item.directory
-            let shown = TextRendering.visible(TextRendering.prefix(
-                ToolCommandWords.droppingRedundantCd(command, directory: directory) ?? command, scalars: 8_192).text)
-            let executable = String(shown.drop(while: { $0.isWhitespace }).prefix(while: { !$0.isWhitespace }))
-            let base = (executable as NSString).lastPathComponent
-            let label = ["rg", "grep", "find"].contains(base) ? "searching"
-                : (["cat", "head", "tail", "sed"].contains(base) ? "reading" : "running")
-            return (label, shown)
-        }
-        let target = object?["file_path"] as? String ?? object?["path"] as? String
-            ?? object?["query"] as? String ?? object?["description"] as? String
-        let label = ["read", "read_file"].contains(name) ? "reading" : (["search", "web_search"].contains(name) ? "searching" : "working")
-        return (label, TextRendering.visible(TextRendering.prefix(
-            target ?? (item.title.isEmpty ? "Tool activity" : item.title), scalars: 8_192).text))
     }
 }
 
@@ -214,7 +152,8 @@ struct AgentWorkingAnimation: View {
         let state = presentation ?? AgentWorkingState(session)
         // A summary can arrive late or not at all. The activity indicator must
         // still animate throughout an acknowledged/submitted active turn.
-        let thinking = state.visible && !state.waiting
+        // The words move while the agent works on its own or the conversation loads; never once it has finished.
+        let thinking = state.visible && (state.activity.running || state.loading)
         #if DISPATCH_BENCHMARK
         let benchmarkPaused = HostScalingAnimationProbe.paused
         #else
@@ -236,7 +175,7 @@ struct AgentWorkingAnimation: View {
                     .overlay {
                         if moving { ChatComposerShimmer(label: state.label, breathing: theme.muted).accessibilityHidden(true) }
                     }
-                if !state.waiting && !state.loading {
+                if !state.waiting && !state.loading && state.activity.state != .stopping {
                     if visible && session.showChat && state.visible {
                         // A tick a hair after each whole second of the clock, as its text changes (the seconds are
                         // truncated); the start lies in the past, so the first tick is now.
@@ -246,15 +185,6 @@ struct AgentWorkingAnimation: View {
                     } else {
                         clock(state, now: state.visible ? .now : finishedClock)
                     }
-                }
-                if !state.fragment.isEmpty {
-                    Text("·").foregroundStyle(theme.muted.opacity(0.55))
-                    HStack(spacing: 2) {
-                        Text(state.fragment)
-                            .font(theme.typography.italic(offset: -2)).lineLimit(1)
-                    }
-                    .foregroundStyle(theme.muted.opacity(0.85))
-                    .accessibilityElement(children: .ignore).accessibilityLabel(state.fragment)
                 }
                 Spacer(minLength: 0)
             }.frame(minHeight: 20)

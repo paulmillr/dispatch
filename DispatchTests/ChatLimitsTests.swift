@@ -2,7 +2,7 @@ import XCTest
 @testable import DispatchApp
 
 /// An agent's limits are read only after consent for that agent, as a popover opens, at most once a minute.
-@MainActor final class ChatLimitsTests: XCTestCase {
+@MainActor final class ChatLimitsTests: RecordedCase {
     private var time = Date(timeIntervalSince1970: 1_794_000_000)
     private var reads = 0
     private let window = ChatLimitWindow(name: "seven_day", used: 18, resets_at: 1_794_866_400)
@@ -77,6 +77,7 @@ import XCTest
     func testOnlyAgentsThatReportLimitsHaveWording() {
         XCTAssertEqual(ChatLimitsWording.of("claude")?.agent, "Claude Code")
         XCTAssertEqual(ChatLimitsWording.of("codex")?.plan, "Your ChatGPT plan")
+        XCTAssertEqual(ChatLimitsWording.of("agy")?.agent, "Antigravity")
         XCTAssertNil(ChatLimitsWording.of("pi"))
     }
 
@@ -102,6 +103,20 @@ import XCTest
         XCTAssertEqual(title("window_1440"), "1-day")
         XCTAssertEqual(title("window_120"), "2-hour")
         XCTAssertEqual(title("window_45"), "45-minute")
+        XCTAssertEqual(title("monthly"), "monthly", "a length the agent names but does not state keeps its name")
+    }
+
+    /// Antigravity's groups: each window says its group, two groups' windows of one length stay apart, and a group not
+    /// used yet tells no reset.
+    func testAGroupsWindowsSayTheirGroup() {
+        let gemini = ChatLimitWindow(name: "seven_day", used: 79, resets_at: time.timeIntervalSince1970 + 86_400, group: "Gemini")
+        let others = ChatLimitWindow(name: "seven_day", used: 0, resets_at: 0, group: "Third-party")
+        XCTAssertEqual(gemini.title, "Gemini weekly")
+        XCTAssertEqual(ChatLimitWindow(name: "five_hour", used: 0, resets_at: 0, group: "Gemini").title, "Gemini 5-hour")
+        XCTAssertNotEqual(gemini.id, others.id)
+        XCTAssertTrue(gemini.resetKnown)
+        XCTAssertFalse(others.resetKnown)
+        XCTAssertEqual(window.id, "/" + window.name)
     }
 
     func testResetTimes() {

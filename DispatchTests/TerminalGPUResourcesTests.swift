@@ -8,7 +8,7 @@ import XCTest
 /// A hidden terminal gives back its GPU memory (HiddenResources) and draws the same frame when shown again; every
 /// terminal on a device shares the shader library and pipelines.
 @MainActor
-final class TerminalGPUResourcesTests: XCTestCase {
+final class TerminalGPUResourcesTests: RecordedCase {
     private let (width, height) = (480, 320)
 
     /// A session whose layer has a size (the layer's display() draws into its swap chain, as when hosted).
@@ -48,7 +48,7 @@ final class TerminalGPUResourcesTests: XCTestCase {
         XCTAssertTrue(session.locked { session.surface.bindingAction(Array("search:needle".utf8)) })
         _ = try pixels(session)
         XCTAssertEqual(session.locked { session.surface.searchHighlights.matches.count }, 1)
-        try await Task.sleep(for: .milliseconds(50)) // Past the search refresh interval.
+        try await TestSupport.pause(for: .milliseconds(50)) // Past the search refresh interval.
 
         feed("\u{1b}[?2026hneedle", to: session)
         // A separate snapshot consumes the terminal's changed rows. The session now relies on
@@ -89,12 +89,12 @@ final class TerminalGPUResourcesTests: XCTestCase {
         _ = try pixels(session)
         feed("\u{1b}[?2026h", to: session)
         session.pump()
-        try await Task.sleep(for: .milliseconds(650))
+        try await TestSupport.pause(for: .milliseconds(650))
         feed("\u{1b}[?2026l", to: session)
         _ = try pixels(session)
         feed("\u{1b}[?2026h", to: session)
         _ = try pixels(session)
-        try await Task.sleep(for: .milliseconds(500))
+        try await TestSupport.pause(for: .milliseconds(500))
         XCTAssertNotNil(session.locked { session.surface.terminal.synchronizedOutputID }, "The previous hold's timeout must not end the new frame")
     }
 

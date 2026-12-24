@@ -1,7 +1,7 @@
 import XCTest
 
 /// Settings (G1 to G5) driven as a user does: each pushed screen opens from its row, a choice there shows on the row
-/// when coming back, and the theme recolours the app at once. The choices are put back at the end.
+/// when coming back, and the colour scheme recolours the app at once. The choices are put back at the end.
 @MainActor
 final class SettingsUITests: XCTestCase {
     override func setUp() {
@@ -11,7 +11,6 @@ final class SettingsUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = ["DISPATCH_MOBILE_SCRIPTED": "1"]
-        app.launchArguments = ["-appearance", "dark"]
         app.launch()
         return app
     }
@@ -34,10 +33,12 @@ final class SettingsUITests: XCTestCase {
 
     /// An earlier run that stopped half way left its choices: back to the defaults first.
     private func reset(_ app: XCUIApplication) {
-        if app.buttons["Theme, Nautical"].waitForExistence(timeout: 2) {
-            tap(app.buttons["Theme, Nautical"])
-            tap(app.buttons["Automatic"])
-            back(app, from: "Theme")
+        // Not a launch argument, which would win over the choice made below.
+        tap(app.segmentedControls.buttons["Dark"].firstMatch)
+        if app.buttons["Color scheme, Ice"].waitForExistence(timeout: 2) {
+            tap(app.buttons["Color scheme, Ice"])
+            tap(app.collectionViews.buttons["Dispatch"].firstMatch)
+            back(app, from: "Color scheme")
         }
         if app.buttons["Font, Fira Code"].exists {
             tap(app.buttons["Font, Fira Code"])
@@ -63,18 +64,25 @@ final class SettingsUITests: XCTestCase {
         back(app, from: "Terminal font")
         XCTAssertTrue(app.buttons["Font, Fira Code"].waitForExistence(timeout: 5))
 
-        tap(app.buttons["Theme, Automatic"])
-        tap(app.buttons["Nautical"])
-        back(app, from: "Theme")
-        XCTAssertTrue(app.buttons["Theme, Nautical"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Light"].isEnabled, "Nautical brings its scheme: Appearance waits for Automatic")
-        // The live switch, for a look at the recoloured sheet (the trait reaches SwiftUI's catalog colours).
-        let shot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("build/mockup-review/live-nautical.png")
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: shot)
+        // The app takes the scheme's colours with Settings open (`SchemeColors`): the screens stay where they are.
+        tap(app.buttons["Color scheme, Dispatch"])
+        tap(app.collectionViews.buttons["Ice"].firstMatch)
+        XCTAssertTrue(app.collectionViews.buttons["Ice"].firstMatch.isSelected)
+        // The light side's own, offered at once: the app turns light in it, and back.
+        XCTAssertFalse(app.buttons["Use Dark Now"].exists)
+        tap(app.segmentedControls.buttons["Light"].firstMatch)
+        XCTAssertTrue(app.collectionViews.buttons["Dispatch"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.collectionViews.buttons["Ice"].firstMatch.exists, "a dark scheme")
+        tap(app.buttons["Use Light Now"])
+        XCTAssertTrue(app.buttons["Use Light Now"].waitForNonExistence(timeout: 5))
+        tap(app.segmentedControls.buttons["Dark"].firstMatch)
+        tap(app.buttons["Use Dark Now"])
+        XCTAssertTrue(app.buttons["Use Dark Now"].waitForNonExistence(timeout: 5))
+        back(app, from: "Color scheme")
+        XCTAssertTrue(app.buttons["Color scheme, Ice"].waitForExistence(timeout: 5))
 
-        reveal(app.buttons["Notifications, Sound, text"], in: app)
-        tap(app.buttons["Notifications, Sound, text"])
+        reveal(app.buttons["Notifications, Sound"], in: app)
+        tap(app.buttons["Notifications, Sound"])
         XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 5))
         // The screen asks iOS for permission (the first run only): allow it.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
@@ -83,22 +91,22 @@ final class SettingsUITests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 5))
         text.switches.firstMatch.tap()
         back(app, from: "Notifications")
-        XCTAssertTrue(app.buttons["Notifications, Sound"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Notifications, Sound, text"].waitForExistence(timeout: 5))
 
         // Put everything back for the next run.
-        reveal(app.buttons["Notifications, Sound"], in: app)
-        tap(app.buttons["Notifications, Sound"])
+        reveal(app.buttons["Notifications, Sound, text"], in: app)
+        tap(app.buttons["Notifications, Sound, text"])
         app.switches["Show message text"].switches.firstMatch.tap()
         back(app, from: "Notifications")
         app.swipeDown()
         app.swipeDown()
-        tap(app.buttons["Theme, Nautical"])
-        tap(app.buttons["Automatic"])
-        back(app, from: "Theme")
+        tap(app.buttons["Color scheme, Ice"])
+        tap(app.collectionViews.buttons["Dispatch"].firstMatch)
+        back(app, from: "Color scheme")
         tap(app.buttons["Font, Fira Code"])
         tap(app.buttons["Source Code Pro"])
         back(app, from: "Terminal font")
-        XCTAssertTrue(app.buttons["Theme, Automatic"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Color scheme, Dispatch"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Font, Source Code Pro"].exists)
         tap(app.navigationBars["Settings"].buttons["Done"])
     }

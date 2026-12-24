@@ -1,4 +1,5 @@
 import AppKit
+import DispatchCore
 import IOKit.ps
 import Observation
 
@@ -34,19 +35,26 @@ enum MotionRate {
         return CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
     }
 
+    /// Shared power & pacing budget for this Mac now (Low Power Mode, battery vs adapter, active app).
+    static var budget: PowerBudget {
+        observe()
+        return PowerBudget(PowerCondition(
+            isLowPowerMode: state.lowPower,
+            onBattery: !onAdapter,
+            isConstrainedNetwork: false,
+            isAppActive: NSApp?.isActive != false
+        ))
+    }
+
     /// Frames a second for a terminal's output alone (a program printing, a spinner, an agent's status line), 0 for
     /// the display's own: on the adapter while Dispatch is in front every frame, otherwise (on battery, behind another
     /// app, in Low Power Mode) 30, since each frame draws the whole grid on the GPU and composites it again. Input and
     /// what answers it within a quarter second still draw at the display's rate (`FrameDemand`). Follows `limit`, so
     /// `changed` covers it.
-    static var terminalOutput: Int { limit == .max ? 0 : 30 }
+    static var terminalOutput: Int { budget.terminalOutputFrameCap }
 
     /// The policy's ceiling now, before the screen's own and a loop's cap.
-    static var limit: Int {
-        if lowPower { return 30 }
-        if !onAdapter || NSApp?.isActive == false { return 60 }
-        return Int.max
-    }
+    static var limit: Int { budget.motionFrameLimit }
 
     /// Whether the Mac draws from an adapter now, watched from the first ask (also this Mac's stats cadence,
     /// StatisticsCadence.viewed).
@@ -65,7 +73,7 @@ enum MotionRate {
     /// halo's lap, the radar's sweep and echoes, a connecting tab's pulse. Low Power Mode stills them where Reduce Motion
     /// does (a steady accent edge, the resting beam, a steady ring), and keeps the motion that says an agent works (the
     /// ◆'s breath and its orbit, at 30 frames a second); one-off transitions stay.
-    static var decorates: Bool { !lowPower }
+    static var decorates: Bool { budget.allowsDecorativeMotion }
 
     /// Tests: Low Power Mode as given, nil for the Mac's own.
     static func pin(lowPower: Bool?) {

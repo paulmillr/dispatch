@@ -5,7 +5,7 @@ import XCTest
 
 /// The iPhone's typed reveal as drawn (`MobileChatMarkdownView` with a `ChatTypingReveal`, its text renderer): frames
 /// stepped by hand and rendered, the caret found by its colour.
-@MainActor final class ChatTypingRenderTests: XCTestCase {
+@MainActor final class ChatTypingRenderTests: RecordedCase {
     private static let reply = "Typing one word at a time across the bubble, so that it wraps onto a second line and then a third one here."
 
     private struct Pixels {
@@ -370,6 +370,121 @@ import XCTest
 
         host.rootView = AnyView(thread(above: 2000))
         try await TestSupport.eventually { !reveal.mounted && !store.running }
+    }
+
+    func testSheetsPauseOnlyTheCoveredReaderAndResumeAtTheSafePrefix() async throws {
+        let previous = ChatTypingReveals.enabled
+        ChatTypingReveals.enabled = true
+        defer { ChatTypingReveals.enabled = previous }
+        let store = ChatTypingReveals()
+        defer { store.reset() }
+        store.now = { 5 }
+        store.began("row")
+        func reader(_ text: String, covered: Bool) -> some View {
+            MobileTypedMarkdown(text: text, rowID: "row", reveals: store, live: true, ended: false)
+                .coversLoops(covered)
+                .environment(\.reduceMotionOverride, false)
+        }
+        let found = await TestSupport.windowScene()
+        let scene = try XCTUnwrap(found)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: reader(Self.reply, covered: false))
+        let other = UIHostingController(rootView: reader(Self.reply, covered: false))
+        let second = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        second.rootViewController = other
+        window.isHidden = false
+        second.isHidden = false
+        defer { window.isHidden = true; second.isHidden = true }
+        func types(in view: UIView) -> Bool {
+            view is ChatTypingParagraph.ParagraphView || view.subviews.contains { types(in: $0) }
+        }
+        try await TestSupport.eventually { store.running && types(in: window) && types(in: second) }
+        let reveal = try XCTUnwrap(store.reveal("row", text: Self.reply, live: true, ended: false, reduceMotion: false))
+        host.rootView = reader(Self.reply, covered: true)
+        try await TestSupport.eventually { !types(in: window) && types(in: second) && reveal.mounted && store.running }
+        other.rootView = reader(Self.reply, covered: true)
+        try await TestSupport.eventually { !reveal.mounted && !store.running }
+        let more = Self.reply + " Next **unfinished"
+        host.rootView = reader(more, covered: true)
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(store.running)
+        host.rootView = reader(more, covered: false)
+        try await TestSupport.eventually { store.running }
+        let resumed = try XCTUnwrap(store.reveal("row", text: more, live: true, ended: false, reduceMotion: false))
+        XCTAssertEqual(resumed.layout.source, Self.reply + " Next ")
+        XCTAssertEqual(resumed.current.shown, resumed.layout.total)
+    }
+
+    func testLowPowerBatchesLargeCodeAndTablesOnly() async throws {
+        let previous = ChatTypingReveals.enabled
+        ChatTypingReveals.enabled = true
+        MotionRate.pin(lowPower: true)
+        defer { ChatTypingReveals.enabled = previous; MotionRate.pin(lowPower: nil) }
+        let code = "```swift\n" + String(repeating: "let x = 1\n", count: 15)
+        let table = "| A | B |\n|---|---|\n" + String(repeating: "| 1 | 2 |\n", count: 15)
+        for text in [code, table] {
+            XCTAssertTrue(MobileTypedMarkdown.batches(ChatTypingLayout(text, ended: false)))
+        }
+        for text in [Self.reply, "```swift\nlet x = 1\n", "| A | B |\n|---|---|\n| 1 | 2 |\n"] {
+            XCTAssertFalse(MobileTypedMarkdown.batches(ChatTypingLayout(text, ended: false)))
+        }
+        let store = ChatTypingReveals()
+        store.now = { 5 }
+        store.began("row")
+        defer { store.reset() }
+        func row(_ text: String, ended: Bool = false) -> some View {
+            MobileTypedMarkdown(text: text, rowID: "row", reveals: store, live: true, ended: ended)
+                .environment(\.reduceMotionOverride, false)
+        }
+        let found = await TestSupport.windowScene()
+        let window = UIWindow(windowScene: try XCTUnwrap(found))
+        let host = UIHostingController(rootView: row("```swift\nlet x = 1\n"))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await TestSupport.eventually { store.running }
+        host.rootView = row(code)
+        try await TestSupport.eventually { !store.running }
+        MotionRate.pin(lowPower: false)
+        try await TestSupport.eventually { store.running }
+        MotionRate.pin(lowPower: true)
+        try await TestSupport.eventually { !store.running }
+        host.rootView = row(code + "```\n\nDone.", ended: true)
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(store.running)
+    }
+
+    func testParagraphReusesOnlyItsReturnedPixelWidth() {
+        let text = Self.reply + " Café ☕️ 👩‍👩‍👧 a long word near a line break."
+        let reveal = ChatTypingReveal(id: "row", text: text, ended: false, fromStart: false, at: 0)
+        let view = ChatTypingParagraph.ParagraphView()
+        defer { view.detach() }
+        var environment = EnvironmentValues()
+        for scale: CGFloat in [2, 3] {
+            environment.displayScale = scale
+            for size: DynamicTypeSize in [.large, .accessibility2] {
+                environment.dynamicTypeSize = size
+                environment.font = .body
+                view.configure(text: AttributedString(text), environment: environment, reveal: reveal, block: 0)
+                XCTAssertEqual(view.drawingCount, 0)
+                let first = view.size(fitting: 205.8)
+                XCTAssertEqual(first.width, 206)
+                XCTAssertEqual(view.size(fitting: first.width), first)
+                XCTAssertEqual(view.drawingCount, 1)
+                let second = view.size(fitting: 205.75)
+                XCTAssertEqual(view.drawingCount, 2, "a different fractional width needs its own layout")
+                XCTAssertEqual(view.size(fitting: second.width), second, "reuse the most recent line breaks")
+                XCTAssertEqual(view.drawingCount, 2)
+                let narrow = view.size(fitting: 90)
+                XCTAssertGreaterThan(narrow.height, first.height)
+                XCTAssertEqual(view.drawingCount, 3)
+                _ = view.size(fitting: first.width)
+                XCTAssertEqual(view.drawingCount, 4, "a later resize to the same pixel width is a fresh proposal")
+            }
+        }
+        XCTAssertFalse(ChatTypingParagraph.supports(AttributedString("Hello שלום"), direction: .leftToRight))
+        XCTAssertFalse(ChatTypingParagraph.supports(AttributedString(text), direction: .rightToLeft))
     }
 
     /// Through the thread's own view (`MobileTypedMarkdown`): shown, the reveal's clock runs; more text after a long

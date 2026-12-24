@@ -1,0 +1,102 @@
+in startup 23
+%begin 1792657719 267 0
+in startup 21
+%end 1792657719 267 0
+out snapshot 176
+list-windows -F "#{window_id}|#{window_active}|#{pane_id}|#{window_raw_flags}|#{automatic-rename}|#{window_layout}|#{window_visible_layout}|#{s/[\001-\037\177]/ /:window_name}"
+in snapshot 14
+%window-add @0
+in snapshot 17
+%sessions-changed
+in snapshot 26
+%session-changed $0 prefix
+in snapshot 23
+%begin 1792657719 286 1
+in snapshot 49
+@0|1|%0|*|1|b25d,80x24,0,0,0|b25d,80x24,0,0,0|cat
+in snapshot 21
+%end 1792657719 286 1
+out snapshot 231
+list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_active}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177|]/ /:pane_current_command}|#{s/[\001-\037\177|]/ /:pane_current_path}|#{s/[\001-\037\177]/ /:pane_title}"
+in snapshot 23
+%begin 1792657719 287 1
+in snapshot 36
+%0|80|24|1|/dev/pts/27|cat|/|fixture
+in snapshot 21
+%end 1792657719 287 1
+out snapshot 95
+display-message -p "#{session_id}|#{window_id}|#{pane_id}|#{s/[\001-\037\177]/ /:session_name}"
+in snapshot 23
+%begin 1792657719 288 1
+in snapshot 15
+$0|@0|%0|prefix
+in snapshot 21
+%end 1792657719 288 1
+out snapshot 100
+list-clients -F "#{client_width}|#{client_height}|#{session_id}|#{s/[\001-\037\177]/ /:client_name}"
+in snapshot 23
+%begin 1792657719 289 1
+in snapshot 21
+80||$0|client-3281424
+in snapshot 21
+%end 1792657719 289 1
+out prefix 23
+show-options -gv prefix
+in prefix 23
+%begin 1792657719 290 1
+in prefix 3
+C-a
+in prefix 21
+%end 1792657719 290 1
+out prefix 28
+show-options -gv repeat-time
+in prefix 23
+%begin 1792657719 291 1
+in prefix 3
+777
+in prefix 21
+%end 1792657719 291 1
+out prefix 19
+list-keys -T prefix
+in prefix 23
+%begin 1792657719 292 1
+in prefix 72
+bind-key    -T prefix x     display-message -p "prefix marker ; literal"
+in prefix 44
+bind-key -r -T prefix Right resize-pane -R 2
+in prefix 21
+%end 1792657719 292 1
+out error 23
+show-options -gv prefix
+in error 23
+%begin 1792657719 295 1
+in error 3
+C-a
+in error 21
+%end 1792657719 295 1
+out error 28
+show-options -gv repeat-time
+in error 23
+%begin 1792657719 296 1
+in error 3
+777
+in error 21
+%end 1792657719 296 1
+out error 19
+list-keys -T prefix
+in error 23
+%begin 1792657719 297 1
+in error 26
+table prefix doesn't exist
+in error 23
+%error 1792657719 297 1
+out end 20
+kill-session -t "$0"
+in end 23
+%begin 1792657719 298 1
+in end 21
+%end 1792657719 298 1
+in end 17
+%sessions-changed
+in end 5
+%exit

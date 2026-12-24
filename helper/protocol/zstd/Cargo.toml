@@ -1,0 +1,10 @@
+[package]
+name = "dispatch-protocol-zstd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+# Dispatch's vendored zstd (Vendor/Zstd) built and called: the one binding sync (datagram bodies) and term (scrollback
+# blocks) share.
+[dependencies]

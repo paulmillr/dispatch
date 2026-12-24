@@ -1,30 +1,73 @@
+# The helper and its crates (upstream's helper/ workspace): `cargo build` here builds the helper (bin); the tools beside
+# it (replay, captures, ...) build when named. helper/linked (the iPhone's static library, its own release profile),
+# helper/ssh (ssh.open's in-process transport over the app's Swift SSH engine) and the oracles/recorders under the crates are workspaces of their own.
 [workspace]
-members = ["core", "bin", "harnesses/*", "multiplexers/*", "plugins/*"]
+members = ["bin", "captures", "chat-core", "files-native", "interop", "isolation", "multiplexers", "plugins/*", "predict", "protocol/codegen", "protocol/derive",
+           "protocol/json", "protocol/messages", "protocol/sha256", "protocol/ssp", "protocol/state", "protocol/swift/conformance", "protocol/zstd", "replay",
+           "term", "udp"]
+exclude = ["ssh"]
+default-members = ["bin"]
 resolver = "3"
 
-# Archives and `./build.sh --release`: the bundled helpers are most of the download. Fat LTO with one
-# unit and opt-level "s" (one LLVM thread per target, ~2x the thin-LTO build time) is ~30% smaller
-# than thin LTO at O3, with latency, throughput and CPU within noise (terminals bench, Linux arm64);
-# "z" was ~43% smaller but ~20% slower.
+[profile.dev]
+lto = "off"
+debug = "line-tables-only"
+
+# Keep hot leaf crates optimized in dev builds without paying O2 compile times on the 95k-LOC helper or 53k-LOC messages.
+[profile.dev.package.dispatch-protocol-json]
+opt-level = 2
+[profile.dev.package.dispatch-protocol-sha256]
+opt-level = 2
+[profile.dev.package.dispatch-protocol-ssp]
+opt-level = 2
+[profile.dev.package.dispatch-protocol-term]
+opt-level = 2
+
+# Archives and `./build.sh --release`: the bundled helpers are most of the download. Thin LTO with 16 units
+# and opt-level "s" is ~3.5x faster than fat LTO with cgu=1, produces a ~6% smaller gzipped helper (4.04 MB
+# vs 4.30 MB), and is bit-for-bit deterministic across job counts at a fixed source path.
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 opt-level = "s"
 strip = true
 panic = "abort"
 
-# Everyday Xcode builds (scripts/build-ssh-helper.py): incremental, so an edit rebuilds in seconds.
 [profile.local]
 inherits = "release"
-lto = false
+lto = "off"
 codegen-units = 256
 incremental = true
 opt-level = 2
 
-# json is pure Rust now (yyjson used to be built -O2 even in dev); keeps json-heavy tests fast.
-[profile.dev.package.dispatch-helper-core]
+# Live tests publish the helper as an executable. Keep DWARF available in a sidecar
+# instead of reading, hashing and syncing it with each freshly published image.
+[profile.test]
+lto = "off"
+debug = "line-tables-only"
+split-debuginfo = "packed"
+
+# Preserve the capture crate's optimized test code under the shared owner.
+[profile.test.package.dispatch-protocol-captures]
 opt-level = 2
 
-# The capture tool (bin/src/capture.rs) scans whole corpora: unoptimized, grep took 6x as long.
-[profile.dev.package.dispatch-helper]
+# Each crate's own test build was optimized when it was a workspace of its own: json-heavy and corpus tests.
+[profile.test.package.dispatch-protocol-chat]
 opt-level = 2
+[profile.test.package.dispatch-protocol-files]
+opt-level = 2
+[profile.test.package.dispatch-protocol-interop]
+opt-level = 2
+[profile.test.package.dispatch-protocol-mux]
+opt-level = 2
+[profile.test.package.dispatch-protocol-predict]
+opt-level = 2
+[profile.test.package.dispatch-protocol-ssp]
+opt-level = 2
+[profile.test.package.dispatch-protocol-state]
+opt-level = 2
+[profile.test.package.dispatch-protocol-term]
+opt-level = 2
+
+[profile.bench]
+debug = false

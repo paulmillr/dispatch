@@ -1,7 +1,7 @@
 import SSHEngine
 import XCTest
 
-/// Direct public key logins (docs/ios.md, Transport): the signed request without the query, pipelined right behind
+/// Direct public key logins (docs/ios.md, Connection): the signed request without the query, pipelined right behind
 /// SERVICE_REQUEST as the connection's first request; the `.directAnswer` timer from when the request left; the
 /// connection's end while it is pending; and the server orders of `Core/tests/hostile.rs`.
 final class DirectPublicKeyTests: XCTestCase {

@@ -46,10 +46,17 @@ private let gridAgents: [GridAgent] = [
 
 /// I9: four agents in the Grid layout beside the sidebar.
 struct PadGridScreen: View {
+    /// Beside the rail with names instead (I10e).
+    var rail = false
     var body: some View {
         HStack(spacing: 0) {
-            PadSidebar()
-            Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5).ignoresSafeArea()
+            if rail {
+                PadRail(style: .names)
+                PadRailHairline()
+            } else {
+                PadSidebar()
+                Rectangle().fill(Color(uiColor: .separator)).frame(width: 0.5).ignoresSafeArea()
+            }
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     GridPane(agent: gridAgents[0], focused: true)

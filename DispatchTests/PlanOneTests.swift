@@ -1,15 +1,16 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class PlanOneTests: XCTestCase {
+final class PlanOneTests: RecordedCase {
     func testSourcePreviewUsesBoundedTypedTextOperation() async throws {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let child = root.appendingPathComponent("child")
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let file = child.appendingPathComponent("source.swift")
         let document = ToolDocument(path: "source.swift", diff: "", workingDirectory: "child")
         let text = String(repeating: "let value = 42\n", count: 10000)
@@ -39,7 +40,7 @@ final class PlanOneTests: XCTestCase {
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
         let child = root.appendingPathComponent("child")
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         try Data("wrong directory".utf8).write(to: root.appendingPathComponent("file.swift"))
         let file = child.appendingPathComponent("file.swift")
         try Data("correct directory".utf8).write(to: file)
@@ -252,7 +253,7 @@ final class PlanOneTests: XCTestCase {
         XCTAssertFalse(shellPatch.last?.diff.contains("unrelated") == true)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         try "new\n".write(to: directory.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
         let source = try await documents[0].source(in: directory.path)
         XCTAssertEqual(source, "new\n")
@@ -263,7 +264,7 @@ final class PlanOneTests: XCTestCase {
         XCTAssertThrowsError(try binary.get())
     }
     func testHostSampling() async throws {
-        var sampler = HostSampler()
+        let sampler = HostSampler()
         let sample = try await sampler.sample()
         XCTAssertGreaterThan(sample.memoryTotal, 0)
         XCTAssertGreaterThan(sample.diskTotal, 0)
@@ -308,13 +309,13 @@ final class PlanOneTests: XCTestCase {
         XCTAssertNotNil(NSFont(name: "0xProto-Regular", size: 12))
         for (name, ext, family) in [("DepartureMono-Regular", "otf", "Departure Mono"),
                                     ("IoskeleyMonoTerm-Regular", "ttf", "Ioskeley Mono Term"),
-                                    ("Resources/JetBrainsMono-Variable", "ttf", "JetBrains Mono"),
+                                    ("JetBrainsMono-Variable", "ttf", "JetBrains Mono"),
                                     ("FiraCode-Regular", "ttf", "Fira Code"),
                                     ("FiraCode-Bold", "ttf", "Fira Code"),
                                     ("0xProto-Regular", "otf", "0xProto"),
                                     ("lmroman10-regular", "otf", "Latin Modern Roman"),
                                     ("lmmono10-regular", "otf", "Latin Modern Mono")] {
-            XCTAssertTrue(FileManager.default.fileExists(atPath: System.resources.appendingPathComponent(name + "." + ext).path), name)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: System.resources.appendingPathComponent("Fonts/\(name).\(ext)").path), name)
             let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: 12)
             XCTAssertEqual(font?.familyName, family)
         }
@@ -331,8 +332,8 @@ final class PlanOneTests: XCTestCase {
                      "LMMono10-Italic", "LMMonoLt10-Bold", "LMMonoLt10-BoldOblique"] {
             XCTAssertNotNil(NSFont(name: name, size: 12), name)
         }
-        XCTAssertEqual(ChatFont.boldPostScriptName("LMMono10-Italic"), "LMMonoLt10-BoldOblique")
-        XCTAssertNil(ChatFont.boldPostScriptName("LMRoman10-Regular"))
+        XCTAssertEqual(ChatFontChoice.boldPostScriptName("LMMono10-Italic"), "LMMonoLt10-BoldOblique")
+        XCTAssertNil(ChatFontChoice.boldPostScriptName("LMRoman10-Regular"))
         XCTAssertFalse(SettingsView.terminalFontFamilies.contains("Latin Modern Mono Light"))
         // Dispatch's own fonts (the more bundled ones too) by name, after the installed ones and a separator.
         let menu = SettingsView.fontMenuChoices
@@ -364,7 +365,7 @@ final class PlanOneTests: XCTestCase {
         defer { InterfaceFontStore.shared.current = interface; InterfaceFontStore.shared.codeFamily = codeFamily }
         for size in [10.0, 14, 18, 24] {
             let target = try heightOf(try XCTUnwrap(NSFont(name: "SourceCodePro-Regular", size: size)))
-            for choice in ChatFont.allCases where choice != .sameAsCode {
+            for choice in ChatFontChoice.allCases where choice != .sameAsCode {
                 let scaled = size * choice.sizeScale
                 let font = try XCTUnwrap(choice.systemFont(ofSize: scaled) ?? choice.postScriptName.flatMap { NSFont(name: $0, size: scaled) })
                 XCTAssertEqual(try heightOf(font), target, accuracy: target * 0.005, "\(choice) at \(size)")
@@ -380,10 +381,10 @@ final class PlanOneTests: XCTestCase {
                 XCTAssertEqual(try heightOf(font), target, accuracy: target * 0.005, "Same as code in \(family) at \(size)")
             }
         }
-        XCTAssertEqual(ChatFont.sameAsCode.sizeScale, 1)
-        XCTAssertLessThan(ChatFont.system.sizeScale, 0.96, "SF Rounded's lowercase is taller than Source Code Pro's")
+        XCTAssertEqual(ChatFontChoice.sameAsCode.sizeScale, 1)
+        XCTAssertLessThan(ChatFontChoice.system.sizeScale, 0.96, "SF Rounded's lowercase is taller than Source Code Pro's")
         // Chat's New York and San Francisco (drawn in SF Rounded): the system font's designs, never looked up by name.
-        for (choice, design) in [(ChatFont.newYork, Font.Design.serif), (.system, .rounded)] {
+        for (choice, design) in [(ChatFontChoice.newYork, Font.Design.serif), (.system, .rounded)] {
             var chat = Preferences(); chat.chatFont = choice
             let typography = ChatTypography(preferences: chat)
             XCTAssertEqual(typography.font(), Font.system(size: typography.pointSize(), weight: .regular, design: design))
@@ -403,16 +404,16 @@ extension PlanOneTests {
         for weight in [NSFont.Weight.regular, .semibold, .bold] {
             let upright = NSFont.systemFont(ofSize: 14, weight: weight)
             let rounded = try XCTUnwrap(upright.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 14) })
-            let italic = try XCTUnwrap(ChatFont.italic(for: rounded), "\(weight)")
+            let italic = try XCTUnwrap(ChatFontChoice.italic(for: rounded), "\(weight)")
             XCTAssertTrue(CTFontGetSymbolicTraits(italic).contains(.traitItalic), "\(weight)")
             XCTAssertEqual(CTFontCopyFamilyName(italic) as String, upright.familyName)
             XCTAssertEqual(weightOf(italic), weightOf(upright), accuracy: 0.01, "\(weight)")
             XCTAssertEqual(CTFontGetSize(italic), 14)
         }
-        XCTAssertNil(ChatFont.italic(for: NSFont.systemFont(ofSize: 14)), "San Francisco's own face")
-        XCTAssertNil(ChatFont.italic(for: try XCTUnwrap(ChatFont.newYork.systemFont(ofSize: 14))), "New York has an italic")
-        XCTAssertNil(ChatFont.italic(for: try XCTUnwrap(NSFont(name: "LMRoman10-Regular", size: 14))), "a font by name")
-        XCTAssertFalse(ChatFont.allCases.map(\.rawValue).contains("SF Rounded"), "San Francisco is the rounded choice")
+        XCTAssertNil(ChatFontChoice.italic(for: NSFont.systemFont(ofSize: 14)), "San Francisco's own face")
+        XCTAssertNil(ChatFontChoice.italic(for: try XCTUnwrap(ChatFontChoice.newYork.systemFont(ofSize: 14))), "New York has an italic")
+        XCTAssertNil(ChatFontChoice.italic(for: try XCTUnwrap(NSFont(name: "LMRoman10-Regular", size: 14))), "a font by name")
+        XCTAssertFalse(ChatFontChoice.allCases.map(\.rawValue).contains("SF Rounded"), "San Francisco is the rounded choice")
         let typography = ChatTypography(preferences: Preferences())
         XCTAssertEqual(typography.italic(), Font.system(size: typography.pointSize(), weight: .regular, design: .default).italic())
         XCTAssertEqual(typography.italic(offset: -2), Font.system(size: typography.pointSize(offset: -2), weight: .regular, design: .default).italic())
@@ -448,7 +449,7 @@ extension PlanOneTests {
         let prose = String(repeating: "The queue drains once the link is back, and each retry waits for the reply. ", count: 4)
         for size in [14.0, 18] {
             let line = AppFont.lineHeight(size: size + 1)
-            for choice in ChatFont.allCases {
+            for choice in ChatFontChoice.allCases {
                 var preferences = Preferences(); preferences.fontSize = size; preferences.chatFont = choice
                 var theme = ChatTheme.standard; theme.typography = ChatTypography(preferences: preferences)
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 600), styleMask: [.titled], backing: .buffered, defer: false)

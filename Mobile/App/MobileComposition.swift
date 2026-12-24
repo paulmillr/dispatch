@@ -1,10 +1,12 @@
+import DispatchCore
+import DispatchWire
 import SwiftUI
 
 /// The composition root (docs/ios.md, Architecture and data flow): one `HostSessions` feeds every area. On each change
-/// of a host session (its record, link, client, hello, topology, followed multiplexer) the Spaces model
+/// of a host session (its record, link, route, host, tree, followed multiplexer) the Spaces model
 /// (`MobileTabs.sync`) and the conversation list (`ChatConversations.update`) get that host's new input in the same
 /// main-actor turn; Chat's urgency and status flow back into the Spaces rows; terminal presences stop when a host's
-/// client goes away and reattach on the next connection; Pi's optional integration is re-enabled on each connection.
+/// route goes away and reattach on the next connection; Pi's optional integration is re-enabled on each connection.
 /// Resilience (docs/ios.md): the last-known state of every host is restored from `HostCache` before the first frame and
 /// kept current from the live data; a network change retries every session; the background refresh and its
 /// notifications; Settings.
@@ -17,27 +19,25 @@ final class MobileComposition {
     let navigator: SpacesNavigator
     let cache: HostCache
     let settings: MobileSettings
-    /// New chat's last agent and the model menus seen (`chat-models.json`).
+    /// New chat's last agent and the model menus seen (`ChatModelMemory`).
     let modelMemory: ChatModelMemory
     /// Set by `app()`; tests make their own.
     var refresh: BackgroundRefresh?
     /// Notifications and the badge while the app is open (`AgentAlerts`); set by `app()`, tests make their own.
     var alerts: AgentAlerts?
-    /// Agents' foreground poll of the hosts' rows (`AgentsPoll`).
-    let polling: AgentsPoll
     var network: NetworkPathWatcher?
     /// The Apple Watch link (docs/watch.md); nil where WatchConnectivity is unsupported.
     var watch: WatchBridge?
     /// The tabs' repositories and branches, read through helpers with the Files & git grant.
     let gitFacts = SpaceGitFacts()
-    /// Review's comments, changes and sending (the Files segment's Review mode, `installReviewMode`).
-    let review: MobileReview
+    /// The tabs' uncommitted changes (Commits' first row, `installCommitsMode`).
+    let workingTree = MobileWorkingTree()
     /// Each tab's Files listing (`installFilesMode`).
     let filesBrowsers = FilesBrowsers()
     /// Each tab's Commits mode: its log, filters and the commits opened (`MobileComposition+CommitsMode.swift`).
     let commits = MobileCommits()
-    /// What each host's git facts were last read through: a new client or grant reads them again.
-    private struct GitSource: Equatable { let client: ObjectIdentifier?; let files: Bool }
+    /// What each host's git facts were last read through: a new route or grant reads them again.
+    private struct GitSource: Equatable { let route: UInt64?; let files: Bool }
     private var gitSources: [UUID: GitSource] = [:]
     /// Spaces and Agents see a Chat-off host's topology without agents.
     private let topologies = HostTopologies()
@@ -49,13 +49,15 @@ final class MobileComposition {
     private var focusing: ChatConversationKey?
     /// Tabs pushed on Chat whose thread has not come on screen yet, and the conversation each opened (`routed`).
     private var pushing: [TabRef: ChatConversationKey] = [:]
-    /// The client each host's presences last reattached through (once per connection, on its first live topology).
-    private var reattached: [UUID: ObjectIdentifier] = [:]
+    /// The route each host's presences last reattached through (once per connection, on its first live tree).
+    private var reattached: [UUID: UInt64] = [:]
+    /// The scene's last phase (`scenePhaseChanged`).
+    private var scenePhase: ScenePhase?
 
     init(hosts: HostSessions, tabs: MobileTabs = MobileTabs(), presences: TerminalPresences = .shared,
          markers: ChatMarkers = .shared, outbox: ChatOutbox = .shared, drafts: ChatDraftRepository = .shared,
-         cache: HostCache = HostCache(url: nil), settings: MobileSettings = MobileSettings(), modelMemory: ChatModelMemory = .shared,
-         feedsTabs: Bool = true, splitMemory: UserDefaults? = nil, review: MobileReview? = nil) {
+         cache: HostCache = HostCache(), settings: MobileSettings = MobileSettings(), modelMemory: ChatModelMemory = .shared,
+         feedsTabs: Bool = true, splitMemory: UserDefaults? = nil) {
         self.hosts = hosts
         self.tabs = tabs
         self.presences = presences
@@ -63,29 +65,17 @@ final class MobileComposition {
         self.settings = settings
         self.modelMemory = modelMemory
         self.feedsTabs = feedsTabs
-        #if DEBUG
-        self.review = review ?? (feedsTabs ? MobileReview() : MobileReview.sample())
-        #else
-        self.review = review ?? MobileReview()
-        #endif
-        if review == nil, feedsTabs { self.review.file = ReviewFileStore().url }
         conversations = ChatConversations(presence: TerminalChatPresence(presences: presences), markers: markers,
                                           outbox: outbox, drafts: drafts)
         conversations.foreground = hosts.active
-        polling = AgentsPoll(conversations: conversations)
         navigator = SpacesNavigator(model: tabs, memory: splitMemory)
         navigator.gitFacts = gitFacts
         // Shell tabs keep their presences with the rest (plain SSH).
         hosts.presences = presences
-        gitFacts.client = { [weak hosts] id in
+        gitFacts.route = { [weak hosts] id in
             guard let session = hosts?.session(id), session.host.files, !session.plainSSH, session.link.isConnected else { return nil }
-            return session.client
+            return session.route
         }
-        if feedsTabs {
-            let gitFacts = gitFacts
-            self.review.reader = { id in gitFacts.client(id).map(ReviewGitReader.helper) }
-        }
-        installReviewDelivery()
         restore()
         wire()
         wireCommits(sample: !feedsTabs)
@@ -101,8 +91,8 @@ final class MobileComposition {
             session.shells.restore(entry.shells)
             conversations.restore(host: session.id, summaries: entry.conversations.mapValues(\.summary),
                                   heard: cache.updated(session.id))
-            session.restore(hello: entry.hello, multiplexers: entry.multiplexers.map(\.multiplexer), versions: entry.versions,
-                            following: entry.following, topology: entry.topology, updated: cache.updated(session.id))
+            session.restore(machine: entry.machine, multiplexers: entry.multiplexers, following: entry.following,
+                            topology: entry.topology, updated: cache.updated(session.id))
         }
     }
 
@@ -131,8 +121,12 @@ final class MobileComposition {
         }
         NotificationRoute.shared.open = { [weak self] key in self?.openChat(key, keyboard: false) }
         let presences = presences
-        hosts.clientEnded = { session in presences.stopAll(host: session.id) }
-        hosts.agentActivity = { [weak conversations] session in conversations?.activityChanged(host: session.id) }
+        hosts.routeEnded = { session in presences.stopAll(host: session.id) }
+        hosts.chatList = { [weak self, weak conversations] session, list in
+            guard let self, let route = session.route, session.topologyIsLive,
+                  Self.sameMachine(self.hosts.ordered)[session.id] == nil else { return }
+            conversations?.receive(host: session.id, route: route, list: list)
+        }
         hosts.postConnect = [Self.enableIntegrations]
         let conversations = conversations
         // The Debug Spaces sample brings its own urgency and lines (M2a's dots and "thinking 48s", the back pill's
@@ -194,8 +188,14 @@ final class MobileComposition {
                 if pushed.detail == FilesRoute.directory { folder = absolute(path) } else { file = absolute(path) }
             }
             // The iPad shows Commits' commit beside its list rather than pushing it.
-            let revision = pushed?.revision ?? tabs?.paneRoutes[ref]?[mode]?.revision
-            let commit = mode == .commits ? revision.flatMap { commits.existing(ref)?.commit($0)?.subject } : nil
+            let route = pushed ?? tabs?.paneRoutes[ref]?[mode]
+            let commit: String? = if mode != .commits {
+                nil
+            } else if route?.isUncommitted == true {
+                UncommittedDetailScreen.title
+            } else {
+                route?.revision.flatMap { commits.existing(ref)?.commit($0)?.subject }
+            }
             return mode.tab.tabName(file: file, folder: folder, home: home, branch: facts?.branch, commit: commit)
         }
         tabs.conversationTitle = { host, terminal in
@@ -223,7 +223,6 @@ final class MobileComposition {
             record.multiplexer = preference
             hosts.update(record)
         }
-        tabs.serverStarted = { hosts.session($0)?.rediscover() }
         tabs.needsYouCount = { excluding in
             let here = excluding.flatMap { tabs.tab($0) }.map { tabs.urgency(of: $0) == .needsYou } ?? false
             return max(0, conversations.needsYouCount - (here ? 1 : 0))
@@ -232,13 +231,12 @@ final class MobileComposition {
 
     private struct Signature: Equatable {
         let record: HostRecord
-        let link: HostLink
+        let link: HostLinkState
         let mode: HostSession.Mode?
-        let client: ObjectIdentifier?
-        let topology: HelperTopology?
+        let route: UInt64?
+        let topology: Mux.Tree?
         let live: Bool
         let switching: Bool
-        let features: [String]
         let following: String?
         let home: String?
         let sameMachine: String?
@@ -253,10 +251,10 @@ final class MobileComposition {
     static func sameMachine(_ sessions: [HostSession]) -> [UUID: String] {
         var first: [String: String] = [:], result: [UUID: String] = [:]
         func machine(_ session: HostSession) -> String? {
-            guard let identity = session.hello?.identity, let account = session.hello?.account else { return nil }
+            guard let identity = session.machine?.identity, let account = session.machine?.account else { return nil }
             return identity.host + ":" + String(account.uid)
         }
-        // A plain SSH host's hello is an earlier helper's: it names no machine now.
+        // A plain SSH host's identity is an earlier helper's: it names no machine now.
         for session in sessions where session.link.isConnected && !session.isPlain {
             guard let key = machine(session) else { continue }
             if let name = first[key] { result[session.id] = name } else { first[key] = session.host.name }
@@ -275,11 +273,10 @@ final class MobileComposition {
         var changed = false
         for session in sessions {
             let sameMachine = duplicates[session.id]
-            let signature = Signature(record: session.host, link: session.link, mode: session.mode, client: session.client.map(ObjectIdentifier.init),
+            let signature = Signature(record: session.host, link: session.link, mode: session.mode, route: session.route,
                                       topology: session.topology, live: session.topologyIsLive,
                                       switching: session.switchingMultiplexer,
-                                      features: session.hello?.features ?? [],
-                                      following: session.following, home: session.hello?.account?.home,
+                                      following: session.following, home: session.machine?.account?.home,
                                       sameMachine: sameMachine, shells: session.shells.tabs)
             if synced[session.id] != signature {
                 synced[session.id] = signature
@@ -288,27 +285,29 @@ final class MobileComposition {
                 // The same machine's agents show once, under the host that shows its spaces.
                 if sameMachine != nil { chat.topology = nil }
                 conversations.update(chat)
+                if sameMachine == nil, session.topologyIsLive, let route = session.route, let list = session.latestChatList {
+                    conversations.receive(host: session.id, route: route, list: list)
+                }
                 cache.record(session)
                 // A dropped link (or going to the background) keeps when the host last answered.
                 cache.record(heard: session.updated, host: session.id)
                 cache.record(shells: session.shells.entries, host: session.id)
-                if let client = session.client, session.topologyIsLive {
-                    // The connection's first live topology: the host's presences attach again by topology key (a stale
-                    // snapshot's node ids are another helper's).
-                    if reattached[session.id] != ObjectIdentifier(client) {
-                        reattached[session.id] = ObjectIdentifier(client)
-                        reattach(session, client: client)
+                if let route = session.route, session.topologyIsLive {
+                    // The connection's first live tree: the host's presences attach again by tree key (a stale
+                    // snapshot's node ids are another connection's).
+                    if reattached[session.id] != route {
+                        reattached[session.id] = route
+                        if let topology = session.topology { presences.reopen(host: session.id, route: route, topology: topology) }
                     }
                     // A terminal the live topology no longer names (its pane or window closed) keeps no presence: nothing
                     // else ever closes one, and each holds an attachment, a parse task and a render thread.
-                    let keeping = Set(session.topology?.nodes.filter { $0.kind == .terminal }.map(\.key) ?? [])
+                    let keeping = Set(session.topology?.order.filter { $0.kind == .pane }.map(\.key) ?? [])
                     presences.prune(host: session.id, keeping: keeping)
-                    if let topology = session.topology { presences.serverGrids(host: session.id, topology: topology) }
-                } else if session.client == nil {
+                } else if session.route == nil {
                     reattached[session.id] = nil
                 }
                 // A new connection or grant: the tabs' repositories are read again (not on every topology).
-                let source = GitSource(client: session.client.map(ObjectIdentifier.init), files: session.host.files)
+                let source = GitSource(route: session.route, files: session.host.files)
                 if gitSources[session.id] != source {
                     gitSources[session.id] = source
                     gitFacts.invalidate(host: session.id)
@@ -350,8 +349,8 @@ final class MobileComposition {
     /// A live conversation changed while the app is open: `AgentAlerts` decides on a banner. A host whose Chat went off
     /// lost its agents' rows, which is no agent stopping.
     private func arrived(_ previous: ChatConversation, _ current: ChatConversation?) {
-        // An agent's turn ended (or the agent left): what it changed shows in Review at once.
-        if previous.summary.busy, current?.summary.busy != true { review.changed(host: previous.key.host) }
+        // An agent's turn ended (or the agent left): what it changed shows in the uncommitted changes at once.
+        if previous.summary.busy, current?.summary.busy != true { workingTree.changed(host: previous.key.host) }
         guard let alerts, hosts.session(previous.key.host)?.host.chat == true else { return }
         let row = current ?? previous
         Task {
@@ -372,24 +371,13 @@ final class MobileComposition {
         alerts?.badge(waiting: AgentAlerts.waiting(counted.map(\.summary)))
     }
 
-    /// While the app is in the foreground the hosts' rows are read again on the shared clock (`AgentsPoll`): the helper
-    /// pushes a change when it can (`activityChanged`), and this catches what it cannot.
-    private func startPolling() {
-        guard feedsTabs else { return }
-        polling.start()
-    }
-
-    private func stopPolling() {
-        polling.stop()
-    }
-
     static let agentsFilterKey = "agents.filter"
 
     /// The live rows of connected hosts go to the cache (offline rows are the cache's own); a row whose terminal no
     /// longer has an agent goes, so the background refresh does not take its last summary for a stop again.
     private func cacheConversations() {
         for session in hosts.ordered where session.link.isConnected {
-            let present = Set(topologies.topology(session)?.nodes.filter { $0.agent != nil }.map(\.key) ?? [])
+            let present = topologies.topology(session).map(ChatConversations.bound) ?? []
             cache.record(conversations: conversations.liveSummaries(host: session.id), present: present, host: session.id)
         }
     }
@@ -398,8 +386,6 @@ final class MobileComposition {
     /// (`-DispatchTabsSample YES`). Live UI test runs (`DISPATCH_MOBILE_STORE=memory`) and the scripted demo keep the
     /// cache in memory.
     static func app(environment: [String: String] = ProcessInfo.processInfo.environment) -> MobileComposition {
-        // Settings › Hosts › SSH engine, before the first host connects.
-        MobileSettings.applyStoredSSHEngine()
         let hosts = HostSessions.app()
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "DispatchTabsSample") {
@@ -417,10 +403,13 @@ final class MobileComposition {
         #endif
         // The iPad's shown tab and sidebar (`SpacesNavigator.restoreSplit`) are kept where the cache is.
         // Spaces' filter and OFFLINE group too: a scripted or live-test run starts from the defaults and leaves nothing.
+        let hostCache = HostCache(store: saving ? AppLocalStores.shared?.cache : nil, legacyURL: HostCache.file)
         let composition = MobileComposition(hosts: hosts, tabs: saving ? MobileTabs() : MobileTabs(defaults: Self.ephemeralDefaults),
-                                            cache: HostCache(url: saving ? HostCache.file : nil),
+                                            cache: hostCache,
                                             splitMemory: saving ? .standard : nil)
         if saving {
+            // Review's comments (an earlier build's) have no screen any more: their file goes.
+            try? FileManager.default.removeItem(at: Home.support.appendingPathComponent("reviews.json"))
             let archive = ChatHistoryArchive()
             let settings = composition.settings
             archive.enabled = { settings.chatKeepHistory }
@@ -442,6 +431,8 @@ final class MobileComposition {
             Frugal.path(constrained: path.constrained)
         }
         Frugal.start()
+        // A helper starts at its full rate: a phone frugal from launch tells it (spec "Low-power mode").
+        if Frugal.active { HostSessions.frugalToHelper() }
         network.start()
         composition.network = network
         // Frugal mode slows every host's stats sampling (HostStatistics.cadence).
@@ -463,7 +454,6 @@ final class MobileComposition {
             #endif
             // Each host's own stats store, at most one change every 15 s (WatchHostStatsFeed).
             watch.stats = WatchHostStatsFeed(hosts: hosts, fallback: fallback)
-            composition.review.watch = watch.reviews
         }
         return composition
     }
@@ -476,15 +466,22 @@ final class MobileComposition {
         alerts?.appActive = phase == .active
         // Agents warms its first rows only in the foreground (`ChatConversations.foreground`), as the hosts connect.
         conversations.foreground = hosts.active
-        if phase == .active { startPolling() } else { stopPolling() }
+        // Agents' rows read once as the app becomes active: the helpers push their lists' changes, but a connection kept
+        // through the background linger is the same route, which `update` would not read again.
+        if phase == .active, scenePhase != .active, feedsTabs {
+            let conversations = conversations
+            Task { await conversations.refreshAll() }
+        }
+        scenePhase = phase
         if phase == .background {
             conversations.markers.flush()
+            conversations.drafts.flush()
+            TabActivityStore.shared.save()
             cache.flush()
+            AppLocalStores.checkpointAndClose()
             // What the open threads show, saved for reading offline: finished in the background time iOS gives.
             let task = UIApplication.shared.beginBackgroundTask(withName: "chat-history")
             conversations.saveHistory { UIApplication.shared.endBackgroundTask(task) }
-            // The overall comment is written 300 ms after typing stops: going away writes it now.
-            review.repository.flush()
             refresh?.schedule()
         }
     }
@@ -492,6 +489,7 @@ final class MobileComposition {
     /// The app refresh task (`BGAppRefreshTask`, docs/ios.md, Background refresh).
     func backgroundRefresh() async {
         await refresh?.run()
+        AppLocalStores.checkpointAndClose()
     }
 
     /// The tab holding a conversation's terminal.
@@ -593,9 +591,8 @@ final class MobileComposition {
         let record = session.host
         let host = TabsHost(session)
         let override = record.multiplexer == .automatic ? nil : record.multiplexer.rawValue
-        return TabsHostInput(host: host, client: session.client, topology: session.topology,
-                             multiplexer: session.following ?? override, features: Set(session.hello?.features ?? []),
-                             mode: tabsMode(session), shells: session.shells.tabs)
+        return TabsHostInput(host: host, route: session.route, topology: session.topology,
+                             multiplexer: session.following ?? override, mode: tabsMode(session), shells: session.shells.tabs)
     }
 
     /// The mode Spaces lists a host in: its connection's, else plain when the host's Helper switch is off (its next
@@ -607,7 +604,7 @@ final class MobileComposition {
     }
 
     /// What Agents takes from a host session: with Chat off, no agents (the host's conversations are terminals only).
-    /// Until the connection's first live topology the client is withheld: the rows are stale and no conversation opens
+    /// Until the connection's first live tree the route is withheld: the rows are stale and no conversation opens
     /// on node ids of a snapshot from the cache or an earlier helper.
     func snapshot(_ session: HostSession) -> ChatHostSnapshot {
         var snapshot = Self.snapshot(session)
@@ -617,8 +614,8 @@ final class MobileComposition {
 
     static func snapshot(_ session: HostSession) -> ChatHostSnapshot {
         ChatHostSnapshot(id: session.id, name: session.host.name, link: session.link, problem: session.problem,
-                         client: session.topologyIsLive ? session.client : nil, topology: session.topology,
-                         features: Set(session.hello?.features ?? []), live: session.topologyIsLive)
+                         route: session.topologyIsLive ? session.route : nil, topology: session.topology,
+                         live: session.topologyIsLive, pushesList: session.pushesChatList)
     }
 
     /// A chat tab's line in Spaces (P2, P3), Agents' rows and the watch's rows: while the agent works, its current step
@@ -653,12 +650,12 @@ final class MobileComposition {
     var agentLauncher: SpacesAgentLauncher {
         let hosts = hosts, conversations = conversations, memory = modelMemory
         return SpacesAgentLauncher(choices: { id in
-            guard let client = hosts.session(id)?.client, hosts.session(id)?.host.chat == true,
-                  let launches = try? await client.launches() else { return [] }
+            guard let route = hosts.session(id)?.route, hosts.session(id)?.host.chat == true,
+                  let launches = try? await ChatLink.launches(route: route) else { return [] }
             return launches.map { SpacesAgentChoice(key: $0.key, label: $0.label) }
         }, start: { [weak self] choice, space in
-            guard let session = hosts.session(space.ref.host), let client = session.client else { throw TabsFailure.disconnected }
-            guard let launch = try await client.launches().first(where: { $0.key == choice.key }) else {
+            guard let session = hosts.session(space.ref.host), let route = session.route else { throw TabsFailure.disconnected }
+            guard let launch = try await ChatLink.launches(route: route).first(where: { $0.key == choice.key }) else {
                 throw TabsFailure(message: "\(choice.label) is no longer on \(session.host.name).")
             }
             let target = ChatSpaceChoice(host: space.ref.host, hostName: session.host.name, key: space.ref.key, name: space.name)
@@ -672,29 +669,21 @@ final class MobileComposition {
     /// host: Claude Code's and Codex's hooks and Pi's extension (which does nothing outside the terminals Dispatch can
     /// show) are installed, so an agent started outside Dispatch still asks here (the helper keeps that per connection,
     /// docs/ios.md, Helper contract). With Chat off the grant has no `hooks.configure` and nothing changes.
-    static let enableIntegrations: HostPostConnectStep = { session, client in
-        guard session.host.chat, let launches = try? await client.launches() else { return }
+    static let enableIntegrations: HostPostConnectStep = { session, route in
+        guard session.host.chat, let launches = try? await ChatLink.launches(route: route) else { return }
         for launch in launches {
-            let _: HelperChat.Installation? = try? await client.connection.request(
-                "installation.install", params: HelperChat.Setup(launch: launch.launch, enabled: true, terminal: nil))
+            _ = try? await ChatLink.setup(route: route, key: launch.key, enabled: true, terminal: nil)
         }
-    }
-
-    /// The host's terminal presences attach again through the new connection (a new helper may hand out the same ids).
-    private func reattach(_ session: HostSession, client: HelperClient) {
-        guard let topology = session.topology else { return }
-        presences.reopen(host: session.id, client: client, topology: topology, features: session.features)
     }
 
     #if DEBUG
     /// The Chat demo's conversations behind the Spaces sample's agent tabs, made on first use (with its helper peer).
-    private lazy var sampleChat: (ChatConversations, ChatDemo.Peer) = ChatDemo.conversations(screen: "M4a")
+    private lazy var sampleChat: ChatConversations = ChatDemo.conversations(screen: "M4a")
     #endif
 
-    /// The conversation a Chat segment's header acts on (the Spaces sample's: the Chat demo's M4a thread).
     private func headerSession(_ tab: MobileTab, _ pane: MobilePane, sample: Bool) -> MobileChatSession {
         #if DEBUG
-        if sample { return sampleChat.0.session(for: ChatConversationKey(host: ChatDemo.host, node: "tmux:s:$0:%0")) }
+        if sample { return sampleChat.session(for: ChatConversationKey(host: ChatDemo.host, node: "tmux:s:$0:%0")) }
         #endif
         return conversations.session(for: ChatConversationKey(host: tab.ref.host, node: pane.key))
     }
@@ -732,7 +721,7 @@ final class MobileComposition {
                     // The sample's hosts have no conversations: its agent tabs show the Chat demo's M4a thread.
                     let key = ChatConversationKey(host: ChatDemo.host, node: "tmux:s:$0:%0")
                     let space = tabs.workspace(tab.ref.host)?.space(of: tab)?.name ?? tab.name
-                    return AnyView(ChatThreadView(session: self.sampleChat.0.session(for: key), space: space, tab: tab.name,
+                    return AnyView(ChatThreadView(session: self.sampleChat.session(for: key), space: space, tab: tab.name,
                                                   directory: pane.cwd, homes: HomePath(account: "/Users/alex"), memory: ChatDemo.memory))
                 }
                 #endif
@@ -743,7 +732,7 @@ final class MobileComposition {
                 // One view per conversation: no state (scroll position, draft field, sheets) carries to another.
                 // On screen, what arrives for the thread shows in it, not as a banner (`AgentAlerts.onScreen`).
                 return AnyView(ChatThreadView(session: conversations.session(for: key), space: space, tab: tab.name, directory: pane.cwd,
-                                              homes: HomePath(hosts.session(key.host)?.hello), focusOnAppear: focus, seen: { conversations.markSeen(key) }, memory: memory)
+                                              homes: HomePath(hosts.session(key.host)?.machine), focusOnAppear: focus, seen: { conversations.markSeen(key) }, memory: memory)
                     .onAppear { self.alerts?.onScreen.insert(key); self.conversations.shown(key); self.pushed(tab.ref, key) }
                     .onDisappear { self.alerts?.onScreen.remove(key); self.conversations.hidden(key) }
                     .id(key))
@@ -759,14 +748,13 @@ final class MobileComposition {
     }
 
     /// The Files segment's modes: the host actions here, each mode's slot from its area's own file
-    /// (`installFilesMode`, `installReviewMode`, `installCommitsMode`).
+    /// (`installFilesMode`, `installCommitsMode`).
     var filesContent: FilesModeContent {
         let hosts = hosts
         var content = FilesModeContent()
         content.installHelper = { hosts.useHelper(host: $0) }
         content.reconnect = { hosts.session($0)?.retryNow() }
         installFilesMode(&content.files)
-        installReviewMode(&content.review)
         installCommitsMode(&content.commits)
         return content
     }
@@ -777,6 +765,7 @@ final class MobileComposition {
         return SpacesHostViews(
             newHost: { done in hosts.newHostSheet(created: { done($0) }) },
             edit: { id in hosts.editHostSheet(id) },
+            prepareNewHost: { hosts.keys.prepare($0) },
             statsLine: { [feedsTabs] id in
                 #if DEBUG
                 if !feedsTabs { return TabsSample.statsLine(id) }
@@ -818,7 +807,7 @@ final class MobileComposition {
     }
 }
 
-/// A tab's Terminal segment: its node's presence (shared with Chat), attached through the host's current client.
+/// A tab's Terminal segment: its node's presence (shared with Chat), attached through the host's current route.
 private struct TerminalSegment: View {
     let hosts: HostSessions
     let presences: TerminalPresences
@@ -830,11 +819,10 @@ private struct TerminalSegment: View {
         // One branch online and offline: a link that drops or comes back keeps the same view (its host view, keyboard
         // and capsule state) showing the same presence.
         if let presence = presence(key) {
-            // Attached while on screen (and while a chat needs it: its output held while only the chat uses it);
-            // hidden, it keeps its last screen detached.
+            // Attached while on screen (and while a chat needs it); hidden, it keeps its last screen detached.
             TerminalSegmentView(presence: presence).id(key)
-                .onAppear { presences.retain(key, showing: true) }
-                .onDisappear { presences.release(key, showing: true) }
+                .onAppear { presences.retain(key) }
+                .onDisappear { presences.release(key) }
         } else {
             let session = hosts.session(tab.ref.host)
             VStack(spacing: 6) {
@@ -853,13 +841,13 @@ private struct TerminalSegment: View {
         }
     }
 
-    /// Connected: the node's presence through the host's client; offline, or before the connection's first live
-    /// topology (the pane's id may be another helper's): the last screen stays readable.
+    /// Connected: the node's presence through the host's route; offline, or before the connection's first live
+    /// tree (the pane's id may be another connection's): the last screen stays readable.
     private func presence(_ key: TerminalPresences.Key) -> TerminalPresence? {
-        guard let session = hosts.session(tab.ref.host), let client = session.client, session.topologyIsLive else {
+        guard let session = hosts.session(tab.ref.host), let route = session.route, session.topologyIsLive else {
             return presences.presence(key)
         }
-        return presences.current(key, pane: pane, session: session, client: client)
+        return presences.current(key, pane: pane, session: session, route: route)
     }
 }
 
@@ -883,8 +871,8 @@ private struct ShellSegment: View {
                                      close: { navigator.actions.close(.tab(ref), .close) })
         if let presence = presences.presence(key) {
             TerminalSegmentView(presence: presence, ended: card).id(key)
-                .onAppear { presences.retain(key, showing: true) }
-                .onDisappear { presences.release(key, showing: true) }
+                .onAppear { presences.retain(key) }
+                .onDisappear { presences.release(key) }
         } else {
             TerminalEndedCardView(card: card, detail: state?.exitDetail)
                 .frame(maxWidth: 404)
@@ -895,10 +883,9 @@ private struct ShellSegment: View {
     }
 }
 
-/// Chat's terminal side over the Terminal area's presences: a verified conversation keeps its terminal attached (and its
-/// screen published to a helper without `screens.host`, docs/ios.md, Helper contract) as one of the presence's users,
-/// its output held while no terminal view shows it; its release lets the attachment go unless the Terminal segment
-/// shows it.
+/// Chat's terminal side over the Terminal area's presences: a verified conversation keeps its terminal attached (the
+/// helper reads its screen only while a client attaches it: docs/ios.md, Helper contract) as one of the presence's
+/// users; its release lets the attachment go unless the Terminal segment shows it.
 @MainActor
 final class TerminalChatPresence: ChatTerminalPresence {
     let presences: TerminalPresences
@@ -906,21 +893,26 @@ final class TerminalChatPresence: ChatTerminalPresence {
     private var holding: Set<ChatConversationKey> = []
     init(presences: TerminalPresences) { self.presences = presences }
 
-    func retain(_ key: ChatConversationKey, terminal: UInt64, client: HelperClient, features: Set<String>) {
+    func retain(_ key: ChatConversationKey, terminal: UInt64, route: UInt64) {
         let node = TerminalPresences.Key(host: key.host, node: key.node)
-        // The feed first, so the use attaches through this client and id, never the previous helper's.
-        _ = presences.open(node, feed: HelperTerminalFeed(client: client, terminal: terminal, features: features), terminal: terminal,
-                           client: client)
-        if holding.insert(key).inserted { presences.retain(node) }
+        // The feed first, so the use attaches through this route and id, never the previous connection's.
+        _ = presences.open(node, feed: MobilePaneFeed(route: route, terminal: terminal), terminal: terminal, route: route)
+        if holding.insert(key).inserted { presences.retain(node, viewing: false) }
     }
 
     func release(_ key: ChatConversationKey) {
         guard holding.remove(key) != nil else { return }
-        presences.release(.init(host: key.host, node: key.node))
+        presences.release(.init(host: key.host, node: key.node), viewing: false)
     }
 
     func attached(_ key: ChatConversationKey) -> Bool {
         presences.presence(.init(host: key.host, node: key.node))?.attached == true
+    }
+
+    func failure(_ key: ChatConversationKey) -> String? {
+        guard let presence = presences.presence(.init(host: key.host, node: key.node)), !presence.attached,
+              case .failed(let why)? = presence.ended, presence.failures > 1 else { return nil }
+        return why
     }
 
     func sending(_ key: ChatConversationKey, _ busy: Bool) {
@@ -932,15 +924,13 @@ extension TerminalPresences {
     /// The app's presences, shared by the Terminal segments and Chat.
     static let shared = TerminalPresences()
 
-    /// After a reconnect: each of the host's presences in use whose node the new topology names attaches through
-    /// `client` with the features its hello accepted (the others take the new feed when they are used again). A new
-    /// attachment follows: holds of the last connection are gone with it.
-    func reopen(host: UUID, client: HelperClient, topology: HelperTopology, features: Set<String> = []) {
-        for node in topology.nodes where node.kind == .terminal && !node.detached {
+    /// After a reconnect: each of the host's presences in use whose node the new tree names attaches through `route`
+    /// (the others take the new feed when they are used again).
+    func reopen(host: UUID, route: UInt64, topology: Mux.Tree) {
+        for node in topology.order where node.kind == .pane && !node.detached {
             let key = Key(host: host, node: node.key)
             guard presence(key) != nil, inUse(key) else { continue }
-            _ = open(key, feed: HelperTerminalFeed(client: client, terminal: node.id, features: features), terminal: node.id,
-                     client: client)
+            _ = open(key, feed: MobilePaneFeed(route: route, terminal: node.id), terminal: node.id, route: route)
         }
     }
 
@@ -957,12 +947,12 @@ extension TerminalPresences {
 }
 
 extension TabsHost {
-    /// A host session as Spaces draws it: name, tint (gray offline), glyph system, the hello account's home, state, order,
+    /// A host session as Spaces draws it: name, tint (gray offline), glyph system, the account's home, state, order,
     /// and the multiplexer its spaces come from.
     @MainActor init(_ session: HostSession) {
         let record = session.host
         self.init(id: record.id, name: record.name, tint: HostSummary(session: session).tint, system: record.system,
-                  home: session.hello?.account?.home, loginHome: session.hello?.account?.login_home,
+                  home: session.machine?.account?.home, loginHome: session.machine?.account?.loginHome,
                   state: SpacesHostState(session.link), order: record.order,
                   // A plain connection's Shell space is this connection's own: live, not stale.
                   live: (session.topologyIsLive || session.isPlain) && !session.switchingMultiplexer,
@@ -970,7 +960,7 @@ extension TabsHost {
                   files: record.files, reconnecting: Self.reconnecting(session.link), offlineSince: Self.offlineSince(session))
     }
 
-    @MainActor static func reconnecting(_ link: HostLink) -> Bool {
+    @MainActor static func reconnecting(_ link: HostLinkState) -> Bool {
         if case .reconnecting = link { true } else { false }
     }
 
@@ -996,4 +986,3 @@ extension TabUrgency {
         }
     }
 }
-

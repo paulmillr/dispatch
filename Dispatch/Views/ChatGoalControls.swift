@@ -69,7 +69,7 @@ struct ChatGoalControls: View {
                     .help("Clear the current goal")
                     .accessibilityIdentifier("chat-goal-stop")
             }
-            .disabled(!session.active || session.command != nil || session.nativePrompt != nil
+            .disabled(!session.active || session.command != nil
                 || session.inputBlocked || session.nativeInputInFlight)
         }
         .font(theme.typography.detail).foregroundStyle(theme.ink)

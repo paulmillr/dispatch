@@ -3,6 +3,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import MobileTransport
+import MobileTransportSupport
 import XCTest
 
 /// Descriptors and memory over many connections on the Swift engine, through the public API against the fixture sshd:
@@ -34,15 +35,6 @@ final class ResourceLoopTests: XCTestCase {
     defer { probe?.stop() }
     return UInt16(probe?.port ?? 0)
   }()
-
-  private var saved: SSHTransportEngine = .standard
-  override func setUp() {
-    saved = SSHTransportEngine.preferred
-    // DISPATCH_SSH_LOOP_ENGINE=russh runs the same loops on russh, for comparison (a `DISPATCH_RUSSH` build).
-    SSHTransportEngine.preferred = ProcessInfo.processInfo.environment["DISPATCH_SSH_LOOP_ENGINE"]
-      .flatMap(SSHTransportEngine.init(rawValue:)) ?? .swift
-  }
-  override func tearDown() { SSHTransportEngine.preferred = saved }
 
   func testConnectLoginExecClose() async throws {
     let fixture = SSHFixture.shared

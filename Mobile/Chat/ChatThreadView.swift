@@ -28,6 +28,8 @@ struct ChatThreadView: View {
 
     @State private var workingExpanded = false
     @State private var details: ChatThreadRow?
+    /// A reply's tables open whole (`ChatTablesViewer`): from a table's expand button or the bubble's View Table(s).
+    @State private var tablesShown: ChatTablesShown?
     @State private var step: ChatStep?
     @State private var previewing: ChatAttachment?
     @State private var column: CGFloat = 370
@@ -82,7 +84,7 @@ struct ChatThreadView: View {
     @ScaledMetric(relativeTo: .caption2) private var revealWidth = ChatRevealDetail.width
     @ReduceMotion private var reduceMotion
     /// Settings › Terminal's colour scheme, which chat's colours follow (`ChatPalette`).
-    @AppStorage(MobileSettings.terminalSchemeKey) private var schemeFile: String?
+    @SideScheme private var schemeFile
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ChatPalette { ChatPalette.current(file: schemeFile, dark: colorScheme == .dark) }
@@ -187,7 +189,7 @@ struct ChatThreadView: View {
         }
         // Only while the app is in the foreground: a result arriving behind the lock screen is not read. Kept rows shown
         // before the helper named the conversation are seen once it does (their newest record may not change).
-        .onChange(of: session.transcript.lastActivity) { _, _ in if scenePhase == .active { seen() } }
+        .onChange(of: session.transcript.readThrough) { _, _ in if scenePhase == .active { seen() } }
         .onChange(of: session.conversation) { _, _ in if scenePhase == .active { seen() } }
         .onChange(of: session.transcript.revision) { _, _ in
             let rows = session.transcript.rows
@@ -392,8 +394,9 @@ struct ChatThreadView: View {
     /// The thread's pushes (a message's details, the side conversation), its sheets and the attachment preview.
     private func presenting(_ thread: some View) -> some View {
         thread
-        // A sheet or the preview over the thread: its working row and banner stand still meanwhile.
-        .coversLoops(step != nil || session.choosingSettings || session.managingGoal || session.showingShells || previewing != nil)
+        // A sheet or preview over the thread pauses its working row, banner and typed reveal.
+        .coversLoops(step != nil || session.choosingSettings || session.managingGoal || session.showingShells
+                     || tablesShown != nil || previewing != nil)
         .navigationDestination(item: $details) { row in
             messageDetails(row)
         }
@@ -414,6 +417,7 @@ struct ChatThreadView: View {
         .sheet(isPresented: $session.showingShells) {
             ChatShellsSheet(session: session)
         }
+        .fullScreenCover(item: $tablesShown) { shown in ChatTablesViewer(tables: shown.tables, page: shown.start) }
         .fullScreenCover(item: $previewing) { attachment in
             MobileAttachmentPreview(attachment: attachment, host: session.key.host, read: read)
                 .chatZoom(attachment.id, in: zoomSpace)
@@ -550,7 +554,7 @@ struct ChatThreadView: View {
                 let steers = sendWhileWorking == .steer && routes.steer == .steer
                 if !composerFolded {
                 let editing = session.queueEdit != nil
-                CodeComposer(text: draft, placeholder: placeholder, working: session.working && session.phase == .verified,
+                CodeComposer(text: draft, placeholder: placeholder, working: session.turnRunning && session.phase == .verified,
                              focus: $focused,
                              // Editing a queued message, send is ✓: the text goes back in its place.
                              send: { if editing { session.endQueueEdit(save: true) } else { send(steer: steers) } },
@@ -804,24 +808,36 @@ struct ChatThreadView: View {
 
     /// An agent's message or thinking: the bubble with the turn's summary in the last one's corner, a reply's time beside
     /// it on the swipe (`ChatCorner.swiped`, `ChatRevealReceived`; the bubble's value speaks it), the bubble tapped opens
-    /// the message's details (M5b), and the long press's Copy, Reply and Info.
+    /// the message's details (M5b), and the long press's Copy, Reply, View Table(s) and Info. A table's expand button opens
+    /// the reply's tables at that one; View Table(s) at the first.
     private func agentBubble(_ row: ChatThreadRow, summary: ChatTurnSummary?) -> some View {
         let (corner, time) = swiped(row, summary: summary)
         let stream = streaming(row)
+        let tables = ChatTables.menuTitle(ChatTables.tables(in: row.item.text).count)
         return ChatRevealReceived(reveal: reveal, time: time) {
             ChatBubble(side: .agent) {
                 MobileTypedMarkdown(text: row.item.text, corner: corner, rowID: row.id, reveals: session.typing,
                                     live: stream.live, ended: stream.ended, posts: ChatTypingReveals.posts(session.agentKey))
             }
                 .environment(\.openURL, MobileChatMarkdown.openURL)
+                .environment(\.chatOpenTable) { cells in openTables(row, at: cells) }
                 .onTapGesture { details = row }
                 .contextMenu {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = row.item.text }
                     Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(to: row) }
+                    if let tables { Button(tables, systemImage: "tablecells") { openTables(row, at: nil) } }
                     readAloud(row)
                     Button("Info", systemImage: "info.circle") { details = row }
                 }
         }
+    }
+
+    /// The reply's tables whole, at the one that reads as `cells` (a table's expand button), else the first.
+    private func openTables(_ row: ChatThreadRow, at cells: [[String]]?) {
+        let tables = ChatTables.tables(in: row.item.text)
+        guard !tables.isEmpty else { return }
+        let start = cells.flatMap { cells in tables.firstIndex { ChatTables.plain($0) == cells } } ?? 0
+        tablesShown = ChatTablesShown(tables: tables, start: start)
     }
 
     /// Whether a reply is in the live turn, and whether it may still stream there (its turn's newest item, not
@@ -871,7 +887,7 @@ struct ChatThreadView: View {
         }
         // Not for a terminal nobody asked for yet (a warm session's, attached as its thread shows: one frame).
         if session.phase == .verified, !session.terminalAttached, !session.defersTerminal {
-            ChatNote(text: "Attaching the terminal… messages wait in the queue until it shows.")
+            ChatNote(text: session.terminalNote)
         }
         if case .paused(let reason) = session.phase {
             ChatNote(text: reason)
@@ -886,21 +902,27 @@ struct ChatThreadView: View {
         }
     }
 
-    /// The thread in order: rows, with each approval after the turn that holds its tool call (the Mac's placement),
-    /// else after the turn that was last when it arrived, else at the end. A pending one stays last, where it is answered;
-    /// a decided one whose turn is not loaded waits for that earlier history instead of sitting at the end.
+    /// The thread in order: rows, with each approval in the turn that holds its tool call (the Mac's placement), else in
+    /// the turn that was last when it arrived, else at the end. There a decided one follows the message its step came
+    /// after (`receiptRow`), and any other the whole turn. A pending one stays last, where it is answered; a decided one
+    /// whose turn is not loaded waits for that earlier history instead of sitting at the end.
     private func entries(_ rows: [ChatThreadRow]) -> [Entry] {
         // The search's Mine: the user's messages alone.
         let rows = session.search.shown(rows)
-        var placed: [String: [MobileChatSession.Approval]] = [:]
-        var unplaced: [MobileChatSession.Approval] = []
         let turns = session.transcript.turns
+        var placed: [String: [MobileChatSession.Approval]] = [:], receipts: [Int: [MobileChatSession.Approval]] = [:]
+        func place(_ approval: MobileChatSession.Approval, in turn: String) {
+            if let turn = turns.first(where: { $0.id == turn }), let row = Self.receiptRow(approval.pending, in: turn, rows: rows) {
+                receipts[row, default: []].append(approval)
+            } else { placed[turn, default: []].append(approval) }
+        }
+        var unplaced: [MobileChatSession.Approval] = []
         for approval in session.approvals {
             let owner = approval.pending.turnID.flatMap { id in turns.contains { $0.id == id } ? id : nil }
                 ?? approval.pending.toolItemID.flatMap { item in turns.first { $0.items.contains { $0.id == item } }?.id }
-            if let owner, rows.contains(where: { $0.turnID == owner }) { placed[owner, default: []].append(approval) }
+            if let owner, rows.contains(where: { $0.turnID == owner }) { place(approval, in: owner) }
             else if !approval.pending.pending, let anchor = approval.anchor, rows.contains(where: { $0.turnID == anchor }) {
-                placed[anchor, default: []].append(approval)
+                place(approval, in: anchor)
             } else if !approval.pending.pending, approval.anchor != nil {
                 continue
             } else { unplaced.append(approval) }
@@ -908,11 +930,20 @@ struct ChatThreadView: View {
         var result: [Entry] = []
         for (index, row) in rows.enumerated() {
             result.append(.row(row))
+            result += (receipts[index] ?? []).map(Entry.approval)
             if index == rows.count - 1 || rows[index + 1].turnID != row.turnID {
                 result += (placed.removeValue(forKey: row.turnID) ?? []).map(Entry.approval)
             }
         }
         return result + unplaced.map(Entry.approval)
+    }
+
+    /// The row a decided request's receipt follows in its turn: the last one written by its step
+    /// (`PendingApproval.receiptIndex`; steps themselves have no row here). Nil at the turn's end.
+    static func receiptRow(_ approval: PendingApproval, in turn: ChatTurn, rows: [ChatThreadRow]) -> Int? {
+        guard let index = approval.receiptIndex(in: turn.items) else { return nil }
+        let before = Set(turn.items[...index].map(\.id))
+        return rows.lastIndex { $0.turnID == turn.id && before.contains($0.item.id) }
     }
 
     /// How tall the rows a thread opens on are, by `estimatedHeight`: two tall screens, so the thread fills at once and

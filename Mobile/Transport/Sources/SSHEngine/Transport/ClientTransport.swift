@@ -30,8 +30,8 @@
 /// - Keepalives start with the connection phase (the first `poll` given `.connection`, after USERAUTH_SUCCESS): no
 ///   keepalive timer runs before the login. A global request (80) before authentication is an error the server must
 ///   disconnect for (RFC 4252 §6), and Dropbear does ("Received message 80 before userauth"); the seam's contract,
-///   russh and OpenSSH's client start them once logged in too. Before the login a dead link is bounded only by the
-///   driver's handshake deadline (up to the first exchange) and, for a direct key, the direct answer's.
+///   russh and OpenSSH's client start them once logged in too. Each re-exchange has a completion deadline
+///   independent of keepalive traffic, even before the login.
 /// - The client sends no DISCONNECT after the server's own, after EOF, when the server is not SSH (version errors) or
 ///   when a sequence number ran out; otherwise every end sends one with `SSHError.disconnectReason`.
 public final class ClientTransport: TransportCore {
@@ -118,6 +118,8 @@ public final class ClientTransport: TransportCore {
 
   private var held: [Held] = []
   private var heldBytes = 0
+  private var heldKeepalive = false
+  private let rekeyTimeout: Duration
 
   private var events: [TransportEvent] = []
 
@@ -149,6 +151,7 @@ public final class ClientTransport: TransportCore {
   public init(options: ConnectOptions, verifier: any HostKeySignatureVerifier, random: any RandomSource) throws(SSHError) {
     try options.validate()
     preferences = options.algorithms
+    rekeyTimeout = options.handshakeTimeout
     keepaliveInterval = options.keepaliveInterval
     keepaliveCountMax = options.keepaliveCountMax
     self.verifier = verifier
@@ -259,6 +262,8 @@ public final class ClientTransport: TransportCore {
       unanswered += 1
       do { try transmit(.keepalive) } catch { return }
       queue(.timer(.schedule(.keepalive, after: interval)))
+    case .rekeyDeadline:
+      if exchange?.initial == false { finish(.timedOut(.handshake)) }
     case .rekey:
       reexchangeDue = true
       startReexchange()
@@ -303,6 +308,10 @@ public final class ClientTransport: TransportCore {
 
   private func transmit(_ item: Held) throws(SSHError) {
     if holding {
+      if case .keepalive = item {
+        guard !heldKeepalive else { return }
+        heldKeepalive = true
+      }
       held.append(item)
       heldBytes += item.count
       return
@@ -345,6 +354,7 @@ public final class ClientTransport: TransportCore {
     let payload = try KexInit.client(preferences, cookie: cookie, initial: initial).encoded()
     exchange = Exchange(initial: initial, clientKexInit: payload)
     try sealNow(payload)
+    if !initial { queue(.timer(.schedule(.rekeyDeadline, after: rekeyTimeout))) }
   }
 
   private func sendNewKeys() throws(SSHError) {
@@ -359,6 +369,7 @@ public final class ClientTransport: TransportCore {
     let waiting = held
     held = []
     heldBytes = 0
+    heldKeepalive = false
     for item in waiting { try seal(item) }
   }
 
@@ -421,7 +432,8 @@ public final class ClientTransport: TransportCore {
       firstPacketAfterNewKeys = false
       if extensions == nil { extensions = ServerExtensions() }
     }
-    if established {
+    let rekeyNoise = exchange != nil && (message.number == .ignore || message.number == .debug)
+    if established && !rekeyNoise {
       unanswered = 0
       packetsSinceKeepaliveScheduled = keepaliveInterval != nil
     }
@@ -582,6 +594,7 @@ public final class ClientTransport: TransportCore {
       firstPacketAfterNewKeys = true
       queue(.established)
     } else {
+      queue(.timer(.cancel(.rekeyDeadline)))
       queue(.rekeyed)
     }
     queue(.timer(.schedule(.rekey, after: thresholds.interval)))
@@ -600,6 +613,7 @@ public final class ClientTransport: TransportCore {
     events = [.ended(error)]
     held = []
     heldBytes = 0
+    heldKeepalive = false
     exchange = nil
     candidate = nil
     awaitingTrust = false

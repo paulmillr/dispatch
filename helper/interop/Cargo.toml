@@ -1,0 +1,33 @@
+[package]
+name = "dispatch-protocol-interop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobins = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ssp"
+path = "src/bin/ssp/main.rs"
+
+# The differential's judge (compare.py runs it).
+[[bin]]
+name = "compare"
+path = "src/bin/compare.rs"
+
+# Live, against stock mosh on loopback: needs the drivers built (cargo builds them for this target).
+[[test]]
+name = "live"
+path = "src/live.test.rs"
+
+[dependencies]
+captures = { package = "dispatch-protocol-captures", path = "../captures", default-features = false, features = ["mosh"], optional = true }
+predict = { package = "dispatch-protocol-predict", path = "../predict" }
+ssp = { package = "dispatch-protocol-ssp", path = "../protocol/ssp" }
+term = { package = "dispatch-protocol-term", path = "../term" }
+
+[features]
+capture = ["dep:captures", "ssp/observe"]

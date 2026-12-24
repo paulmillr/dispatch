@@ -1,14 +1,19 @@
 [package]
-name = "dispatch-helper-files"
+name = "dispatch-protocol-files"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98.1"
 publish = false
 autotests = false
-
-[dependencies]
-dispatch-helper-core = { path = "../../core" }
+autobenches = false
 
 [lib]
-test = true
+name = "files"
 path = "src/lib.rs"
+
+# The generic state machine; the wire's varints and cursor for the listing's bytes.
+[dependencies]
+state = { package = "dispatch-protocol-state", path = "../../protocol/state" }
+messages = { package = "dispatch-protocol-messages", path = "../../protocol/messages" }
+
+[lints.rust]
+unsafe_code = "deny"

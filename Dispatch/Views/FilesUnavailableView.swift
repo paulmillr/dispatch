@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// Files on a tab that cannot list them (F2e): what it needs and the one thing that fixes it.
@@ -10,7 +11,7 @@ struct FilesUnavailableView: View {
         switch session.availability {
         case .plainSSH(let host):
             message(Text("Files need dispatch-helper on ") + Text(host).foregroundStyle(theme.blue),
-                    detail: "This tab connected as plain SSH. The helper lists, reads and copies files; it opens no ports.") {
+                    detail: "This tab connected as plain SSH. The helper lists, reads and copies files; it uses SSH unless UDP is enabled.") {
                 Button("Install helper…") { openIntegration(nil) }
                     .buttonStyle(FilesButtonStyle(primary: true))
                     .help("Choose Full features for this host; the helper starts with its next connection")
@@ -59,7 +60,7 @@ struct FilesUnavailableView: View {
     }
 
     /// The integration sheet of this tab's login, else Settings, where Hosts lists every host.
-    private func openIntegration(_ scope: SSHIntegrationScope?) {
+    private func openIntegration(_ scope: HostIntegrationScope?) {
         let ssh = TerminalRuntime.shared.ssh
         if let scope {
             ssh.editIntegration(scope)

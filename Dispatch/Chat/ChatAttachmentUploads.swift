@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import Quartz
 import UniformTypeIdentifiers
@@ -94,121 +95,36 @@ struct ChatAttachmentUpload: Identifiable {
     }
 }
 
-/// Thumbnails for attachments a transcript names without one (another device sent them, or the app restarted): read
-/// from the host with `attachments.read` while it keeps the copy, a few at a time, and kept in memory only.
-@MainActor @Observable final class ChatAttachmentThumbnails {
-    static let shared = ChatAttachmentThumbnails()
-
+/// Mac-side host endpoint adapter for `ChatAttachmentThumbnails` (shared cache in `ChatAttachments.swift`).
+extension ChatAttachmentThumbnails {
     struct Key: Hashable {
         let endpoint: HelperWorkspace.Endpoint
         let path: String
+        var raw: String { (endpoint.connection.map { $0.rawValue.uuidString } ?? "local") + "|" + path }
     }
 
-    private(set) var images: [Key: NSImage] = [:]
-    @ObservationIgnored private var order: [Key] = []
-    /// Answered for good: the host no longer keeps it (`not_found`), refuses the path (`invalid_request`), or the bytes
-    /// are no image.
-    @ObservationIgnored private var unavailable: Set<Key> = []
-    /// Failed for now (no link, a timeout, a helper without the feature): asked again once the wait is over.
-    @ObservationIgnored private var retries: [Key: (after: Date, failures: Int)] = [:]
-    @ObservationIgnored private var waiting: [Key] = []
-    @ObservationIgnored private var loading: Set<Key> = []
-    /// Thumbnails the attachments carry, decoded once per attachment.
-    @ObservationIgnored private let decoded = NSCache<NSString, NSImage>()
-    static let concurrency = 2
-    static let capacity = 200
-    /// Helper answers that will not change for the same path.
-    static let permanent: Set<String> = ["not_found", "invalid_request"]
-
-    /// The wait before asking again after `failures` transient failures in a row: 5 s, doubling, at most 5 minutes.
-    static func backoff(_ failures: Int) -> TimeInterval { min(300, 5 * pow(2, Double(max(0, failures - 1)))) }
-
-    /// The attachment's own thumbnail, else one read from its host earlier; nil until `request` has one.
     func image(_ attachment: ChatAttachment, endpoint: HelperWorkspace.Endpoint?) -> NSImage? {
-        if let data = attachment.thumbnail {
-            let key = (attachment.id + ":" + String(data.count)) as NSString
-            if let image = decoded.object(forKey: key) { return image }
-            guard let image = NSImage(data: data) else { return nil }
-            decoded.setObject(image, forKey: key)
-            return image
-        }
-        guard let endpoint, let path = attachment.path else { return nil }
-        return images[Key(endpoint: endpoint, path: path)]
+        image(attachment, key: endpoint.flatMap { ep in attachment.path.map { Key(endpoint: ep, path: $0).raw } })
     }
 
-    /// Reads the image's thumbnail from its host, unless one is shown, queued, known to be gone, or waiting out a
-    /// transient failure.
     func request(_ attachment: ChatAttachment, endpoint: HelperWorkspace.Endpoint?, now: Date = Date()) {
-        guard attachment.kind == .image, attachment.thumbnail == nil, let endpoint, let path = attachment.path else { return }
-        let key = Key(endpoint: endpoint, path: path)
-        guard asks(key, now: now) else { return }
-        waiting.append(key)
-        pump()
-    }
-
-    /// How one read ended (internal for tests): an image, or a failure that is permanent or not.
-    func finish(_ key: Key, _ result: Result<NSImage, any Error>, now: Date = Date()) {
-        loading.remove(key)
-        switch result {
-        case .success(let image):
-            retries[key] = nil
-            store(image, for: key)
-        case .failure(let error as HelperFailure) where Self.permanent.contains(error.code):
-            retries[key] = nil; unavailable.insert(key)
-        case .failure(is ChatAttachmentError):
-            retries[key] = nil; unavailable.insert(key)
-        case .failure:
-            let failures = (retries[key]?.failures ?? 0) + 1
-            retries[key] = (now.addingTimeInterval(Self.backoff(failures)), failures)
+        guard let endpoint, let path = attachment.path else { return }
+        request(attachment, key: Key(endpoint: endpoint, path: path).raw, path: path, now: now) {
+            try await Self.bytes(path, endpoint: endpoint)
         }
     }
 
-    /// Whether `request` would read `key` now (tests).
-    func asks(_ key: Key, now: Date = Date()) -> Bool {
-        images[key] == nil && !unavailable.contains(key) && !loading.contains(key) && !waiting.contains(key)
-            && (retries[key].map { $0.after <= now } ?? true)
-    }
+    func finish(_ key: Key, _ result: Result<NSImage, any Error>, now: Date = Date()) { finish(key.raw, result, now: now) }
+    func asks(_ key: Key, now: Date = Date()) -> Bool { asks(key.raw, now: now) }
 
-    private func pump() {
-        while loading.count < Self.concurrency, !waiting.isEmpty {
-            let key = waiting.removeFirst()
-            loading.insert(key)
-            Task { [weak self] in
-                let result: Result<NSImage, any Error>
-                do { result = .success(try await Self.thumbnail(key)) } catch { result = .failure(error) }
-                guard let self else { return }
-                self.finish(key, result)
-                self.pump()
-            }
-        }
-    }
-
-    private func store(_ image: NSImage, for key: Key) {
-        if images[key] == nil { order.append(key) }
-        images[key] = image
-        while order.count > Self.capacity { images.removeValue(forKey: order.removeFirst()) }
-    }
-
-    private static func thumbnail(_ key: Key) async throws -> NSImage {
-        let data = try await bytes(key.path, endpoint: key.endpoint)
-        guard let thumbnail = await Task.detached(priority: .utility, operation: { ChatAttachmentImage.thumbnail(data) }).value,
-              let image = NSImage(data: thumbnail)
-        else { throw ChatAttachmentError.unreadable((key.path as NSString).lastPathComponent) }
-        return image
-    }
-
-    /// A stored attachment's bytes (`attachments.read`), from a helper that accepted `chat.attachments`.
+    /// A stored attachment's bytes, read as any host file on its helper's route; a remote read has the Files view's
+    /// bound for its size.
     static func bytes(_ path: String, endpoint: HelperWorkspace.Endpoint) async throws -> Data {
-        guard await HelperApp.shared.features(endpoint).contains(ChatAttachment.feature) else {
-            throw HelperFailure(code: "unavailable", message: "This helper does not keep attachments.")
-        }
-        let params = HelperChat.AttachmentRead(path: path)
-        let read: @Sendable () async throws -> HelperChat.AttachmentBytes = {
-            try await HelperApp.shared.connection(endpoint).request("attachments.read", params: params)
-        }
-        guard endpoint.connection != nil else { return try await read().bytes }
+        guard let route = await ChatLink.route(endpoint) else { throw HelperFailure(code: "unavailable", message: "This helper does not keep attachments.") }
+        let read: @Sendable () async throws -> Data = { try await ChatLink.bytes(route: route, path: path) }
+        guard endpoint.connection != nil else { return try await read() }
         let bound = HelperFilesSource.Bound.bytes(UInt64(ChatAttachment.limit))
-        return try await SSHTimeout.run(bound.duration ?? .seconds(600), "chat.attachments.read", operation: read).bytes
+        return try await SSHTimeout.run(bound.duration ?? .seconds(600), "chat.attachments.read", operation: read)
     }
 }
 

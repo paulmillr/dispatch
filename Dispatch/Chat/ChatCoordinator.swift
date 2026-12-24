@@ -1,4 +1,6 @@
+import DispatchCore
 import AppKit
+import DispatchWire
 import Foundation
 import Observation
 import SwiftUI
@@ -18,7 +20,7 @@ final class ChatCoordinator {
         didSet { error = installationFailures.isEmpty ? nil : installationFailures.values.sorted().joined(separator: "\n") }
     }
     /// Agent names the helper can launch; nil until loaded.
-    var helperLaunches: [HelperClient.Launch]?
+    var helperLaunches: [Api.ChatLaunch]?
     /// Latest helper installation facts by opaque launch key.
     var helperInstalls: [String: HelperChat.Installation] = [:]
     /// Launch keys whose CLI this Mac's login shell runs (`LocalAgentsConsent.installedAgents`), asked when Hosts
@@ -32,7 +34,14 @@ final class ChatCoordinator {
     var disabledIntegrations: Set<String> {
         // Reading the stored copy first lets settings views observe a change.
         get { let memory = disabledInMemory; return Set(defaults?.stringArray(forKey: "disabledIntegrations") ?? memory) }
-        set { disabledInMemory = Array(newValue); defaults?.set(Array(newValue).sorted(), forKey: "disabledIntegrations") }
+        set {
+            let previous = disabledIntegrations
+            disabledInMemory = Array(newValue)
+            defaults?.set(Array(newValue).sorted(), forKey: "disabledIntegrations")
+            for key in previous.symmetricDifference(newValue).sorted() {
+                SafetyHistory.shared.record(.integration, newValue.contains(key) ? .disabled : .enabled, scope: key)
+            }
+        }
     }
     private var disabledInMemory: [String] = []
     /// This Mac's agent hooks choices (Hosts settings), by launch key. Only a yes allows them: unset is no, so nothing
@@ -41,7 +50,15 @@ final class ChatCoordinator {
     /// `disabledIntegrations` stays off whatever this says.
     var localHooks: [String: Bool] {
         get { let memory = localHooksInMemory; return defaults?.dictionary(forKey: "localAgentHooks") as? [String: Bool] ?? memory }
-        set { localHooksInMemory = newValue; defaults?.set(newValue, forKey: "localAgentHooks") }
+        set {
+            let previous = localHooks
+            localHooksInMemory = newValue
+            defaults?.set(newValue, forKey: "localAgentHooks")
+            for key in Set(previous.keys).union(newValue.keys).sorted() where previous[key] != newValue[key] {
+                let choice: SafetyRecord.Choice = newValue[key].map { $0 ? .allow : .deny } ?? .removed
+                SafetyHistory.shared.record(.localHook, choice, scope: key)
+            }
+        }
     }
     private var localHooksInMemory: [String: Bool] = [:]
     /// Allowed only by a yes: this agent's (This Mac's Install, Restore All Defaults), else the first launch's Yes;
@@ -63,7 +80,6 @@ final class ChatCoordinator {
     }
     /// The first queued message showed its steering tip (once, ever).
     var queueTipShown: Bool { didSet { defaults?.set(queueTipShown, forKey: "chatQueueSteerTipShown") } }
-    @ObservationIgnored private var owners: [String: UUID] = [:]
     /// Files on the same tabs, for a coordinator that is not the runtime's (tests pair their own).
     @ObservationIgnored weak var pairedFiles: FilesCoordinator?
     /// Files on the same tabs: automatic switches leave a visible files view alone, explicit ones go through it so it
@@ -91,7 +107,6 @@ final class ChatCoordinator {
     }
     @ObservationIgnored private var remotePresentations: [RemotePresentationKey: RemotePresentation] = [:]
     @ObservationIgnored let operations = ChatOperations()
-    @ObservationIgnored private var submissions: [UUID: Task<Void, Never>] = [:]
 
     /// An explicit chat opt-out takes precedence over the default (on).
     init(enabled: Bool? = nil, draftRepository: ChatDraftRepository = .shared, defaults: UserDefaults? = .app) {
@@ -124,6 +139,10 @@ final class ChatCoordinator {
         }
         let session = ChatSession(id: id, draftRepository: draftRepository)
         session.toolSteps = toolSteps
+        // An agent's tab shows Chat, where nobody types in the terminal: seeing its newest output hears its bell.
+        session.outputSeen = { [weak session] in
+            if session?.active == true { TerminalRuntime.shared.programs.heard(id) }
+        }
         sessions[id] = session
         prepare(session)
         connectHelper(session)
@@ -133,6 +152,7 @@ final class ChatCoordinator {
         for session in sessions.values { connectHelper(session) }
     }
     func setEnabled(_ value: Bool) {
+        SafetyHistory.shared.changed(.chat, from: enabled, to: value)
         enabled = value; defaults?.set(value, forKey: "agentChatEnabled")
         error = nil
         installationFailures.removeAll()
@@ -144,8 +164,6 @@ final class ChatCoordinator {
         }
     }
     enum AgentHookStatus: Equatable { case off, restart, ready }
-    /// Hooks installed during this run, by agent ID. Agents read them at startup.
-    private(set) var hooksInstalledAt: [String: Date] = [:]
 
     /// Installed hooks only reach agents started afterwards; a local agent
     /// already running when they were installed needs a restart (Pi: /reload).
@@ -167,7 +185,6 @@ final class ChatCoordinator {
         session.drafts.persist(flush: true)
         draftRepository.activeScopes.remove(session.drafts.scope)
         session.relinquish()
-        detachIdentity(session)
     }
 
     func answerQuestion(_ question: ChatSideQuestion, skip: Bool, session: ChatSession) {
@@ -178,13 +195,12 @@ final class ChatCoordinator {
     func stop() {
         sessions.values.forEach { $0.drafts.persist(flush: true); draftRepository.activeScopes.remove($0.drafts.scope) }
         draftRepository.flush()
-        submissions.values.forEach { $0.cancel() }; submissions.removeAll()
         sessions.values.forEach {
             $0.helper?.close(); $0.helperTask?.cancel(); $0.helper = nil; $0.helperTask = nil
             $0.sideConversation?.close(); $0.sideConversation = nil
-            $0.command?.cancel(); $0.command = nil; $0.modelPicker?.abandon(); $0.modelPicker = nil; $0.relinquish()
+            $0.command = nil; $0.modelPicker?.abandon(); $0.modelPicker = nil; $0.relinquish()
         }
-        sessions.removeAll(); owners.removeAll()
+        sessions.removeAll()
     }
     func canEnterChat(_ session: ChatSession) -> Bool {
         enabled && (session.hasOpenedChat || session.sessionID != nil || !session.draft.isEmpty || (session.active && !session.discoveryBlocked))
@@ -245,7 +261,7 @@ final class ChatCoordinator {
     func leaveChat(_ session: ChatSession) {
         session.submissionFailure = nil
         session.terminalPromptNotice = nil
-        session.command?.cancel(); session.command = nil; session.nativePrompt = nil
+        session.command = nil
         session.relinquish(); DispatchQueue.main.async { TerminalRuntime.shared.focusActive() }
     }
     /// Double Ctrl+D closes the tab immediately, then quits the agent before closing its terminal.
@@ -301,7 +317,10 @@ final class ChatCoordinator {
     func requireTerminalAttention(_ session: ChatSession, status: String) {
         guard sessions[session.id] === session else { return }
         if session.terminalAttention == nil {
-            cancelSubmission(session)
+            // The menu a command in flight opens on purpose (/resume's picker) is its own effect, and its state can come
+            // before the command's reply: the command finishes as answered (its draft consumed, Terminal shown), whichever
+            // of the two the app handles first.
+            if session.command?.command?.opensTerminal != true { cancelSubmission(session) }
             session.relinquish()
             session.drafts.persist(flush: true)
         }
@@ -366,8 +385,7 @@ final class ChatCoordinator {
         cancelSubmission(session)
         if !preservingPresentation { session.invalidateQueuedDestination() }
         session.drafts.persist(flush: true)
-        session.active = false; session.busy = false; session.subagents = []; session.shells = []; session.activityCheck = nil; session.relinquish()
-        session.activityNeedsRefresh = true; session.activityRetryAfter = nil
+        session.active = false; session.busy = false; session.subagents = []; session.shells = []; session.relinquish()
         if !preservingPresentation { session.setView(false, reason: "integration-disabled") }
         session.status = "\(session.agentTitle) exited. This transcript is read-only."
         if !preservingPresentation {
@@ -382,10 +400,8 @@ final class ChatCoordinator {
         return pageHelper(session, preservingBottom: preservingBottom)
     }
 
-    func apply(_ records: [ChatRecord], to session: ChatSession, earlier: Bool, historical: Bool,
-               configurationRevision: UUID? = nil) {
+    func apply(_ records: [ChatRecord], to session: ChatSession, earlier: Bool, historical: Bool) {
         var historicalRecords: [ChatRecord] = []
-        let acceptTitle = !earlier || session.transcriptTitle == nil
         if historical { historicalRecords.reserveCapacity(records.count) }
         func insert(_ item: ChatItem, from record: ChatRecord) {
             if historical {
@@ -396,52 +412,29 @@ final class ChatCoordinator {
             }
         }
         for record in records where session.transcriptIndex.seen.insert(record.key).inserted {
-            if !earlier, let reviewing = record.reviewing, session.reviewing != reviewing { session.reviewing = reviewing }
             switch record.action {
-            case .title(let title):
-                if acceptTitle, session.transcriptTitle != title { session.transcriptTitle = title }
-            case .settings(let settings):
-                if !earlier {
-                    session.configurationRequest = nil
-                    session.model = settings.model; session.effort = settings.effort
-                    session.serviceTier = settings.serviceTier; session.collaborationMode = settings.mode
-                    session.settingsRevision += 1
-                }
-            case .usage(let usage):
-                if !earlier { session.usage = usage }
-            case .goal(let goal):
-                if !earlier {
-                    session.goal = goal; session.goalUpdatedAt = record.date.timeIntervalSince1970 > 0 ? record.date : .now; session.goalRevision += 1
-                    if session.commandResult?.title == "Goal" { session.commandResult?.text = goal?.summary ?? "Goal cleared." }
-                }
-            case .metadata(_, let version): if session.version != version { session.version = version }
-            case .configuration(let model, let effort):
-                if !earlier { session.applyConfiguration(model: model, effort: effort, revision: configurationRevision) }
             case .started:
                 if historical { historicalRecords.append(record) }
                 else { _ = session.turn(record.turnID, at: record.date, fileOffset: record.fileOffset) }
                 // A later prompt may steer this turn without another start event.
                 if !earlier { session.activeTurnID = record.turnID }
                 if !earlier && session.promptBoundary?.accepts(record) != false {
-                    session.activityCheck = nil
-                    session.activityNeedsRefresh = false; session.activityRetryAfter = nil
-                    if session.helper == nil { session.busy = session.active } else if session.awaitingPromptAck { session.starting = true }
+                    if session.awaitingPromptAck { session.starting = true }
                     session.awaitingPromptAck = false; session.promptBoundary = nil
                 }
             case .ended:
-                if !earlier {
-                    session.activityCheck = nil; session.starting = false
-                    session.activityNeedsRefresh = false; session.activityRetryAfter = nil
+                if record.durableEnd != nil,
+                   let index = session.turns.firstIndex(where: { $0.id == record.turnID && $0.ended == record.date }) {
+                    session.turns[index].finish(record)
+                    continue
                 }
+                if !earlier { session.starting = false }
                 if historical { historicalRecords.append(record) }
                 else {
                     let index = session.turn(record.turnID, at: record.date, fileOffset: record.fileOffset)
                     session.noteTurnEnded(record.turnID)
-                    session.turns[index].ended = record.date
+                    session.turns[index].finish(record)
                 }
-                if !earlier && session.activeTurnID == record.turnID && !session.awaitingPromptAck && session.helper == nil { session.busy = false }
-            case .compacted:
-                insert(ChatItem(id: record.key, kind: .notice, text: "Conversation compacted"), from: record)
             case .commandOutput(let text):
                 // Output from an earlier command cannot answer the pending one.
                 if !earlier, session.observedCommand != nil, session.promptBoundary?.accepts(record) == true {
@@ -463,10 +456,6 @@ final class ChatCoordinator {
                 let confirmsPrompt = acknowledges && session.matchesPrompt(item)
                 let inserted = acknowledges ? session.reconcilePrompt(item) : item
                 insert(inserted, from: record)
-                // The first transcript read can be historical even when this
-                // command created that fresh transcript. Only explicitly older
-                // pages are ineligible to complete the pending shell command.
-                if !earlier { receiveCommandExecution(inserted, session: session) }
                 if confirmsPrompt {
                     // Steering may add a user message to the current turn,
                     // without emitting another turn-start event.
@@ -475,13 +464,6 @@ final class ChatCoordinator {
             }
         }
         if historical { session.mergeHistorical(historicalRecords) }
-    }
-
-    private func discover(_ session: ChatSession) {
-        connectHelper(session)
-    }
-    func detachIdentity(_ session: ChatSession) {
-        if let old = session.ownershipKey, owners[old] == session.id { owners.removeValue(forKey: old) }
     }
 
     func sendFromComposer(_ session: ChatSession) {
@@ -496,8 +478,8 @@ final class ChatCoordinator {
         }
         if session.editingQueuedID != nil { queue(session) }
         else if !session.draftIsCommand && session.queuedMessages.isEmpty && directSubmissionReady(session) { submit(session) }
-        else if session.draftIsCommand && ((!session.busy && session.nativePrompt == nil && !session.nativeInputInFlight
-                    && !session.waitingForAnswer && !session.loadingHistory && session.activityCheck == nil)
+        else if session.draftIsCommand && ((!session.busy && !session.nativeInputInFlight
+                    && !session.waitingForAnswer && !session.loadingHistory)
                     || session.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/terminal") { submit(session) }
         else { queue(session) }
     }
@@ -523,9 +505,9 @@ final class ChatCoordinator {
             && !(helperInstalls[session.agentID]?.optional == true && disabledIntegrations.contains(session.agentID))
             && session.active && session.helper != nil
             && (immediately || !session.busy && !session.starting) && !session.awaitingPromptAck && session.sideConversation == nil
-            && session.command == nil && !session.nativeInputInFlight && session.nativePrompt == nil
-            && !session.waitingForAnswer && session.commandEditor == nil && !session.loadingHistory
-            && session.activityCheck == nil && !session.inputBlocked && session.submissionID == nil
+            && session.command == nil && !session.nativeInputInFlight
+            && !session.waitingForAnswer && !session.loadingHistory
+            && !session.inputBlocked && session.submissionID == nil
             && session.modelPicker == nil && !session.approvals.contains(where: \.pending)
     }
 
@@ -634,7 +616,7 @@ final class ChatCoordinator {
         }
         session.queuedMessages.removeAll { $0.id == id }
         if session.selectedQueuedID == id { session.selectedQueuedID = nil }
-        session.queueWaiting = nil; session.queueRetryAfter = nil
+        session.queueWaiting = nil
         drainQueue(session)
     }
 
@@ -653,7 +635,7 @@ final class ChatCoordinator {
         for message in session.queuedMessages { if let delivery = message.delivery { session.drafts.forgetDelivery(delivery) } }
         session.queuedMessages = []
         session.selectedQueuedID = nil; session.queuedSubmissionID = nil
-        session.queueWaiting = nil; session.queueRetryAfter = nil
+        session.queueWaiting = nil
     }
 
     func editQueued(_ id: UUID, in session: ChatSession) {
@@ -727,6 +709,11 @@ final class ChatCoordinator {
         }
         // Until the helper has bound the agent, held rows stay here and wait for it.
         // Runs with every chat.state: an unchanged wait writes nothing (the queue view reads it).
+        // A row the agent refused as not ready waits out its retry (the refusal's own wait says so meanwhile).
+        if let retry = session.queueRetryAt {
+            if ContinuousClock.now < retry { return }
+            session.queueRetryAt = nil
+        }
         let waiting = session.binding == nil && session.queuedMessages.contains(where: \.held)
             ? "Waiting for the terminal to be ready…" : nil
         if session.queueWaiting != waiting { session.queueWaiting = waiting }
@@ -769,13 +756,11 @@ final class ChatCoordinator {
         session.sideConversation?.close(); session.sideConversation = nil
         session.interruptionID = nil
         session.submissionFailure = nil
-        session.command?.cancel(); session.command = nil; session.nativePrompt = nil; session.commandEditor = nil
+        session.command = nil
         session.failOptimisticPrompt(restoreDraft: session.queuedSubmissionID == nil)
-        session.finishDirectDraft(success: false)
         if let id = session.queuedSubmissionID { session.pauseQueued(id, reason: .uncertain) }
         session.queuedSubmissionID = nil
         session.modelPicker?.abandon(); session.modelPicker = nil
-        submissions.removeValue(forKey: session.id)?.cancel()
         session.submissionID = nil
         session.promptBoundary = nil; session.awaitingPromptAck = false; session.observedCommand = nil
     }
@@ -784,7 +769,7 @@ final class ChatCoordinator {
         enabled && session.helper != nil && session.active && session.showChat && session.busy && !session.inputBlocked
             && session.submissionID == nil && session.interruptionID == nil
             && !session.awaitingPromptAck && !session.loadingHistory && session.command == nil
-            && session.nativePrompt == nil && !session.nativeInputInFlight
+            && !session.nativeInputInFlight
             && session.modelPicker == nil && !session.approvals.contains(where: \.pending)
     }
 
@@ -809,7 +794,7 @@ final class ChatCoordinator {
     }
 
     func canPickModel(_ session: ChatSession) -> Bool {
-        session.helper != nil && session.active && !session.busy && !session.loadingHistory && !session.inputBlocked && session.activityCheck == nil
+        session.helper != nil && session.active && !session.busy && !session.loadingHistory && !session.inputBlocked
             && session.submissionID == nil && !session.approvals.contains(where: \.pending)
     }
 
@@ -855,13 +840,12 @@ extension ChatCoordinator {
         if session.modelPicker != nil { return "Close the model picker first." }
         if session.sideConversation != nil { return "Close the side conversation first." }
         if session.loadingHistory { return "The conversation is still loading." }
-        if session.command != nil || session.commandEditor != nil || session.nativePrompt != nil {
+        if session.command != nil {
             return "Finish the running command first."
         }
         if session.awaitingPromptAck || session.submissionID != nil || session.nativeInputInFlight {
             return "\(agent) has not taken the last message yet."
         }
-        if session.activityCheck != nil { return "Checking \(agent) activity." }
         if session.inputBlocked { return "Sending is paused for this chat." }
         if !immediately && (session.busy || session.starting) { return "\(agent) is working." }
         return "\(agent) cannot safely take input right now."
@@ -877,7 +861,7 @@ extension ChatCoordinator {
         if session.awaitingPromptAck || session.submissionID != nil || session.nativeInputInFlight {
             return "Stop is available once \(session.agentTitle) takes the message"
         }
-        if session.command != nil || session.nativePrompt != nil { return "Finish the running command to stop" }
+        if session.command != nil { return "Finish the running command to stop" }
         return "Stop is unavailable right now"
     }
 
@@ -906,8 +890,8 @@ extension ChatCoordinator {
     @discardableResult
     func answerPermission(_ session: ChatSession, allow: Bool) -> Bool {
         guard session.showChat else { return false }
-        if let side = session.sideConversation, side.permission != nil {
-            side.resolvePermission(allow); return true
+        if let side = session.sideConversation, let shown = side.permission {
+            side.resolvePermission(allow, shown: shown.id); return true
         }
         guard let approval = keyedApproval(session) else { return false }
         approval.resolve(allow ? .allow : .deny)

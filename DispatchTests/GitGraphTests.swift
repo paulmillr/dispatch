@@ -1,5 +1,7 @@
+import DispatchCore
 import Foundation
 import XCTest
+import DispatchWire
 #if canImport(AppKit)
 @testable import DispatchApp
 #else
@@ -9,7 +11,7 @@ import XCTest
 /// The Commits tab's lanes and its texts: where each commit's dot sits, which lines
 /// cross each row, which are the current branch's, and how deep lanes collapse.
 @MainActor
-final class GitGraphTests: XCTestCase {
+final class GitGraphTests: RecordedCase {
     private let now = Date(timeIntervalSince1970: 1_760_700_000)
 
     /// Commits from "hash: parent parent" lines, newest first, as `git log` lists them.
@@ -20,6 +22,34 @@ final class GitGraphTests: XCTestCase {
             return GitCommit(hash: parts[0], parents: parents, subject: "Commit \(parts[0])", body: "", author: "Ivan",
                              email: "ivan@example.com", date: now.addingTimeInterval(Double(-index) * 3_600), refs: [])
         }
+    }
+
+    /// A host's log naming many parents per commit, and many refs per hash, lays out in time linear in the log:
+    /// the helper bounds decoded data, lanes are indexed, and past `laneLimit` a line is only counted.
+    func testAHostsParentsAndRefsLayOutInBoundedTime() {
+        let huge = Api.GitLogCommit(hash: "f", parents: (0..<256).map { "p\($0)" }, refs: (0..<4096).map { Api.GitRef(name: "r\($0)", kind: .init(rawValue: 1)) })
+        XCTAssertEqual(GitLink.commit(huge).parents, huge.parents)
+        XCTAssertEqual(GitLink.commit(huge).refs.count, huge.refs.count)
+        // Each commit merges 64 branches no other commit names: every one opens a lane.
+        let commits = (0..<2_000).map { index in
+            GitCommit(hash: "c\(index)", parents: ["c\(index + 1)"] + (0..<63).map { "m\(index)-\($0)" }, subject: "", body: "",
+                      author: "Sam Example", email: "sam@example.com", date: now, refs: [])
+        }
+        let started = ContinuousClock.now
+        let graph = GitGraph.layout(commits, head: "c0")
+        XCTAssertLessThan(started.duration(to: .now), .seconds(10))
+        XCTAssertEqual(graph.rows.count, commits.count)
+        XCTAssertEqual(graph.rows.first?.lane, 0)
+        XCTAssertTrue(graph.rows.allSatisfy { $0.lines.allSatisfy { $0.from < GitGraph.maxLanes && $0.to < GitGraph.maxLanes } })
+        XCTAssertGreaterThan(graph.rows.last?.hidden ?? 0, 0, "the lanes past those drawn are counted")
+        // Many refs a host lists for one hash merge in linear time.
+        let records = (0..<20_000).map {
+            GitRefRecord(refname: "refs/tags/t\($0)", hash: "c0", head: false, ref: GitRef(name: "t\($0)", kind: .tag, current: false))
+        }
+        let merging = ContinuousClock.now
+        let merged = GitRefs.merge(Array(commits.prefix(1)), refs: records)
+        XCTAssertLessThan(merging.duration(to: .now), .seconds(10))
+        XCTAssertEqual(merged.first?.refs.count, 20_000)
     }
 
     private typealias Line = GitGraph.Line
@@ -269,6 +299,26 @@ extension GitGraphTests {
         for size in [10.0, 14, 20] {
             XCTAssertGreaterThanOrEqual(FilesColumns.headerHeight(AppTypography(contentSize: size)), 40)
         }
+    }
+
+    /// A commit's summary and files over its diff: at most a third of the pane by default (160 pt at least), never more
+    /// than their own height; a dragged height holds within the minima, the diff keeping 160 pt.
+    func testCommitDetailSummaryHeightRule() {
+        func top(_ natural: CGFloat, _ height: CGFloat, _ preferred: CGFloat? = nil) -> CGFloat {
+            GitCommitDetailStack.top(natural: natural, height: height, preferred: preferred)
+        }
+        XCTAssertEqual(top(900, 900), 300, "a third of the pane")
+        XCTAssertEqual(top(900, 420), 160, "160 pt at least")
+        XCTAssertEqual(top(120, 900), 120, "a short summary keeps its own height")
+        XCTAssertEqual(top(900, 300), 140, "the diff keeps 160 pt")
+        XCTAssertEqual(top(900, 900, 500), 500, "a dragged height")
+        XCTAssertEqual(top(900, 900, 10), 64, "at least 64 pt")
+        XCTAssertEqual(top(200, 900, 500), 200, "never past the summary's own height")
+        XCTAssertEqual(top(900, 900, 800), 740)
+        XCTAssertEqual(GitCommitDetailStack.clamped(1_000, natural: 600, height: 900), 600)
+        XCTAssertEqual(GitCommitDetailStack.clamped(1_000, natural: 900, height: 900), 740)
+        XCTAssertEqual(GitCommitDetailStack.clamped(20, natural: 900, height: 900), 64)
+        XCTAssertEqual(GitCommitDetailStack.clamped(333.4, natural: 900, height: 900), 333)
     }
 }
 #endif

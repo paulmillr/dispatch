@@ -1,9 +1,10 @@
+import DispatchCore
 import SwiftUI
 
 /// M4c: a thin amber banner under the segmented control while the host is away, counting since it dropped. Nothing
 /// modal: the thread stays readable and the composer queues.
 struct ChatLinkBanner: View {
-    let link: HostLink
+    let link: HostLinkState
     let host: String
     /// Why the host is not connected yet (`HostSession.problem`): a second line while reconnecting.
     var problem: String? = nil
@@ -11,7 +12,7 @@ struct ChatLinkBanner: View {
     private static let amber = Color.caution
 
     /// The banner's line, or nil when connected.
-    static func title(_ link: HostLink, host: String) -> String? {
+    static func title(_ link: HostLinkState, host: String) -> String? {
         switch link {
         case .connected: nil
         case .reconnecting: "Reconnecting to \(host)"
@@ -21,7 +22,7 @@ struct ChatLinkBanner: View {
         }
     }
 
-    static func spoken(_ link: HostLink, title: String, problem: String? = nil) -> String {
+    static func spoken(_ link: HostLinkState, title: String, problem: String? = nil) -> String {
         if case .failed(let reason) = link { return title + ", " + reason }
         return [title, problem].compactMap { $0 }.joined(separator: ", ")
     }

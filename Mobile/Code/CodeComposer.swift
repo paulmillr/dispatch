@@ -1,3 +1,4 @@
+import DispatchCore
 import Dictation
 import PhotosUI
 import SwiftUI
@@ -249,7 +250,7 @@ struct CodeComposer: View {
                     .chatSurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay {
                         if dropTargeted {
-                            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.dispatchPink, lineWidth: 1.5)
+                            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.chatAccent, lineWidth: 1.5)
                         }
                     }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { editor.pillWidth = $0 }
@@ -405,7 +406,7 @@ struct CodeComposer: View {
                 .sensoryFeedback(.impact(weight: .medium), trigger: micStarted) { old, new in !old && new }
                 .overlay(alignment: .topTrailing) {
                     if micHint {
-                        ChatHoldCapsule(title: "Hold to dictate", symbol: "mic.fill", tint: .dispatchPink,
+                        ChatHoldCapsule(title: "Hold to dictate", symbol: "mic.fill", tint: .chatAccent,
                                         pressing: micPressing, progress: micProgress, identifier: "composer-dictation-hold")
                             .fixedSize()
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { micHintHeight = $0 }
@@ -473,9 +474,9 @@ struct CodeComposer: View {
             } label: {
                 Image(systemName: saving ? "checkmark" : "arrow.up")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color.onAccent)
+                    .foregroundStyle(Color.onChatAccent)
                     .frame(width: 28, height: 28)
-                    .background(Color.dispatchPink, in: Circle())
+                    .background(Color.chatAccent, in: Circle())
                     .padding(8)
                     .contentShape(Rectangle())
                     .contentShape(.hoverEffect, Circle().inset(by: 8))

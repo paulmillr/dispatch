@@ -40,15 +40,13 @@ struct MotionReduced: DynamicProperty {
 struct AttentionMotion: ViewModifier {
     let pending: Bool
     var cornerRadius: CGFloat = 5
-    /// The accent rule along the leading edge; Large's rounded cards mark attention on their own edge instead.
-    var bar = true
     @MotionReduced private var reduceMotion
     @State private var flash = false
     func body(content: Content) -> some View {
         content
             .background(InterfaceMotion.accent.opacity(pending ? (flash ? 0.18 : 0.06) : 0), in: RoundedRectangle(cornerRadius: cornerRadius))
             .overlay(alignment: .leading) {
-                Rectangle().fill(InterfaceMotion.accent.opacity(pending && bar ? 0.5 : 0)).frame(width: 2)
+                Rectangle().fill(InterfaceMotion.accent.opacity(pending ? 0.5 : 0)).frame(width: 2)
             }
             .offset(x: flash && !reduceMotion ? 3 : 0)
             .animation(InterfaceMotion.animation(reduce: reduceMotion), value: flash)
@@ -65,6 +63,8 @@ struct AttentionMotion: ViewModifier {
 struct PaneFocusHighlight: ViewModifier {
     let workspace: Workspace
     let paneID: UUID?
+    /// The top-leading corner the border leaves out (`NotchedRectangle`): the traffic lights' beside the rail.
+    var notch: CGSize? = nil
     @MotionReduced private var reduceMotion
     @State private var highlighted = false
 
@@ -76,6 +76,7 @@ struct PaneFocusHighlight: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             Rectangle().strokeBorder(Chrome.accent.opacity(highlighted ? 0.7 : 0), lineWidth: 2)
+                .mask(NotchedRectangle(notch: notch))
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
         .task(id: feedback?.id) {
@@ -89,6 +90,26 @@ struct PaneFocusHighlight: ViewModifier {
                 highlighted = false
             }
         }
+    }
+}
+
+/// A rectangle without its top-leading `notch` (the whole rectangle without one): masks a pane's border out of the
+/// title row's corner where the traffic lights are.
+struct NotchedRectangle: Shape {
+    var notch: CGSize?
+
+    func path(in rect: CGRect) -> Path {
+        guard let notch, notch.width > 0, notch.height > 0 else { return Path(rect) }
+        let width = min(notch.width, rect.width), height = min(notch.height, rect.height)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + width, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + height))
+        path.addLine(to: CGPoint(x: rect.minX + width, y: rect.minY + height))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -514,7 +535,7 @@ struct HostMoveRow: ViewModifier {
     }
 }
 
-/// Hover feedback (docs/architecture.md, Hover): under the pointer a control shows a faint fill in its own shape, and a
+/// Hover feedback (docs/mac_ui.md, Hover): under the pointer a control shows a faint fill in its own shape, and a
 /// filled one a lighter fill (`color`); never a cursor change, and nothing while disabled. Applied before a control's
 /// own ground, the fill sits between its label and that ground.
 struct HoverFill<S: Shape>: ViewModifier {

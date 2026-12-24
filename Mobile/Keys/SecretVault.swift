@@ -6,8 +6,7 @@ import Synchronization
 /// How a secret is guarded. Neither class ever leaves this device or reaches a backup (`ThisDeviceOnly`).
 enum KeyProtection: Sendable, Equatable {
     /// `WhenUnlockedThisDeviceOnly` behind `biometryCurrentSet`: Face ID unlocks each use, never with the phone locked
-    /// or unattended. Software keys of builds before 2026-10-31, until `KeyStore.moveFaceIDKeys` moves them; nothing is
-    /// stored this way any more (a Secure Enclave key's own access control asks Face ID, `KeyStore`).
+    /// or unattended. Legacy software keys and restored copies keep this protection.
     case biometry
     /// `AfterFirstUnlockThisDeviceOnly`: readable once the phone was unlocked since it started, also while it is locked,
     /// so connecting, reconnecting, a watch request or background refresh logs in without a prompt (docs/security.md,
@@ -64,6 +63,7 @@ enum SecretVaultError: Error, LocalizedError, Equatable {
 /// Secrets by account name: private key material, passwords, passphrases. `KeychainVault` on the phone,
 /// `MemoryVault` in tests and previews.
 protocol SecretVault: Sendable {
+    /// Stores or replaces a secret, in one step: when it throws, the account still has what it had.
     func set(_ secret: Data, for account: String, protection: KeyProtection) throws
     /// `reason` is what Face ID says when the item needs it. Blocks while the user authenticates: call it off the
     /// main actor. Not `interactive` (background refresh): an item behind Face ID fails at once
@@ -77,7 +77,7 @@ protocol SecretVault: Sendable {
     /// Every account and the class it is stored in, from attributes only: nothing prompts.
     func listing() throws -> [String: VaultClass]
     /// This vault with one Face ID authentication (the prompt says `reason`) that its reads of items behind Face ID
-    /// reuse, so moving several items asks once. Blocks while the user authenticates: call it off the main actor.
+    /// use for one requested key. Blocks while the user authenticates: call it off the main actor.
     func authenticated(reason: String) async throws -> any SecretVault
 }
 
@@ -94,7 +94,7 @@ struct KeychainVault: SecretVault {
     /// A Face ID authentication its reads reuse (`authenticated`); nil reads with a context of their own.
     private var authentication: Authentication?
 
-    /// An evaluated `LAContext`, shared by the reads of one move (it is not `Sendable` itself).
+    /// An evaluated `LAContext`, for one private key read (it is not `Sendable` itself).
     private final class Authentication: @unchecked Sendable {
         let context: LAContext
         init(_ context: LAContext) { self.context = context }
@@ -110,15 +110,23 @@ struct KeychainVault: SecretVault {
     }
 
     func set(_ secret: Data, for account: String, protection: KeyProtection) throws {
-        try remove(account)
-        var item = query(account)
-        item[kSecValueData as String] = secret
+        var value: [String: Any] = [kSecValueData as String: secret]
         if let control = protection.accessControl() {
-            item[kSecAttrAccessControl as String] = control
+            value[kSecAttrAccessControl as String] = control
         } else {
-            item[kSecAttrAccessible as String] = protection.accessible
+            guard protection != .biometry else { throw SecretVaultError.keychain(errSecParam) }
+            value[kSecAttrAccessible as String] = protection.accessible
         }
-        let status = SecItemAdd(item as CFDictionary, nil)
+        // Updated in place, never removed first: a failure keeps the old secret. An item behind Face ID refuses the
+        // update rather than prompt here (`KeyStore` stores such a key's new file under an account of its own).
+        var existing = query(account)
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        existing[kSecUseAuthenticationContext as String] = context
+        var status = SecItemUpdate(existing as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query(account).merging(value) { $1 } as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw SecretVaultError.keychain(status) }
     }
 
@@ -169,7 +177,12 @@ struct KeychainVault: SecretVault {
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SecretVaultError.keychain(status) }
         let accounts = (result as? [[String: Any]] ?? []).compactMap { $0[kSecAttrAccount as String] as? String }
-        for account in accounts where !keeping(account) { try remove(account) }
+        // One that cannot go does not keep the others.
+        var failure: (any Error)?
+        for account in accounts where !keeping(account) {
+            do { try remove(account) } catch { failure = error }
+        }
+        if let failure { throw failure }
     }
 
     func listing() throws -> [String: VaultClass] {

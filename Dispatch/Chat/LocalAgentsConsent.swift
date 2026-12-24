@@ -6,7 +6,7 @@ import SwiftUI
 /// and should Dispatch keep itself up to date. Back, the steps (Chat · Tabs · Prefs) and Next move between the pages;
 /// Skip to Setup (Escape) on the first two goes to the questions. Yes to agents installs the integrations of the agent
 /// CLIs found here, or, with none found (or a login shell that could not be asked, which it says apart), shows how to
-/// install Claude Code, Codex and Pi and sets up every one a later launch finds; no turns this Mac's agent hooks off.
+/// install Claude Code, Codex, Pi and Antigravity and sets up every one a later launch finds; no turns this Mac's agent hooks off.
 /// Automatic updates come checked, but nothing is requested until Let's roll! saves the choice. Not Now on the
 /// questions saves neither; Settings answers them later (General › Updates; Hosts › This Mac), as the page says. An existing installation that has not answered the updates question gets that question alone, with Continue.
 /// Either sheet shows once per Mac (`shouldAsk`). The pages are Onboarding's (OnboardingPages.swift), drawn after
@@ -59,7 +59,7 @@ enum LocalAgentsConsent {
 
     /// Launch keys whose CLI runs in the login shell (`--version` succeeds); nil when the shell cannot be asked.
     static func installedAgents() async -> Set<String>? {
-        let launches = (try? await HelperClient(HelperApp.shared.connection()).launches()) ?? []
+        let launches = (try? await ChatLink.launches(route: 0)) ?? []
         var programs: [String: String] = [:]
         for launch in launches {
             let program = launch.program ?? launch.key
@@ -81,15 +81,18 @@ enum LocalAgentsConsent {
         return Set(programs.filter { lines.contains(Substring("dispatch-agent:" + $0.key)) }.map(\.value))
     }
 
-    /// One-line installs by launch key, which Hosts settings show for a CLI this Mac lacks.
+    /// One-line installs by launch key, which Hosts settings show for a CLI this Mac lacks. Only shown, never run:
+    /// Antigravity's is Google's documented installer, which also runs `agy install` (it edits shell profiles).
     static let installs = [
         "claude": "npm install -g @anthropic-ai/claude-code",
         "codex": "npm install -g @openai/codex",
         "pi": "npm install -g @earendil-works/pi-coding-agent",
+        "agy": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     ]
 
-    /// The npm installs the warning shows when no CLI is found.
-    static let guide = [("Claude Code", installs["claude"] ?? ""), ("Codex", installs["codex"] ?? ""), ("Pi", installs["pi"] ?? "")]
+    /// The installs the warning shows when no CLI is found.
+    static let guide = [("Claude Code", installs["claude"] ?? ""), ("Codex", installs["codex"] ?? ""), ("Pi", installs["pi"] ?? ""),
+                        ("Antigravity", installs["agy"] ?? "")]
 
     typealias Style = SSHIntegrationConsent
 
@@ -176,8 +179,8 @@ enum LocalAgentsConsent {
                 choices.setCustomSpacing(6, after: choices.arrangedSubviews[choices.arrangedSubviews.count - 1])
             }
             choices.addArrangedSubview(Self.group([updates], width: contentWidth))
-            let explanation = Style.label(agents ? "Not Now saves neither. Change them later in Settings › General › Updates and Settings › Hosts › This Mac."
-                                                 : "Change this later in Settings › General › Updates.", size: 11)
+            let explanation = Style.label(agents ? "Not Now saves neither. Change them later in Settings › General and Settings › Hosts › This Mac."
+                                                 : "Change this later in Settings › General.", size: 11)
             explanation.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
             choices.addArrangedSubview(explanation)
             (warning, warningTitle, warningDetail) = Self.warning(width: contentWidth)
@@ -295,9 +298,9 @@ enum LocalAgentsConsent {
         /// No CLI found: what to install, as commands to copy; its title and detail, which a shell that could not be asked
         /// changes.
         private static func warning(width: CGFloat) -> (NSStackView, NSTextField, NSTextField) {
-            let title = Style.label("⚠ No Claude Code, Codex or Pi CLI found on this Mac", size: 12, bold: true)
+            let title = Style.label("⚠ No Claude Code, Codex, Pi or Antigravity CLI found on this Mac", size: 12, bold: true)
             title.textColor = NSColor(Chrome.palette.warning)
-            let detail = Style.label("Dispatch looked in your login shell’s PATH. Install one with npm, then check again:", size: 11)
+            let detail = Style.label("Dispatch looked in your login shell’s PATH. Install one, then check again:", size: 11)
             let commands = NSTextField(labelWithString: guide.map { $0.1 }.joined(separator: "\n"))
             commands.font = Style.font(size: 11.5, bold: false)
             commands.textColor = Style.foreground
@@ -370,10 +373,10 @@ enum LocalAgentsConsent {
                 // looks again either way.
                 if found == nil {
                     warningTitle.stringValue = "⚠ Dispatch couldn’t ask your login shell"
-                    warningDetail.stringValue = "Your shell’s startup files failed or took over 30 seconds, so Dispatch couldn’t tell which agents are installed. Fix them and check again, or install one with npm:"
+                    warningDetail.stringValue = "Your shell’s startup files failed or took over 30 seconds, so Dispatch couldn’t tell which agents are installed. Fix them and check again, or install one:"
                 } else {
-                    warningTitle.stringValue = "⚠ No Claude Code, Codex or Pi CLI found on this Mac"
-                    warningDetail.stringValue = "Dispatch looked in your login shell’s PATH. Install one with npm, then check again:"
+                    warningTitle.stringValue = "⚠ No Claude Code, Codex, Pi or Antigravity CLI found on this Mac"
+                    warningDetail.stringValue = "Dispatch looked in your login shell’s PATH. Install one, then check again:"
                 }
                 answer = "waiting"
                 showWarning()

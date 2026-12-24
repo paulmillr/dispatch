@@ -1,0 +1,636 @@
+in control 31
+P1000p%begin 1792344324 289 0
+in control 22
+%end 1792344324 289 0
+in control 25
+%session-changed $0 edge
+out control 29
+refresh-client -f active-pane
+in control 24
+%begin 1792344324 294 1
+in control 22
+%end 1792344324 294 1
+out control 211
+refresh-client -B "dispatch-panes:%*:#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}|#{pane_current_command}|#{@dispatch-harness-session}"
+out control 72
+refresh-client -B "dispatch-windows:@*:#{window_id}|#{@dispatch-window}"
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 295 1
+in control 22
+%end 1792344324 295 1
+in control 24
+%begin 1792344324 296 1
+in control 22
+%end 1792344324 296 1
+in control 24
+%begin 1792344324 297 1
+in control 50
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|0|%0|zsh
+in control 50
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 297 1
+in control 24
+%begin 1792344324 298 1
+in control 40
+%0|100|35|64459|/dev/ttys008|test.local
+in control 40
+%0|100|35|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 298 1
+in control 24
+%begin 1792344324 299 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 299 1
+in control 24
+%begin 1792344324 300 1
+in control 5
+%0|/
+in control 5
+%0|/
+in control 22
+%end 1792344324 300 1
+in control 24
+%begin 1792344324 301 1
+in control 4
+@0|
+in control 4
+@0|
+in control 22
+%end 1792344324 301 1
+out control 164
+set-option -woq -t @0 @dispatch-window "{\"version\":1,\"group\":\"F4A72232-EFCE-4098-8116-5AD2C8C78B1A\",\"name\":\"edge\",\"order\":0,\"usesDirectoryName\":true}"
+in control 24
+%begin 1792344324 302 1
+in control 22
+%end 1792344324 302 1
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 303 1
+in control 50
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|0|%0|zsh
+in control 50
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 303 1
+in control 24
+%begin 1792344324 304 1
+in control 40
+%0|100|35|64459|/dev/ttys008|test.local
+in control 40
+%0|100|35|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 304 1
+in control 24
+%begin 1792344324 305 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 305 1
+in control 24
+%begin 1792344324 306 1
+in control 5
+%0|/
+in control 5
+%0|/
+in control 22
+%end 1792344324 306 1
+in control 24
+%begin 1792344324 307 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 307 1
+out control 19
+select-window -t @0
+in control 24
+%begin 1792344324 308 1
+in control 22
+%end 1792344324 308 1
+out control 19
+select-window -t @0
+in control 24
+%begin 1792344324 309 1
+in control 22
+%end 1792344324 309 1
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 310 1
+in control 50
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|0|%0|zsh
+in control 50
+1|@0|bc7d,100x35,0,0,0|bc7d,100x35,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 310 1
+in control 24
+%begin 1792344324 311 1
+in control 40
+%0|100|35|64459|/dev/ttys008|test.local
+in control 40
+%0|100|35|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 311 1
+in control 24
+%begin 1792344324 312 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 312 1
+in control 24
+%begin 1792344324 313 1
+in control 5
+%0|/
+in control 5
+%0|/
+in control 22
+%end 1792344324 313 1
+in control 24
+%begin 1792344324 314 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 314 1
+out control 1168
+refresh-client -C @0:146x44 ; capture-pane -p -e -C -N -J -t %0 -S - ; capture-pane -p -e -C -N -J -q -a -t %0 -S - ; capture-pane -p -e -C -N -t %0 -S "#{cursor_y}" -E "#{cursor_y}" ; display-message -p -t %0 "pane_id=#{pane_id}|pane_width=#{pane_width}|pane_height=#{pane_height}|pane_active=#{pane_active}|alternate_on=#{alternate_on}|alternate_saved_x=#{alternate_saved_x}|alternate_saved_y=#{alternate_saved_y}|cursor_x=#{cursor_x}|cursor_y=#{cursor_y}|cursor_shape=#{cursor_shape}|cursor_blinking=#{cursor_blinking}|origin_flag=#{origin_flag}|pane_private_modes=#{pane_private_modes}|scroll_region_upper=#{scroll_region_upper}|scroll_region_lower=#{scroll_region_lower}|pane_tabs=#{pane_tabs}|cursor_flag=#{cursor_flag}|insert_flag=#{insert_flag}|keypad_cursor_flag=#{keypad_cursor_flag}|keypad_flag=#{keypad_flag}|wrap_flag=#{wrap_flag}|mouse_standard_flag=#{mouse_standard_flag}|mouse_button_flag=#{mouse_button_flag}|mouse_any_flag=#{mouse_any_flag}|mouse_utf8_flag=#{mouse_utf8_flag}|mouse_sgr_flag=#{mouse_sgr_flag}|bracket_paste_flag=#{bracket_paste_flag}|pane_key_mode=#{pane_key_mode}|pane_current_path=#{pane_current_path}" ; capture-pane -p -P -C -t %0
+in control 24
+%begin 1792344324 315 1
+in control 22
+%end 1792344324 315 1
+in control 24
+%begin 1792344324 316 1
+in control 9
+sh-3.2$ 
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 22
+%end 1792344324 316 1
+in control 24
+%begin 1792344324 317 1
+in control 1
+
+in control 22
+%end 1792344324 317 1
+in control 24
+%begin 1792344324 318 1
+in control 26
+sh-3.2$                  
+in control 22
+%end 1792344324 318 1
+in control 24
+%begin 1792344324 319 1
+in control 567
+pane_id=%0|pane_width=146|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=8|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=0|pane_key_mode=VT10x|pane_current_path=/
+in control 22
+%end 1792344324 319 1
+in control 24
+%begin 1792344324 320 1
+in control 1
+
+in control 22
+%end 1792344324 320 1
+in control 56
+%layout-change @0 be7d,146x44,0,0,0 be7d,146x44,0,0,0 -
+in control 30
+%output %0 \015\033[Ksh-3.2$ 
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 323 1
+in control 50
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|zsh
+in control 50
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 323 1
+in control 24
+%begin 1792344324 324 1
+in control 40
+%0|146|44|64459|/dev/ttys008|test.local
+in control 40
+%0|146|44|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 324 1
+in control 24
+%begin 1792344324 325 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 325 1
+in control 24
+%begin 1792344324 326 1
+in control 5
+%0|/
+in control 5
+%0|/
+in control 22
+%end 1792344324 326 1
+in control 24
+%begin 1792344324 327 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 327 1
+out control 1138
+capture-pane -p -e -C -N -J -t %0 -S - ; capture-pane -p -e -C -N -J -q -a -t %0 -S - ; capture-pane -p -e -C -N -t %0 -S "#{cursor_y}" -E "#{cursor_y}" ; display-message -p -t %0 "pane_id=#{pane_id}|pane_width=#{pane_width}|pane_height=#{pane_height}|pane_active=#{pane_active}|alternate_on=#{alternate_on}|alternate_saved_x=#{alternate_saved_x}|alternate_saved_y=#{alternate_saved_y}|cursor_x=#{cursor_x}|cursor_y=#{cursor_y}|cursor_shape=#{cursor_shape}|cursor_blinking=#{cursor_blinking}|origin_flag=#{origin_flag}|pane_private_modes=#{pane_private_modes}|scroll_region_upper=#{scroll_region_upper}|scroll_region_lower=#{scroll_region_lower}|pane_tabs=#{pane_tabs}|cursor_flag=#{cursor_flag}|insert_flag=#{insert_flag}|keypad_cursor_flag=#{keypad_cursor_flag}|keypad_flag=#{keypad_flag}|wrap_flag=#{wrap_flag}|mouse_standard_flag=#{mouse_standard_flag}|mouse_button_flag=#{mouse_button_flag}|mouse_any_flag=#{mouse_any_flag}|mouse_utf8_flag=#{mouse_utf8_flag}|mouse_sgr_flag=#{mouse_sgr_flag}|bracket_paste_flag=#{bracket_paste_flag}|pane_key_mode=#{pane_key_mode}|pane_current_path=#{pane_current_path}" ; capture-pane -p -P -C -t %0
+in control 24
+%begin 1792344324 328 1
+in control 9
+sh-3.2$ 
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 1
+
+in control 22
+%end 1792344324 328 1
+in control 24
+%begin 1792344324 329 1
+in control 1
+
+in control 22
+%end 1792344324 329 1
+in control 24
+%begin 1792344324 330 1
+in control 37
+sh-3.2$                             
+in control 22
+%end 1792344324 330 1
+in control 24
+%begin 1792344324 331 1
+in control 567
+pane_id=%0|pane_width=146|pane_height=44|pane_active=1|alternate_on=0|alternate_saved_x=4294967295|alternate_saved_y=4294967295|cursor_x=8|cursor_y=0|cursor_shape=default|cursor_blinking=0|origin_flag=0|pane_private_modes=|scroll_region_upper=0|scroll_region_lower=43|pane_tabs=8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144|cursor_flag=1|insert_flag=0|keypad_cursor_flag=0|keypad_flag=0|wrap_flag=1|mouse_standard_flag=0|mouse_button_flag=0|mouse_any_flag=0|mouse_utf8_flag=0|mouse_sgr_flag=0|bracket_paste_flag=0|pane_key_mode=VT10x|pane_current_path=/
+in control 22
+%end 1792344324 331 1
+in control 24
+%begin 1792344324 332 1
+in control 1
+
+in control 22
+%end 1792344324 332 1
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 333 1
+in control 50
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|0|%0|zsh
+in control 50
+1|@0|be7d,146x44,0,0,0|be7d,146x44,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 333 1
+in control 24
+%begin 1792344324 334 1
+in control 40
+%0|146|44|64459|/dev/ttys008|test.local
+in control 40
+%0|146|44|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 334 1
+in control 24
+%begin 1792344324 335 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 335 1
+in control 24
+%begin 1792344324 336 1
+in control 5
+%0|/
+in control 5
+%0|/
+in control 22
+%end 1792344324 336 1
+in control 24
+%begin 1792344324 337 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 337 1
+out control 27
+refresh-client -C @0:111x44
+in control 24
+%begin 1792344324 338 1
+in control 22
+%end 1792344324 338 1
+in control 56
+%layout-change @0 bb3d,111x44,0,0,0 bb3d,111x44,0,0,0 -
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 341 1
+in control 50
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|0|%0|zsh
+in control 50
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 341 1
+in control 24
+%begin 1792344324 342 1
+in control 40
+%0|111|44|64459|/dev/ttys008|test.local
+in control 40
+%0|111|44|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 342 1
+in control 24
+%begin 1792344324 343 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 343 1
+in control 24
+%begin 1792344324 344 1
+in control 5
+%0|/
+in control 5
+%0|/
+in control 22
+%end 1792344324 344 1
+in control 24
+%begin 1792344324 345 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 345 1
+in control 30
+%session-window-changed $0 @0
+in control 17
+%window-close @0
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 350 1
+in control 50
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 350 1
+in control 24
+%begin 1792344324 351 1
+in control 40
+%0|111|44|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 351 1
+in control 24
+%begin 1792344324 352 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 352 1
+in control 24
+%begin 1792344324 353 1
+in control 5
+%0|/
+in control 22
+%end 1792344324 353 1
+in control 24
+%begin 1792344324 354 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 354 1
+out control 105
+send-keys -H -t %0 70 72 69 6e 74 66 20 27 4c 49 4e 4b 45 44 5f 25 73 5c 6e 27 20 53 55 52 56 49 56 4f 52
+in control 24
+%begin 1792344324 355 1
+in control 22
+%end 1792344324 355 1
+in control 15
+%output %0 pri
+in control 19
+%output %0 ntf 'LI
+in control 17
+%output %0 NKED_
+in control 19
+%output %0 %s\134n
+in control 14
+%output %0 ' 
+in control 20
+%output %0 SURVIVOR
+out control 21
+send-keys -H -t %0 0d
+in control 24
+%begin 1792344324 356 1
+in control 22
+%end 1792344324 356 1
+in control 20
+%output %0 \015\012
+in control 35
+%output %0 LINKED_SURVIVOR\015\012
+in control 20
+%output %0 sh-3.2$ 
+out control 581
+list-windows -F "#{automatic-rename}|#{window_id}|#{window_layout}|#{window_visible_layout}|#{window_active}|#{pane_id}|#{s/[\001-\037\177]/ /:window_name}" ; list-panes -s -F "#{pane_id}|#{pane_width}|#{pane_height}|#{pane_pid}|#{s/[\001-\037\177|]/ /:pane_tty}|#{s/[\001-\037\177]/ /:pane_title}" ; display-message -p "#{window_id}|#{pane_id}|#{session_id}|#{client_pid}|#{pid}|#{s/[\001-\037\177|]/ /:socket_path}|#{s/[\001-\037\177]/ /:session_name}" ; list-panes -s -F "#{pane_id}|#{s/[\001-\037\177]/ /:pane_current_path}" ; list-windows -F "#{window_id}|#{@dispatch-window}"
+in control 24
+%begin 1792344324 357 1
+in control 50
+1|@0|bb3d,111x44,0,0,0|bb3d,111x44,0,0,0|1|%0|zsh
+in control 22
+%end 1792344324 357 1
+in control 24
+%begin 1792344324 358 1
+in control 40
+%0|111|44|64459|/dev/ttys008|test.local
+in control 22
+%end 1792344324 358 1
+in control 24
+%begin 1792344324 359 1
+in control 104
+@0|%0|$0|64478|64458|/private/tmp/tmux-502/dispatch-edge-test-1A02CCAB-AB97-4E14-AD9E-7C750C0A9B42|edge
+in control 22
+%end 1792344324 359 1
+in control 24
+%begin 1792344324 360 1
+in control 5
+%0|/
+in control 22
+%end 1792344324 360 1
+in control 24
+%begin 1792344324 361 1
+in control 113
+@0|{"version":1,"group":"F4A72232-EFCE-4098-8116-5AD2C8C78B1A","name":"edge","order":0,"usesDirectoryName":true}
+in control 22
+%end 1792344324 361 1
+in control 18
+%sessions-changed
+in control 6
+%exit

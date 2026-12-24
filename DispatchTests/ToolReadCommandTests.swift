@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ToolReadCommandTests: XCTestCase {
+final class ToolReadCommandTests: RecordedCase {
     func testLiteralReadSummariesAndLineOrigins() throws {
         let examples: [(String, String, Int?)] = [
             ("sed -n '40,51p' file.swift", "file.swift · lines 40–51", 40),
@@ -44,7 +44,9 @@ final class ToolReadCommandTests: XCTestCase {
             "sed -n '51,40p' file.swift", "sed -n '0,5p' file.swift", "sed -n '1,,5p' file.swift",
             "head -c 40 file.swift", "tail -f file.swift", "head -n -5 file.swift", "tail -n +20 file.swift",
             "head -n 999999999999999999999999 file.swift", "cat 'unclosed", "cat file\\",
-            "cat \"\"", "cat", "env cat file.swift"
+            "cat \"\"", "cat", "env cat file.swift",
+            "./cat file.swift", "/tmp/evil/cat file.swift", "/usr/bin/../tmp/cat file.swift",
+            "cat 'x'\u{034F}; id # /README.md'", "cat 'x'\u{0301}; id # /README.md'"
         ] {
             XCTAssertNil(ToolReadCommand(command), command)
             let tool = presentation(command)
@@ -90,7 +92,7 @@ final class ToolReadCommandTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 440),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView:
             ChatToolCard(item: item, expanded: .constant(true), directory: "/no-such-read-preview-directory")
                 .environment(\.chatTheme, theme).padding(22)

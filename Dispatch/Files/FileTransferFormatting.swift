@@ -36,7 +36,9 @@ enum FileTransferFormatting {
     }
 
     static func rate(_ bytesPerSecond: Double) -> String {
-        bytes(UInt64(max(0, bytesPerSecond).rounded())) + "/s"
+        // A rate from a host's sizes can be past UInt64 (or not a number): it reads as the most, never traps.
+        let value = bytesPerSecond.rounded()
+        return bytes(value.isNaN || value <= 0 ? 0 : value < 0x1p64 ? UInt64(value) : .max) + "/s"
     }
 
     /// "6.2 s" under ten seconds, "42 s" under a minute, "3 min 12 s" beyond.

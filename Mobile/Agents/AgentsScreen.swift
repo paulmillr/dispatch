@@ -79,35 +79,38 @@ struct AgentsScreen: View {
         let visible = visible
         TimelineView(.everyMinute) { timeline in
             List {
-                if !all.isEmpty {
-                    Section {
-                        AgentsFilterRow(filter: $conversations.filter, needsYou: conversations.needsYouCount)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    } footer: {
-                        // Every host's last update, where the rows mix hosts (once the large title's subtitle).
-                        if let line = HostFreshness.summary(hosts.map(\.freshness), now: timeline.date) {
-                            Text(line).accessibilityIdentifier("agents-freshness")
+                Group {
+                    if !all.isEmpty {
+                        Section {
+                            AgentsFilterRow(filter: $conversations.filter, needsYou: conversations.needsYouCount)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        } footer: {
+                            // Every host's last update, where the rows mix hosts (once the large title's subtitle).
+                            if let line = HostFreshness.summary(hosts.map(\.freshness), now: timeline.date) {
+                                Text(line).accessibilityIdentifier("agents-freshness")
+                            }
+                        }
+                        .listSectionSpacing(4)
+                    }
+                    if grouping == .status {
+                        let sections = AgentsSections(rows: visible, offline: { offline($0) })
+                        section("Needs you", sections.needsYou, now: timeline.date)
+                        section("Working", sections.working, now: timeline.date)
+                        section(sections.needsYou.isEmpty && sections.working.isEmpty ? nil : "Recent", sections.recent, now: timeline.date)
+                        if !sections.offline.isEmpty {
+                            offlineSection(sections.offline, hosts: hosts, now: timeline.date)
+                        }
+                    } else {
+                        ForEach(AgentsGroup.groups(visible, by: grouping, hosts: hosts.map(\.id))) { group in
+                            hostGroup(group, hosts: hosts, now: timeline.date)
                         }
                     }
-                    .listSectionSpacing(4)
-                }
-                if grouping == .status {
-                    let sections = AgentsSections(rows: visible, offline: { offline($0) })
-                    section("Needs you", sections.needsYou, now: timeline.date)
-                    section("Working", sections.working, now: timeline.date)
-                    section(sections.needsYou.isEmpty && sections.working.isEmpty ? nil : "Recent", sections.recent, now: timeline.date)
-                    if !sections.offline.isEmpty {
-                        offlineSection(sections.offline, hosts: hosts, now: timeline.date)
-                    }
-                } else {
-                    ForEach(AgentsGroup.groups(visible, by: grouping, hosts: hosts.map(\.id))) { group in
-                        hostGroup(group, hosts: hosts, now: timeline.date)
+                    if !all.isEmpty, visible.isEmpty {
+                        filteredEmpty
                     }
                 }
-                if !all.isEmpty, visible.isEmpty {
-                    filteredEmpty
-                }
+                .schemeRows()
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(20)
@@ -243,7 +246,7 @@ struct AgentsScreen: View {
         .tabsRowHover()
         .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 16))
         .alignmentGuide(.listRowSeparatorLeading) { _ in 36 }
-        .listRowBackground(selected ? Color.primary.opacity(0.08) : nil)
+        .schemeRows(marked: selected ? Color.primary.opacity(0.08) : nil)
         .contextMenu { menu(row, tab: tab) }
         // Close as Spaces' rows have it, also by a full swipe: the row goes at once (`closing`) while Tabs checks, and
         // comes back for the question (a working agent) or a refusal. Not on a host not reached: there is nothing to
@@ -677,7 +680,7 @@ struct AgentsEmptyState: View {
                     text: "Chat is off for \(Self.list(names)), so its agents stay terminals. Turn on Chat in the host's settings to see them here.")
         case .noAgents:
             message(symbol: "bubble.left.and.bubble.right", title: "No agents running",
-                    text: "Start Claude, Codex or Pi in a space's tab, or start a chat here.",
+                    text: "Start Claude, Codex, Pi or Antigravity in a space's tab, or start a chat here.",
                     action: context.newChat.map { new in ("New Chat", new) })
         }
     }

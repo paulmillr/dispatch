@@ -89,7 +89,8 @@ final class TransportExchangeTests: XCTestCase {
 
   func testEveryKeyExchangeMethod() throws {
     let valueSizes: [KeyExchangeAlgorithm: Int] = [.curve25519: 32, .curve25519LibSSH: 32, .ecdhP256: 65, .ecdhP384: 97,
-                                                   .ecdhP521: 133, .mlkem768x25519: 1216]
+                                                   .ecdhP521: 133, .mlkem768x25519: 1216,
+                                                   .mlkem768P256: 1249, .mlkem1024P384: 1665]
     for method in KeyExchangeAlgorithm.allCases {
       let harness = try Self.connected(Self.only(kex: method))
       XCTAssertEqual(harness.client.negotiated?.keyExchange, method, "\(method)")
@@ -178,19 +179,16 @@ final class TransportExchangeTests: XCTestCase {
     }
   }
 
-  /// The standard order against servers without strict key exchange: one KEXINIT from the client, no waiting for the
-  /// server's, lands on an allowed mode whenever the server has one (Dropbear's chacha20 + CTR + hmac-sha2-256 and
-  /// OpenSSH 7.x without OpenSSL: AES-CTR with hmac-sha2-256), and only a server with nothing else is refused.
-  func testTheStandardOrderLandsOnAnAllowedModeWithoutStrictKeyExchange() throws {
+  func testStandardPreferencesStillEnforceStrictKeyExchange() throws {
     let cases: [([CipherAlgorithm], [MACAlgorithm], Result<NegotiatedAlgorithms.Direction, SSHError>)] = [
-      ([.chacha20Poly1305, .aes128CTR, .aes256CTR], [.hmacSHA256], .success(.init(cipher: .aes256CTR, mac: .hmacSHA256))),
+      ([.aes128CTR, .aes256CTR], [.hmacSHA256], .success(.init(cipher: .aes256CTR, mac: .hmacSHA256))),
       ([.chacha20Poly1305, .aes128CTR, .aes192CTR, .aes256CTR], MACAlgorithm.allCases,
-       .success(.init(cipher: .aes256CTR, mac: .hmacSHA256))),
+       .failure(.protocolViolation(.negotiation(.cipherRequiresStrictKex(.chacha20Poly1305))))),
       ([.chacha20Poly1305, .aes128CTR, .aes256CTR, .aes128GCM, .aes256GCM], MACAlgorithm.allCases,
        .success(.init(cipher: .aes256GCM, mac: nil))),
       ([.chacha20Poly1305], MACAlgorithm.allCases,
        .failure(.protocolViolation(.negotiation(.cipherRequiresStrictKex(.chacha20Poly1305))))),
-      ([.chacha20Poly1305, .aes128CTR], [.hmacSHA256ETM, .hmacSHA512ETM],
+      ([.aes128CTR], MACAlgorithm.allCases,
        .failure(.protocolViolation(.negotiation(.encryptThenMACRequiresStrictKex(.aes128CTR, .hmacSHA256ETM))))),
     ]
     for (ciphers, macs, expected) in cases {

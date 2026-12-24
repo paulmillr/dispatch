@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import XCTest
 @testable import DispatchApp
@@ -5,10 +6,10 @@ import XCTest
 /// Which host a tab's files come from (F2e): the decision table over the app's facts, and the one-source-per-
 /// connection rule that keeps a reused terminal UUID away from an older connection's helper.
 @MainActor
-final class FilesResolverTests: XCTestCase {
+final class FilesResolverTests: RecordedCase {
     private typealias Facts = FilesResolver.Facts
 
-    private let scope = SSHIntegrationScope(executable: "/usr/bin/ssh", destination: "homelab",
+    private let scope = HostIntegrationScope(executable: "/usr/bin/ssh", destination: "homelab",
                                             configuration: "hostname homelab.lan\nuser ivan\nport 22")
 
     func testDecisionTable() {

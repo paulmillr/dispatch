@@ -16,7 +16,7 @@ enum TabsRoute: Hashable {
     var isSpace: Bool { if case .space = self { true } else { false } }
 }
 
-/// What a tab's segments show: the Terminal and Chat areas build them for a tab's pane, the Files, Review and Commits
+/// What a tab's segments show: the Terminal and Chat areas build them for a tab's pane, the Files and Commits
 /// areas fill the Files segment's modes (the shell's composition root wires them).
 struct TabsContent {
     var terminal: @MainActor (MobileTab, MobilePane) -> AnyView
@@ -82,17 +82,24 @@ final class SpacesNavigator {
     }
     /// The detail column's size (`PadSplitDetail`), for which splits fit; zero before it lays out.
     var paneRoom = CGSize.zero
-    /// The phone is on its side (`MobileLandscape`, set by `MobileRoot`): Review and Commits open beside their lists.
+    /// The phone is on its side (`MobileLandscape`, set by `MobileRoot`): a commit and the uncommitted changes open
+    /// beside Commits' list.
     var landscape = false
     /// The iPad split's sidebar is hidden and the tab takes the window (`MobileRoot`, `toggleSidebar`). Only while a tab
     /// is shown: without one the sidebar is all there is.
     var sidebarHidden = false {
         didSet { rememberSplit() }
     }
-    /// The sidebar is sliding in or out (`toggleSidebar`): the tab keeps its wider width meanwhile (`MobileRoot`).
+    /// The iPad split's sidebar is folded to its rail of spaces (`PadRail`, `foldSidebar`); hidden, how it comes back.
+    var sidebarRail = false {
+        didSet { rememberSplit() }
+    }
+    /// The sidebar is sliding from one form to another: the tab keeps its wider width meanwhile (`MobileRoot`).
     var sidebarSliding = false
-    /// The sidebar as the slide draws it (`toggleSidebar`, `sidebarShownHidden`).
-    var sidebarDrawnHidden = false
+    /// The sidebar as the slide draws it (`slideSidebar`, `sidebarShownForm`).
+    var sidebarDrawnForm = PadSidebarForm.full
+    /// The forms the running slide goes between: the tab keeps the widest width any of them leaves it.
+    var sidebarSlideForms: Set<PadSidebarForm> = []
     /// Which slide `sidebarSliding` waits for: one started over another ends it, not the first one's completion.
     @ObservationIgnored var sidebarSlides = 0
     /// Where the iPad split's tab and sidebar are kept across launches (`SpacesNavigator+Sidebar`); nil keeps nothing
@@ -110,8 +117,8 @@ final class SpacesNavigator {
     var switcher: TabRef?
     /// What the switcher asked for once it is gone (Rename's and Terminate's dialogs show over the stack, not the sheet).
     @ObservationIgnored var afterSwitcher: (() -> Void)?
-    /// The tabs' repositories and branches (the tree's and P2's branch chips; the View menu's Review and Commits apply
-    /// inside one); nil reads none.
+    /// The tabs' repositories and branches (the tree's and P2's branch chips; the View menu's Commits applies inside
+    /// one); nil reads none.
     @ObservationIgnored var gitFacts: SpaceGitFacts?
     /// The agents New tab's menu offers (P2e), set by the composition; nil offers the shell and another space only.
     @ObservationIgnored var agentLauncher: SpacesAgentLauncher?
@@ -187,6 +194,7 @@ final class SpacesNavigator {
             show(tab.ref)
         } else {
             setSidebar(splitPath.sidebar + [.space(ref)])
+            showSidebar(whole: true)
         }
     }
 
@@ -205,7 +213,7 @@ final class SpacesNavigator {
     }
 
     /// New tab: a terminal tab in `space`, opened once the host shows it; in a plain host's Shell space a new shell,
-    /// opened at once.
+    /// opened once it opened.
     func newTab(in space: MobileSpace) {
         guard let workspace = model.workspace(space.ref.host) else { return }
         if space.kind == .plainShell {
@@ -221,8 +229,11 @@ final class SpacesNavigator {
 
     /// A new shell on a plain host (its Shell space's New tab, an ended shell's New shell), opened in Terminal.
     func newShell(host: UUID) {
-        do { open(try model.newShell(on: host), terminal: true) } catch {
-            actions.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        guard model.opensShells(host) else { actions.failure = TabsFailure.disconnected.message; return }
+        Task {
+            do { open(try await model.newShell(on: host), terminal: true) } catch {
+                actions.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
     }
 
@@ -438,20 +449,21 @@ final class SpacesNavigator {
         case ("tab", let key?):
             if let id = host(key) {
                 let ref = TabRef(host: id, key: key)
-                // `-DispatchTabsSegment files` and `-DispatchTabsFilesMode review`: the tab opens on that segment and mode.
+                // `-DispatchTabsSegment files` and `-DispatchTabsFilesMode commits`: the tab opens on that segment and mode.
                 if let segment = defaults.string(forKey: "DispatchTabsSegment").flatMap(TabSegment.init(rawValue:)) {
                     model.segments[ref] = segment
                 }
-                if let mode = defaults.string(forKey: "DispatchTabsFilesMode").flatMap(FilesMode.init(rawValue:)) {
+                if let mode = defaults.string(forKey: "DispatchTabsFilesMode").flatMap(FilesMode.init(saved:)) {
                     model.filesModes[ref] = mode
                 }
                 path = [.tab(ref)]
-                // `-DispatchTabsFilesRoute commits:<revision>[:<path>]`: a Files mode's screen pushed over the tab (C2).
+                // `-DispatchTabsFilesRoute commits:<revision>[:<path>]`: a Files mode's screen pushed over the tab (C2);
+                // `commits:uncommitted[:<path>]` the uncommitted changes, or one of their files.
                 if let route = defaults.string(forKey: "DispatchTabsFilesRoute") {
                     let parts = route.split(separator: ":", maxSplits: 2).map(String.init)
                     if let mode = parts.first.flatMap(FilesMode.init(rawValue:)) {
-                        let route = FilesRoute(mode: mode, path: parts.count > 2 ? parts[2] : nil,
-                                               revision: parts.count > 1 ? parts[1] : nil)
+                        let revision = parts.count > 1 && parts[1] != "uncommitted" ? parts[1] : nil
+                        let route = FilesRoute(mode: mode, path: parts.count > 2 ? parts[2] : nil, revision: revision)
                         // The iPad's strip opens a commit in the pane beside the log (I3).
                         if (sidebarHides && split) || landscape, route.opensInPane {
                             model.paneRoutes[ref, default: [:]][mode] = route
@@ -471,8 +483,8 @@ final class SpacesNavigator {
     /// `-DispatchTabsScript "edit,done,space:herdr:app,pop,tab:herdr:app:1,pop"`: one step every 1.5 s after a
     /// 2 s start, for screen recordings that check every transition frame by frame. `agents` and `spaces` switch the
     /// tab bar (through `selectSection`); on an iPad `right:<tab>` and `down:<tab>` open a tab beside the focused pane,
-    /// `pane:<n>` focuses the nth pane, `layout:<grid|twoAbove|…>` applies a layout, `merge` merges and `sidebar` hides or
-    /// shows the sidebar.
+    /// `pane:<n>` focuses the nth pane, `layout:<grid|twoAbove|…>` applies a layout, `merge` merges, `sidebar` hides or
+    /// shows the sidebar and `rail` folds or unfolds it.
     func run(_ script: String) {
         let steps = script.split(separator: ",").map(String.init)
         Task { @MainActor in
@@ -497,6 +509,7 @@ final class SpacesNavigator {
                 case "merge": mergePanes()
                 case "layout": if let layout = PadLayout(rawValue: key) { applyLayout(layout) }
                 case "sidebar": toggleSidebar()
+                case "rail": foldSidebar(!sidebarRail)
                 case "pop": if !path.isEmpty { path.removeLast() }
                 case "agents", "spaces": selectSection?(parts[0])
                 default: break
@@ -780,28 +793,31 @@ private struct SpacesTree: View {
         let sections = editing ? model.sections(filter: .all) : groups.online
         TimelineView(.everyMinute) { context in
             List {
-                // The iPad's sidebar has its filter as a menu in its bar (`PadFilterMenu`).
-                if !editing, !sidebar {
-                    Section {
-                        SpacesFilterRow(filter: Binding(get: { model.query.filter }, set: { model.query.filter = $0 }),
-                                        needsYou: model.needsYou())
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                Group {
+                    // The iPad's sidebar has its filter as a menu in its bar (`PadFilterMenu`).
+                    if !editing, !sidebar {
+                        Section {
+                            SpacesFilterRow(filter: Binding(get: { model.query.filter }, set: { model.query.filter = $0 }),
+                                            needsYou: model.needsYou())
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        }
+                        .listSectionSpacing(4)
                     }
-                    .listSectionSpacing(4)
-                }
-                if editing {
-                    editSection(sections, now: context.date)
-                } else {
-                    ForEach(sections) { section in
-                        hostSection(section, now: context.date)
+                    if editing {
+                        editSection(sections, now: context.date)
+                    } else {
+                        ForEach(sections) { section in
+                            hostSection(section, now: context.date)
+                        }
                     }
+                    if !editing, !groups.offline.isEmpty {
+                        SpacesOfflineGroup(model: model, hosts: groups.offline, now: context.date,
+                                           stats: { navigator.statsHost = $0 })
+                    }
+                    if editing { editFooter }
                 }
-                if !editing, !groups.offline.isEmpty {
-                    SpacesOfflineGroup(model: model, hosts: groups.offline, now: context.date,
-                                       stats: { navigator.statsHost = $0 })
-                }
-                if editing { editFooter }
+                .schemeRows()
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(20)
@@ -869,7 +885,7 @@ private struct SpacesTree: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
                 case .space(let row, let host, let first, let last):
-                    let live = model.workspace(host)?.client != nil && model.workspace(host)?.host.live == true
+                    let live = model.workspace(host)?.route != nil && model.workspace(host)?.host.live == true
                     spaceLine(row, live: live)
                         .listRowBackground(SpacesEditCard(first: first, last: last))
                         .listRowSeparator(.hidden, edges: first && last ? .all : first ? .top : last ? .bottom : [])
@@ -1285,7 +1301,7 @@ struct SpacesEditCard: View {
         let top = first ? Self.radius : 0, bottom = last ? Self.radius : 0
         UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom,
                                topTrailingRadius: top, style: .continuous)
-            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            .fill(Color(uiColor: .scheme(.groupedRow, else: .secondarySystemGroupedBackground)))
     }
 }
 
@@ -1350,7 +1366,7 @@ struct SpacesSpaceLine: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(selected ? Color.lens : nil)
+            .schemeRows(marked: selected ? Color.lens : nil)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(row.space.name)
             .accessibilityValue(Self.value(unread: row.unread, workers: row.workers, branch: branch))

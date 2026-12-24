@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
@@ -88,7 +89,7 @@ struct CommitFileScreen: View {
         .accessibilityLabel("More")
     }
 
-    /// Diff / Source, as Review's diff bar has them; a file the commit deleted has no source.
+    /// Diff / Source; a file the commit deleted has no source.
     private var bottomBar: some View {
         HStack {
             Picker("Show", selection: $source) {
@@ -148,14 +149,7 @@ enum CommitFileRows {
     static func diff(_ diff: GitDiff, path: String) -> [Row] {
         var rows: [Row] = []
         if diff.binary {
-            let sizes = [diff.oldSize, diff.newSize].map { $0.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } }
-            let detail = switch (sizes[0], sizes[1]) {
-            case let (old?, new?): " · \(old) → \(new)"
-            case let (nil, new?): " · \(new)"
-            case let (old?, nil): " · was \(old)"
-            default: ""
-            }
-            return [.note("Binary file" + detail)]
+            return [.note(GitChangesText.binary(old: diff.oldSize, new: diff.newSize, label: "Binary file"))]
         }
         let file = DiffFile(path: path, title: path, base: nil, diff: hunks(diff.text))
         if file.lines.isEmpty { rows.append(.note(diff.oldPath != nil ? "Renamed without changes." : "No lines changed (its mode or type did).")) }
@@ -188,7 +182,7 @@ enum CommitFileRows {
 }
 
 /// The code rows: numbers, sign, the line in the palette on its tint; hunk headers and notes between them.
-private struct CommitCodeList: View {
+struct CommitCodeList: View {
     let rows: [CommitFileRows.Row]
     let metrics: DiffMetrics
 

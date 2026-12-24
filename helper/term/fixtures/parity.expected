@@ -1,0 +1,2933 @@
+stream parity.stream
+case prompt cycle
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 1 pointer 8
+.1 "$" pp
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ls"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 1 pointer 8
+.1 "$ ls" ppii
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\r\n\u{1b}]133;C\u{1b}\\"
+replies ""
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.1 "$ ls" ppii
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "out1\r\nout2\r\n"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 0 pointer 8
+.1 "$ ls" ppii
+.0 "out1"
+.0 "out2"
+.0 ""
+.0 ""
+out "\u{1b}]133;D;0\u{1b}\\"
+replies ""
+step end 0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 3 1 1 pointer 8
+.1 "$ ls" ppii
+.0 "out1"
+.0 "out2"
+.1 "$" pp
+.0 ""
+case prompt continuation
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\> \u{1b}]133;B\u{1b}\\one\r\n"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 1 pointer 8
+.1 "> one" ppiii
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+out "two"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 1 pointer 8
+.1 "> one" ppiii
+.2 "two" iii
+.0 ""
+.0 ""
+.0 ""
+out "\r\n\u{1b}]133;C\u{1b}\\x"
+replies ""
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 0 pointer 8
+.1 "> one" ppiii
+.2 "two" iii
+.0 "x"
+.0 ""
+.0 ""
+case prompt input to the end of the line
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;I\u{1b}\\abc\r\n"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.1 "$ abc" ppiii
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "def"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.1 "$ abc" ppiii
+.0 "def"
+.0 ""
+.0 ""
+.0 ""
+case prompt wraps
+size 8 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\a long prompt: \u{1b}]133;B\u{1b}\\and long input"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 3 1 1 pointer 8
+w1 "a long p" pppppppp
+w2 "rompt: a" pppppppi
+w2 "nd long" iiiiiiii
+.2 "input" iiiii
+.0 ""
+case prompt input wraps to the end of the line
+size 8 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;I\u{1b}\\input that wraps\r\n"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 0 pointer 8
+w1 "$ input" ppiiiiii
+w0 "that wra" iiiiiiii
+.0 "ps" ii
+.0 ""
+.0 ""
+out "x"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 3 1 0 pointer 8
+w1 "$ input" ppiiiiii
+w0 "that wra" iiiiiiii
+.0 "ps" ii
+.0 "x"
+.0 ""
+case prompt kinds
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;P;k=c\u{1b}\\c\r\n"
+replies ""
+step prompt 2
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 1 pointer 8
+.2 "c" p
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;P;k=s\u{1b}\\s\r\n"
+replies ""
+step prompt 3
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 1 pointer 8
+.2 "c" p
+.2 "s" p
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;P;k=r\u{1b}\\r\r\n"
+replies ""
+step prompt 1
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 1 pointer 8
+.2 "c" p
+.2 "s" p
+.1 "r" p
+.2 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A;k=s\u{1b}\\a\r\n"
+replies ""
+step prompt 3
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 4 1 1 pointer 8
+.2 "c" p
+.2 "s" p
+.1 "r" p
+.2 "a" p
+.2 ""
+.0 ""
+out "\u{1b}]133;P;k=x\u{1b}\\x\r\n"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 5 1 1 pointer 8
+.2 "c" p
+.2 "s" p
+.1 "r" p
+.2 "a" p
+.1 "x" p
+.2 ""
+out "\u{1b}]133;D\u{1b}\\"
+replies ""
+step end - ""
+case prompt output at the first column
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \r\u{1b}]133;C\u{1b}\\out"
+replies ""
+step prompt 0
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "out"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case prompt output past the first column
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;C\u{1b}\\out"
+replies ""
+step prompt 0
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 1 pointer 8
+.1 "$ out" pp
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case clear at a prompt
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "one\r\ntwo\r\nthree\r\n\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\cmd"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 3 1 1 pointer 8
+.0 "one"
+.0 "two"
+.0 "three"
+.1 "$ cmd" ppiii
+.0 ""
+.0 ""
+out "\u{1b}[H\u{1b}[2J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 1 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case clear at a prompt with blank rows below
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "one\r\n\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\\u{1b}[5;1H"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 4 1 1 pointer 8
+.0 "one"
+.1 "$" pp
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 1 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case clear after output
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\ls\r\n\u{1b}]133;C\u{1b}\\out\r\n"
+replies ""
+step prompt 0
+step input
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+.1 "$ ls" ppii
+.0 "out"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case clear at a prompt on the alternate screen
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1049hx\r\n\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 1 1 0 pointer 8
+.0 "x"
+.1 "$" pp
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 1 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case clear at a continuation
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "one\r\n\u{1b}]133;P;k=s\u{1b}\\more"
+replies ""
+step prompt 3
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 1 pointer 8
+.0 "one"
+.2 "more" pppp
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 1 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case resize at a prompt
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "out\r\n\u{1b}]133;A\u{1b}\\line one\r\nline two \u{1b}]133;B\u{1b}\\in"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 2 1 1 pointer 8
+.0 "out"
+.1 "line one" pppppppp
+.2 "line two in" pppppppppii
+.0 ""
+.0 ""
+.0 ""
+size 30 6
+replies ""
+case resize at a prompt the shell redraws
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "out\r\n\u{1b}]133;A;redraw=1\u{1b}\\line one\r\nline two \u{1b}]133;B\u{1b}\\in"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 2 1 1 pointer 8
+.0 "out"
+.1 "line one" pppppppp
+.2 "line two in" pppppppppii
+.0 ""
+.0 ""
+.0 ""
+size 30 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 2 1 1 pointer 8
+.0 "out"
+.1 ""
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+case resize at a prompt the shell redraws, narrower
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "out\r\n\u{1b}]133;A;redraw=1\u{1b}\\line one\r\nline two \u{1b}]133;B\u{1b}\\in"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 2 1 1 pointer 8
+.0 "out"
+.1 "line one" pppppppp
+.2 "line two in" pppppppppii
+.0 ""
+.0 ""
+.0 ""
+size 6 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 4 1 1 pointer 8
+.0 "out"
+w1 "line o" pppppp
+.1 ""
+w2 ""
+.2 ""
+.0 ""
+case resize at a prompt the shell does not redraw
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "out\r\n\u{1b}]133;A;redraw=0\u{1b}\\p1\r\np2 \u{1b}]133;B\u{1b}\\in"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 2 1 1 pointer 8
+.0 "out"
+.1 "p1" pp
+.2 "p2 in" pppii
+.0 ""
+.0 ""
+.0 ""
+size 12 6
+replies ""
+case resize at a prompt redrawing its last line
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "out\r\n\u{1b}]133;A;redraw=last\u{1b}\\p1\r\np2 \u{1b}]133;B\u{1b}\\in"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 2 1 1 pointer 8
+.0 "out"
+.1 "p1" pp
+.2 "p2 in" pppii
+.0 ""
+.0 ""
+.0 ""
+size 30 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 2 1 1 pointer 8
+.0 "out"
+.1 "p1" pp
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+case resize during output
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\ls\r\n\u{1b}]133;C\u{1b}\\out"
+replies ""
+step prompt 0
+step input
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.1 "$ ls" ppii
+.0 "out"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 30 6
+replies ""
+case resize at a continuation without a start
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A;redraw=1\u{1b}\\\u{1b}]133;D\u{1b}\\\r\n\u{1b}]133;P;k=s\u{1b}\\a\r\nb\u{1b}]133;B\u{1b}\\"
+replies ""
+step prompt 0
+step end - ""
+step prompt 3
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 1 pointer 8
+.1 ""
+.2 "a" p
+.2 "b" p
+.0 ""
+.0 ""
+.0 ""
+size 25 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 1 pointer 8
+.1 ""
+.2 ""
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+case resize at a prompt without marks
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A;redraw=1\u{1b}\\\u{1b}]133;D\u{1b}\\\u{1b}[2J\u{1b}]133;B\u{1b}\\x"
+replies ""
+step prompt 0
+step end - ""
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 1 pointer 8
+.0 "x" i
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 25 6
+replies ""
+case resize during output the shell redraws
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A;redraw=1\u{1b}\\$ \u{1b}]133;B\u{1b}\\ls\r\n\u{1b}]133;C\u{1b}\\out"
+replies ""
+step prompt 0
+step input
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.1 "$ ls" ppii
+.0 "out"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+size 30 6
+replies ""
+case command lines
+size 30 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;C;cmdline=$'echo\\ \\'hi\\'\\n'\u{1b}\\\u{1b}]133;C;cmdline_url=ls%20-l%2\u{1b}\\\u{1b}]133;C;cmdline_url=ls%20-l\u{1b}\\\u{1b}]133;C;cmdline='a b'\u{1b}\\\u{1b}]133;C;cmdline=x\\q\u{1b}\\\u{1b}]133;C;aid=1;cmdline=y\u{1b}\\"
+replies ""
+step output "echo 'hi'\n"
+step output ""
+step output "ls -l"
+step output "a b"
+step output ""
+step output "y"
+case command ends
+size 30 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;D;0\u{1b}\\\u{1b}]133;D;-1;err=boom\u{1b}\\\u{1b}]133;D;+7\u{1b}\\\u{1b}]133;D;abc\u{1b}\\\u{1b}]133;D;err=e;3\u{1b}\\"
+replies ""
+step end 0 ""
+step end -1 "boom"
+step end 7 ""
+step end - ""
+step end - "e"
+case prompt clicks
+size 30 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A;cl=line\u{1b}\\"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 1 pointer 8
+.1 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\r\n\u{1b}]133;A;click_events=1\u{1b}\\"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 1 pointer 8
+.1 ""
+.1 ""
+.0 ""
+.0 ""
+.0 ""
+out "\r\n\u{1b}]133;A;cl=m;click_events=2\u{1b}\\"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 1 pointer 8
+.1 ""
+.1 ""
+.1 ""
+.0 ""
+.0 ""
+out "\r\n\u{1b}]133;A;cl=x\u{1b}\\"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 1 pointer 8
+.1 ""
+.1 ""
+.1 ""
+.1 ""
+.0 ""
+out "\r\n\u{1b}]133;A;cl=v\u{1b}\\\u{1b}]133;A;cl=w\u{1b}\\"
+replies ""
+step prompt 0
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 4 1 1 pointer 8
+.1 ""
+.1 ""
+.1 ""
+.1 ""
+.1 ""
+case prompt sequences that are not
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ab\u{1b}]133;Ax\u{1b}\\\u{1b}]133;L;x\u{1b}\\\u{1b}]133;Z\u{1b}\\\u{1b}]133;\u{1b}\\\u{1b}]133\u{1b}\\\u{1b}]133;Lx\u{1b}\\c\u{1b}]133;L\u{1b}\\d\u{1b}]133;N\u{1b}\\e"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 2 1 1 pointer 8
+.0 "abc"
+.0 "d"
+.1 "e" p
+.0 ""
+.0 ""
+case prompt pen through DECSC and DECRC
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\\u{1b}7\u{1b}]133;C\u{1b}\\\u{1b}8x\r\n\u{1b}]133;B\u{1b}\\\u{1b}7\u{1b}]133;D\u{1b}\\\u{1b}8y"
+replies ""
+step prompt 0
+step output ""
+step input
+step end - ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+.0 "x"
+.0 "y"
+.0 ""
+.0 ""
+.0 ""
+case prompt pen through the alternate screen
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;B\u{1b}\\\u{1b}[?1049h\u{1b}]133;C\u{1b}\\alt\u{1b}[?1049lback\r\n"
+replies ""
+step input
+step output ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 1 pointer 8
+.0 "back" iiii
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?47h\u{1b}]133;D\u{1b}\\\u{1b}[?47lz"
+replies ""
+step end - ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 1 pointer 8
+.0 "back" iiii
+.2 "z"
+.0 ""
+.0 ""
+.0 ""
+case prompt marks move with rows
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\\r\n\u{1b}]133;A\u{1b}\\two\r\nthree\r\n\u{1b}]133;D\u{1b}\\"
+replies ""
+step prompt 0
+step input
+step prompt 0
+step end - ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 1 pointer 8
+.1 "$" pp
+.1 "two" ppp
+.2 "three" ppppp
+.2 ""
+.0 ""
+.0 ""
+out "\u{1b}[2;1H\u{1b}[L"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.1 "$" pp
+.0 ""
+.1 "two" ppp
+.2 "three" ppppp
+.2 ""
+.0 ""
+out "\u{1b}[1;1H\u{1b}[2M"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 1 pointer 8
+.1 "two" ppp
+.2 "three" ppppp
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[3;1H\u{1b}[K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 1 pointer 8
+.1 "two" ppp
+.2 "three" ppppp
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2;1H\u{1b}[J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 1 pointer 8
+.1 "two" ppp
+.2 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case prompt marks scroll into the scrollback
+size 20 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ \u{1b}]133;B\u{1b}\\\r\n\r\n\r\n\u{1b}]133;D\u{1b}\\x\r\n\r\n"
+replies ""
+step prompt 0
+step input
+step end - ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 0 pointer 8
+.2 "x"
+.0 ""
+.0 ""
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 5 1 0 pointer 8
+.1 "$" pp
+.2 ""
+.2 ""
+.2 "x"
+.0 ""
+.0 ""
+case prompt pen through SGR resets and RIS
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\\u{1b}[1;31ma\u{1b}[0mb\u{1b}[mc"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 1 pointer 8
+.1 "abc" ppp
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}cd"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "d"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case cursor at a prompt elsewhere
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;B\u{1b}\\\u{1b}[4;3Hx"
+replies ""
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 3 1 1 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 "  x" ..i
+.0 ""
+out "\u{1b}]133;C\u{1b}\\\u{1b}[1;1H\u{1b}]133;A\u{1b}\\"
+replies ""
+step output ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 1 pointer 8
+.1 ""
+.0 ""
+.0 ""
+.0 "  x" ..i
+.0 ""
+out "\u{1b}[3;1H"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 2 1 1 pointer 8
+.1 ""
+.0 ""
+.0 ""
+.0 "  x" ..i
+.0 ""
+case conemu prompt
+size 20 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ab\u{1b}]9;12\u{1b}\\c"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 1 pointer 8
+.0 "ab"
+.1 "c" p
+.0 ""
+.0 ""
+.0 ""
+case prompt erase in line keeps the mark
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\abc\u{1b}[2K\u{1b}[1K\u{1b}[2X"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 1 pointer 8
+.1 ""
+.0 ""
+.0 ""
+.0 ""
+case prompt with insert and delete characters
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\abc\u{1b}]133;B\u{1b}\\def\u{1b}[1;3H\u{1b}[2@\u{1b}[3P"
+replies ""
+step prompt 0
+step input
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 1 pointer 8
+.1 "abdef" ppiii
+.0 ""
+.0 ""
+.0 ""
+case mode reports
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[4$p\u{1b}[4h\u{1b}[4$p\u{1b}[20$p\u{1b}[1$p\u{1b}[12$p\u{1b}[2$p\u{1b}[99$p\u{1b}[13$p"
+replies "\u{1b}[4;2$y\u{1b}[4;1$y\u{1b}[20;2$y\u{1b}[1;4$y\u{1b}[12;1$y\u{1b}[2;2$y\u{1b}[99;0$y\u{1b}[13;4$y"
+out "\u{1b}[?117$p\u{1b}[?5522$p\u{1b}[?69$p\u{1b}[?9999$p\u{1b}[?2031$p\u{1b}[?2033$p\u{1b}[?7$p\u{1b}[?1$p\u{1b}[1;2$p"
+replies "\u{1b}[?117;4$y\u{1b}[?5522;2$y\u{1b}[?69;2$y\u{1b}[?9999;0$y\u{1b}[?2031;2$y\u{1b}[?2033;2$y\u{1b}[?7;1$y\u{1b}[?1;2$y"
+case input modes
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?1007l\u{1b}[?1035l\u{1b}[?5522h\u{1b}[>1s"
+replies ""
+out "\u{1b}[?1007$p\u{1b}[?1035$p\u{1b}[?5522$p"
+replies "\u{1b}[?1007;2$y\u{1b}[?1035;2$y\u{1b}[?5522;1$y"
+out "\u{1b}[?1007h\u{1b}[?1035h\u{1b}[?5522l\u{1b}[>0s"
+replies ""
+out "\u{1b}[?1035l\u{1b}c"
+replies ""
+out "\u{1b}[?1035$p"
+replies "\u{1b}[?1035;1$y"
+case cursor reports
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[3;4H\u{1b}[6n\u{1b}[?6n\u{1b}[5n"
+replies "\u{1b}[3;4R\u{1b}[?3;4;1R\u{1b}[0n"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 2 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2;5r\u{1b}[?6h\u{1b}[2;3H\u{1b}[6n\u{1b}[?6n"
+replies "\u{1b}[2;3R\u{1b}[?2;3;1R"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 2 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?6l\u{1b}[6;1;1n"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case size reports
+size 20 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[14t\u{1b}[16t\u{1b}[18t\u{1b}[19t\u{1b}[21t\u{1b}[22;0t\u{1b}[23;0t\u{1b}[19;1t\u{1b}[18;0t"
+replies "\u{1b}[4;120;200t\u{1b}[6;20;10t\u{1b}[8;6;20t\u{1b}[9;6;20t"
+out "\u{1b}[8;10;30t\u{1b}[8;5t\u{1b}[8t"
+replies ""
+resize 10 30
+resize 5 0
+resize 0 0
+case device attributes
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[c\u{1b}[0c\u{1b}[>c\u{1b}[>0c\u{1b}[=c\u{1b}[1c"
+replies "\u{1b}[?62;22;52c\u{1b}[?62;22;52c\u{1b}[>1;10;0c\u{1b}[>1;10;0c\u{1b}[?62;22;52c"
+case terminfo capabilities
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}P+q544e\u{1b}\\"
+replies "\u{1b}P1+r544E=787465726D2D67686F73747479\u{1b}\\"
+out "\u{1b}P+q436f;524742;616d\u{1b}\\"
+replies "\u{1b}P1+r436F=323536\u{1b}\\\u{1b}P1+r524742=38\u{1b}\\\u{1b}P1+r616D\u{1b}\\"
+out "\u{1b}P+q6b6378;787878;;\u{1b}\\"
+replies ""
+out "\u{1b}P+q6B6D6F7573\u{1b}\\"
+replies "\u{1b}P1+r6B6D6F7573=1B5B3C\u{1b}\\"
+out "\u{1b}P+q61\u{7f}6d\u{1b}\\"
+replies "\u{1b}P1+r616D\u{1b}\\"
+out "\u{1b}P+q\u{1b}\\"
+replies ""
+case setting reports
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}P$qm\u{1b}\\\u{1b}P$qr\u{1b}\\\u{1b}P$qs\u{1b}\\\u{1b}P$q q\u{1b}\\\u{1b}P$qx\u{1b}\\\u{1b}P$qmm\u{1b}\\"
+replies "\u{1b}P1$r0m\u{1b}\\\u{1b}P1$r1;4r\u{1b}\\\u{1b}P0$r\u{1b}\\\u{1b}P1$r1 q\u{1b}\\\u{1b}P0$r\u{1b}\\\u{1b}P0$r\u{1b}\\"
+out "\u{1b}[1;4:3;38;5;100m\u{1b}P$qm\u{1b}\\"
+replies "\u{1b}P1$r0;1;4:3;38:5:100m\u{1b}\\"
+case scheme and visibility reports
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?996n\u{1b}[?998n"
+replies "\u{1b}[?997;1n\u{1b}[?999;1n"
+out "\u{1b}[?2033h"
+replies "\u{1b}[?999;1n"
+out "\u{1b}[?2031h\u{1b}[?2033l"
+replies ""
+case palette colors
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;1;red\u{1b}\\\u{1b}]4;1;?\u{1b}\\\u{1b}]4;2;#abc;3;rgb:1/22/333;4;?;3;?\u{1b}\\"
+replies "\u{1b}]4;1;rgb:ffff/0000/0000\u{1b}\\\u{1b}]4;4;rgb:8181/a2a2/bebe\u{1b}\\\u{1b}]4;3;rgb:1111/2222/3333\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 1=[255, 0, 0] 2=[170, 187, 204] 3=[17, 34, 51]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;5;LightGoldenRod;5;?\u{7}"
+replies "\u{1b}]4;5;rgb:eeee/dddd/8282\u{7}"
+colors [255, 255, 255] [40, 44, 52] None 1=[255, 0, 0] 2=[170, 187, 204] 3=[17, 34, 51] 5=[238, 221, 130]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;6; navy blue ;6;?\u{1b}\\\u{1b}]4;7;bogus;7;?;8;?\u{1b}\\\u{1b}]4;256;red;256;?;9;?\u{1b}\\\u{1b}]4;261;red;10;?\u{1b}\\"
+replies "\u{1b}]4;6;rgb:0000/0000/8080\u{1b}\\\u{1b}]4;9;rgb:d5d5/4e4e/5353\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 1=[255, 0, 0] 2=[170, 187, 204] 3=[17, 34, 51] 5=[238, 221, 130] 6=[0, 0, 128]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;+11;red;11;?\u{1b}\\\u{1b}]4;;12;red;12;?\u{1b}\\\u{1b}]4;600;red;13;?\u{1b}\\"
+replies "\u{1b}]4;12;rgb:ffff/0000/0000\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 1=[255, 0, 0] 2=[170, 187, 204] 3=[17, 34, 51] 5=[238, 221, 130] 6=[0, 0, 128] 12=[255, 0, 0]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case dynamic colors
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]10;?\u{1b}\\\u{1b}]11;?\u{1b}\\\u{1b}]12;?\u{1b}\\"
+replies "\u{1b}]10;rgb:ffff/ffff/ffff\u{1b}\\\u{1b}]11;rgb:2828/2c2c/3434\u{1b}\\\u{1b}]12;rgb:ffff/ffff/ffff\u{1b}\\"
+out "\u{1b}]10;#123;#456;#789;#abc;?\u{1b}\\\u{1b}]10;?;?;?;?\u{1b}\\"
+replies "\u{1b}]10;rgb:1111/2222/3333\u{1b}\\\u{1b}]11;rgb:4444/5555/6666\u{1b}\\\u{1b}]12;rgb:7777/8888/9999\u{1b}\\"
+colors [17, 34, 51] [68, 85, 102] Some([119, 136, 153]) 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]11;rgbi:0.5/0.25/1.0;?\u{1b}\\\u{1b}]12;rgbi:1/0/.6;?\u{1b}\\\u{1b}]11;rgbi:2/0/0;?\u{1b}\\"
+replies "\u{1b}]12;rgb:7777/8888/9999\u{1b}\\"
+colors [17, 34, 51] [127, 63, 255] Some([255, 0, 153]) 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]110\u{1b}\\\u{1b}]111;\u{1b}\\\u{1b}]112;;\u{1b}\\\u{1b}]10;?;?;?\u{1b}\\"
+replies "\u{1b}]10;rgb:ffff/ffff/ffff\u{1b}\\\u{1b}]11;rgb:2828/2c2c/3434\u{1b}\\\u{1b}]12;rgb:ffff/ffff/ffff\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]13;red;?\u{1b}\\\u{1b}]113\u{1b}\\\u{1b}]19;?\u{1b}\\"
+replies ""
+case palette resets
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;1;red;2;green;3;blue\u{1b}\\\u{1b}]104;1\u{1b}\\\u{1b}]4;1;?;2;?\u{1b}\\"
+replies "\u{1b}]4;1;rgb:cccc/6666/6666\u{1b}\\\u{1b}]4;2;rgb:0000/ffff/0000\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 2=[0, 255, 0] 3=[0, 0, 255]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]104;x;2\u{1b}\\\u{1b}]4;2;?;3;?\u{1b}\\"
+replies "\u{1b}]4;2;rgb:b5b5/bdbd/6868\u{1b}\\\u{1b}]4;3;rgb:0000/0000/ffff\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 3=[0, 0, 255]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;5;red\u{1b}\\\u{1b}]104;256\u{1b}\\\u{1b}]4;5;?\u{1b}\\"
+replies "\u{1b}]4;5;rgb:ffff/0000/0000\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 3=[0, 0, 255] 5=[255, 0, 0]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]104\u{1b}\\\u{1b}]4;3;?;5;?\u{1b}\\"
+replies "\u{1b}]4;3;rgb:f0f0/c6c6/7474\u{1b}\\\u{1b}]4;5;rgb:b2b2/9494/bbbb\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;6;red\u{1b}\\\u{1b}]104;;\u{1b}\\\u{1b}]4;6;?\u{1b}\\"
+replies "\u{1b}]4;6;rgb:8a8a/bebe/b7b7\u{1b}\\"
+case special colors
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]5;0;red\u{1b}\\\u{1b}]5;0;?\u{1b}\\\u{1b}]105;0\u{1b}\\\u{1b}]105\u{1b}\\\u{1b}]5;9;red;?\u{1b}\\"
+replies ""
+case kitty colors
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]21;foreground=?;background=?;cursor=?;1=?;selection_background=?\u{1b}\\"
+replies "\u{1b}]21;foreground=rgb:ff/ff/ff;background=rgb:28/2c/34;cursor=;1=rgb:cc/66/66\u{1b}\\"
+out "\u{1b}]21;foreground=red;cursor=#00ff00;2=blue;selection_foreground=#fff;3\u{1b}\\\u{1b}]21;foreground=?;cursor=?;2=?;3=?\u{1b}\\"
+replies "\u{1b}]21;foreground=rgb:ff/00/00;cursor=rgb:00/ff/00;2=rgb:00/00/ff;3=rgb:f0/c6/74\u{1b}\\"
+colors [255, 0, 0] [40, 44, 52] Some([0, 255, 0]) 2=[0, 0, 255]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]21;foreground;cursor=;2= ;=red;x=?;256=?;+4=?;4= ?\u{1b}\\\u{1b}]21;foreground=?;cursor=?;2=?;4=?\u{7}"
+replies "\u{1b}]21;4=rgb:81/a2/be\u{1b}\\\u{1b}]21;foreground=rgb:ff/ff/ff;cursor=;2=rgb:b5/bd/68;4=rgb:81/a2/be\u{7}"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case reset forgets the palette
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]4;1;red\u{1b}\\\u{1b}]10;#010203\u{1b}\\\u{1b}]11;#040506\u{1b}\\"
+replies ""
+colors [1, 2, 3] [4, 5, 6] None 1=[255, 0, 0]
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}c\u{1b}]4;1;?\u{1b}\\\u{1b}]10;?\u{1b}\\\u{1b}]11;?\u{1b}\\"
+replies "\u{1b}]4;1;rgb:cccc/6666/6666\u{1b}\\\u{1b}]10;rgb:0101/0202/0303\u{1b}\\\u{1b}]11;rgb:0404/0505/0606\u{1b}\\"
+colors [1, 2, 3] [4, 5, 6] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case titles
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]2;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u{1b}\\"
+replies ""
+out "\u{1b}]2;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\u{1b}\\"
+replies ""
+out "\u{1b}]0;cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\u{1b}\\"
+replies ""
+out "\u{1b}]2;ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\u{1b}\\"
+replies ""
+out "\u{1b}]2;eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\u{1b}\\"
+replies ""
+out "\u{1b}]2;fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\u{1b}\\"
+replies ""
+out "\u{1b}]2;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\u{1b}\\"
+replies ""
+out "\u{1b}]2;\u{1b}\\"
+replies ""
+out "\u{1b}]1;icon\u{1b}\\\u{1b}]2;t\u{80}\u{1b}\\"
+replies ""
+case working directories
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7;file://host/tmp\u{1b}\\"
+replies ""
+out "\u{1b}]7;/plain/path\u{1b}\\"
+replies ""
+out "\u{1b}]7;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u{1b}\\"
+replies ""
+out "\u{1b}]9;9;C:\\work\u{1b}\\"
+replies ""
+out "\u{1b}]1337;CurrentDir=/a/b\u{1b}\\"
+replies ""
+out "\u{1b}]1337;CurrentDir=\u{1b}\\"
+replies ""
+out "\u{1b}]7;\u{1b}\\"
+replies ""
+out "\u{1b}]7\u{1b}\\"
+replies ""
+case conemu commands
+size 30 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;1;100\u{1b}\\\u{1b}]9;1\u{1b}\\\u{1b}]9;10\u{1b}\\\u{1b}]9;10;2\u{1b}\\\u{1b}]9;10;4\u{1b}\\\u{1b}]9;11;note\u{1b}\\\u{1b}]9;11\u{1b}\\\u{1b}]9;2;box\u{1b}\\\u{1b}]9;2\u{1b}\\\u{1b}]9;3;tab\u{1b}\\\u{1b}]9;3;\u{1b}\\\u{1b}]9;5\u{1b}\\\u{1b}]9;5x\u{1b}\\\u{1b}]9;6;m\u{1b}\\\u{1b}]9;7;p\u{1b}\\\u{1b}]9;8;e\u{1b}\\\u{1b}]9;12\u{1b}\\\u{1b}]9;13\u{1b}\\\u{1b}]9;0;x\u{1b}\\\u{1b}]9;hello\u{1b}\\\u{1b}]9;\u{1b}\\\u{1b}]9\u{1b}\\\u{1b}]9;1x\u{1b}\\"
+replies ""
+notify "" "1"
+notify "" "10;4"
+notify "" "11"
+notify "" "2"
+step prompt 0
+notify "" "13"
+notify "" "0;x"
+notify "" "hello"
+notify "" ""
+notify "" "1x"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 1 pointer 8
+.1 ""
+.0 ""
+.0 ""
+.0 ""
+case announcements
+size 30 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "a\u{7}b\u{1b}]2;t\u{7}\u{7}"
+replies ""
+bell
+bell
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 0 pointer 8
+.0 "ab"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]777;notify;Title;Body\u{1b}\\\u{1b}]9;a note\u{7}\u{1b}]52;c;aGVsbG8=\u{1b}\\\u{1b}]52;;d29ybGQ=\u{1b}\\\u{1b}]52;p;?\u{1b}\\\u{1b}[8;10;40t\u{1b}]7;file:///x\u{1b}\\\u{1b}]133;D;1\u{1b}\\"
+replies ""
+notify "Title" "Body"
+notify "" "a note"
+copy c text/plain="hello"
+copy c text/plain="world"
+paste p 0 text/plain
+resize 10 40
+step end 1 ""
+out "\u{1b}cx\u{7}"
+replies ""
+bell
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "x"
+.0 ""
+.0 ""
+.0 ""
+case protected cells with DECSCA
+size 12 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ab\u{1b}[1\"qcd\u{1b}[0\"qef\u{1b}[1\"q一\u{1b}[2\"qgh"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 10 0 1 0 pointer 8
+.0 "abcdef一 gh"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[1;1H\u{1b}[K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?K"
+replies ""
+out "\u{1b}[2;1H\u{1b}[1\"qij\u{1b}[mkl\u{1b}[1;1H\u{1b}[?J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 "ijkl"
+.0 ""
+.0 ""
+out "\u{1b}[J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case protected cells with SPA
+size 12 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ab\u{1b}Vcd\u{1b}Wef\r\ngh\u{1b}Vij"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+.0 "abcdef"
+.0 "ghij"
+.0 ""
+.0 ""
+out "\u{1b}[1;1H\u{1b}[K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "  cd"
+.0 "ghij"
+.0 ""
+.0 ""
+out "\u{1b}[1;2H\u{1b}[3X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "  cd"
+.0 "ghij"
+.0 ""
+.0 ""
+out "\u{1b}[2;1H\u{1b}[2K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 "  cd"
+.0 "  ij"
+.0 ""
+.0 ""
+out "\u{1b}[2J"
+replies ""
+out "\u{1b}[?2J"
+replies ""
+out "\u{1b}[1\"q\u{1b}[0\"q\u{1b}[2J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case protection through DECSC, DECSTR and the alternate screen
+size 12 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}V\u{1b}7\u{1b}Wa\u{1b}8b\u{1b}[!pc\u{1b}[1;1H\u{1b}[K"
+replies ""
+out "\u{1b}[2;1H\u{1b}Vd\u{1b}[?1049he\u{1b}[?1049lf\u{1b}[2;1H\u{1b}[K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 ""
+.0 "df"
+.0 ""
+.0 ""
+case protected wide characters and selective erase
+size 8 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "一\u{1b}[1\"q二\u{1b}[0\"qx三\u{1b}[1;4H\u{1b}[?1K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "  二 x三"
+.0 ""
+.0 ""
+out "\u{1b}[1;3H\u{1b}[?0K"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 0 pointer 8
+.0 "  二"
+.0 ""
+.0 ""
+out "\u{1b}[2;1Habcdefgh\u{1b}[1\"qij\u{1b}[2;1H\u{1b}[?J"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 "  二"
+.0 ""
+.0 "ij"
+case margins print and wrap
+size 12 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?69h\u{1b}[3;8s\u{1b}[1;1Habcdefghijklmn"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 7 1 1 0 pointer 8
+.0 "abcdefgh"
+.0 "  ijklmn"
+.0 ""
+.0 ""
+.0 ""
+out "\r\nx一二三yz"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 6 3 1 0 pointer 8
+.0 "abcdefgh"
+.0 "  ijklmn"
+.0 "  x一 二"
+.0 "  三 yz"
+.0 ""
+out "\u{1b}[5;1HPQRSTUVWXYZ"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 4 1 0 pointer 8
+.0 "abijklmn"
+.0 "  x一 二"
+.0 "  三 yz"
+.0 "  RSTUVW"
+.0 "PQXYZ"
+out "\u{1b}[?69lend"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 8 4 1 0 pointer 8
+.0 "abijklmn"
+.0 "  x一 二"
+.0 "  三 yz"
+.0 "  RSTUVW"
+.0 "PQXYZend"
+case margins and DECSLRM details
+size 12 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[3;8sa\u{1b}[?69h\u{1b}[s\u{1b}[1;2Hb\u{1b}[8;3sc\u{1b}[2;99sd\u{1b}[se"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "ebc"
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[4;9s\u{1b}P$qs\u{1b}\\\u{1b}[?6h\u{1b}[1;1Hf\u{1b}[2;3Hg\u{1b}[6n\u{1b}[?6l\u{1b}[2;20H\u{1b}[6n"
+replies "\u{1b}P1$r4;9s\u{1b}\\\u{1b}[2;4R\u{1b}[2;12R"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 11 1 1 0 pointer 8
+.0 "ebcf"
+.0 "     g"
+.0 ""
+.0 ""
+.0 ""
+case margins and moves
+size 12 5
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?69h\u{1b}[4;9s\u{1b}[2;6H\u{1b}[20Da\u{1b}[20Cb\u{1b}[2;11H\u{1b}[20Cc\u{1b}[2;2H\u{1b}[20Cd"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 8 1 1 0 pointer 8
+.0 ""
+.0 "   a    d  c"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[3;6H\re\u{1b}[3;2H\rf\u{1b}[?6h\rg\u{1b}[?6l\u{1b}[4;1H\t\t\th\u{1b}[4;11H\u{1b}[2Zi"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 3 1 0 pointer 8
+.0 "   g"
+.0 "   a    d  c"
+.0 "f  e"
+.0 "i       h"
+.0 ""
+out "\u{1b}[5;5H\u{1b}[Gj\u{1b}[?6h\u{1b}[1;1H\u{1b}[3Gk\u{1b}[2dl\u{1b}[2am\u{1b}[en"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 8 2 1 0 pointer 8
+.0 "   g k"
+.0 "   a  l m  c"
+.0 "f  e    n"
+.0 "i       h"
+.0 "j"
+case margins scroll
+size 10 6
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "0123456789\r\n1abcdefghi\r\n2ABCDEFGHI\r\n3jklmnopqr\r\n4JKLMNOPQR\r\n5stuvwxyz!\u{1b}[?69h\u{1b}[3;7s\u{1b}[2;5r"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "0123456789"
+.0 "1abcdefghi"
+.0 "2ABCDEFGHI"
+.0 "3jklmnopqr"
+.0 "4JKLMNOPQR"
+.0 "5stuvwxyz!"
+out "\u{1b}[5;4H\n"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 4 1 0 pointer 8
+.0 "0123456789"
+.0 "1aBCDEFghi"
+.0 "2AklmnoGHI"
+.0 "3jKLMNOpqr"
+.0 "4J     PQR"
+.0 "5stuvwxyz!"
+out "\u{1b}[2;4H\u{1b}M"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.0 "0123456789"
+.0 "1a     ghi"
+.0 "2ABCDEFGHI"
+.0 "3jklmnopqr"
+.0 "4JKLMNOPQR"
+.0 "5stuvwxyz!"
+out "\u{1b}S"
+replies ""
+out "\u{1b}[2T"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.0 "0123456789"
+.0 "1a     ghi"
+.0 "2A     GHI"
+.0 "3j     pqr"
+.0 "4JBCDEFPQR"
+.0 "5stuvwxyz!"
+out "\u{1b}[3;3H\u{1b}[L"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 2 1 0 pointer 8
+.0 "0123456789"
+.0 "1a     ghi"
+.0 "2A     GHI"
+.0 "3j     pqr"
+.0 "4J     PQR"
+.0 "5stuvwxyz!"
+out "\u{1b}[3;3H\u{1b}[2M"
+replies ""
+out "\u{1b}[3;1H\u{1b}[L\u{1b}[1;1H\u{1b}D"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 "0123456789"
+.0 "1a     ghi"
+.0 "2A     GHI"
+.0 "3j     pqr"
+.0 "4J     PQR"
+.0 "5stuvwxyz!"
+case margins scroll wide characters
+size 10 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "一二三四五\r\nab一二cd\u{1b}[?69h\u{1b}[2;5s\u{1b}[1;3r\u{1b}[1;3H\u{1b}[L"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "      四 五"
+.0 "a 二   cd"
+.0 " b一"
+.0 ""
+out "\u{1b}[1;3H\u{1b}[M"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "  二   四 五"
+.0 "ab一   cd"
+.0 ""
+.0 ""
+case margins insert and delete characters
+size 12 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "abcdefghijkl\r\nabcdefghijkl\u{1b}[?69h\u{1b}[3;8s\u{1b}[1;4H\u{1b}[2@"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 0 1 0 pointer 8
+.0 "abc  defijkl"
+.0 "abcdefghijkl"
+.0 ""
+.0 ""
+out "\u{1b}[2;4H\u{1b}[2P"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 1 1 0 pointer 8
+.0 "abc  defijkl"
+.0 "abcfgh  ijkl"
+.0 ""
+.0 ""
+out "\u{1b}[2;1H\u{1b}[3P"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 "abc  defijkl"
+.0 "abcfgh  ijkl"
+.0 ""
+.0 ""
+out "\u{1b}[1;10H\u{1b}[@"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 9 0 1 0 pointer 8
+.0 "abc  defijkl"
+.0 "abcfgh  ijkl"
+.0 ""
+.0 ""
+out "\u{1b}[3;1Hab一二ef\u{1b}[3;4H\u{1b}[@"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 3 2 1 0 pointer 8
+.0 "abc  defijkl"
+.0 "abcfgh  ijkl"
+.0 "ab   二 e"
+.0 ""
+case margins and the scrollback
+size 10 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "a\r\nb\r\nc\r\nd\u{1b}[?69h\u{1b}[2;9s\u{1b}[4;5H\n\n"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 3 1 0 pointer 8
+.0 "a"
+.0 "b"
+.0 "c"
+.0 "d"
+out "\u{1b}[1;1Hx\u{1b}[4;1H\n"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 3 1 0 pointer 8
+.0 "x"
+.0 "b"
+.0 "c"
+.0 "d"
+case margins and a prompt
+size 10 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?69h\u{1b}[3;8s\u{1b}[1;5H\u{1b}]133;A\u{1b}\\p\u{1b}[2;1H\u{1b}]133;A\u{1b}\\q"
+replies ""
+step prompt 0
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 1 pointer 8
+.0 ""
+.1 "q p" p.p
+.0 ""
+.0 ""
+case reverse wrap
+size 6 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "abcdefghij\u{1b}[?45h\u{8}\u{8}\u{8}\u{8}\u{8}\u{8}\u{8}X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+w0 "abcXef"
+.0 "ghij"
+.0 ""
+.0 ""
+out "\u{1b}[1;1H\u{8}Y\u{1b}[3;1Hk\r\nl\u{1b}[4;1H\u{8}\u{8}Z"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 3 1 0 pointer 8
+w0 "YbcXef"
+.0 "ghij"
+.0 "k"
+.0 "Z"
+out "\u{1b}[?45l\u{1b}[2;1H\u{8}\u{8}\u{8}W"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "YbcXef"
+.0 "Whij"
+.0 "k"
+.0 "Z"
+case reverse wrap extended
+size 6 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "abcdefghij\u{1b}[?1045h\u{1b}[1;1H\u{8}\u{8}X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 3 1 0 pointer 8
+w0 "abcdef"
+.0 "ghij"
+.0 ""
+.0 "    X"
+out "\u{1b}[3;1H\u{8}\u{8}\u{8}Y"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+w0 "abcdef"
+.0 "ghiY"
+.0 ""
+.0 "    X"
+out "\u{1b}[2;3r\u{1b}[2;1H\u{8}\u{8}Z"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 2 1 0 pointer 8
+w0 "abcdef"
+.0 "ghiY"
+.0 "    Z"
+.0 "    X"
+out "\u{1b}[?7l\u{1b}[2;1H\u{8}V"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 1 1 0 pointer 8
+w0 "abcdef"
+.0 "VhiY"
+.0 "    Z"
+.0 "    X"
+case reverse wrap with a pending wrap
+size 6 3
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?45habcdef\u{8}X"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 5 0 1 0 pointer 8
+.0 "abcdeX"
+.0 ""
+.0 ""
+out "\u{1b}[2;1Hghijkl\u{1b}[3DY"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 1 1 0 pointer 8
+.0 "abcdeX"
+.0 "ghiYkl"
+.0 ""
+case 132 columns
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "abc\u{1b}[?3hx"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 0 1 0 pointer 8
+.0 "abcx"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?40h\u{1b}[?3hy"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "y"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?3$p\u{1b}[18t"
+replies "\u{1b}[?3;1$y\u{1b}[8;4;132t"
+out "\u{1b}[?3lz\u{1b}[18t"
+replies "\u{1b}[8;4;80t"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "z"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[?40l\u{1b}[?3hw"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 0 pointer 8
+.0 "zw"
+.0 ""
+.0 ""
+.0 ""
+case drop target replies
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]72;t=q\u{1b}\\"
+replies "\u{1b}]72;t=q\u{1b}\\"
+out "\u{1b}]72;t=q:i=5\u{7}"
+replies "\u{1b}]72;t=q:i=5\u{7}"
+out "\u{1b}]72;t=a:i=3;text/plain text/uri-list\u{1b}\\\u{1b}]72;t=r:x=1\u{1b}\\"
+replies "\u{1b}]72;t=R:x=1:i=3:m=0;ENOENT:no drop data available\u{1b}\\"
+out "\u{1b}]72;t=r:x=1:y=2\u{1b}\\\u{1b}]72;t=r:Y=2:x=1\u{1b}\\\u{1b}]72;t=r:o=1\u{1b}\\"
+replies "\u{1b}]72;t=R:x=1:y=2:i=3:m=0;EINVAL:remote drop data is not supported\u{1b}\\\u{1b}]72;t=R:x=1:Y=2:i=3:m=0;EINVAL:remote drop data is not supported\u{1b}\\"
+out "\u{1b}]72;t=o:x=1\u{1b}\\\u{1b}]72;t=o:o=3;text/plain\u{1b}\\"
+replies "\u{1b}]72;t=E:m=0;EPERM:drag out is not supported by this terminal\u{1b}\\"
+out "\u{1b}]72;t=P:x=-1:i=9\u{1b}\\\u{1b}]72;t=p\u{1b}\\"
+replies "\u{1b}]72;t=E:i=9:m=0;EPERM:drag out is not supported by this terminal\u{1b}\\\u{1b}]72;t=E:m=0;EPERM:drag out is not supported by this terminal\u{1b}\\"
+out "\u{1b}]72;t=a:zz=1\u{1b}\\\u{1b}]72;x=1\u{1b}\\\u{1b}]72;t=m:o=1;text/plain\u{1b}\\"
+replies ""
+out "\u{1b}]72;t=A\u{1b}\\\u{1b}]72;t=r:x=1\u{1b}\\"
+replies "\u{1b}]72;t=R:x=1:m=0;ENOENT:no drop data available\u{1b}\\"
+case drop target chunks
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]72;t=a:i=4:m=1;text/pla\u{1b}\\"
+replies ""
+out "\u{1b}]72;t=q:m=0;in\u{1b}\\\u{1b}]72;t=q\u{1b}\\"
+replies "\u{1b}]72;t=q\u{1b}\\"
+out "\u{1b}]72;t=a:m=1;a\u{1b}\\\u{1b}c\u{1b}]72;t=q\u{1b}\\"
+replies "\u{1b}]72;t=q\u{1b}\\"
+case clipboard writes
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]52;c;aGVsbG8=\u{1b}\\\u{1b}]52;;d29ybGQ\u{1b}\\\u{1b}]52;s;aGk\u{1b}\\\u{1b}]52;p;aGl=\u{1b}\\\u{1b}]52;0;YWJj\u{7}"
+replies ""
+copy c text/plain="hello"
+copy c text/plain="world"
+copy s text/plain="hi"
+copy p text/plain="hi"
+copy c text/plain="abc"
+out "\u{1b}]52;c;\u{1b}\\\u{1b}]52;c;a\u{1b}\\\u{1b}]52;c;aGVs bG8=\u{1b}\\\u{1b}]52;c;aGVsbG8\u{1b}\\\u{1b}]52;c;aGVsbG8==\u{1b}\\\u{1b}]52;c;!!!!\u{1b}\\"
+replies ""
+copy c 
+copy c text/plain="hello"
+out "\u{1b}]52;cc;aGk=\u{1b}\\\u{1b}]52;x\u{1b}\\\u{1b}]52;c\u{1b}\\\u{1b}]1337;Copy=:aGk=\u{1b}\\\u{1b}]1337;Copy=:?\u{1b}\\\u{1b}]1337;Copy=:\u{1b}\\"
+replies ""
+copy c text/plain="hi"
+case clipboard reads
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]52;c;?\u{1b}\\\u{1b}]52;p;?\u{7}\u{1b}]52;;?\u{1b}\\\u{1b}]52;s;?\u{1b}\\"
+replies ""
+paste c 0 text/plain
+paste p 0 text/plain
+paste c 0 text/plain
+paste s 0 text/plain
+case kitty clipboard write
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]5522;type=write:id=w1\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGVsbG8g\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;d29ybGQ=\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9odG1s;PGI+eDwvYj4=\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=walias:mime=dGV4dC9wbGFpbg==;VVRGOF9TVFJJTkcgU1RSSU5H\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:id=other\u{7}"
+replies "\u{1b}]5522;type=write:status=DONE:id=w1\u{7}"
+copy c text/plain="hello world" text/html="<b>x</b>" UTF8_STRING="hello world" STRING="hello world"
+case kitty clipboard write chunks
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]5522;type=write:loc=primary:id=a b!\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGVs\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;bG8gd29y\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;bGQ=\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;IQ==\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=wdata\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=DONE:id=ab\u{1b}\\"
+copy p text/plain="hello world!"
+case kitty clipboard write errors
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGV\u{1b}\\\u{1b}]5522;type=wdata:mime=YS9i;aGk=\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=EINVAL\u{1b}\\"
+out "\u{1b}]5522;type=write:id=x\u{1b}\\\u{1b}]5522;type=wdata:mime=dGV4dC9wbGFpbg==;a!b=\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=EINVAL:id=x\u{1b}\\"
+out "\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=walias;eA==\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=EINVAL\u{1b}\\"
+out "\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=walias:mime=YS9i;!!\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=EINVAL\u{1b}\\"
+out "\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=wdata:mime=@@@@;aGk=\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=EINVAL\u{1b}\\"
+out "\u{1b}]5522;type=wdata:mime=dA==;aGk=\u{1b}\\\u{1b}]5522;type=wdata\u{1b}\\"
+replies ""
+out "\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=wdata:mime=dA==;aGk=\u{1b}\\\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=wdata\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=DONE\u{1b}\\"
+copy c 
+out "\u{1b}]5522;type=write\u{1b}\\\u{1b}]5522;type=wdata:mime=dA==;aGk=:x\u{1b}\\\u{1b}]5522;type=wdata\u{1b}\\"
+replies "\u{1b}]5522;type=write:status=EINVAL\u{1b}\\"
+out "\u{1b}]5522;type=bogus\u{1b}\\\u{1b}]5522;type=write:noequals\u{1b}\\\u{1b}]5522;\u{1b}\\\u{1b}]5522\u{1b}\\"
+replies ""
+case kitty clipboard reads
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]5522;type=read;dGV4dC9wbGFpbg==\u{1b}\\\u{1b}]5522;type=read:loc=primary:id=r1;LiB0ZXh0L3BsYWluIGltYWdlL3BuZw==\u{1b}\\"
+replies ""
+paste c 0 text/plain
+paste p 1 text/plain image/png
+out "\u{1b}]5522;type=read:name=cHJvZw==:pw=c2VjcmV0;YSBiIGMgZCBlIGY=\u{1b}\\\u{1b}]5522;type=read;!!\u{1b}\\\u{1b}]5522;type=read;/w==\u{1b}\\"
+replies ""
+paste c 0 a b c d
+case pointer shapes
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]22;pointer\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 3
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]22;hand1\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 15
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]22;bogus\u{1b}\\"
+replies ""
+out "\u{1b}]22;\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]22;zoom-out\u{1b}\\\u{1b}]22\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 33
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}c"
+replies ""
+case progress
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;1;50\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((1, 50)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;1\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((1, 0)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;1;\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((1, -1)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;1;150\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((1, 100)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;2;7\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((2, 7)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;2\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((2, -1)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;3;9\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((3, -1)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;4;12\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((4, 12)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;1;x\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress Some((1, -1)) status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;0;5\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]9;4;5\u{1b}\\"
+replies ""
+notify "" "4;5"
+out "\u{1b}]9;4;1;1\u{1b}\\\u{1b}c"
+replies ""
+case program status
+size 30 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;?\u{1b}\\\u{1b}]7501;?\u{7}"
+replies "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\u{1b}\\\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\u{7}"
+out "\u{1b}]7501;state=working:app=cargo:progress=40:title=QnVpbGQ=:msg=Q29tcGlsaW5nIGEgY3JhdGU=\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("", (1, 0, 40, "cargo", "Build", "Compiling a crate"))]
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;state=blocked:id=deploy:kind=permission:progress=101\u{1b}\\\u{1b}]7501;state=done:id=deploy/us-east:app=deploy\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("", (1, 0, 40, "cargo", "Build", "Compiling a crate")), ("deploy", (3, 1, -1, "", "", "")), ("deploy/us-east", (2, 0, -1, "deploy", "", ""))]
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;state=error:id=x/y:kind=auth:progress=5\u{1b}\\\u{1b}]7501;state=idle:id=deploy/us-west\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("", (1, 0, 40, "cargo", "Build", "Compiling a crate")), ("deploy", (3, 1, -1, "", "", "")), ("deploy/us-east", (2, 0, -1, "deploy", "", "")), ("x/y", (4, 0, -1, "", "", "")), ("deploy/us-west", (0, 0, -1, "", "", ""))]
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;state=clear:id=deploy\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("", (1, 0, 40, "cargo", "Build", "Compiling a crate")), ("x/y", (4, 0, -1, "", "", ""))]
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;state=bogus\u{1b}\\\u{1b}]7501;app=a\u{1b}\\\u{1b}]7501;state=done:id=a//b\u{1b}\\\u{1b}]7501;state=done:id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u{1b}\\\u{1b}]7501;state=done:title=!!\u{1b}\\\u{1b}]7501;state=done:msg=Cg==\u{1b}\\\u{1b}]7501;state=done:averyveryverylongkey=1\u{1b}\\\u{1b}]7501;state=working:title=QQ:id=q:future=1:oops\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("x/y", (4, 0, -1, "", "", "")), ("", (2, 0, -1, "", "", "")), ("q", (1, 0, -1, "", "A", ""))]
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501; state = blocked : id = w : kind = question : progress = 7 \u{1b}\\\u{1b}]7501;state=done:id=z:app=a?:app=b\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("x/y", (4, 0, -1, "", "", "")), ("", (2, 0, -1, "", "", "")), ("q", (1, 0, -1, "", "A", "")), ("w", (3, 2, 7, "", "", "")), ("z", (2, 0, -1, "b", "", ""))]
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\$ "
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status [("x/y", (4, 0, -1, "", "", "")), ("", (2, 0, -1, "", "", "")), ("z", (2, 0, -1, "b", "", ""))]
+cursor 2 0 1 1 pointer 8
+.1 "$" pp
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;state=clear\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 1 pointer 8
+.1 "$" pp
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]7501;state=working\u{1b}\\\u{1b}c"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+case commands cut by CAN and SUB
+size 30 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]2;title\u{18}x\u{1b}]2;other\u{1a}y\u{1b}]9;note\u{18}\u{1b}]2;kept\u{1b}\\"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 2 0 1 0 pointer 8
+.0 "xy"
+.0 ""
+.0 ""
+.0 ""
+case kitty and context commands
+size 30 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]66;s=2;big\u{1b}\\\u{1b}]99;i=1;hello\u{1b}\\\u{1b}]3008;start=abc;type=shell\u{1b}\\x"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "x"
+.0 ""
+.0 ""
+.0 ""
+case soft reset
+size 10 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "abc\u{1b}[2;3r\u{1b}[?6h\u{1b}[?7l\u{1b}[4h\u{1b}[?1h\u{1b}[?25l\u{1b}[1;31m\u{1b}[5 q\u{1b}]4;1;red\u{1b}\\\u{1b}7\u{1b}[!p"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 1 1 0 pointer 8
+.0 "abc"
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[4;1Hx\u{1b}[1;8Habcde\u{1b}8y\u{1b}]4;1;?\u{1b}\\"
+replies "\u{1b}]4;1;rgb:cccc/6666/6666\u{1b}\\"
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+w0 "ybc    abc"
+.0 "de"
+.0 ""
+.0 "x"
+case soft reset keeps the prompt pen
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}]133;A\u{1b}\\\u{1b}[!px"
+replies ""
+step prompt 0
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 1 pointer 8
+.1 "x" p
+.0 ""
+.0 ""
+.0 ""
+case alignment test
+size 8 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "\u{1b}[2;3r\u{1b}[?6h\u{1b}[41;32;1;4m\u{1b}[3;3Hx\u{1b}#8"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 "EEEEEEEE"
+.0 "EEEEEEEE"
+.0 "EEEEEEEE"
+.0 "EEEEEEEE"
+out "y"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 1 0 1 0 pointer 8
+.0 "yEEEEEEE"
+.0 "EEEEEEEE"
+.0 "EEEEEEEE"
+.0 "EEEEEEEE"
+case status line
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ab\u{1b}[1$}cd一\u{1b}[0$}ef\u{1b}[2$}gh"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 6 0 1 0 pointer 8
+.0 "abefgh"
+.0 ""
+.0 ""
+.0 ""
+case line feed mode
+size 20 4
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 0 0 1 0 pointer 8
+.0 ""
+.0 ""
+.0 ""
+.0 ""
+out "ab\u{1b}[20h\ncd\u{b}ef\u{c}gh\u{1b}[20l\nij"
+replies ""
+colors [255, 255, 255] [40, 44, 52] None 
+progress None status []
+cursor 4 3 1 0 pointer 8
+.0 "cd"
+.0 "ef"
+.0 "gh"
+.0 "  ij"

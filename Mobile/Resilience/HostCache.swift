@@ -1,35 +1,13 @@
+import DispatchCore
+import DispatchWire
 import Foundation
 
 /// The last-known state of one host, as the lists need it at launch before any host answers (plan 3.8, "instant
-/// launch from cache"): the helper's hello (identity, OS line, homes), the multiplexers and the one followed, the
-/// latest topology, Agents' rows (state, a preview no longer than the list shows, time), and a plain SSH host's shell
+/// launch from cache"): the host's identity and account, the multiplexers and the one followed, the latest tree,
+/// Agents' rows (state, a preview no longer than the list shows, time), and a plain SSH host's shell
 /// tabs (number, title, creation; never a screen). Nothing else of a transcript is kept, and no secret: what the lists
 /// already show.
 struct HostCacheEntry: Codable, Equatable, Sendable {
-    struct Multiplexer: Codable, Equatable, Sendable {
-        let mux: UInt64
-        let name: String
-        let external: Bool
-        let program: String?
-
-        init(from decoder: any Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            mux = try values.decode(UInt64.self, forKey: .mux)
-            name = try values.decode(String.self, forKey: .name)
-            external = values.lenient(Bool.self, forKey: .external, default: true)
-            program = values.lenient(String.self, forKey: .program)
-        }
-
-        init(_ multiplexer: HelperClient.Multiplexer) {
-            mux = multiplexer.mux
-            name = multiplexer.name
-            external = multiplexer.external
-            program = multiplexer.program
-        }
-
-        var multiplexer: HelperClient.Multiplexer { HelperClient.Multiplexer(mux: mux, name: name, external: external, program: program) }
-    }
-
     /// One row of Agents (M3a) as the list last showed it.
     struct Conversation: Codable, Equatable, Sendable {
         var busy: Bool
@@ -74,11 +52,13 @@ struct HostCacheEntry: Codable, Equatable, Sendable {
         }
     }
 
-    var hello: HelperSession.Info?
-    var multiplexers: [Multiplexer] = []
-    var versions: [String: String] = [:]
+    /// The helper's values as their wire bytes (`machine`, `multiplexers`, `topology` read them).
+    var host: Data?
+    var backends: Data?
+    var tree: Data?
+    /// The tree's backend.
+    var backend: UInt16?
     var following: String?
-    var topology: HelperTopology?
     /// By topology key.
     var conversations: [String: Conversation] = [:]
     /// When the live data was last written here.
@@ -92,63 +72,95 @@ struct HostCacheEntry: Codable, Equatable, Sendable {
 
     init(saved: Date) { self.saved = saved }
 
-    /// Every field on its own: a missing or unreadable one (another version's hello or topology) takes its default
-    /// and the rest of the entry stays.
+    /// Every field on its own: a missing or unreadable one takes its default and the rest of the entry stays.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        hello = values.lenient(HelperSession.Info.self, forKey: .hello)
-        multiplexers = values.lenientArray(Multiplexer.self, forKey: .multiplexers)
-        versions = values.lenientDictionary(String.self, forKey: .versions)
+        host = values.lenient(Data.self, forKey: .host)
+        backends = values.lenient(Data.self, forKey: .backends)
+        tree = values.lenient(Data.self, forKey: .tree)
+        backend = values.lenient(UInt16.self, forKey: .backend)
         following = values.lenient(String.self, forKey: .following)
-        topology = values.lenient(HelperTopology.self, forKey: .topology)
         conversations = values.lenientDictionary(Conversation.self, forKey: .conversations)
         saved = values.lenient(Date.self, forKey: .saved, default: .distantPast)
         heard = values.lenient(Date.self, forKey: .heard)
         shells = values.lenientArray(ShellTabEntry.self, forKey: .shells)
     }
+
+    var machine: Api.SshHost? {
+        get { host.flatMap { Api.SshHost.decode(Array($0)) } }
+        set { host = newValue.map { Data($0.encoded()) } }
+    }
+    var multiplexers: [Api.MuxMultiplexer] {
+        get { backends.flatMap { Api.MuxBackends.decode(Array($0)) }?.multiplexers ?? [] }
+        set { backends = Data(Api.MuxBackends(multiplexers: newValue).encoded()) }
+    }
+    var topology: Mux.Tree? {
+        get { backend.flatMap { backend in tree.flatMap { Api.MuxTree.decode(Array($0)) }.map { Mux.Tree($0, backend: backend) } }.flatMap { $0.valid ? $0 : nil } }
+        set { (tree, backend) = (newValue.map { Data($0.tree.encoded()) }, newValue.map { UInt16($0.backend) }) }
+    }
 }
 
-/// Every host's `HostCacheEntry`, in `host-cache.json` in Application Support through `PrivateFile` (owner-only,
-/// atomic, out of backups). Read once, synchronously, when the app starts, so the first frame is populated; written a
+/// Every host's `HostCacheEntry`, one row per host in `cache.sqlite` (`LocalStores.cache`: owner-only, out of backups,
+/// rebuilt when unreadable). Read once, synchronously, when the app starts, so the first frame is populated; written a
 /// moment after live data changes (coalesced) and at once when the app goes to the background.
 @MainActor
 final class HostCache {
-    private struct Document: Codable {
-        var version = 1
+    /// An older build's `host-cache.json`, which moves into the store once.
+    private struct Document: Decodable {
+        private enum CodingKeys: CodingKey { case hosts }
         /// By host id.
         var hosts: [String: HostCacheEntry]
 
-        init(hosts: [String: HostCacheEntry]) { self.hosts = hosts }
-
         /// An entry this build cannot read is left out; the other hosts' stay.
         init(from decoder: any Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            version = values.lenient(Int.self, forKey: .version, default: 1)
-            hosts = values.lenientDictionary(HostCacheEntry.self, forKey: .hosts)
+            hosts = try decoder.container(keyedBy: CodingKeys.self).lenientDictionary(HostCacheEntry.self, forKey: .hosts)
         }
     }
 
     static var file: URL { Home.support.appendingPathComponent("host-cache.json") }
 
-    private(set) var entries: [UUID: HostCacheEntry]
-    let url: URL?
+    private(set) var entries: [UUID: HostCacheEntry] = [:]
+    private let store: SQLiteKeyValueStore?
+    private var dirty: Set<UUID> = []
+    private var removed: Set<UUID> = []
     private let now: () -> Date
     private let delay: Duration
     private var pending: Task<Void, Never>?
 
-    /// `url` nil keeps the cache in memory (tests, previews, Debug runs that save nothing).
-    init(url: URL? = HostCache.file, now: @escaping () -> Date = Date.init, delay: Duration = .milliseconds(500)) {
-        self.url = url
+    /// `store` nil keeps the cache in memory (tests, previews, Debug runs that save nothing). `legacyURL`: an older
+    /// build's file to move in.
+    init(store: SQLiteKeyValueStore? = nil, legacyURL: URL? = nil,
+         now: @escaping () -> Date = Date.init, delay: Duration = .milliseconds(500)) {
+        self.store = store
         self.now = now
         self.delay = delay
-        let saved = url.flatMap { MobileFiles.read(Document.self, from: $0, version: 1, keep: false)?.hosts } ?? [:]
-        entries = Dictionary(saved.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } },
-                             uniquingKeysWith: { first, _ in first })
+        guard let store else { return }
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        if let legacyURL {
+            _ = try? store.migrateLegacyFileIfNeeded(namespace: LocalStores.Namespace.hostCache, legacyURL: legacyURL) { raw in
+                let document = try decoder.decode(Document.self, from: raw)
+                var out: [String: Data] = [:]
+                for (key, entry) in document.hosts {
+                    out[key] = try encoder.encode(entry)
+                }
+                return out
+            }
+        }
+        var loaded: [UUID: HostCacheEntry] = [:]
+        if let rows = try? store.loadAll(namespace: LocalStores.Namespace.hostCache) {
+            for (key, data) in rows {
+                guard let id = UUID(uuidString: key),
+                      let entry = try? decoder.decode(HostCacheEntry.self, from: data) else { continue }
+                loaded[id] = entry
+            }
+        }
+        entries = loaded
     }
 
     func entry(_ host: UUID) -> HostCacheEntry? { entries[host] }
 
-    /// A connected session's live state (its hello, multiplexers and topology).
+    /// A connected session's live state (its host, multiplexers and tree).
     func record(_ session: HostSession) {
         guard session.link.isConnected else { return }
         if session.isPlain {
@@ -158,11 +170,10 @@ final class HostCache {
             write(entry, for: session.id)
             return
         }
-        guard let hello = session.hello else { return }
+        guard session.updated != nil else { return }
         var entry = entries[session.id] ?? HostCacheEntry(saved: now())
-        entry.hello = hello
-        entry.multiplexers = session.multiplexers.map(HostCacheEntry.Multiplexer.init)
-        entry.versions = session.multiplexerVersions
+        entry.machine = session.machine
+        entry.multiplexers = session.multiplexers
         entry.following = session.following
         // Only this connection's snapshot replaces the kept one; a live "no spaces" (no server) clears it.
         if session.topologyIsLive { entry.topology = session.topology }
@@ -181,8 +192,8 @@ final class HostCache {
     /// The last update a relaunch shows for `host`: when it last answered, else when its live data was last saved.
     func updated(_ host: UUID) -> Date? {
         guard let entry = entries[host] else { return nil }
-        // An entry without a hello (a plain host's shell tabs alone) was never a helper's answer.
-        return entry.heard ?? (entry.saved == .distantPast || entry.hello == nil ? nil : entry.saved)
+        // An entry without multiplexers (a plain host's shell tabs alone) was never a helper's answer.
+        return entry.heard ?? (entry.saved == .distantPast || entry.backends == nil ? nil : entry.saved)
     }
 
     /// A host's shell tabs (`ShellSessions.entries`), connected or not: a tab made or closed, a program's new title.
@@ -208,15 +219,19 @@ final class HostCache {
 
     func remove(host: UUID) {
         guard entries.removeValue(forKey: host) != nil else { return }
+        dirty.remove(host)
+        removed.insert(host)
         schedule()
     }
 
-    /// Remove all data: the entries and the file.
+    /// Remove all data: the entries, in memory and stored.
     func removeAll() {
         pending?.cancel()
         pending = nil
         entries = [:]
-        if let url { try? FileManager.default.removeItem(at: url) }
+        dirty = []
+        removed = []
+        try? store?.removeAll(namespace: LocalStores.Namespace.hostCache)
     }
 
     /// Writes now (the app is going to the background, or a background refresh ends).
@@ -234,11 +249,13 @@ final class HostCache {
         }
         entry.saved = now()
         entries[host] = entry
+        dirty.insert(host)
+        removed.remove(host)
         schedule()
     }
 
     private func schedule() {
-        guard url != nil, pending == nil else { return }
+        guard store != nil, pending == nil else { return }
         let delay = delay
         pending = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -249,8 +266,25 @@ final class HostCache {
     }
 
     private func save() {
-        guard let url else { return }
-        let hosts = Dictionary(uniqueKeysWithValues: entries.map { ($0.key.uuidString, $0.value) })
-        try? MobileFiles.write(Document(hosts: hosts), to: url)
+        let changed = dirty
+        let gone = removed
+        guard let store, !changed.isEmpty || !gone.isEmpty else { return }
+        let encoder = JSONEncoder()
+        do {
+            try store.database.inTransaction {
+                for id in gone {
+                    try store.remove(namespace: LocalStores.Namespace.hostCache, key: id.uuidString)
+                }
+                for id in changed {
+                    if let entry = entries[id], let data = try? encoder.encode(entry) {
+                        try store.save(data, namespace: LocalStores.Namespace.hostCache, key: id.uuidString, updatedAt: entry.saved)
+                    }
+                }
+            }
+            dirty.subtract(changed)
+            removed.subtract(gone)
+        } catch {
+            // Keep dirty/removed sets intact so the next flush retries.
+        }
     }
 }

@@ -1,10 +1,11 @@
+import DispatchCore
 import AppKit
 import XCTest
 @testable import DispatchApp
 
 /// Ghostty's, iTerm2's and Terminal's settings read into an ImportPlan, from fictional fixtures: config text, and
 /// preference dictionaries as each app saves them.
-@MainActor final class TerminalImportTests: XCTestCase {
+@MainActor final class TerminalImportTests: RecordedCase {
     private let fonts = ["Example Mono", "Menlo", "Source Code Pro"]
 
     private func applied(_ plan: ImportPlan) -> Preferences {
@@ -16,7 +17,7 @@ import XCTest
     private func folder() throws -> URL {
         let url = System.temporary.appendingPathComponent("import-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        addTeardownBlock { try await AppReplay.retire { try? FileManager.default.removeItem(at: url) } }
         return url
     }
 
@@ -47,7 +48,7 @@ import XCTest
         XCTAssertEqual(result.cursor, .block, "a hollow block is a block")
         XCTAssertFalse(result.cursorBlink)
         XCTAssertEqual(result.optionAsAlt, .left)
-        XCTAssertEqual(result.scrollback, .large)
+        XCTAssertEqual(result.scrollback, .unlimited)
         XCTAssertEqual(result.shell, "/bin/zsh -l")
         XCTAssertEqual(result.startingDirectory, start.standardizedFileURL.path)
         XCTAssertTrue(result.improveTextContrast)
@@ -60,16 +61,16 @@ import XCTest
 
     func testGhosttyValuesMapToTheNearestChoices() {
         func plan(_ text: String) -> Preferences { applied(GhosttyImport.plan(text: text, fonts: fonts, theme: { _ in nil })) }
-        XCTAssertEqual(plan("scrollback-limit = 10000000").scrollback, .small)
+        XCTAssertEqual(plan("scrollback-limit = 10000000").scrollback, .lines10k)
         XCTAssertEqual(plan("scrollback-limit-bytes = 100000000").scrollback, .automatic)
         XCTAssertEqual(plan("scrollback-limit-bytes = unlimited").scrollback, .unlimited)
-        XCTAssertEqual(plan("scrollback-limit-lines = 5000").scrollback, .small)
+        XCTAssertEqual(plan("scrollback-limit-lines = 5000").scrollback, .lines10k)
         XCTAssertEqual(plan("macos-option-as-alt = true").optionAsAlt, .both)
         XCTAssertEqual(plan("macos-option-as-alt = false").optionAsAlt, .off)
         XCTAssertEqual(plan("cursor-style = bar\ncursor-style-blink = true").cursor, .bar)
         XCTAssertEqual(plan("working-directory = home").startingDirectory, System.home.path)
         XCTAssertFalse(plan("minimum-contrast = 1").improveTextContrast)
-        XCTAssertTrue(plan("clipboard-write = ask").allowClipboardWrites)
+        XCTAssertFalse(plan("clipboard-write = ask").allowClipboardWrites)
         let later = GhosttyImport.plan(text: "font-size = 20\ncursor-style = bar\ncursor-style =\nfont-size = 11", fonts: fonts, theme: { _ in nil })
         XCTAssertEqual(later.changes.map(\.setting), ["Font size"], "the last value wins; an empty one is Ghostty's default")
         XCTAssertEqual(applied(later).fontSize, 11)
@@ -338,7 +339,7 @@ import XCTest
         XCTAssertEqual(applied(plan(["Option Key Sends": 0, "Right Option Key Sends": 2])).optionAsAlt, .right)
         XCTAssertEqual(applied(plan(["Option Key Sends": 0, "Right Option Key Sends": 0])).optionAsAlt, .off)
         XCTAssertEqual(applied(plan(["Unlimited Scrollback": true, "Scrollback Lines": 1000])).scrollback, .unlimited)
-        XCTAssertEqual(applied(plan(["Scrollback Lines": 1000])).scrollback, .small)
+        XCTAssertEqual(applied(plan(["Scrollback Lines": 1000])).scrollback, .lines10k)
         XCTAssertEqual(applied(plan(["Custom Command": "No"])).shell, "")
         XCTAssertEqual(applied(plan(["Custom Command": "Custom Shell", "Custom Shell": "/bin/bash"])).shell, "/bin/bash")
         XCTAssertEqual(plan(["Custom Command": "Yes", "Command": "ssh example.invalid"]).skipped, ["Command (not a program by its full path)"])
@@ -413,7 +414,7 @@ import XCTest
         XCTAssertEqual(result.cursor, .bar)
         XCTAssertTrue(result.cursorBlink)
         XCTAssertEqual(result.optionAsAlt, .both)
-        XCTAssertEqual(result.scrollback, .small)
+        XCTAssertEqual(result.scrollback, .lines10k)
         XCTAssertEqual(result.shell, "/bin/bash --login", "a command run as the shell wins over Shells open with")
 
         let theme = try XCTUnwrap(plan.themes.first)

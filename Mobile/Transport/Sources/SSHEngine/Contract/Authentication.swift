@@ -91,7 +91,7 @@ public enum Credential: Sendable {
   ///
   /// `direct: true`: the signed request goes at once without the query, and as the connection's first request right
   /// behind SERVICE_REQUEST, without waiting for SERVICE_ACCEPT: one round trip instead of three (docs/ios.md,
-  /// Transport). The signer is asked before the server said anything about the key. A refusal is an ordinary
+  /// Connection). The signer is asked before the server said anything about the key. A refusal is an ordinary
   /// `.refused`, and later attempts on the connection work as usual. A request the server never answers is the
   /// connection's end, never a refusal: `SSHError.closed` when the connection ended first, `.timedOut(.directAnswer)`
   /// when no answer came within `ConnectOptions.directAnswer` of the request leaving (the signer's time does not

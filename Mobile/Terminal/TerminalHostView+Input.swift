@@ -18,13 +18,13 @@ extension TerminalHostView {
             inputAssistantItem.trailingBarButtonGroups = []
         }
         let became = super.becomeFirstResponder()
-        if became { session.setFocus(true) }
+        if became { session.setFocus(true); (feed as? MobilePaneFeed)?.focus(true) }
         return became
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { session.setFocus(false) }
+        if resigned { session.setFocus(false); (feed as? MobilePaneFeed)?.focus(false) }
         return resigned
     }
 
@@ -32,6 +32,8 @@ extension TerminalHostView {
     func send(_ key: TerminalInputKey) {
         var key = key
         key.mods.formUnion(pendingMods())
+        if let feed = feed as? MobilePaneFeed { feed.key(key); return }
+        #if DEBUG
         if !key.mods.isEmpty, key.text.isEmpty == false, key.keycode == TerminalInputKey.unidentified, key.mods.contains(.ctrl),
            let control = Self.controlByte(key.text) {
             // A Ctrl chord on a character with no US key (the encoder needs the key): the C0 byte itself.
@@ -47,6 +49,7 @@ extension TerminalHostView {
             _ = surface.key(.release, keycode: key.keycode, mods: key.mods, consumed: consumed, composing: false, unshifted: key.unshifted, text: [])
         }
         session.pump()
+        #endif
     }
 
     /// Text typed on the software keyboard (or dictated): one key per character.
@@ -54,14 +57,14 @@ extension TerminalHostView {
         for character in text { send(.character(character)) }
     }
 
-    /// A paste: bracketed when the program asked for it.
+    /// A paste: bracketed when the program asked for it; one that could run commands asks first unless approved in
+    /// Settings, a helper pane's as the surface's.
     func paste(text: String) {
         guard !text.isEmpty else { return }
         var completion = ClipboardCompletion(contents: [ClipboardContent(mime: Array("text/plain".utf8), data: Array(text.utf8))],
                                              confirmed: MobileSettings.autoApprovesUnsafePastes())
         do {
-            try session.locked { try session.surface.completeClipboard(.paste(.standard), completion) }
-            session.pump()
+            try deliver(text, completion)
         } catch ClipboardError.unsafePaste {
             guard pasteConfirmation == nil, let window, let originalFeed = feed,
                   var presenter = window.rootViewController else { return }
@@ -70,16 +73,19 @@ extension TerminalHostView {
             let attachment = presence.attachments
             let alert = UIAlertController(title: "Paste text that could run commands?",
                 message: "This paste contains line breaks or terminal control sequences that could execute commands immediately.", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.pasteConfirmation = nil })
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+                SafetyHistory.shared.record(.paste, .deny)
+                self?.pasteConfirmation = nil
+            })
             completion.confirmed = true
             let approved = completion
             alert.addAction(UIAlertAction(title: "Paste", style: .default) { [weak self, weak originalFeed, weak window] _ in
+                SafetyHistory.shared.record(.paste, .allow)
                 guard let self else { return }
                 self.pasteConfirmation = nil
                 guard let originalFeed, let window, self.window === window, self.feed === originalFeed,
                       self.presence.attachments == attachment else { return }
-                try? self.session.locked { try self.session.surface.completeClipboard(.paste(.standard), approved) }
-                self.session.pump()
+                try? self.deliver(text, approved)
             })
             alert.preferredAction = alert.actions.first
             pasteConfirmation = alert
@@ -87,6 +93,21 @@ extension TerminalHostView {
         } catch { return }
     }
 
+    /// The paste to the program: a helper pane's to its helper (`pty.paste`, the same protection checked here); throws
+    /// ClipboardError.unsafePaste for one not `completion.confirmed` that could run commands.
+    private func deliver(_ text: String, _ completion: ClipboardCompletion) throws {
+        if let pane = feed as? MobilePaneFeed {
+            guard completion.confirmed || pane.safe(text) else { throw ClipboardError.unsafePaste }
+            pane.paste(text)
+            return
+        }
+        #if DEBUG
+        try session.locked { try session.surface.completeClipboard(.paste(.standard), completion) }
+        session.pump()
+        #endif
+    }
+
+    #if DEBUG
     static func controlByte(_ text: String) -> UInt8? {
         guard let scalar = text.unicodeScalars.first, text.unicodeScalars.count == 1, scalar.isASCII else { return nil }
         let v = UInt8(scalar.value)
@@ -97,6 +118,7 @@ extension TerminalHostView {
         default: return nil
         }
     }
+    #endif
 
     /// The Mac's Edit menu for a terminal (`TerminalView.validateMenuItem`): Copy with a selection, Paste with text,
     /// Select All; plus Clear Screen and the font size, which a menu (⌘K, ⌘+, ⌘-, ⌘0) sends down the responder chain.
@@ -240,12 +262,10 @@ extension TerminalHostView {
         if flags.contains(.command) { mods.insert(.super) }
         let functions = [UIKeyCommand.f1, UIKeyCommand.f2, UIKeyCommand.f3, UIKeyCommand.f4, UIKeyCommand.f5, UIKeyCommand.f6,
                          UIKeyCommand.f7, UIKeyCommand.f8, UIKeyCommand.f9, UIKeyCommand.f10, UIKeyCommand.f11, UIKeyCommand.f12]
-        // PageUp and PageDown (alone or with Shift) page a multiplexer's own history, as on the Mac; the program gets the
-        // key when the server leaves the scrollback to the app. Shift pages the emulator's history (its keybinds).
+        // PageUp and PageDown (alone or with Shift) page the helper's history, as on the Mac.
         if input == UIKeyCommand.inputPageUp || input == UIKeyCommand.inputPageDown, mods.isEmpty || mods == .shift,
-           presence.scrollback == .server, let feed {
-            let rows = max(1, session.currentSize.rows)
-            let request = TerminalScrollRequest(lines: (input == UIKeyCommand.inputPageUp ? 1 : -1) * rows, page: true,
+           let feed = feed as? MobilePaneFeed {
+            let request = TerminalScrollRequest(lines: input == UIKeyCommand.inputPageUp ? 1 : -1, page: true,
                                                 modifiers: mods == .shift ? 1 : 0)
             let key = (input == UIKeyCommand.inputPageUp ? TerminalInputKey.pageUp : TerminalInputKey.pageDown).with(mods)
             Task { [weak self] in

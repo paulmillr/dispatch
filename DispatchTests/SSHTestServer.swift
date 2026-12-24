@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Darwin
 import XCTest
@@ -8,14 +9,16 @@ struct SSHLinuxTestProfile: Decodable {
     nonisolated(unsafe) static var used: Set<URL> = []
 
     /// The machine's profile (the checkout's, else a test VM's), read through System: replay has the recorded one.
-    static func url(hostOnly: Bool = false) -> URL {
+    static func url(hostOnly: Bool = false) async -> URL {
         let name = hostOnly ? "host-linux-ssh.json" : "linux-ssh.json"
         let local = System.checkout.appendingPathComponent("build/" + name)
-        let url = System.exists(local) ? local : URL(fileURLWithPath: "/Users/admin/dispatch-tests/" + name)
+        let url = await System.exists(local) ? local : URL(fileURLWithPath: "/Users/admin/dispatch-tests/" + name)
         used.insert(url)
         return url
     }
-    static func load(hostOnly: Bool = false) throws -> Self { try JSONDecoder().decode(Self.self, from: System.read(url(hostOnly: hostOnly))) }
+    static func load(hostOnly: Bool = false) async throws -> Self {
+        try JSONDecoder().decode(Self.self, from: await System.read(url(hostOnly: hostOnly)))
+    }
 
     let destination: String
     let options: [String]
@@ -46,19 +49,26 @@ final class SSHTestServer {
     /// Keys sshd also takes when it takes passwords (`init(passwords:)`).
     var authorizedKeys: URL { root.appendingPathComponent("authorized_keys") }
     /// Where agents of this server's sessions keep their configuration (and the remote helper installs its
-    /// integrations): inside the server's root, never the account's own (as the local helper's test home).
-    var agents: URL { root.appendingPathComponent("agents") }
+    /// integrations): inside the sessions' HOME, never the account's own (as the local helper's test home); a test's
+    /// helper writes nowhere outside its HOME and the run's root (helper process.rs `contained`).
+    var agents: URL { root.appendingPathComponent("home/.agents") }
     private let transportOnly: Bool
     /// Started through sudo only when DISPATCH_UNPRIVILEGED_SSHD=0 (needs passwordless sudo).
     /// test/xcode.py and the VM runner default to 1: a user-owned sshd.
     private let privileged: Bool
-    private static var permissionsByRoot: [String: Set<SSHIntegrationScope>] = [:]
+    private static var permissionsByRoot: [String: Set<HostIntegrationScope>] = [:]
+    /// A live capture owns its fixture until the existing post-case collector has verified these bytes.
+    static var captureSources: [URL: (directory: URL, target: URL, stopped: Bool)] = [:]
 
     /// `accepting`: variables sshd takes from a client's `SendEnv` (`AcceptEnv`); none by default. `passwords`: sshd also
     /// takes the account's password (through PAM) and the keys in `authorizedKeys`, which a test can empty to make a later
     /// login fall back to the password.
-    init(grant: SSHIntegrationGrant = .init(profile: .full, hooks: true), transportOnly: Bool = false, accepting: [String] = [],
-         passwords: Bool = false) async throws {
+    /// The tests' host grant: every feature and UDP, which a user turns on per host (a profile grant has no UDP), so
+    /// the tests' logins take the carrier they took before UDP became a choice.
+    static let everything = HostGrant(helperEnabled: true, features: Set(HostIntegrationFeature.allCases))
+
+    init(grant: HostGrant = SSHTestServer.everything, transportOnly: Bool = false, accepting: [String] = [],
+         passwords: Bool = false, systemPathOnly: Bool = false) async throws {
         self.transportOnly = transportOnly
         privileged = !transportOnly && System.environment("DISPATCH_UNPRIVILEGED_SSHD") != "1"
         struct Created: Codable { let root: URL; let port: UInt16; let options: [String] }
@@ -67,30 +77,49 @@ final class SSHTestServer {
         let privileged = self.privileged
         // Loopback sessions and retained local servers share this run's private helper
         // registry. Never make test hook senders fall back to the real account registry.
-        let environment = ["DISPATCH_TEST_ROOT"].compactMap { name in
+        let environment = ["DISPATCH_TEST_ROOT", "HERDR_CONFIG_PATH"].compactMap { name in
             System.environment(name).map { name + "=" + $0 }
         }
+        let pattern = AppReplay.capture
         var input = ["privileged": String(privileged), "tools": TestSupport.tools, "environment": environment.joined(separator: "\n")]
         if !accepting.isEmpty { input["accept"] = accepting.joined(separator: " ") }
         if passwords { input["passwords"] = "true" }
-        let created = try AppReplay.decode(Created.self, await AppReplay.run(kind: "fixture.ssh.start", input: AppReplay.value(input)) {
+        if systemPathOnly { input["systemPathOnly"] = "true" }
+        let created = try await AppReplay.call("fixture.ssh.start", input) {
             let root = URL(fileURLWithPath: "/tmp/hs-\(System.uuid().uuidString.prefix(8))")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
                                                    attributes: [.posixPermissions: 0o700])
+            let home = root.appendingPathComponent("home")
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false,
+                                                   attributes: [.posixPermissions: 0o700])
+            if let pattern {
+                // The fixture owns an empty source too when bootstrap fails before a helper can record.
+                try FileManager.default.createDirectory(at: home.appendingPathComponent(TestSupport.captureDirectory(pattern)),
+                                                       withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            // These are the real session's startup files, before its prompt/title reach a terminal capture.
+            // Upstream 2dc162c9 writes no .zshenv: this line only keeps the machine's own name out of the session (prompts, captures).
+            try "HOST=hostname\n".write(to: home.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
+            try "PROMPT='fixture%# '\nRPROMPT=''\nprintf '\\033]2;fixture\\007'\n".write(
+                to: home.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+            try "PS1='fixture$ '\nexport PS1\nprintf '\\033]2;fixture\\007'\n".write(
+                to: home.appendingPathComponent(".shrc"), atomically: true, encoding: .utf8)
+            // Host and login key: the repo's public test key (test/keys/make.py), the same on every run, so a capture
+            // and its replay see the same host and login key.
             let key = root.appendingPathComponent("key").path
-            let generated = try await SSHCommand.run(executable: "/usr/bin/ssh-keygen", arguments: ["-q", "-t", "ed25519", "-N", "", "-f", key])
-            guard generated.status == 0 else { throw HerdrFailure("Could not generate test SSH keys.") }
+            try TestSupport.testKey(to: key)
             let port = try Self.availablePort()
             let config = root.appendingPathComponent("sshd_config")
-            let path = "PATH=" + TestSupport.tools + ":/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            let path = systemPathOnly ? "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+                : "PATH=" + System.temporary.deletingLastPathComponent().appendingPathComponent("tools").path + ":" + TestSupport.tools + ":/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             let homes = [("CODEX_HOME", "codex"), ("CLAUDE_CONFIG_DIR", "claude"), ("PI_CODING_AGENT_DIR", "pi")].map { name, directory in
-                name + "=" + root.appendingPathComponent("agents/" + directory).path
+                name + "=" + home.appendingPathComponent(".agents/" + directory).path
             }
             for directory in ["codex", "claude", "pi"] {
-                try FileManager.default.createDirectory(at: root.appendingPathComponent("agents/" + directory), withIntermediateDirectories: true,
+                try FileManager.default.createDirectory(at: home.appendingPathComponent(".agents/" + directory), withIntermediateDirectories: true,
                                                        attributes: [.posixPermissions: 0o700])
             }
-            try """
+            try ("""
             ListenAddress 127.0.0.1
             Port \(port)
             HostKey \(key)
@@ -101,9 +130,9 @@ final class SSHTestServer {
             PasswordAuthentication \(passwords ? "yes" : "no")
             KbdInteractiveAuthentication no
             PubkeyAuthentication yes
-            SetEnv \(([path, "TZ=UTC"] + homes + environment).map(HerdrLaunch.quote).joined(separator: " "))
+            SetEnv \(([path, "TZ=UTC", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "DISPATCH_TESTING=1", "HOME=" + home.path, "ZDOTDIR=" + home.path, "ENV=" + home.appendingPathComponent(".shrc").path, "HOST=hostname", "PS1=fixture%#"] + homes + environment).map(HerdrLaunch.quote).joined(separator: " "))
             LogLevel ERROR
-            """.appending(accepting.isEmpty ? "" : "\nAcceptEnv " + accepting.joined(separator: " ")).write(to: config, atomically: true, encoding: .utf8)
+            """ + (accepting.isEmpty ? "" : "\nAcceptEnv " + accepting.joined(separator: " ") + "\n")).write(to: config, atomically: true, encoding: .utf8)
             let knownHosts = root.appendingPathComponent("known_hosts")
             let publicKey = try String(contentsOfFile: key + ".pub", encoding: .utf8)
             try ("[127.0.0.1]:\(port) " + publicKey).write(to: knownHosts, atomically: true, encoding: .utf8)
@@ -118,94 +147,149 @@ final class SSHTestServer {
             daemon.arguments = (privileged ? ["-n", "/usr/sbin/sshd"] : []) + ["-D", "-e", "-f", config.path]
             daemon.standardInput = FileHandle.nullDevice; daemon.standardOutput = FileHandle.nullDevice; daemon.standardError = FileHandle.nullDevice
             try TestSupport.start(daemon)
-            return try AppReplay.value(Created(root: root, port: port, options: options))
-        })
+            return Created(root: root, port: port, options: options)
+        }
         self.root = created.root
         self.port = created.port
         self.options = created.options
         let root = created.root
+        if let pattern {
+            Self.captureSources[root] = (
+                root.appendingPathComponent("home").appendingPathComponent(TestSupport.captureDirectory(pattern)),
+                URL(fileURLWithPath: pattern).deletingLastPathComponent().appendingPathComponent("127.0.0.1"), false)
+        }
         Self.permissionsByRoot[root.path] = []
         do {
-            _ = try await AppReplay.run(kind: "fixture.ssh.ready", input: AppReplay.value(root)) {
+            _ = try await AppReplay.call("fixture.ssh.ready", root) {
                 try await TestSupport.eventually(diagnostic: "Test SSH server unavailable; DISPATCH_UNPRIVILEGED_SSHD=0 requires passwordless sudo") {
                     Self.acceptingConnections(port: self.port)
                 }
-                return .null
+                return true
             }
             if !transportOnly { try await authorize(grant) }
         }
-        catch { stop(); throw error }
+        catch { await stop(); throw error }
     }
 
     /// Test permission is explicit and bound to this daemon's complete resolved
     /// configuration, including its ephemeral key/known-hosts files and port.
     /// Production's ordinary-SSH default and consent presenter remain untouched.
     @discardableResult
-    /// `directory`: where the test types ssh, for an invocation with relative paths (`SSHShell.directory`).
-    func authorize(_ grant: SSHIntegrationGrant = .init(profile: .full, hooks: true),
-                   arguments: [String]? = nil, directory: String? = nil) async throws -> SSHIntegrationScope {
+    func authorize(_ grant: HostGrant = SSHTestServer.everything,
+                   arguments: [String]? = nil, directory: String? = nil) async throws -> HostIntegrationScope {
         try await Self.authorize(arguments: arguments ?? options + [destination], grant: grant, directory: directory)
     }
 
     @discardableResult
     static func authorize(arguments: [String], executable: String = "/usr/bin/ssh",
-                          grant: SSHIntegrationGrant = .init(profile: .full, hooks: true), directory: String? = nil) async throws -> SSHIntegrationScope {
+                          grant: HostGrant = SSHTestServer.everything, directory: String? = nil) async throws -> HostIntegrationScope {
         let invocation = try XCTUnwrap(SSHInvocation.parse(arguments, isTerminal: true), "The test must use an enhanced SSH invocation")
-        let result = try await SSHCommand.run(executable: executable,
-            arguments: ["-G", "-o", "ClearAllForwardings=no"] + invocation.options + ["--", invocation.destination] + (invocation.command.map { [$0] } ?? []),
-            directory: directory)
-        XCTAssertEqual(result.status, 0)
-        let configuration = String(decoding: result.output, as: UTF8.self)
-        let scope = try XCTUnwrap(SSHIntegrationScope(executable: executable, destination: invocation.destination, configuration: configuration))
+        // Resolve the real configuration live. Record its consent identity, not private endpoint/configuration text.
+        struct Resolution: Codable { let scope: HostIntegrationScope; let roots: [String] }
+        let resolved = try await System.observe("fixture.ssh.scope", [executable] + arguments) {
+            let result = try await SSHCommand.run(executable: executable,
+                arguments: ["-G", "-o", "ClearAllForwardings=no"] + invocation.options + ["--", invocation.destination] + (invocation.command.map { [$0] } ?? []), directory: directory)
+            XCTAssertEqual(result.status, 0)
+            let configuration = String(decoding: result.output, as: UTF8.self)
+            let scope = try XCTUnwrap(HostIntegrationScope(executable: executable, destination: invocation.destination, configuration: configuration))
+            return Resolution(scope: scope, roots: Array(permissionsByRoot.keys).filter { configuration.contains($0 + "/") })
+        }
+        let scope = resolved.scope
+        SSHTestCommand.logins[invocation.destination] = (executable, invocation.options, directory)
         // Static authorization is also used for aliases and altered options.
         // Track only configurations referring to a live fixture's private files.
-        for root in Array(permissionsByRoot.keys) where configuration.contains(root + "/") {
+        for root in resolved.roots {
             permissionsByRoot[root, default: []].insert(scope)
         }
         TerminalRuntime.shared.ssh.permissions.save(grant, for: scope)
         // These fixtures preauthorize integration; consent tests exercise the actual prompts. Pi is left off, so a
-        // connection installs its extension only in the tests about it, which save their own answer.
+        // connection installs its extension only in the tests about it, which save their own answer. So is Antigravity:
+        // it reads no config-home variable, so on this server its hooks file is the account's own ~/.gemini.
         if grant.hooks {
-            for agent in SSHHookAgent.allCases {
-                TerminalRuntime.shared.ssh.permissions.saveHooks(agent != .pi, for: scope, agent: agent)
+            for agent in HostHookAgent.allCases {
+                TerminalRuntime.shared.ssh.permissions.saveHooks(agent != .pi && agent != .agy, for: scope, agent: agent)
             }
         }
         return scope
     }
 
-    func stop(herdr: String? = nil) {
-        defer {
-            for scope in Self.permissionsByRoot.removeValue(forKey: root.path) ?? [] {
-                TerminalRuntime.shared.ssh.permissions.reset(scope)
+    /// Ends this daemon's sessions as a lost network does: no shell exits, the client's connection just goes. Its session
+    /// processes (sshd's children, sshd's pid from its PidFile) are killed; sshd keeps listening for a reconnect. A sudo
+    /// sshd's (the test VM's) through `sudo -n`, as `stop` signals it.
+    func cut() async throws {
+        let cut = try await AppReplay.call("fixture.ssh.cut", root) { [privileged, root] in
+            let sshd = try String(contentsOf: root.appendingPathComponent("pid"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            // Each connection's sshd-session (its privileged half) and its network child: both, else the child holds on.
+            let children = Process(); children.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); children.arguments = ["-P", sshd]
+            let sessions = String(decoding: try TestSupport.live(children).output, as: UTF8.self).split(separator: "\n").joined(separator: ",")
+            guard !sessions.isEmpty else { return false }
+            for parents in [sessions, sshd] {
+                let kill = Process()
+                kill.executableURL = URL(fileURLWithPath: privileged ? "/usr/bin/sudo" : "/usr/bin/pkill")
+                kill.arguments = (privileged ? ["-n", "/usr/bin/pkill"] : []) + ["-KILL", "-P", parents]
+                kill.standardOutput = FileHandle.nullDevice; kill.standardError = FileHandle.nullDevice
+                // 1: none left (a privileged half ends by itself once its network child is gone).
+                guard try [0, 1].contains(TestSupport.live(kill).status) else { return false }
             }
+            return true
         }
+        guard cut else { throw HerdrFailure("No session of the test SSH daemon to cut") }
+    }
+
+    /// A network loss of a UDP session: its host's UDP helper (this fixture's account, `dispatch-helper udp` under its home)
+    /// stopped for `duration`, then let go on; nothing of it ends.
+    func silenceUDP(for duration: Duration) async throws {
+        let pattern = root.path + "/home/.dispatch/bin/versions/.*/dispatch-helper udp"
+        let signal = { (name: String) throws -> Bool in
+            let kill = Process(); kill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            kill.arguments = ["-" + name, "-f", pattern]
+            kill.standardOutput = FileHandle.nullDevice; kill.standardError = FileHandle.nullDevice
+            return try TestSupport.live(kill).status == 0
+        }
+        let stopped = try await AppReplay.call("fixture.udp.stop", root) { try signal("STOP") }
+        try await Task.sleep(for: duration)
+        let resumed = try await AppReplay.call("fixture.udp.continue", root) { try signal("CONT") }
+        guard stopped, resumed else { throw HerdrFailure("No UDP helper of the test SSH daemon to silence") }
+    }
+
+    func stop(herdr: String? = nil) async {
         do {
             if let herdr {
-                _ = try TestSupport.fixture("herdr.stop", input: herdr) {
-                    if let api = try? HerdrSocket(path: herdr) { try? api.request("server.stop") }
+                _ = try await TestSupport.fixture("herdr.stop", input: herdr) {
+                    if let api = try? await HerdrSocket(path: herdr) { try? await api.request("server.stop") }
                     return true
                 }
             }
-            _ = try AppReplay.query(kind: "fixture.ssh.stop", input: AppReplay.value(root)) {
+            _ = try await AppReplay.call("fixture.ssh.stop", root) {
                 if daemon.isRunning {
                     if !privileged {
                         daemon.terminate()
-                        daemon.wait()
-                        try? FileManager.default.removeItem(at: root)
-                        return .null
+                    } else {
+                        // Signal only the sudo/sshd process this fixture created. Sudo
+                        // forwards termination to its owned daemon and waits for it.
+                        let stop = Process(); stop.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+                        stop.arguments = ["-n", "/bin/kill", "-TERM", String(daemon.processIdentifier)]
+                        stop.standardOutput = FileHandle.nullDevice; stop.standardError = FileHandle.nullDevice
+                        guard try TestSupport.live(stop).status == 0 || !daemon.isRunning else { throw HerdrFailure("Cannot stop test SSH daemon") }
                     }
-                    // Signal only the sudo/sshd process this fixture created. Sudo
-                    // forwards termination to its owned daemon and waits for it.
-                    let stop = Process(); stop.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-                    stop.arguments = ["-n", "/bin/kill", "-TERM", String(daemon.processIdentifier)]
-                    stop.standardOutput = FileHandle.nullDevice; stop.standardError = FileHandle.nullDevice
-                    guard try TestSupport.live(stop).status == 0 || !daemon.isRunning else { throw HerdrFailure("Cannot stop test SSH daemon") }
                 }
                 daemon.wait()
-                try? FileManager.default.removeItem(at: root)
-                return .null
+                // What its sessions left running outlives sshd: a host helper's UDP server waits a day for its client
+                // (udp.rs IDLE), an OpenSSH master persists. Each names this fixture's root; none may reach the next case.
+                let leftovers = Process(); leftovers.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+                leftovers.arguments = ["-TERM", "-f", root.path]
+                leftovers.standardOutput = FileHandle.nullDevice; leftovers.standardError = FileHandle.nullDevice
+                _ = try? TestSupport.live(leftovers)
+                HerdrTestSupport.stop(under: root)
+                if Self.captureSources[root] != nil { Self.captureSources[root]?.stopped = true }
+                else { try? FileManager.default.removeItem(at: root) }
+                return true
             }
         } catch { AppReplay.fail(error); XCTFail("Cannot stop test SSH daemon: " + error.localizedDescription) }
+        let scopes = Self.permissionsByRoot.removeValue(forKey: root.path) ?? []
+        let ssh = TerminalRuntime.shared.ssh
+        for scope in scopes { ssh.permissions.reset(scope) }
+        for task in ssh.reductions(for: scopes) { await task.value }
     }
 
     private static func availablePort() throws -> UInt16 {

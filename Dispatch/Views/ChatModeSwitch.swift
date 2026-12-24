@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import AppKit
 
@@ -37,13 +38,12 @@ struct ModeSwitchState: Equatable {
     }
 
     /// Every glyph the button can show: it lays them all out, so it keeps one width whichever shows.
-    static let glyphs = ["text.bubble", "folder", "pencil.and.list.clipboard", "clock.arrow.circlepath"]
+    static let glyphs = ["text.bubble", "folder", "clock.arrow.circlepath"]
 
-    /// A files tab's glyph: the folder, Review the phone's clipboard (the chat bubble is Chat's), Commits the clock.
+    /// A files tab's glyph: the folder, Commits the clock.
     static func glyph(_ tab: FilesTab) -> String {
         switch tab {
         case .files: "folder"
-        case .changes: "pencil.and.list.clipboard"
         case .commits: "clock.arrow.circlepath"
         }
     }
@@ -65,7 +65,7 @@ struct ModeSwitchState: Equatable {
         switch mode {
         case .terminal: "Terminal selected"
         case .chat: "Chat selected"
-        case .files: tab == .changes ? "Review selected" : tab == .commits ? "Commits selected" : "Files selected"
+        case .files: tab == .commits ? "Commits selected" : "Files selected"
         }
     }
 
@@ -208,8 +208,8 @@ struct ModeSwitchMenuItem: Identifiable {
     let choose: @MainActor () -> Void
     var id: Target { target }
 
-    /// The right-click and hold menu (F1a): Terminal, Chat, then the three files tabs, the shown one checked. Files is the
-    /// Files tab; Review and Commits are always listed and enabled as the View menu's ⇧⌘U and ⇧⌘L are
+    /// The right-click and hold menu (F1a): Terminal, Chat, then the two files tabs, the shown one checked. Files is the
+    /// Files tab; Commits is always listed and enabled as the View menu's ⇧⌘L is
     /// (`FilesCoordinator.canShowFiles(_:tab:)`: not on a folder known to be outside a repository). Without `files` (a
     /// stand-alone chat), or with Files off, the menu is Terminal and Chat.
     @MainActor static func items(_ state: ModeSwitchState, files: FilesCoordinator?, id: UUID,
@@ -222,7 +222,7 @@ struct ModeSwitchMenuItem: Identifiable {
                      item(.mode(.chat), "Chat", "text.bubble", checked: state.mode == .chat, enabled: state.reaches(.chat))]
         guard let files, files.enabled else { return items }
         let shown = state.mode == .files ? files.existing(id)?.tab ?? .files : nil
-        for (tab, title) in [(FilesTab.files, "Files"), (.changes, "Review"), (.commits, "Commits")] {
+        for (tab, title) in [(FilesTab.files, "Files"), (.commits, "Commits")] {
             items.append(item(.files(tab), title, ModeSwitchState.glyph(tab), checked: shown == tab,
                               enabled: state.reaches(.files) && files.canShowFiles(id, tab: tab)))
         }

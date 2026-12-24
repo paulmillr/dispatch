@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import Observation
 
@@ -27,10 +28,11 @@ struct RetainedTabView: Codable {
         /// The tab's views choice (`FilesSession.oneView`); nil follows the layout.
         var oneView: Bool? = nil
         var previewWidth: CGFloat?
-        /// The eye's choice for Markdown (`FilesSession.previewRendered`); nil follows Settings, as older saves do.
+        /// The commit summary's height (`FilesSession.detailSummaryHeight`); absent from older saves.
+        var detailSummaryHeight: CGFloat? = nil
+        /// The eye's choice for Markdown (`FilesSession.previewRendered`); nil shows it rendered, as older saves do.
         var previewRendered: Bool? = nil
         var changesSelection: String?
-        var changesFilter: String
         var diffMode: GitDiffMode
         var diffWrap: Bool?
         var logScope: GitLogScope
@@ -46,7 +48,8 @@ struct RetainedTabView: Codable {
             anchor = session.anchor; filter = session.filter; showHidden = session.showHidden; sort = session.sort
             sortDescending = session.sortDescending; previewHidden = session.oneView == true; oneView = session.oneView
             previewWidth = session.previewWidth; previewRendered = session.previewRendered
-            changesSelection = session.changesSelection; changesFilter = session.changesFilter; diffMode = session.diffMode
+            detailSummaryHeight = session.detailSummaryHeight
+            changesSelection = session.changesSelection; diffMode = session.diffMode
             diffWrap = session.diffWrap; logScope = session.logScope; logFilter = session.logFilter
             logRef = session.logRef; logTagged = session.logTagged
             selectedCommit = session.selectedCommit; commitFile = session.commitFile
@@ -57,7 +60,8 @@ struct RetainedTabView: Codable {
             session.anchor = anchor; session.filter = filter; session.showHidden = showHidden; session.sort = sort
             session.sortDescending = sortDescending; session.oneView = oneView ?? (previewHidden ? true : nil)
             session.previewWidth = previewWidth; session.previewRendered = previewRendered
-            session.changesSelection = changesSelection; session.changesFilter = changesFilter; session.diffMode = diffMode
+            session.detailSummaryHeight = detailSummaryHeight
+            session.changesSelection = changesSelection; session.diffMode = diffMode
             session.diffWrap = diffWrap; session.logScope = logScope; session.logFilter = logFilter
             session.logRef = logScope == .branch ? logRef : nil; session.logTagged = logTagged ?? false
             session.selectedCommit = selectedCommit; session.commitFile = commitFile
@@ -69,10 +73,7 @@ struct RetainedTabView: Codable {
 }
 
 extension TabMode: Codable {}
-extension FilesTab: Codable {}
-extension FilesSort: Codable {}
 extension GitDiffMode: Codable {}
-extension GitLogScope: Codable {}
 
 extension FilesCoordinator {
     /// What tab `id` shows now, as a Restore gives it back; nil for a tab with neither files nor chat.
@@ -179,7 +180,7 @@ extension FilesCoordinator {
 
     /// The restored view does not open: the tab is its plain terminal, without the selection that failed.
     private func fallBack(_ id: UUID, _ session: FilesSession) {
-        print("Files restore: tab=\(id) falls back to the terminal (\(session.availability), git=\(session.git))")
+        diagnostic("Files restore: tab=\(id) falls back to the terminal (\(session.availability), git=\(session.git))")
         session.selectedCommit = nil; session.commitFile = nil; session.commitDetailError = nil
         session.pinnedRoot = nil
         if session.tab != .files { session.tab = .files }

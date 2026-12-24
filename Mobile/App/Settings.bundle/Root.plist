@@ -12,7 +12,7 @@
 			<key>Title</key>
 			<string>Appearance</string>
 			<key>FooterText</key>
-			<string>Red-green or blue-yellow color vision draws hosts and changes in colors made for it and gives the terminal a scheme made for it.</string>
+			<string>Color vision changes host colors, diffs and the terminal’s color scheme.</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -86,7 +86,7 @@
 			<key>Title</key>
 			<string>Terminal</string>
 			<key>FooterText</key>
-			<string>The font, its size and the color scheme are in Dispatch's Settings.</string>
+			<string>Font, size and color scheme are in Dispatch.</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -258,7 +258,7 @@
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
 			<key>FooterText</key>
-			<string>Off, banners say only which conversation needs you. The badge counts conversations waiting for you across hosts.</string>
+			<string>Message text adds the tab, host and message to banners. The badge counts conversations waiting for you.</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -290,7 +290,7 @@
 			<key>Key</key>
 			<string>notify.text</string>
 			<key>DefaultValue</key>
-			<true/>
+			<false/>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -316,7 +316,7 @@
 			<key>Title</key>
 			<string>Security</string>
 			<key>FooterText</key>
-			<string>Turn off to confirm pastes that could run commands immediately. Ordinary bracketed pastes never ask.</string>
+			<string>Unsafe pastes could run commands immediately. They ask first unless approved automatically.</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -326,7 +326,7 @@
 			<key>Key</key>
 			<string>autoApproveUnsafePastes</string>
 			<key>DefaultValue</key>
-			<true/>
+			<false/>
 		</dict>
 	</array>
 </dict>

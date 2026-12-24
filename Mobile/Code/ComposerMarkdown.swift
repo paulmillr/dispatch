@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 /// What the code composer (M5e) renders in a plain Markdown draft: fenced blocks (the Mac composer's

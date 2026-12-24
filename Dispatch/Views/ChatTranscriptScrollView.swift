@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -89,6 +90,8 @@ struct ChatTranscriptScrollView: NSViewRepresentable {
     var haloInView: ((Bool) -> Void)? = nil
     /// The session's typed reveals, whose display link is made from the transcript's view (`ChatTypingReveals.shows`).
     var typing: ChatTypingReveals? = nil
+    /// ⌘⏎ while a row holds the keys (`RowHost`): the chat's pending question takes it; true when it did.
+    var commandReturn: (() -> Bool)? = nil
     let row: (String, CGFloat) -> AnyView
 
     func makeNSView(context: Context) -> TranscriptScrollView {
@@ -104,6 +107,7 @@ struct ChatTranscriptScrollView: NSViewRepresentable {
         document.haloInView = haloInView
         document.setHalo(halo, maxWidth: haloMaxWidth, accent: haloAccent)
         document.typing = typing
+        document.commandReturn = commandReturn
         return scroll
     }
 
@@ -120,6 +124,7 @@ struct ChatTranscriptScrollView: NSViewRepresentable {
         document?.haloInView = haloInView
         document?.setHalo(halo, maxWidth: haloMaxWidth, accent: haloAccent)
         document?.typing = typing
+        document?.commandReturn = commandReturn
     }
 
     final class TranscriptScrollView: NSScrollView {
@@ -159,6 +164,9 @@ final class ChatTranscriptDocument: NSView {
     /// A followed clip below the follow offset stays where AppKit put it for this long after AppKit last moved it (a
     /// bounce's frames are this close).
     static let appKitClipInterval: CFTimeInterval = 0.5
+    /// A clip less than this above the document's top is the rounding of positioning that placed it at the top (a pass
+    /// or a glide, a backing-aligned origin), not an elastic overscroll: following treats it as the top.
+    static let overscrollSlop: CGFloat = 0.5
     /// Hidden hosts are released after this long without the clip moving.
     static let idleRetirement: TimeInterval = 1.5
     /// A document that just entered a window builds no lookahead until it has shown this long or its clip moves: a
@@ -229,6 +237,8 @@ final class ChatTranscriptDocument: NSView {
     private(set) var haloView: ChatReplyHaloView?
     /// Told whether a lapping halo's bubble intersects the clip, from its rows' frames, when that changes.
     var haloInView: ((Bool) -> Void)?
+    /// ⌘⏎ a row was given (`RowHost.performKeyEquivalent`); true when something took it.
+    var commandReturn: (() -> Bool)?
     /// Nil until the first report: a new document tells the session once, whatever it last heard.
     private var reportedHaloInView: Bool?
 
@@ -257,7 +267,8 @@ final class ChatTranscriptDocument: NSView {
         let anchor = keptAnchor(retaining: changedIDs ? Set(ids) : nil) ?? position.saved
         if changedIDs {
             self.ids = ids
-            indices = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+            // Row ids are unique by construction (ChatTranscriptRow, ToolOrchestration); a repeat keeps the first.
+            indices = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
             heights = heights.filter { indices[$0.key] != nil }
             startsDirty = true
         }
@@ -426,7 +437,7 @@ final class ChatTranscriptDocument: NSView {
         // A clip beyond the document as it was is AppKit's elastic overscroll; AppKit returns it. Keep that much
         // past either edge instead of snapping it back on every bounds change. A changed viewport is not a bounce.
         let bouncing = didLayout && lastPass?.clip.size == clip.size
-        let overscrollTop = bouncing ? min(0, originalY) : 0
+        let overscrollTop = bouncing && originalY < -Self.overscrollSlop ? originalY : 0
         let overscrollBottom = bouncing ? max(0, originalY - max(0, frame.height - viewportHeight)) : 0
         let estimatedAnchor: Anchor? = ids.isEmpty ? nil
             : .init(id: ids[index(at: originalY)], offset: starts[index(at: originalY)] - originalY)
@@ -655,9 +666,10 @@ final class ChatTranscriptDocument: NSView {
     }
     private static func foldEased(_ progress: CGFloat) -> CGFloat { 1 - pow(1 - progress, 3) }
 
-    /// Call just before the rows change: takes the picture of what is about to go and where it stands.
+    /// Call just before the rows change: takes the picture of what is about to go and where it stands. Rows still
+    /// waiting for their layout pass stand nowhere yet: no picture, and the fold shows its end at once.
     func prepareThinkingFold(first: String, reply: String, autoplay: Bool = true) {
-        guard let scroll = enclosingScrollView, let firstIndex = indices[first], let replyIndex = indices[reply],
+        guard !startsDirty, let scroll = enclosingScrollView, let firstIndex = indices[first], let replyIndex = indices[reply],
               hosts[reply]?.isHidden == false else { return }
         finishThinkingFold()
         let clip = scroll.contentView.bounds
@@ -708,6 +720,9 @@ final class ChatTranscriptDocument: NSView {
         guard var fold = thinkingFold, fold.started else { return }
         // Rows that changed under it (a turn removed, history replaced): the end state, now.
         guard let group = indices[fold.groupID], let reply = indices[fold.reply] else { finishThinkingFold(); return }
+        // `update` replaces `indices` at once, `starts` only in the pass it asks for, and the display link can fire in
+        // between: a new index can be past the end of the old positions. The first tick after that pass goes on.
+        guard !startsDirty else { return }
         fold.progress = min(1, max(0, progress))
         thinkingFold = fold
         let remaining = 1 - Self.foldEased(fold.progress)
@@ -985,6 +1000,16 @@ final class ChatTranscriptDocument: NSView {
 
     private final class RowHost: NSHostingView<AnyView> {
         weak var owner: ChatTranscriptDocument?
+
+        /// A row can hold the window's keys (a click in it, or the composer giving way to a question below the
+        /// transcript) while no view inside it has SwiftUI's focus: ⌘⏎, the question form's default, then reaches no
+        /// form. It goes to the chat's pending question instead (`commandReturn`).
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if event.type == .keyDown, [36, 76].contains(event.keyCode),
+               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               window?.firstResponder === self, owner?.commandReturn?() == true { return true }
+            return super.performKeyEquivalent(with: event)
+        }
         var id = ""
         var revision: ChatTranscriptRowRevision?
         var rootWidth: CGFloat = 0

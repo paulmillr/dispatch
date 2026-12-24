@@ -1,4 +1,5 @@
 import AppKit
+import DispatchWire
 import Observation
 import SwiftUI
 
@@ -29,33 +30,65 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// Installed backends reported by a helper's `mux.backends` catalog (`Api.MuxBackends`); nil until delivered.
+    static func installed(from multiplexers: [Api.MuxMultiplexer], backends: [Api.MuxBackend] = []) -> Set<Self>? {
+        guard !multiplexers.isEmpty else { return nil }
+        var result: Set<Self> = [.native]
+        for kind in multiplexers where kind.external {
+            guard kind.program != nil || kind.version != nil || backends.contains(where: { $0.kind == kind.kind }),
+                  let backend = Self(rawValue: kind.name) else { continue }
+            result.insert(backend)
+        }
+        return result
+    }
+
+    /// Installed backends from active helpers for `host`, or nil when no helper has reported a catalog for it.
+    @MainActor
+    static func helperInstalled(for host: HostID, in helpers: [HelperWorkspace.Endpoint: HelperWorkspace]) -> Set<Self>? {
+        let catalogs = activeHelpers(for: host, in: helpers).compactMap { installed(from: $0.multiplexers, backends: $0.backends) }
+        guard !catalogs.isEmpty else { return nil }
+        return catalogs.reduce(into: Set<Self>()) { $0.formUnion($1) }
+    }
+
+    /// Installed multiplexer versions from active helpers for `host` (`Api.MuxMultiplexer.version`).
+    @MainActor
+    static func helperVersions(for host: HostID, in helpers: [HelperWorkspace.Endpoint: HelperWorkspace]) -> [Self: String] {
+        var versions: [Self: String] = [:]
+        for helper in activeHelpers(for: host, in: helpers) {
+            for kind in helper.multiplexers where kind.external {
+                guard let backend = Self(rawValue: kind.name), let version = kind.version, !version.isEmpty else { continue }
+                versions[backend] = version
+            }
+        }
+        return versions
+    }
+
+    @MainActor
+    fileprivate static func activeHelpers(for host: HostID, in helpers: [HelperWorkspace.Endpoint: HelperWorkspace]) -> [HelperWorkspace] {
+        if host == .local { return helpers[.local].flatMap { $0.stopped ? nil : [$0] } ?? [] }
+        return helpers.values.filter { $0.endpoint != .local && $0.host == host && !$0.stopped }
+    }
+
+    /// Fallback probe for plain helperless SSH hosts. Local and helper-backed remote hosts read directly from
+    /// `HelperWorkspace.multiplexers` instead of spawning `/bin/zsh` or a separate SSH probe.
     static func installed(on machine: TerminalMachine) async -> Set<Self>? {
+        guard case .ssh(let shell) = machine else { return nil }
         let probe = """
         for name in tmux herdr; do
           if command -v "$name" >/dev/null 2>&1; then printf 'dispatch-backend:%s\\n' "$name"; fi
         done
         printf 'dispatch-backend:complete\\n'
         """
-        let executable: String, arguments: [String]
-        switch machine {
-        case .local:
-            executable = "/bin/zsh"
-            arguments = ["-lic", probe]
-        case .ssh(let shell):
-            executable = shell.executable
-            arguments = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3",
+        let executable = shell.executable
+        let arguments = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=3",
                          "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes"]
-                + shell.options + ["-T", "--", shell.destination, remoteProbeCommand(probe)]
-        }
+            + shell.options + ["-T", "--", shell.destination, remoteProbeCommand(probe)]
         // Which programs a machine has is an observation, asked whenever a control mounts with its cache expired (render
         // timing): capture asks the machine, replay answers what capture saw, whenever and however often the app asks.
         struct Probe: Codable { let executable: String; let arguments: [String] }
-        let live: SSHCommand.Result?
-        if AppReplay.replaying { live = nil }
-        else { live = try? await AppReplay.unrecorded { try await SSHCommand.run(executable: executable, arguments: arguments, timeout: 5,
-                                                                                    directory: machine.sshDirectory) } }
-        guard let result = try? System.observe("backends", Probe(executable: executable, arguments: arguments), { live }),
-              result.status == 0 else { return nil }
+        guard let result = try? await System.observe("backends", Probe(executable: executable, arguments: arguments), {
+            try await SSHCommand.run(executable: executable, arguments: arguments, timeout: 5, directory: await machine.sshDirectory)
+        }), result.status == 0 else { return nil }
         let lines = String(decoding: result.output, as: UTF8.self).split(whereSeparator: \.isNewline)
         guard lines.contains("dispatch-backend:complete") else { return nil }
         return Set(allCases.filter { $0 == .native || lines.contains("dispatch-backend:" + $0.rawValue) })
@@ -70,11 +103,12 @@ enum SpaceBackend: String, CaseIterable, Codable, Sendable {
 
 }
 
-/// Host popovers and new-space menus share discoveries for one minute. A
-/// closing view does not cancel a probe another view is already waiting for.
+/// Host popovers and new-space menus read installed multiplexers from active helpers when available, and cache
+/// fallback SSH probe discoveries for plain helperless hosts for one minute. A closing view does not cancel a probe
+/// another view is already waiting for.
 @MainActor @Observable
 final class HostBackendCache {
-    static let shared = HostBackendCache()
+    static let shared = HostBackendCache(helpers: { TerminalRuntime.shared.helpers })
     private struct Entry {
         let backends: Set<SpaceBackend>?
         let expires: ContinuousClock.Instant
@@ -83,29 +117,45 @@ final class HostBackendCache {
     @ObservationIgnored private var pending: [HostID: Task<Set<SpaceBackend>, Never>] = [:]
     @ObservationIgnored private let ttl: Duration
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
+    @ObservationIgnored private let helpers: @MainActor () -> [HelperWorkspace.Endpoint: HelperWorkspace]
     @ObservationIgnored private let probe: @MainActor (TerminalMachine) async -> Set<SpaceBackend>?
 
     init(ttl: Duration = .seconds(60), now: @escaping () -> ContinuousClock.Instant = { .now },
+         helpers: @escaping @MainActor () -> [HelperWorkspace.Endpoint: HelperWorkspace] = { [:] },
          probe: @escaping @MainActor (TerminalMachine) async -> Set<SpaceBackend>? = { await SpaceBackend.installed(on: $0) }) {
-        self.ttl = ttl; self.now = now; self.probe = probe
+        self.ttl = ttl; self.now = now; self.helpers = helpers; self.probe = probe
     }
 
     func cached(for host: HostID) -> Set<SpaceBackend>? {
+        if let fromHelper = SpaceBackend.helperInstalled(for: host, in: helpers()) { return fromHelper }
         guard let entry = entries[host], now() < entry.expires else { return nil }
         return entry.backends
     }
 
+    func versions(for host: HostID) -> [SpaceBackend: String] {
+        SpaceBackend.helperVersions(for: host, in: helpers())
+    }
+
     func probeFailed(for host: HostID) -> Bool {
+        let current = helpers()
+        if SpaceBackend.helperInstalled(for: host, in: current) != nil
+            || !SpaceBackend.activeHelpers(for: host, in: current).isEmpty { return false }
         guard let entry = entries[host], now() < entry.expires else { return false }
         return entry.backends == nil
     }
 
     func refreshDelay(for host: HostID) -> Duration {
+        let current = helpers()
+        if SpaceBackend.helperInstalled(for: host, in: current) != nil
+            || !SpaceBackend.activeHelpers(for: host, in: current).isEmpty { return ttl }
         guard let entry = entries[host] else { return .milliseconds(1) }
         return max(.milliseconds(1), now().duration(to: entry.expires))
     }
 
     func installed(for host: HostID, on machine: TerminalMachine) async -> Set<SpaceBackend> {
+        let current = helpers()
+        if let fromHelper = SpaceBackend.helperInstalled(for: host, in: current) { return fromHelper }
+        if !SpaceBackend.activeHelpers(for: host, in: current).isEmpty { return [.native] }
         if let entry = entries[host], now() < entry.expires { return entry.backends ?? [.native] }
         if let pending = pending[host] { return await pending.value }
         let task = Task<Set<SpaceBackend>, Never> {
@@ -142,12 +192,11 @@ private struct NewSpacePlus: View {
 }
 
 /// "+ space" (⌘N) and, while a remote host is connected, "+ local" (⇧⌘N, `host` the Mac), side by side under the last
-/// space (in tree order under the last host's group): a capsule each on Liquid Glass, their glass blending with their neighbour's; otherwise tiles
-/// in Large or rows in compact. A click makes the space; a secondary click lists the backends (NewSpaceMenu).
+/// space (in tree order under the last host's group): a capsule each on Liquid Glass, their glass blending with their
+/// neighbour's; otherwise filled tiles. A click makes the space; a secondary click lists the backends (NewSpaceMenu).
 struct NewSpaceListButton: View {
     let workspace: Workspace
     var host: HostRecord?
-    var metrics = SidebarMetrics.large(contentSize: 14)
     @Environment(\.appTypography) private var typography
     @State private var hovered = false
 
@@ -159,7 +208,7 @@ struct NewSpaceListButton: View {
 
     var body: some View {
         Group {
-            if glass { glassLabel } else if metrics.large { tileLabel } else { rowLabel }
+            if glass { glassLabel } else { tileLabel }
         }
         .allowsHitTesting(false)
         .overlay {
@@ -171,17 +220,7 @@ struct NewSpaceListButton: View {
         .help(title + " (\(shortcut)) · Right-click or hold for options")
     }
 
-    /// Compact: a row like a space's, the icon in the status column.
-    private var rowLabel: some View {
-        fitted(iconSize: metrics.hostIconSize, iconWidth: max(metrics.activitySize, metrics.hostIconSize), shortcutSize: metrics.shortcutSize)
-            .interfaceFont(size: metrics.nameSize)
-            .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.detail)
-            .padding(.leading, 6).padding(.trailing, 8).frame(height: metrics.rowHeight)
-            .background(hovered ? Chrome.palette.hover : .clear, in: RoundedRectangle(cornerRadius: metrics.cornerRadius))
-            .contentShape(RoundedRectangle(cornerRadius: metrics.cornerRadius))
-    }
-
-    /// Large without glass: a filled tile as tall as the glass capsules, each filling half the row.
+    /// Without glass: a filled tile as tall as the glass capsules, each filling half the row.
     private var tileLabel: some View {
         fitted(iconSize: typography.hostIconSize, shortcutSize: typography.size(offset: -1.5))
             .interfaceFont(size: typography.tabSize)
@@ -207,21 +246,20 @@ struct NewSpaceListButton: View {
 
     /// "local" led by the Mac's icon or "space" by a plus, its shortcut on the right; a narrow sidebar drops the
     /// shortcut before the label (the tooltip still names it).
-    private func fitted(iconSize: CGFloat, iconWidth: CGFloat? = nil, shortcutSize: CGFloat) -> some View {
+    private func fitted(iconSize: CGFloat, shortcutSize: CGFloat) -> some View {
         ViewThatFits(in: .horizontal) {
-            contents(iconSize: iconSize, iconWidth: iconWidth, shortcutSize: shortcutSize, showsShortcut: true)
-            contents(iconSize: iconSize, iconWidth: iconWidth, shortcutSize: shortcutSize, showsShortcut: false)
+            contents(iconSize: iconSize, shortcutSize: shortcutSize, showsShortcut: true)
+            contents(iconSize: iconSize, shortcutSize: shortcutSize, showsShortcut: false)
         }
         .lineLimit(1)
     }
 
-    private func contents(iconSize: CGFloat, iconWidth: CGFloat?, shortcutSize: CGFloat, showsShortcut: Bool) -> some View {
+    private func contents(iconSize: CGFloat, shortcutSize: CGFloat, showsShortcut: Bool) -> some View {
         HStack(spacing: 6) {
             Group {
                 if let host, local { HostGlyph(host: host, size: iconSize) } else { NewSpacePlus(size: iconSize) }
             }
             .foregroundStyle(Chrome.palette.secondary)
-            .frame(width: iconWidth)
             Text(local ? "local" : "space")
             Spacer(minLength: 0)
             if showsShortcut {
@@ -272,11 +310,13 @@ enum NewSpaceMenu {
     static func immediateGroups(workspace: Workspace, host: HostID? = nil,
                                 helperAvailable: ((HostID) -> Bool)? = nil) -> [HostGroup] {
         let hosts = host.map { [workspace.hosts.record($0)] } ?? workspace.liveHosts
-        let availability = Dictionary(uniqueKeysWithValues: hosts.compactMap { record in
+        let availability = Dictionary(hosts.compactMap { record in
             workspace.newSpaceMachine(on: record.id).map { _ in
-                (record.id, HostBackendCache.shared.cached(for: record.id) ?? [.native])
+                let installed = SpaceBackend.helperInstalled(for: record.id, in: workspace.helpers)
+                    ?? (record.id == .local ? [.native] : HostBackendCache.shared.cached(for: record.id) ?? [.native])
+                return (record.id, installed)
             }
-        })
+        }, uniquingKeysWith: { first, _ in first })
         let choices = choices(workspace: workspace, hosts: hosts, availability: availability, scoped: host != nil)
         return groups(workspace: workspace, hosts: hosts, choices: choices, helperAvailable: helperAvailable)
     }
@@ -320,16 +360,34 @@ enum NewSpaceMenu {
         let machines = hosts.compactMap { record in
             workspace.newSpaceMachine(on: record.id).map { (record.id, $0) }
         }
-        let availability = await withTaskGroup(of: (HostID, Set<SpaceBackend>).self) { group in
-            for (id, machine) in machines {
-                group.addTask {
-                    if let probe { return (id, await probe(machine)) }
-                    return (id, await HostBackendCache.shared.installed(for: id, on: machine))
-                }
+        var availability: [HostID: Set<SpaceBackend>] = [:]
+        var toProbe: [(HostID, TerminalMachine)] = []
+        for (id, machine) in machines {
+            if probe != nil {
+                toProbe.append((id, machine))
+            } else if let fromHelper = SpaceBackend.helperInstalled(for: id, in: workspace.helpers) {
+                availability[id] = fromHelper
+            } else if id == .local || !SpaceBackend.activeHelpers(for: id, in: workspace.helpers).isEmpty {
+                // Local and helper-backed remote hosts read directly from their helper's mux.backends catalog;
+                // never spawn /bin/zsh or a separate SSH probe for them.
+                availability[id] = [.native]
+            } else {
+                toProbe.append((id, machine))
             }
-            var result: [HostID: Set<SpaceBackend>] = [:]
-            for await (id, installed) in group { result[id] = installed }
-            return result
+        }
+        if !toProbe.isEmpty {
+            let probed = await withTaskGroup(of: (HostID, Set<SpaceBackend>).self) { group in
+                for (id, machine) in toProbe {
+                    group.addTask {
+                        if let probe { return (id, await probe(machine)) }
+                        return (id, await HostBackendCache.shared.installed(for: id, on: machine))
+                    }
+                }
+                var result: [HostID: Set<SpaceBackend>] = [:]
+                for await (id, installed) in group { result[id] = installed }
+                return result
+            }
+            availability.merge(probed) { _, new in new }
         }
         return choices(workspace: workspace, hosts: hosts, availability: availability, scoped: host != nil)
     }

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 @testable import MobileTransport
+@testable import MobileTransportSupport
 import SSHEngine
 import XCTest
 

@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import DispatchApp
 
-@MainActor final class ChatSideComposerTests: XCTestCase {
+@MainActor final class ChatSideComposerTests: RecordedCase {
     private func mount(_ side: ChatSideConversation, close: @escaping () -> Void = {}) async throws
         -> (NSWindow, ChatSideComposer.SideTextView) {
         try DesktopTestSupport.requireUnlocked()
@@ -39,7 +39,7 @@ import XCTest
         let side = ChatSideConversation(mode: .side, parentID: "parent", agentID: "codex", model: "fixture")
         side.ready = true
         let (window, editor) = try await mount(side)
-        defer { window.contentView = nil; window.close(); side.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close(); side.close() } }
         try await checkCaret(editor, in: window)
         try await TestSupport.eventually { !editor.caretOn }
         try await TestSupport.eventually { editor.caretOn }
@@ -77,31 +77,33 @@ import XCTest
         side.ready = true; side.draft = "first\nsecond"
         var closes = 0, sends = 0
         let (window, editor) = try await mount(side, close: { closes += 1 })
-        defer { window.contentView = nil; window.close(); side.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close(); side.close() } }
         let controller = AppDelegate()
         controller.window = window
         controller.workspace.newSpace(); controller.workspace.newTab()
         let tab = controller.workspace.activeTab?.id
         let previousMenu = NSApp.mainMenu
-        defer { NSApp.mainMenu = previousMenu }
+        defer { AppReplay.retire { NSApp.mainMenu = previousMenu } }
         controller.buildMenus()
         editor.submit = { sends += 1 }; editor.sendNow = { sends += 1 }
         func key(_ code: UInt16, _ value: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
             TerminalTestSupport.keyEvent(code, value, in: window, modifiers: flags)
         }
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
-        for event in [key(53, "\u{1b}"), key(1, "s", .command), key(2, "d", .command),
-                      key(44, "/", .command), key(35, "p", .command)] {
+        for event in [key(53, "\u{1b}"), key(2, "d", .command), key(35, "p", .command)] {
             NSApp.sendEvent(event)
             XCTAssertTrue(window.firstResponder === editor)
             XCTAssertEqual(side.draft, "first\nsecond")
         }
         XCTAssertEqual(controller.workspace.activeTab?.id, tab)
         XCTAssertEqual(closes, 0)
-        NSApp.sendEvent(key(30, "]", .command))
+        // Tab and ⇧Tab indent the selected lines; ⌘[ ] are the tab steps, never indentation.
+        editor.setSelectedRange(NSRange(location: 6, length: 6))
+        NSApp.sendEvent(key(48, "\t"))
         XCTAssertEqual(side.draft, "first\n    second")
-        NSApp.sendEvent(key(33, "[", .command))
+        NSApp.sendEvent(key(48, "\u{19}", .shift))
         XCTAssertEqual(side.draft, "first\nsecond")
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
         NSApp.sendEvent(key(36, "\r"))
         NSApp.sendEvent(key(76, "\r", .shift))
         NSApp.sendEvent(key(36, "\r", .option))
@@ -126,7 +128,7 @@ import XCTest
         let side = ChatSideConversation(mode: .btw, parentID: "parent", agentID: "codex", model: "fixture")
         side.ready = true
         let (window, editor) = try await mount(side)
-        defer { window.contentView = nil; window.close(); side.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close(); side.close() } }
         let value = String(repeating: "code line\n", count: 40)
         editor.insertText(value, replacementRange: editor.selectedRange())
         let selection = NSRange(location: 12, length: 4)
@@ -139,7 +141,7 @@ import XCTest
         XCTAssertTrue(window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), selection)
         XCTAssertEqual(editor.string, value)
-        side.permission = .init(title: "Allow?", operation: "{}", language: "json")
+        side.permission = .init(id: "fixture", title: "Allow?", operation: "{}", language: "json")
         try await TestSupport.eventually { editor.window == nil }
         XCTAssertNil(editor.caretTimer)
         side.permission = nil

@@ -1,0 +1,28 @@
+[package]
+name = "dispatch-protocol-term"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+path = "src/lib.rs"
+
+# The scrollback's blocks are zstd-compressed with the binding sync uses too.
+[dependencies]
+zstd = { package = "dispatch-protocol-zstd", path = "../protocol/zstd" }
+messages = { package = "dispatch-protocol-messages", path = "../protocol/messages" }
+
+[[bench]]
+name = "bench"
+path = "benches/bench.rs"
+harness = false
+
+[[bench]]
+name = "wire"
+path = "benches/wire.rs"
+harness = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

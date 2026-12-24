@@ -51,12 +51,12 @@ struct NewSpaceSheet: View {
 
     static func initialHost(_ hosts: [MobileWorkspace], asked: UUID?) -> UUID? {
         asked.flatMap { id in hosts.contains { $0.id == id } ? id : nil }
-            ?? (hosts.first { $0.client != nil } ?? hosts.first)?.id
+            ?? (hosts.first { $0.route != nil } ?? hosts.first)?.id
     }
 
     /// The known hosts; a space can only be made on a connected one.
     private var hosts: [MobileWorkspace] { model.workspaces }
-    private var workspace: MobileWorkspace? { hosts.first { $0.id == selected } ?? hosts.first { $0.client != nil } ?? hosts.first }
+    private var workspace: MobileWorkspace? { hosts.first { $0.id == selected } ?? hosts.first { $0.route != nil } ?? hosts.first }
 
     var body: some View {
         ScrollView {
@@ -84,10 +84,10 @@ struct NewSpaceSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Color(uiColor: .scheme(.canvas, else: .secondarySystemBackground)))
         .mobileSheetGrabber()
         .mobilePhoneDetents([.height(height)])
-        .presentationBackground(Color(uiColor: .secondarySystemBackground))
+        .presentationBackground(Color(uiColor: .scheme(.canvas, else: .secondarySystemBackground)))
         .onAppear { focus = .name }
         .task(id: workspace?.id) {
             recent = nil
@@ -108,7 +108,7 @@ struct NewSpaceSheet: View {
     }
 
     private var divider: some View {
-        Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5).padding(.leading, 54)
+        Rectangle().fill(Color.separatorLine).frame(height: 0.5).padding(.leading, 54)
     }
 
     private func footnote(_ text: String) -> some View {
@@ -149,7 +149,7 @@ struct NewSpaceSheet: View {
         }
     }
 
-    private static let field = Color(uiColor: .tertiarySystemBackground)
+    private static let field = Color(uiColor: .scheme(.groupedRow, else: .tertiarySystemBackground))
 
     private var options: NewSpaceMultiplexers { NewSpaceMultiplexers(workspace) }
     /// Where Create makes the space.
@@ -199,7 +199,7 @@ struct NewSpaceSheet: View {
     }
 
     /// An empty name is the Mac's: the server names the space after its folder (`NewSpaceName`).
-    private var canCreate: Bool { !creating && workspace?.client != nil }
+    private var canCreate: Bool { !creating && workspace?.route != nil }
 
     /// The name the space gets when the field stays empty: the chosen folder's.
     private var automaticName: String? {
@@ -222,7 +222,7 @@ struct NewSpaceSheet: View {
             }
             .pickerStyle(.inline)
             Divider()
-            Button { addingHost = true } label: { Label { Text("New host…") } icon: { Image("NewHost") } }
+            Button { hostViews.prepareNewHost { addingHost = true } } label: { Label { Text("New host…") } icon: { Image("NewHost") } }
         } label: {
             row {
                 if let host = workspace?.host { TabsHostDisc(host: host, size: 28, glyph: 15) }
@@ -233,7 +233,7 @@ struct NewSpaceSheet: View {
                         if workspace?.isPlain == true {
                             // One synthetic space (Shell): New space is not for this host.
                             Text("plain SSH").font(.footnote).foregroundStyle(.tertiary)
-                        } else if workspace?.client == nil {
+                        } else if workspace?.route == nil {
                             Text("offline").font(.footnote).foregroundStyle(.tertiary)
                         }
                         if let multiplexer = host.multiplexer { MultiplexerMark(name: multiplexer) }
@@ -394,8 +394,8 @@ struct NewSpaceSheet: View {
         for tab in workspace.tabs {
             for pane in tab.panes {
                 guard var path = workspace.host.abbreviate(pane.cwd) else { continue }
-                while !path.isEmpty, path != "/", path != "~" {
-                    known.insert(path)
+                // A path already known has its parents known too (otherwise every pane's every parent would be walked).
+                while !path.isEmpty, path != "/", path != "~", known.insert(path).inserted {
                     guard let slash = path.lastIndex(of: "/") else { break }
                     path = String(path[..<slash])
                 }
@@ -439,39 +439,43 @@ struct NewTabPicker: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(model.workspaces.filter { workspace in workspace.spaces.contains(where: workspace.canAddTab(to:)) }) { workspace in
-                    Section(workspace.host.name) {
-                        ForEach(workspace.spaces.filter(workspace.canAddTab(to:))) { space in
-                            Button { choose(space) } label: {
-                                HStack(spacing: 12) {
-                                    TabsHostDisc(host: workspace.host, size: 32, glyph: 16)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(space.name).foregroundStyle(.primary)
-                                        if let cwd = workspace.host.abbreviate(space.cwd) {
-                                            Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Group {
+                    ForEach(model.workspaces.filter { workspace in workspace.spaces.contains(where: workspace.canAddTab(to:)) }) { workspace in
+                        Section(workspace.host.name) {
+                            ForEach(workspace.spaces.filter(workspace.canAddTab(to:))) { space in
+                                Button { choose(space) } label: {
+                                    HStack(spacing: 12) {
+                                        TabsHostDisc(host: workspace.host, size: 32, glyph: 16)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(space.name).foregroundStyle(.primary)
+                                            if let cwd = workspace.host.abbreviate(space.cwd) {
+                                                Text(cwd).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                            }
                                         }
                                     }
                                 }
+                                .tint(.primary)
                             }
-                            .tint(.primary)
                         }
                     }
-                }
-                Section {
-                    let destinations = quickSpace == nil ? [] : NewSpaceDestination.all(model.workspaces)
-                    Button("New space…", systemImage: "plus") { newSpace() }
-                        .foregroundStyle(Color.dispatchPink)
-                        .contextMenu {
-                            if let quickSpace { NewSpaceQuickMenu(destinations: destinations, create: quickSpace) }
-                        }
-                        .accessibilityHint(destinations.isEmpty ? "" : "Hold for a space with the defaults")
-                        .accessibilityActions {
-                            ForEach(destinations) { destination in
-                                Button(destination.spoken(host: nil)) { quickSpace?(destination) }
+                    Section {
+                        let destinations = quickSpace == nil ? [] : NewSpaceDestination.all(model.workspaces)
+                        Button("New space…", systemImage: "plus") { newSpace() }
+                            .foregroundStyle(Color.dispatchPink)
+                            .contextMenu {
+                                if let quickSpace { NewSpaceQuickMenu(destinations: destinations, create: quickSpace) }
                             }
-                        }
+                            .accessibilityHint(destinations.isEmpty ? "" : "Hold for a space with the defaults")
+                            .accessibilityActions {
+                                ForEach(destinations) { destination in
+                                    Button(destination.spoken(host: nil)) { quickSpace?(destination) }
+                                }
+                            }
+                    }
                 }
+                .schemeRows()
             }
+            .schemeForm()
             .navigationTitle("New tab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -529,7 +533,7 @@ struct NewSpaceDestination: Identifiable, Equatable {
 
     /// Every connected host's in host order, or only `host`'s.
     @MainActor static func all(_ workspaces: [MobileWorkspace], host: UUID? = nil) -> [NewSpaceDestination] {
-        workspaces.filter { $0.client != nil && (host == nil || $0.id == host) }.flatMap { workspace in
+        workspaces.filter { $0.route != nil && (host == nil || $0.id == host) }.flatMap { workspace in
             let options = NewSpaceMultiplexers(workspace)
             let shown = options.shown?.name
             let ordered = options.choices.filter { $0.name == shown } + options.choices.filter { $0.name != shown }

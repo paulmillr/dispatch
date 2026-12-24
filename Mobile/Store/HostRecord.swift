@@ -1,3 +1,4 @@
+import DispatchWire
 import Foundation
 
 /// A host the user added on this phone (M8a): where it is, who logs in and how. Saved by `HostStore`; secrets (a
@@ -48,6 +49,9 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     var files = true {
         didSet { if files, !helper { files = false } }
     }
+    /// The helper's UDP carrier, which the user turns on per host (off: the same helper features over SSH). Off by
+    /// default and for hosts saved before the switch: no host gets UDP until the user chose it for that host.
+    var udp = false
     var order: Int = 0
     /// The user disconnected the host (Disconnect in its stats, `HostSession.park`): nothing connects it, also after a
     /// relaunch, until the user's Connect.
@@ -67,7 +71,7 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     var osLabel: String?
 
     init(id: UUID = UUID(), name: String, address: String, port: Int = 22, user: String, auth: Auth,
-         multiplexer: MultiplexerPreference = .automatic, helper: Bool = true, chat: Bool = true, files: Bool = true, order: Int = 0,
+         multiplexer: MultiplexerPreference = .automatic, helper: Bool = true, chat: Bool = true, files: Bool = true, udp: Bool = false, order: Int = 0,
          lastConnected: Date? = nil, tintSeed: String? = nil, system: HostSystem? = nil, osLabel: String? = nil) {
         self.id = id
         self.name = name
@@ -79,6 +83,7 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
         self.helper = helper
         self.chat = chat && helper
         self.files = files && helper
+        self.udp = udp
         self.order = order
         self.lastConnected = lastConnected
         self.tintSeed = tintSeed ?? id.uuidString
@@ -94,17 +99,17 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     }
 
     /// The operating system line: the helper's label, else what the system names itself.
-    static func osLabel(_ identity: HelperSession.Info.Identity) -> String {
-        if let label = identity.os_label, !label.isEmpty { return label }
-        // Older helpers: os-release's PRETTY_NAME already carries a version; macOS has none to add.
-        if let name = identity.os_name, !name.isEmpty { return name }
+    static func osLabel(_ identity: Api.SshIdentity) -> String {
+        if let label = identity.osLabel, !label.isEmpty { return label }
+        // os-release's PRETTY_NAME already carries a version; macOS has none to add.
+        if let name = identity.osName, !name.isEmpty { return name }
         let system = HostSystem(os: identity.os, distribution: identity.distribution, name: nil)
-        return [system.label, identity.os_version].compactMap { $0 }.joined(separator: " ")
+        return [system.label, identity.osVersion].compactMap { $0 }.joined(separator: " ")
     }
 }
 
 extension HostRecord {
-    /// Records saved before a field existed read with its default (`helper`, `chat` and `files` on); a record without
+    /// Records saved before a field existed read with its default (`helper` and `chat` on, `files` and UDP off); a record without
     /// the helper reads with Chat and Files off whatever the file says.
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -118,7 +123,8 @@ extension HostRecord {
         multiplexer = (try? fields.decodeIfPresent(MultiplexerPreference.self, forKey: .multiplexer)) ?? .automatic
         helper = try fields.decodeIfPresent(Bool.self, forKey: .helper) ?? true
         chat = try (fields.decodeIfPresent(Bool.self, forKey: .chat) ?? true) && helper
-        files = try (fields.decodeIfPresent(Bool.self, forKey: .files) ?? true) && helper
+        files = try (fields.decodeIfPresent(Bool.self, forKey: .files) ?? false) && helper
+        udp = try fields.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         order = try fields.decodeIfPresent(Int.self, forKey: .order) ?? 0
         parked = try fields.decodeIfPresent(Bool.self, forKey: .parked) ?? false
         lastConnected = try fields.decodeIfPresent(Date.self, forKey: .lastConnected)

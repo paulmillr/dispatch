@@ -93,7 +93,7 @@ public final class ClientCore {
     case .directAnswer:
       auth?.timerFired(timer)
       drainAuth()
-    case .keepalive, .rekey:
+    case .keepalive, .rekey, .rekeyDeadline:
       transport.timerFired(timer)
     }
     pump()
@@ -401,7 +401,7 @@ public enum ClientEvent: Sendable, Equatable {
   case established
   /// A re-exchange completed with the pinned key.
   case rekeyed
-  /// Run or cancel a timer (`.keepalive`, `.rekey`, `.directAnswer`; one per kind, `schedule` replaces); its firing
+  /// Run or cancel a timer (`.keepalive`, `.rekey`, `.rekeyDeadline`, `.directAnswer`; one per kind, `schedule` replaces); its firing
   /// goes to `timerFired`.
   case timer(TimerRequest)
   /// Sign `data` with the current attempt's key and `algorithm`, then `signed` or `signingFailed`.

@@ -52,16 +52,6 @@ final class WatchSpacesViewTests: XCTestCase {
         XCTAssertNil(SpacesText.problem(host(.offline), now: now))
     }
 
-    /// Under "Unlock your iPhone" every host blocked by the lock would repeat it: they say nothing more. A host blocked
-    /// for another reason still says so.
-    func testLockedHostsDoNotRepeatTheLockedNotice() throws {
-        let locked = host(.offline, blocked: .phoneLocked, lastConnected: now)
-        XCTAssertNil(SpacesText.problem(locked, now: now, notice: .phoneLocked))
-        XCTAssertEqual(SpacesText.problem(locked, now: now)?.symbol, "lock.fill")
-        XCTAssertEqual(SpacesText.problem(host(.offline, blocked: .login), now: now, notice: .phoneLocked)?.text,
-                       "Open Dispatch on your iPhone to connect lab.")
-    }
-
     func testASecondHostOnTheSameMachineSaysWhere() {
         XCTAssertEqual(SpacesText.sameMachine("studio"), "Same machine as studio: its spaces show there.")
     }
@@ -97,8 +87,8 @@ final class WatchSpacesViewTests: XCTestCase {
     /// Line two as the phone's: the agent's status, else the program when the name is not already it.
     func testATabsLineIsItsStatusElseItsProgram() {
         let lab = WatchFixtures.lab
-        XCTAssertEqual(SpacesText.line(WatchTab(host: lab, space: "s", key: "t", name: "claude", program: "claude", status: "opus-5.5 · thinking")),
-                       "opus-5.5 · thinking")
+        XCTAssertEqual(SpacesText.line(WatchTab(host: lab, space: "s", key: "t", name: "claude", program: "claude", status: "opus 5.5 · thinking")),
+                       "opus 5.5 · thinking")
         XCTAssertEqual(SpacesText.line(WatchTab(host: lab, space: "s", key: "t", name: "train", program: "python")), "python")
         XCTAssertNil(SpacesText.line(WatchTab(host: lab, space: "s", key: "t", name: "zsh", program: "zsh")))
         XCTAssertNil(SpacesText.line(WatchTab(host: lab, space: "s", key: "t", name: "zsh", status: "")))

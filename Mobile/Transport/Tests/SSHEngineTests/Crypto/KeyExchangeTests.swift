@@ -47,11 +47,11 @@ final class KeyExchangeTests: XCTestCase {
         + Raw.string(clientValue) + Raw.string(serverValue)
       hashed += output.encodedSharedSecret.withUnsafeBytes { Array($0) }
       XCTAssertEqual(output.exchangeHash, Self.digest(algorithm.hash, hashed), "\(algorithm)")
-      // K's encoding: an mpint for ECDH and X25519, a 32-byte string for the hybrid.
+      // K's encoding: an mpint for ECDH and X25519, a digest string for hybrids.
       let k = output.encodedSharedSecret.withUnsafeBytes { Array($0) }
-      if algorithm == .mlkem768x25519 {
-        XCTAssertEqual(Array(k.prefix(4)), Raw.u32(32))
-        XCTAssertEqual(k.count, 36)
+      if [.mlkem768x25519, .mlkem768P256, .mlkem1024P384].contains(algorithm) {
+        XCTAssertEqual(Array(k.prefix(4)), Raw.u32(UInt32(algorithm.hash.digestBytes)))
+        XCTAssertEqual(k.count, 4 + algorithm.hash.digestBytes)
       } else {
         let length = Int(Raw.u32(UInt32(k.count - 4)) == Array(k.prefix(4)) ? k.count - 4 : -1)
         XCTAssertGreaterThan(length, 0, "\(algorithm)")
@@ -63,7 +63,8 @@ final class KeyExchangeTests: XCTestCase {
 
   func testClientValueSizes() throws {
     let sizes: [KeyExchangeAlgorithm: Int] = [.curve25519: 32, .curve25519LibSSH: 32, .ecdhP256: 65, .ecdhP384: 97,
-                                              .ecdhP521: 133, .mlkem768x25519: 1184 + 32]
+                                              .ecdhP521: 133, .mlkem768x25519: 1216,
+                                              .mlkem768P256: 1249, .mlkem1024P384: 1665]
     for algorithm in KeyExchangeAlgorithm.allCases {
       let value = Self.value(try KeyExchangeMethods.make(algorithm, random: SeededRandom(seed: 1)).makeInit())
       XCTAssertEqual(value.count, sizes[algorithm], "\(algorithm)")
@@ -138,6 +139,54 @@ final class KeyExchangeTests: XCTestCase {
       try refuse(algorithm, good + [0], invalid)
     }
   }
+
+  func testNISTHybridsHandleCompressedPointsAndRejectMalformedReplies() throws {
+    let invalid = SSHError.protocolViolation(.keyExchange(.invalidServerValue))
+    for (algorithm, count, width) in [(KeyExchangeAlgorithm.mlkem768P256, 1088, 32), (.mlkem1024P384, 1568, 48)] {
+      let method = KeyExchangeMethods.make(algorithm, random: SeededRandom(seed: 55))
+      let value = Self.value(try method.makeInit())
+      let (reply, expected) = try ScriptedServer.serverSide(algorithm, clientValue: value, random: SeededRandom(seed: 34))
+      XCTAssertEqual(reply.count, count + 1 + width * 2)
+      let prefix: UInt8 = 2 | (try XCTUnwrap(reply.last) & 1)
+      let compressed = Array(reply.prefix(count)) + [prefix] + Array(reply[(count + 1)...(count + width)])
+      let output = try method.receiveReply(Self.reply(compressed), transcript: Self.transcript)
+      XCTAssertTrue(ConstantTime.equal(output.encodedSharedSecret, expected))
+      try refuse(algorithm, Array(reply.dropLast()), invalid)
+      try refuse(algorithm, reply + [0], invalid)
+      try refuse(algorithm, Array(reply.prefix(count)) + [4] + Array(repeating: 0, count: width * 2), invalid)
+      try refuse(algorithm, [], invalid)
+    }
+  }
+
+  #if os(macOS)
+  // Portable OpenSSH does not have the P-384 hybrid. Independently encapsulate using OpenSSL
+  // and derive the NIST secret with OpenSSL's ECDH, using the client's actual public values.
+  func testP384HybridAgainstOpenSSL() throws {
+    guard let openssl = ProcessInfo.processInfo.environment["SSHENGINE_OPENSSL"] else {
+      throw XCTSkip("Set SSHENGINE_OPENSSL to an OpenSSL 3.5+ executable")
+    }
+    let tool = try KeyTool()
+    defer { tool.remove() }
+    let method = KeyExchangeMethods.make(.mlkem1024P384, random: SeededRandom(seed: 8))
+    let value = Self.value(try method.makeInit())
+    let kemOID = TestDER.oid([0x60, 0x86, 0x48, 1, 0x65, 3, 4, 4, 3])
+    let kem = TestDER.sequence(TestDER.sequence(kemOID), TestDER.bitString(Array(value.prefix(1568))))
+    let curveOID = TestDER.oid([0x2b, 0x81, 4, 0, 0x22])
+    let ec = TestDER.sequence(TestDER.sequence(TestDER.oid(TestDER.ecPublicKey), curveOID),
+                              TestDER.bitString(Array(value.suffix(97))))
+    try tool.write("kem", bytes: kem)
+    try tool.write("ec", bytes: ec)
+    try tool.run(openssl, ["pkeyutl", "-encap", "-pubin", "-inkey", "kem", "-out", "ct", "-secret", "pq"])
+    try tool.run(openssl, ["genpkey", "-algorithm", "EC", "-pkeyopt", "group:P-384", "-out", "key"])
+    try tool.run(openssl, ["pkey", "-in", "key", "-pubout", "-outform", "DER", "-out", "pub"])
+    try tool.run(openssl, ["pkeyutl", "-derive", "-inkey", "key", "-peerkey", "ec", "-out", "cl"])
+    let reply = try tool.bytes("ct") + tool.bytes("pub").suffix(97)
+    let secret = try tool.bytes("pq") + tool.bytes("cl")
+    XCTAssertEqual(secret.count, 32 + 48)
+    let output = try method.receiveReply(Self.reply(Array(reply)), transcript: Self.transcript)
+    XCTAssertEqual(output.encodedSharedSecret.withUnsafeBytes { Array($0) }, Raw.string(Array(SHA384.hash(data: secret))))
+  }
+  #endif
 
   func testMLKEMHybridRefusals() throws {
     let invalid = SSHError.protocolViolation(.keyExchange(.invalidServerValue))

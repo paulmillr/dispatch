@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -12,9 +13,7 @@ enum SurpriseScheme {
 
     /// Every scheme name in use, the user's and the bundled ones.
     static func takenNames() -> Set<String> {
-        let bundled = (try? FileManager.default.contentsOfDirectory(
-            atPath: System.resources.appendingPathComponent("ghostty/themes").path)) ?? []
-        return Set(bundled).union(CustomThemes.list().map(\.name))
+        BundledThemes.names.union(CustomThemes.list().map(\.name))
     }
 
     /// A new random scheme on the `light` side for `vision`, saved in place of that side's last surprise (the other
@@ -382,9 +381,7 @@ struct ColorSchemeGallery: View {
 
     /// Saves under a free name unless the theme keeps its own; the name used.
     static func save(_ theme: ImportPlan.Theme) throws -> String {
-        let bundled = Set((try? FileManager.default.contentsOfDirectory(
-            atPath: System.resources.appendingPathComponent("ghostty/themes").path)) ?? [])
-        let name = theme.keepsName ? CustomThemes.sanitized(theme.name) : CustomThemes.uniqueName(theme.name, taken: bundled)
+        let name = theme.keepsName ? CustomThemes.sanitized(theme.name) : CustomThemes.uniqueName(theme.name, taken: BundledThemes.names)
         do { try CustomThemes.save(theme.theme, named: name) } catch {
             throw SaveError(description: "Could not save “\(name)”: \(error.localizedDescription)")
         }

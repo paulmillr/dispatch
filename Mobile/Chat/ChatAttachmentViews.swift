@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
@@ -120,7 +121,7 @@ struct ChatAttachmentTile: View {
     var read: (@MainActor (String) async throws -> Data?)?
     let side: CGFloat
     var corner: CGFloat = 16
-    private var thumbnails: MobileAttachmentThumbnails { .shared }
+    private var thumbnails: ChatAttachmentThumbnails { .shared }
 
     var body: some View {
         let image = thumbnails.image(attachment, host: host, read: read)
@@ -309,7 +310,7 @@ struct MobileAttachmentPreview: View {
     /// What shows until the full image arrives, or instead of it.
     private var thumbnail: UIImage? {
         attachment.thumbnail.flatMap(UIImage.init(data:))
-            ?? MobileAttachmentThumbnails.shared.image(attachment, host: host, read: nil)
+            ?? ChatAttachmentThumbnails.shared.image(attachment, host: host, read: nil)
     }
 
     var body: some View {
@@ -365,7 +366,7 @@ struct MobileAttachmentPreview: View {
                 guard let data = try await read(path) else { missing = Self.unreachable; return }
                 let image = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingForDisplay() }.value
                 if let image { full = image } else { missing = Self.gone }
-            } catch let failure as HelperFailure where MobileAttachmentThumbnails.permanent.contains(failure.code) {
+            } catch let failure as HelperFailure where ChatAttachmentThumbnails.permanent.contains(failure.code) {
                 missing = Self.gone
             } catch {
                 missing = Self.unreachable

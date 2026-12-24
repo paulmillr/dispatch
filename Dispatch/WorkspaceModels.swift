@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 
 struct TerminalTab: Identifiable, Equatable, Codable {
@@ -53,64 +54,20 @@ struct TerminalTab: Identifiable, Equatable, Codable {
         return name.isEmpty ? nil : name
     }
 
-    /// What a multiplexer names an agent Dispatch's typed launcher started (`claude` in a Dispatch shell on an SSH
-    /// host runs `dispatch-helper launch claude`; tmux's automatic rename, and the helper's own terminals by its
-    /// path, name it after that program): it says nothing about the tab. The Mac and the phone show the agent's.
-    static let launcher = "dispatch-helper"
-
-    /// A name as shown: the agent's in place of the launcher's.
-    static func shown(_ name: String, agent: String?) -> String {
-        guard let agent, isLauncher(name) else { return name }
-        return agent
-    }
-
-    /// Whether a name is the launcher's (its path's last part, as a helper terminal's title has it).
-    static func isLauncher(_ name: String) -> Bool {
-        (name.trimmingCharacters(in: .whitespaces) as NSString).lastPathComponent == launcher
-    }
-
-    /// Whether a window's name is the user's: renamed, but not to its agent's own name (`agent`), which a launch from
-    /// the phone gives its new window (`launch.names`: tmux's `new-window -n claude`, herdr's `tab.rename`) and which
-    /// tmux and herdr report as a rename like any other. Such a tab still follows its conversation's title.
-    static func named(_ name: String, renamed: Bool, agent: String?) -> Bool {
-        renamed && name != agent
-    }
-
-    /// A numbered tab's name from its focused pane, on the Mac and the phone alike: the pane's own title (the agent's
-    /// in place of the launcher's) unless it names the folder (a shell at its prompt) or only repeats the tab's name;
-    /// else the folder; else the tab's name.
+    /// Shared automatic tab-naming rules (`TabNaming`), forwarded here for Mac callers and tests.
+    static var launcher: String { TabNaming.launcher }
+    static func shown(_ name: String, agent: String?) -> String { TabNaming.shown(name, agent: agent) }
+    static func isLauncher(_ name: String) -> Bool { TabNaming.isLauncher(name) }
+    static func named(_ name: String, renamed: Bool, agent: String?) -> Bool { TabNaming.named(name, renamed: renamed, agent: agent) }
     static func paneLabel(_ title: String, folder: String?, directory: String, tab name: String, agent: String?) -> String {
-        let title = shown(title.trimmingCharacters(in: .whitespaces), agent: agent)
-        if !title.isEmpty, title != name, !titleNamesDirectory(title, directory) { return title }
-        return folder ?? (title.isEmpty ? name : title)
+        TabNaming.paneLabel(title, folder: folder, directory: directory, tab: name, agent: agent)
     }
-
-    /// The agent the names around a bound process give (its executable, its pane's title, its window's): claude, codex
-    /// or pi, else "agent". The topology says an agent runs, not which; Chat's binding names it exactly.
-    static func agent(named names: [String?]) -> String {
-        for name in names.compactMap({ $0?.lowercased() }) {
-            if name.contains("claude") { return "claude" }
-            if name.contains("codex") { return "codex" }
-            if name == "pi" || name.hasPrefix("pi ") || name.hasPrefix("pi-") { return "pi" }
-        }
-        return "agent"
-    }
-
-    static func conversationLabel(_ title: String?) -> String? {
-        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
-        return title
-    }
+    static func agent(named names: [String?]) -> String { TabNaming.agent(named: names) }
+    static func conversationLabel(_ title: String?) -> String? { TabNaming.conversationLabel(title) }
 
     private var directoryName: String { folder ?? title }
 
-    /// Shell integration titles an idle prompt with its folder (`~/src/app`, `…/src/app`,
-    /// bash's `\w`) and a running command with its command line.
-    static func titleNamesDirectory(_ title: String, _ directory: String) -> Bool {
-        let title = title.trimmingCharacters(in: .whitespaces)
-        guard let first = title.first, "~/…".contains(first) else { return false }
-        if title == "~" || title == "/" { return true }
-        return (title as NSString).lastPathComponent == (directory as NSString).lastPathComponent
-    }
+    static func titleNamesDirectory(_ title: String, _ directory: String) -> Bool { TabNaming.titleNamesDirectory(title, directory) }
 }
 
 /// Closing a selected tab follows visible order, independent of backend history.
@@ -527,12 +484,17 @@ struct PaneArrangement: Equatable, Codable {
               let t = panes[p].tabs.firstIndex(where: { $0.id == id }) else { return nil }
         let tab = panes[p].removeTab(at: t)
         if panes[p].tabs.isEmpty {
+            let order = layout.paneIDs
             let pane = panes.remove(at: p).id
             if let next = layout.removing(pane) {
                 layout = next
                 preset = nil
                 splitFractions = splitFractions.filter { next.splitIDs.contains($0.key) }
-                if focusedPane == pane { focusedPane = next.paneIDs[0] }
+                // The pane beside it in pane order (⌥⌘[ ]'s), next or else previous, as a closed tab's neighbor.
+                if focusedPane == pane {
+                    focusedPane = TabSelection.replacement(for: pane, in: order).flatMap { next.paneIDs.contains($0) ? $0 : nil }
+                        ?? next.paneIDs[0]
+                }
             }
         }
         return tab
@@ -549,16 +511,22 @@ struct Space: Identifiable, Equatable, Codable {
             // `dispatch-helper launch claude`, kept as the space's stored name) says nothing: its first pane's folder,
             // as the helper names a space whose stored name is all it has.
             if TerminalTab.isLauncher(storedName), let folder = tabs.first?.folder { return folder }
-            guard usesDirectoryName, let directory = tabs.first?.directory,
-                  directory.hasPrefix("/") else { return storedName }
-            if directory == "/" { return "/" }
-            // A remote directory is display data. File URLs without a directory
-            // hint probe the Mac filesystem and can block on /home automounts.
-            let basename = (directory as NSString).lastPathComponent
-            return basename.isEmpty ? storedName : basename
+            guard usesDirectoryName, let directory = tabs.first?.directory else { return storedName }
+            return Self.directoryName(directory) ?? storedName
         }
         set { storedName = newValue; usesDirectoryName = false }
     }
+    /// A remote directory is display data: do not resolve a file URL against the Mac filesystem.
+    static func directoryName(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        if path == "/" { return "/" }
+        let basename = (path as NSString).lastPathComponent
+        return basename.isEmpty ? nil : basename
+    }
+
+    /// Keeps the name its first tab's folder gives it when that folder is retired (ssh typed in the tab), as 0.1.9's
+    /// space kept it; a folder the tab reports later names it again.
+    mutating func keepFolderName() { if usesDirectoryName { storedName = name } }
     var hostID: HostID = .local
     var splitRatios: [UUID: Double] = [:]
     var backend: UInt64?
@@ -578,7 +546,7 @@ struct Space: Identifiable, Equatable, Codable {
     var arrangement: PaneArrangement {
         get {
             if !containers.isEmpty {
-                return presentation?.arrangement(windows: Dictionary(uniqueKeysWithValues: containers.map { ($0.id, $0.arrangement) }), selected: selectedContainer)
+                return presentation?.arrangement(windows: Dictionary(containers.map { ($0.id, $0.arrangement) }, uniquingKeysWith: { first, _ in first }), selected: selectedContainer)
                     ?? containers.first(where: { $0.id == selectedContainer })?.arrangement ?? containers[0].arrangement
             }
             return local

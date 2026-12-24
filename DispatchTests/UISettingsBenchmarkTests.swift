@@ -5,12 +5,12 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class UISettingsBenchmarkTests: XCTestCase {
+final class UISettingsBenchmarkTests: RecordedCase {
     /// Run this class alone in a fresh test process to retain the cold-open sample.
     func testRepeatedSettingsLifecycle() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let root = URL(fileURLWithPath: "/tmp/ui-settings-lifecycle-\(System.uuid())")
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let store = SettingsStore(file: root.appendingPathComponent("settings.json"))
         let workspace = Workspace()
         var reports: [[String: Double]] = []

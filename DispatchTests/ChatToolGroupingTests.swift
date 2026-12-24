@@ -1,10 +1,11 @@
 import AppKit
+import DispatchCore
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ChatToolGroupingTests: XCTestCase {
+final class ChatToolGroupingTests: RecordedCase {
     private func tool(_ id: String) -> ChatItem {
         ChatItem(id: id, kind: .tool, text: "{\"cmd\":\"echo \(id)\"}", title: "exec_command", output: "Output for " + id, completed: true, exitCode: 0)
     }
@@ -174,7 +175,7 @@ final class ChatToolGroupingTests: XCTestCase {
     /// cut "Search" to "Sear…" in San Francisco.
     func testStepTitleColumnFitsTheCommonNames() {
         AppFont.register()
-        for choice in ChatFont.allCases {
+        for choice in ChatFontChoice.allCases {
             for size in [11.0, 14, 20] {
                 var preferences = Preferences()
                 preferences.chatFont = choice; preferences.fontSize = size
@@ -355,7 +356,7 @@ final class ChatToolGroupingTests: XCTestCase {
         })]
         let baseline = await ToolPresentationCache.shared.builds
         let window = makeWindow()
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         mount(session, in: window)
         try await Task.sleep(for: .milliseconds(300))
         let builds = await ToolPresentationCache.shared.builds - baseline
@@ -378,7 +379,7 @@ final class ChatToolGroupingTests: XCTestCase {
         let groupID = session.transcriptRows[0].id
         let childID = session.transcriptRows[0].group!.children[0].id
         let window = makeWindow()
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         mount(session, in: window)
         try await Task.sleep(for: .milliseconds(300))
         func capture(_ name: String) async throws -> String {
@@ -430,7 +431,7 @@ final class ChatToolGroupingTests: XCTestCase {
         session.insert(tool("two"), turnID: "turn", at: date.addingTimeInterval(2))
         let group = try XCTUnwrap(session.transcriptRows.first?.group)
         let window = makeWindow()
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: ChatCoordinator(enabled: false), focused: false, floatingSwitch: false)
             .environment(\.locale, Locale(identifier: "en_GB")))
         window.makeKeyAndOrderFront(nil)
@@ -616,11 +617,15 @@ extension ChatToolGroupingTests {
             return (view, try XCTUnwrap(view.menu(for: event)))
         }
         let (_, prompt) = try await menu("Hello")
-        XCTAssertEqual(prompt.items.prefix(3).map(\.title), ["Copy Message", "Info", ""], "Your own message has no Reply")
-        let (_, reply) = try await menu("Done.")
-        XCTAssertEqual(reply.items.prefix(4).map(\.title), ["Copy Message", "Reply", "Info", ""])
-        XCTAssertTrue(reply.items[3].isSeparatorItem)
-        XCTAssertTrue(reply.items.dropFirst(4).contains { !$0.isSeparatorItem }, "The text's own items stay below")
+        XCTAssertEqual(prompt.items.map(\.title), ["Copy Message", "Info", "", "Cut", "Copy", "Paste"], "Your own message has no Reply, nor Extend Message")
+        let (replyView, reply) = try await menu("Done.")
+        // Only the message's actions and the selection's edit items: none of the text view's own (Look Up, Services…).
+        XCTAssertEqual(reply.items.map(\.title), ["Copy Message", "Reply", "Info", "Extend Message", "", "Cut", "Copy", "Paste"])
+        XCTAssertTrue(reply.items[4].isSeparatorItem)
+        replyView.selectAll(nil)
+        let validation = try XCTUnwrap(replyView as NSMenuItemValidation?)
+        XCTAssertEqual(reply.items.suffix(3).map { validation.validateMenuItem($0) }, [false, true, false],
+                       "Copy takes the selection; read-only text has nothing to cut or paste into")
         reply.performActionForItem(at: 1)
         XCTAssertEqual(session.draft, "> Done.\n\n")
         reply.performActionForItem(at: 2)
@@ -633,6 +638,77 @@ extension ChatToolGroupingTests {
             XCTAssertFalse(PresentationTestSupport.accessibilityFrames(part, in: try XCTUnwrap(popover)).isEmpty, part)
         }
         popover?.close()
+    }
+
+    /// Extend Message (a message's right-click item): the message takes the chat's whole width instead of the 80-character
+    /// reading column, for a table wider than it; Collapse Message, the item then, puts it back.
+    func testFullWidthWidensAMessageToTheChatAndBack() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Messages are native text views from macOS 26") }
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let long = (1...40).map { "Column \($0) holds a long value." }.joined(separator: " ")
+        let session = ChatSession(id: System.uuid())
+        session.sessionID = "full-width"; session.atBottom = false
+        session.mergeHistorical([HelperChat.Record(id: "prompt", turn: "turn", kind: "user", text: "Show the table", title: "", output: "",
+                                                   blocks: [], completed: true, exit_code: nil, patch: nil, time_ms: 1_750_000_000_000,
+                                                   documents: [], tool: nil, inline_reasoning: false),
+                                 HelperChat.Record(id: "wide", turn: "turn", kind: "assistant", text: long, title: "", output: "",
+                                                   blocks: [], completed: true, exit_code: nil, patch: nil, time_ms: 1_750_000_060_000,
+                                                   documents: [], tool: nil, inline_reasoning: false)]
+            .compactMap { $0.display(at: Date(timeIntervalSince1970: 0)) })
+        let window = makeWindow()
+        defer { window.close(); window.contentView = nil }
+        mount(session, in: window)
+        var found: NSTextView?
+        try await TestSupport.eventually(diagnostic: "No text view for the long reply") {
+            found = PresentationTestSupport.views(of: NSTextView.self, in: try XCTUnwrap(window.contentView)).first { $0.string == long }
+            return found != nil
+        }
+        let view = try XCTUnwrap(found)
+        func menu() throws -> NSMenu {
+            let point = view.convert(NSPoint(x: 4, y: 4), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                         clickCount: 1, pressure: 1))
+            return try XCTUnwrap(view.menu(for: event))
+        }
+        let column = view.bounds.width
+        let on = try menu()
+        let item = try XCTUnwrap(on.items.first { $0.title == "Extend Message" })
+        XCTAssertFalse(on.items.contains { $0.title == "Collapse Message" })
+        on.performActionForItem(at: try XCTUnwrap(on.items.firstIndex(of: item)))
+        // The border moves first: the text keeps the column (no re-wrap on every frame) until it has arrived.
+        XCTAssertFalse(session.fullWidthWidening.isEmpty, "Widening: the content waits for the border")
+        try await Task.sleep(for: .milliseconds(60))
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.bounds.width, column, accuracy: 1, "The text does not re-wrap while the border moves")
+        _ = try await PresentationTestSupport.capture(window, named: "full-width-moving", in: "chat-validation")
+        try await TestSupport.eventually(diagnostic: "width \(view.bounds.width), column \(column)") {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return session.fullWidthWidening.isEmpty && view.bounds.width > column + 100
+        }
+        XCTAssertTrue(session.fullWidth.contains(where: { $0 != "" }))
+        let wide = view.bounds.width
+        _ = try await PresentationTestSupport.capture(window, named: "full-width-on", in: "chat-validation")
+        let off = try menu()
+        let checked = try XCTUnwrap(off.items.first { $0.title == "Collapse Message" }, "Extended, the item collapses it")
+        XCTAssertFalse(off.items.contains { $0.title == "Extend Message" })
+        off.performActionForItem(at: try XCTUnwrap(off.items.firstIndex(of: checked)))
+        // Narrowing: the text re-wraps to the column at once, inside the border moving in.
+        try await Task.sleep(for: .milliseconds(30))
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.bounds.width, column, accuracy: 1, "The text narrows before the border does")
+        XCTAssertTrue(session.fullWidth.isEmpty)
+        // With animations off (as under Reduce Motion) it widens at once, no phase.
+        let animations = MotionStore.shared.animations
+        MotionStore.shared.animations = false
+        defer { MotionStore.shared.animations = animations }
+        let again = try menu()
+        again.performActionForItem(at: try XCTUnwrap(again.items.firstIndex { $0.title == "Extend Message" }))
+        XCTAssertTrue(session.fullWidthWidening.isEmpty)
+        try await TestSupport.eventually(diagnostic: "width \(view.bounds.width), wide \(wide)") {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return abs(view.bounds.width - wide) < 1
+        }
     }
 
     /// Info as the iPhone's M1 lays it out: who and when with the actions, the message raw, how the turn went, the
@@ -665,7 +741,7 @@ extension ChatToolGroupingTests {
         try await Task.sleep(for: .milliseconds(300))
         let snapshot = try await PresentationTestSupport.capture(window, named: "message-details", in: "chat-formatting-validation")
         let text = try snapshot.text()
-        for expected in ["Codex", "Copy", "Reply", "Show in Terminal", "**event ID**", "Finished", "Model", "gpt-5.5", "high",
+        for expected in ["Codex", "Copy", "Reply", "Show in Terminal", "**event ID**", "Finished", "Model", "gpt 5.5", "high",
                          "STEPS 2", "Record"] {
             XCTAssertTrue(text.contains(expected), "\(expected) in \(text)")
         }

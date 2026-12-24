@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import XCTest
@@ -5,7 +6,7 @@ import XCTest
 
 /// The preview's decisions without a window: what each file is, how it is read, what is typed into the terminal.
 @MainActor
-final class FilePreviewTests: XCTestCase {
+final class FilePreviewTests: RecordedCase {
     private let home = "/Users/ivan"
     private var base: String { home + "/src/api" }
     private let now = Date(timeIntervalSince1970: 1_760_700_000)
@@ -555,20 +556,32 @@ final class FilePreviewTests: XCTestCase {
             ("/home/ivan/nightly/$(rm -rf ~)`x`;*", "cd '/home/ivan/nightly/$(rm -rf ~)`x`;*'"),
         ]
         for (path, command) in cases {
-            XCTAssertEqual(FilesTerminalCommand.command(changingTo: path), command, path)
+            XCTAssertEqual(FilesTerminalCommand.command(changingTo: path, shell: "-zsh"), command, path)
         }
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/a\nrm -rf ~"), "A newline would run the rest")
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{1B}[201~x"), "A paste strips escape bytes")
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{9B}x"))
-        XCTAssertNil(FilesTerminalCommand.command(changingTo: ""))
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/a\nrm -rf ~", shell: "zsh"), "A newline would run the rest")
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{1B}[201~x", shell: "zsh"), "A paste strips escape bytes")
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "/tmp/\u{9B}x", shell: "zsh"))
+        XCTAssertNil(FilesTerminalCommand.command(changingTo: "", shell: "zsh"))
+    }
+
+    /// The Mac's cd Here: POSIX quoting goes only into a POSIX shell. In fish `x\'; echo INJECTED; '` closes its
+    /// quotes early and the rest runs; such a name is refused for any shell but sh, bash, zsh, dash and ksh.
+    func testChangeDirectoryQuotesOnlyForPOSIXShells() {
+        let crafted = #"/tmp/x\'; echo INJECTED; '"#
+        XCTAssertEqual(FilesTerminalCommand.command(changingTo: crafted, shell: "bash"), #"cd '/tmp/x\'\''; echo INJECTED; '\'''"#)
+        for shell in ["fish", "nu", "pwsh", nil] as [String?] {
+            XCTAssertNil(FilesTerminalCommand.command(changingTo: crafted, shell: shell), shell ?? "unknown")
+            XCTAssertEqual(FilesTerminalCommand.refusal(path: crafted, shell: shell, hasTerminal: true, busy: false), .unquotable)
+            XCTAssertEqual(FilesTerminalCommand.command(changingTo: "/Users/ivan/My Projects", shell: shell), "cd '/Users/ivan/My Projects'")
+        }
     }
 
     func testChangeDirectoryTypesOnlyAtAPrompt() {
         let path = "/Users/ivan/src/api"
-        XCTAssertNil(FilesTerminalCommand.refusal(path: path, hasTerminal: true, busy: false))
-        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, hasTerminal: true, busy: true), .busy)
-        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, hasTerminal: false, busy: true), .noTerminal)
-        XCTAssertEqual(FilesTerminalCommand.refusal(path: "/tmp/a\nb", hasTerminal: true, busy: false), .unsafePath)
+        XCTAssertNil(FilesTerminalCommand.refusal(path: path, shell: "zsh", hasTerminal: true, busy: false))
+        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, shell: "zsh", hasTerminal: true, busy: true), .busy)
+        XCTAssertEqual(FilesTerminalCommand.refusal(path: path, shell: "zsh", hasTerminal: false, busy: true), .noTerminal)
+        XCTAssertEqual(FilesTerminalCommand.refusal(path: "/tmp/a\nb", shell: "zsh", hasTerminal: true, busy: false), .unsafePath)
         XCTAssertEqual(FilesTerminalCommand.Refusal.busy.message, "The terminal is busy")
     }
 
@@ -603,11 +616,19 @@ final class FilePreviewTests: XCTestCase {
     static func png(width: Int, height: Int) throws -> Data {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        for x in 0..<width {
-            for y in 0..<height {
-                bitmap.setColor(NSColor(srgbRed: CGFloat(x) / CGFloat(max(1, width - 1)), green: 0.4,
-                                        blue: CGFloat(y) / CGFloat(max(1, height - 1)), alpha: 1), atX: x, y: y)
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: width * 4, bitsPerPixel: 32))
+        let pixels = try XCTUnwrap(bitmap.bitmapData)
+        let maxX = max(1, width - 1), maxY = max(1, height - 1)
+        let stride = bitmap.bytesPerRow
+        for y in 0..<height {
+            let blue = UInt8((y * 255) / maxY)
+            let row = y * stride
+            for x in 0..<width {
+                let offset = row + x * 4
+                pixels[offset] = UInt8((x * 255) / maxX)
+                pixels[offset + 1] = 102
+                pixels[offset + 2] = blue
+                pixels[offset + 3] = 255
             }
         }
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -683,13 +704,10 @@ final class ScriptedFilesSource: FilesSource, @unchecked Sendable {
         try await base.pack(transfer: transfer, base: path, paths: paths)
     }
     func dropArchive(transfer: String) async throws { try await base.dropArchive(transfer: transfer) }
-    func openUnpack(transfer: String, target: String, policy: ConflictPolicy, names: [String], parent: FileIdentity,
-                    replacements: [String: FileIdentity]) async throws -> UnpackTransfer {
-        try await base.openUnpack(transfer: transfer, target: target, policy: policy, names: names,
-                                  parent: parent, replacements: replacements)
-    }
-    func git(_ path: String, args: [String], limit: UInt64) async throws -> GitOutput {
-        try await base.git(path, args: args, limit: limit)
+    func openUnpack(transfer: String, target: String, policy: ConflictPolicy, names: [String], packed: PackedArchive, parent: FileIdentity,
+                    replacements: [String: FileIdentity], stripExecutable: Bool) async throws -> UnpackTransfer {
+        try await base.openUnpack(transfer: transfer, target: target, policy: policy, names: names, packed: packed,
+                                  parent: parent, replacements: replacements, stripExecutable: stripExecutable)
     }
     func writeUnpack(transfer: String, data: Data) async throws -> UInt64 {
         try await base.writeUnpack(transfer: transfer, data: data)
@@ -697,6 +715,9 @@ final class ScriptedFilesSource: FilesSource, @unchecked Sendable {
     func closeUnpack(transfer: String, commit: Bool) async throws -> UnpackResult {
         try await base.closeUnpack(transfer: transfer, commit: commit)
     }
+    func createDirectory(_ path: String) async throws { try await base.createDirectory(path) }
+    func moveItem(_ path: String, to target: String) async throws { try await base.moveItem(path, to: target) }
+    func removeItem(_ path: String) async throws { try await base.removeItem(path) }
 }
 
 extension FilePreviewTests {

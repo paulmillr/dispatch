@@ -1,4 +1,5 @@
 #if DEBUG
+import DispatchCore
 import Foundation
 
 /// Debug builds only: the M5d and M5e mockups' content, for previews, rendering tests and screenshots. The changes are

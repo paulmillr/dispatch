@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -59,7 +60,7 @@ struct FittingPopoverContent<Content: View>: View {
 }
 
 /// Whether the view's window is on screen. A closed SwiftUI popover keeps its content in a hidden window, and with it
-/// the content's `.task`s: a subscription a popover's view holds (2 s stats, 2 s latency) must also end when this
+/// the content's `.task`s: a subscription a popover's view holds (2 s stats) must also end when this
 /// turns false, or it outlives the popover for as long as its anchor (a sidebar host row) stays.
 struct WindowShownReader: NSViewRepresentable {
     let changed: @MainActor (Bool) -> Void
@@ -132,25 +133,20 @@ struct HostStatsView: View {
         // Materialize once per update. Each label and chart then reads the same
         // snapshot without repeatedly copying an hour of history.
         HostStatsPresentation(host: host, sample: store.snapshot(source), source: source, accounts: accounts,
-            accountLabels: Dictionary(uniqueKeysWithValues: accounts.map { key in
-                let scope = store.remote.series[key]!.scope
-                return (key, "\(scope.account) · \(scope.destination)")
-            }), selected: $selected, showsIdentity: showsIdentity)
+            accountLabels: Dictionary(accounts.compactMap { key in
+                store.remote.series[key].map { (key, "\($0.scope.account) · \($0.scope.destination)") }
+            }, uniquingKeysWith: { first, _ in first }), selected: $selected, showsIdentity: showsIdentity)
         .onChange(of: source, initial: true) { _, source in sourceChanged?(source) }
         .background(WindowShownReader { onScreen = $0 })
         .task(id: Sampling(source: source, onScreen: onScreen)) {
             // Keep the chosen account after its terminal disconnects. A new
             // account is selected only by the user, never as failover.
             if case .ssh(let key) = source { selected = key }
-            // Samples every 1 or 2 s only while on screen: a closed popover's view lives on hidden.
+            // Samples every 2 s only while on screen: a closed popover's view lives on hidden.
             guard samplesAutomatically, onScreen, let subscription = store.subscribe(source, preferred: preferred) else { return }
-            let latencyKey: SSHStatisticsStore.Key? = if showsIdentity, case .ssh(let key) = source { key } else { nil }
-            let latencyToken = latencyKey.flatMap { store.remote.subscribeLatency($0, preferred: preferred) }
-            defer {
-                store.unsubscribe(subscription)
-                if let latencyKey, let latencyToken { store.remote.unsubscribeLatency(latencyToken, from: latencyKey) }
-            }
-            do { while !Task.isCancelled { try await Task.sleep(for: .seconds(3600)) } } catch {}
+            defer { store.unsubscribe(subscription) }
+            // The host records its last 15 minutes itself, a point every 15 s: read as the view opens and on.
+            do { while !Task.isCancelled { await store.readHistory(source); try await Task.sleep(for: .seconds(15)) } } catch {}
         }
     }
 }
@@ -178,10 +174,11 @@ private struct HostStatsPresentation: View {
     let accountLabels: [SSHStatisticsStore.Key: String]
     @Binding var selected: SSHStatisticsStore.Key?
     let showsIdentity: Bool
-    private enum Metric { case cpu, memory }
+    private typealias Metric = HostStatisticsSnapshot.Metric
     @State private var selectedMetric: Metric?
     @State private var hoveredMetric: Metric?
     private var memorySelected: Bool { selectedMetric == .memory }
+    private var shownMetric: Metric { selectedMetric ?? .cpu }
     private let accent = Color(red: 126/255, green: 166/255, blue: 201/255)
     var body: some View {
         Group {
@@ -245,14 +242,15 @@ private struct HostStatsPresentation: View {
                     .foregroundStyle(Chrome.accent).accessibilityIdentifier("stats-engine-room")
             }
             HStack(alignment: .top, spacing: 12) {
-                metricButton(memory: false, title: "cpu", value: sample.cpu,
+                metricButton(.cpu, title: "cpu", value: sample.cpu,
                     detail: sample.load?.first.map { String(format: "%.2f load", $0) } ?? "load unavailable")
-                metricButton(memory: true, title: "memory", value: sample.memoryPercent,
+                metricButton(.memory, title: "memory", value: sample.memoryPercent,
                     detail: "\(gib(sample.memoryUsed)) / \(gib(sample.memoryTotal)) GB")
-                HostMetricSummary(title: "disk", value: sample.diskPercent,
+                metricButton(.disk, title: "disk", value: sample.diskPercent,
                     detail: "\(gib(sample.diskFree)) GB free", warning: (sample.diskPercent ?? 0) > 80)
             }
-            if selectedMetric != nil {
+            // No process list by disk: only its history.
+            if let selectedMetric, selectedMetric != .disk {
                 topProcesses
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -326,14 +324,18 @@ private struct HostStatsPresentation: View {
         }
     }
 
-    private func metricButton(memory: Bool, title: String, value: Double?, detail: String) -> some View {
-        let metric: Metric = memory ? .memory : .cpu
+    private func metricButton(_ metric: Metric, title: String, value: Double?, detail: String, warning: Bool = false) -> some View {
+        let (name, order) = switch metric {
+        case .cpu: ("CPU", "Show the top processes by CPU and CPU's 15-minute history")
+        case .memory: ("memory", "Show the top processes by memory and memory's 15-minute history")
+        case .disk: ("disk", "Show disk use's 15-minute history")
+        }
         return Button {
             withAnimation(InterfaceMotion.animation(reduce: reduceMotion)) {
                 selectedMetric = selectedMetric == metric ? nil : metric
             }
         } label: {
-            HostMetricSummary(title: title, value: value, detail: detail,
+            HostMetricSummary(title: title, value: value, detail: detail, warning: warning,
                               selectionColor: selectedMetric == metric ? accent : nil)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -343,17 +345,15 @@ private struct HostStatsPresentation: View {
             .onHover { inside in
                 if inside { hoveredMetric = metric } else if hoveredMetric == metric { hoveredMetric = nil }
             }
-            .help(selectedMetric == metric ? "Hide the top processes and history"
-                  : memory ? "Show the top processes by memory and memory's 15-minute history"
-                  : "Show the top processes by CPU and CPU's 15-minute history")
-            .accessibilityLabel(memory ? "Show memory processes and history" : "Show CPU processes and history")
-            .accessibilityIdentifier(memory ? "stats-select-memory" : "stats-select-cpu")
+            .help(selectedMetric != metric ? order : metric == .disk ? "Show CPU's 15-minute history again" : "Hide the top processes and history")
+            .accessibilityLabel(metric == .disk ? "Show disk history" : "Show \(name) processes and history")
+            .accessibilityIdentifier("stats-select-\(name.lowercased())")
             .accessibilityAddTraits(selectedMetric == metric ? .isSelected : [])
     }
 
     private var metricHistory: some View {
         TimelineView(.periodic(from: .distantPast, by: 2)) { timeline in
-            let bars = sample.historyBars(memory: memorySelected, at: timeline.date)
+            let bars = sample.historyBars(shownMetric, at: timeline.date)
             VStack(alignment: .leading, spacing: 5) {
                 StatsFieldName("15-min history").foregroundStyle(StatsStyle.muted)
                 Canvas { context, size in
@@ -369,9 +369,9 @@ private struct HostStatsPresentation: View {
                                      with: .color(index == count - 1 ? StatsStyle.secondary : accent.opacity(0.45)))
                     }
                 }.frame(height: 28)
-                    .accessibilityLabel(memorySelected ? "Memory history, last 15 minutes" : "CPU history, last 15 minutes")
+                    .accessibilityLabel("\(shownMetric == .cpu ? "CPU" : shownMetric == .memory ? "Memory" : "Disk") history, last 15 minutes")
             }
-        }.accessibilityIdentifier(memorySelected ? "stats-memory-history" : "stats-cpu-history")
+        }.accessibilityIdentifier("stats-\(shownMetric)-history")
     }
 
 }

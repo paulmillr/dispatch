@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// New host (M8a, from Add host in Spaces), and Edit host from the host sheet's pencil (every setting of a host is
@@ -37,6 +38,8 @@ struct NewHostSheet: View {
     @State private var probe: HostSession?
     @State private var failure: String?
     @FocusState private var focused: Field?
+    /// The port field grows with the text: at a fixed 64 points the accessibility sizes cut even "22" to an ellipsis.
+    @ScaledMetric(relativeTo: .body) private var portWidth: CGFloat = 64
 
     private enum Field { case name, address, port, user, password }
 
@@ -99,129 +102,137 @@ struct NewHostSheet: View {
         NavigationStack {
             ScrollViewReader { reader in
                 Form {
-                    Section {
-                        TextField("studio", text: $name)
-                            .focused($focused, equals: .name)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.next)
-                            .onSubmit { focused = .address }
-                    } header: {
-                        MobileSectionHeader("Name")
-                    }
-                    Section {
-                        HStack(spacing: 12) {
-                            TextField("studio.tail3f.ts.net", text: $address)
-                                .focused($focused, equals: .address)
-                                .monospaced()
-                                .keyboardType(.URL)
-                                .textContentType(.URL)
+                    Group {
+                        Section {
+                            TextField("studio", text: $name)
+                                .focused($focused, equals: .name)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
-                            Divider()
-                            TextField("22", text: $port)
-                                .focused($focused, equals: .port)
+                                .submitLabel(.next)
+                                .onSubmit { focused = .address }
+                        } header: {
+                            MobileSectionHeader("Name")
+                        }
+                        Section {
+                            HStack(spacing: 12) {
+                                TextField("studio.tail3f.ts.net", text: $address)
+                                    .focused($focused, equals: .address)
+                                    .monospaced()
+                                    .keyboardType(.URL)
+                                    .textContentType(.URL)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                Divider()
+                                TextField("22", text: $port)
+                                    .focused($focused, equals: .port)
+                                    .monospaced()
+                                    .keyboardType(.numberPad)
+                                    .frame(width: portWidth)
+                            }
+                        } header: {
+                            MobileSectionHeader("Host")
+                        } footer: {
+                            Text("Hostname or Tailscale name · port")
+                        }
+                        Section {
+                            TextField("alex", text: $user)
+                                .focused($focused, equals: .user)
                                 .monospaced()
-                                .keyboardType(.numberPad)
-                                .frame(width: 64)
+                                .textContentType(.username)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        } header: {
+                            MobileSectionHeader("Username")
                         }
-                    } header: {
-                        MobileSectionHeader("Host")
-                    } footer: {
-                        Text("Hostname or Tailscale name · port")
-                    }
-                    Section {
-                        TextField("alex", text: $user)
-                            .focused($focused, equals: .user)
-                            .monospaced()
-                            .textContentType(.username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } header: {
-                        MobileSectionHeader("Username")
-                    }
-                    Section {
-                        Picker("Authentication", selection: $method) {
-                            Text("Password").tag(Method.password)
-                            Text("Key file").tag(Method.key)
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                        if method == .password {
-                            SecureField(editing?.auth == .password ? "Unchanged" : "Password", text: $password)
-                                .focused($focused, equals: .password)
-                                .textContentType(.password)
-                        } else {
-                            KeyList(selection: $keyID)
-                            Button("Import key…") { importingKey = true }
-                            Button("Create key…") { creatingKey = true }
-                        }
-                    } header: {
-                        MobileSectionHeader("Authentication")
-                    } footer: {
-                        if method == .key {
-                            Text("Private keys stay in the Keychain and unlock with Face ID; Secure Enclave keys are available for P-256.")
-                        }
-                    }
-                    if method == .key, let keyID, let key = sessions.keys.key(keyID) {
-                        PublicKeyActions(key: key)
-                    }
-                    Section {
-                        if features.showsHelperRows {
-                            Picker("Multiplexer", selection: $features.multiplexer) {
-                                ForEach(HostRecord.MultiplexerPreference.allCases, id: \.self) { Text($0.title).tag($0) }
+                        Section {
+                            Picker("Authentication", selection: $method) {
+                                Text("Password").tag(Method.password)
+                                Text("Key file").tag(Method.key)
+                            }
+                            .pickerStyle(.segmented)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                            if method == .password {
+                                SecureField(editing?.auth == .password ? "Unchanged" : "Password", text: $password)
+                                    .focused($focused, equals: .password)
+                                    .textContentType(.password)
+                            } else {
+                                KeyList(selection: $keyID)
+                                Button("Import key…") { importingKey = true }
+                                Button("Create key…") { creatingKey = true }
+                            }
+                        } header: {
+                            MobileSectionHeader("Authentication")
+                        } footer: {
+                            if method == .key {
+                                Text("Private keys stay in the Keychain; Secure Enclave keys are available for P-256 and unlock with Face ID.")
                             }
                         }
-                        Toggle("Helper", isOn: $features.helper)
-                            .accessibilityHint(Self.helperHint)
-                        if features.showsHelperRows {
-                            Toggle("Chat", isOn: $features.chat)
-                            Toggle("Files & git", isOn: $features.files)
+                        if method == .key, let keyID, let key = sessions.keys.key(keyID) {
+                            PublicKeyActions(key: key)
                         }
-                    } header: {
-                        MobileSectionHeader("On the host")
-                    } footer: {
-                        Text(Self.statement(helper: features.helper))
-                    }
-                    if let editing {
                         Section {
-                            NavigationLink {
-                                HostColorPicker(host: editing, choice: $color)
-                            } label: {
-                                LabeledContent("Color") {
-                                    HStack(spacing: 8) {
-                                        Circle().fill(editing.tint.showing(color ?? sessions.automaticColor(of: editing.id)).color)
-                                            .frame(width: 14, height: 14).accessibilityHidden(true)
-                                        Text(color?.title ?? "Automatic")
+                            if features.showsHelperRows {
+                                Picker("Multiplexer", selection: $features.multiplexer) {
+                                    ForEach(HostRecord.MultiplexerPreference.allCases, id: \.self) { Text($0.title).tag($0) }
+                                }
+                            }
+                            Button("Restricted · SSH only") { features.useRestricted() }
+                                .accessibilityHint("Clear all helper permissions. Commands still run as your SSH account.")
+                            Toggle("Helper", isOn: $features.helper)
+                                .accessibilityHint(Self.helperHint)
+                            if features.showsHelperRows {
+                                Toggle("Chat", isOn: $features.chat)
+                                Toggle("Files & git", isOn: $features.files)
+                                Toggle("UDP transport", isOn: $features.udp)
+                                    .accessibilityHint("Off keeps all allowed features over SSH")
+                            }
+                        } header: {
+                            MobileSectionHeader("On the host")
+                        } footer: {
+                            Text(Self.statement(helper: features.helper))
+                        }
+                        if let editing {
+                            Section {
+                                NavigationLink {
+                                    HostColorPicker(host: editing, choice: $color)
+                                } label: {
+                                    LabeledContent("Color") {
+                                        HStack(spacing: 8) {
+                                            Circle().fill(editing.tint.showing(color ?? sessions.automaticColor(of: editing.id)).color)
+                                                .frame(width: 14, height: 14).accessibilityHidden(true)
+                                            Text(color?.title ?? "Automatic")
+                                        }
                                     }
                                 }
                             }
-                        }
-                        Section {
-                            Button(role: .destructive) { confirmingRemoval = true } label: {
-                                Text("Remove host").frame(maxWidth: .infinity)
-                            }
-                            // Anchored to the button, so the dialog rises from it.
-                            .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
-                                Button("Remove host", role: .destructive) {
-                                    removing = true
-                                    dismiss()
+                            Section {
+                                Button(role: .destructive) { confirmingRemoval = true } label: {
+                                    Text("Remove host").frame(maxWidth: .infinity)
                                 }
-                            } message: {
-                                Text(HostSessions.removalMessage)
+                                // Anchored to the button, so the dialog rises from it.
+                                .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                                    Button("Remove host", role: .destructive) {
+                                        removing = true
+                                        dismiss()
+                                    }
+                                } message: {
+                                    Text(HostSessions.removalMessage)
+                                }
                             }
                         }
-                    }
-                    if let failure {
-                        Section {
-                            Text(failure).foregroundStyle(.red)
-                        } footer: {
-                            Text("Nothing was saved. Check the address and login, then Create again.")
+                        if let failure {
+                            Section {
+                                Text(failure).foregroundStyle(.red)
+                            } footer: {
+                                Text("Nothing was saved. Check the address and login, then Create again.")
+                            }
+                            .id(Self.failureRow)
                         }
-                        .id(Self.failureRow)
                     }
+                    .schemeRows()
                 }
+                .schemeForm()
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(editing == nil ? "New host" : "Edit host")
                 .navigationBarTitleDisplayMode(.inline)
@@ -242,12 +253,6 @@ struct NewHostSheet: View {
                     }
                 }
                 .disabled(verifying)
-                .sheet(isPresented: $importingKey) {
-                    ImportKeySheet { keyID = $0.id }.tint(.dispatchPink)
-                }
-                .sheet(isPresented: $creatingKey) {
-                    CreateKeySheet { keyID = $0.id }.tint(.dispatchPink)
-                }
                 .onChange(of: probe?.link) { _, link in probeChanged(link) }
                 .onAppear {
                     if editing == nil, keyID == nil { keyID = sessions.keys.keys.first?.id }
@@ -259,10 +264,19 @@ struct NewHostSheet: View {
                 }
             }
         }
+        // Out here, not on the form: inside its ScrollViewReader a trip to the background made their content anew, and a
+        // pasted key or typed name was gone on return.
+        .sheet(isPresented: $importingKey) {
+            ImportKeySheet { keyID = $0.id }.tint(.dispatchPink)
+        }
+        .sheet(isPresented: $creatingKey) {
+            CreateKeySheet { keyID = $0.id }.tint(.dispatchPink)
+        }
         .hostTrustPrompt()
         // M8a draws the sheet's grabber, as New space's and New chat's do.
         .mobileSheetGrabber()
         .interactiveDismissDisabled(verifying)
+        .privacyCovered()
         // Swiped away after a failed attempt: nothing of the unsaved host stays behind. Remove host removes once the
         // sheet is gone.
         .onDisappear {
@@ -315,15 +329,15 @@ struct NewHostSheet: View {
         probe.connect()
     }
 
-    private func probeChanged(_ link: HostLink?) {
+    private func probeChanged(_ link: HostLinkState?) {
         guard let probe, let link else { return }
         switch link {
         case .connected:
             guard var record else { return }
-            if let identity = probe.hello?.identity {
+            if let identity = probe.machine?.identity {
                 // Coloured by the machine, as the Mac app colours it; fixed from now on.
                 record.tintSeed = identity.host
-                record.system = HostSystem(os: identity.os, distribution: identity.distribution, name: identity.os_name)
+                record.system = HostSystem(os: identity.os, distribution: identity.distribution, name: identity.osName)
                 record.osLabel = HostRecord.osLabel(identity)
             }
             record.lastConnected = Date()
@@ -370,6 +384,8 @@ struct HostFeatureDraft: Equatable {
     var chat = true
     /// What Files & git is with the helper; kept while Helper is off.
     var files = true
+    /// Off until the user turns it on for this host (HostRecord.udp).
+    var udp = false
 
     init(_ record: HostRecord? = nil) {
         guard let record else { return }
@@ -377,16 +393,25 @@ struct HostFeatureDraft: Equatable {
         helper = record.helper
         chat = record.helper ? record.chat : true
         files = record.helper ? record.files : true
+        udp = record.udp
     }
 
     /// The multiplexer, Chat and Files & git rows show with the helper only.
     var showsHelperRows: Bool { helper }
+
+    mutating func useRestricted() {
+        helper = false
+        chat = false
+        files = false
+        udp = false
+    }
 
     func apply(to record: inout HostRecord) {
         record.multiplexer = multiplexer
         record.helper = helper
         record.chat = helper && chat
         record.files = helper && files
+        record.udp = udp
     }
 }
 
@@ -396,6 +421,8 @@ struct KeyList: View {
     @Binding var selection: UUID?
     @Environment(HostSessions.self) private var sessions
     @State private var deleting: KeyRecord?
+    /// Why a deleted key's secrets are still in the Keychain.
+    @State private var kept: String?
 
     var body: some View {
         ForEach(sessions.keys.keys) { key in
@@ -411,12 +438,18 @@ struct KeyList: View {
                             titleVisibility: .visible, presenting: deleting) { key in
             Button("Delete Key", role: .destructive) {
                 if selection == key.id { selection = nil }
-                sessions.keys.delete(key.id)
+                if !sessions.keys.delete(key.id) { kept = sessions.keys.removalError }
             }
         } message: { key in
             Text(sessions.store.hosts.contains { $0.auth == .key(key.id) }
                  ? "Hosts that use this key can't connect until you choose another."
                  : "The private key is removed from this \(MobileDevice.name).")
+        }
+        .alert("The key is still in the Keychain", isPresented: Binding(get: { kept != nil }, set: { if !$0 { kept = nil } }),
+               presenting: kept) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { reason in
+            Text("No host can use it any more, but its private key could not be removed: \(reason) Spaces offers to try again.")
         }
     }
 }

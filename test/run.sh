@@ -28,7 +28,7 @@ else
     DISPATCH_SETUP_OFFLINE=1 bash scripts/setup.sh
 fi
 export PATH="$PWD/build/test-tools/bin:$PATH"
-python3 scripts/generate-project.py
+python3 scripts/generate-project.py --mac
 # Desktop tests skip themselves once the screen locks. Their synthetic input is
 # not user activity, so keep the display (and the lock) off as the VM guest does.
 exec caffeinate -di python3 test/xcode.py "$@"

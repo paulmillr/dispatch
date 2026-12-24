@@ -19,6 +19,24 @@ final class ScrollbackLineLimitTests: XCTestCase {
         XCTAssertEqual(SwiftEngine.parse("scrollback-limit-lines = 7", dark: true).scrollbackLimitBytes, 50_000_000, "the byte limit stays")
     }
 
+    /// Helper-backed panes keep the same limits as the renderer config, including unlimited and returning to default.
+    func testHelperSettingsCarryBothScrollbackLimits() {
+        let cell = (width: 8, height: 16)
+        var config = SwiftEngine.parse("scrollback-limit-bytes = 5000000\nscrollback-limit-lines = 1000", dark: true)
+        var limits = PaneBackend.settings(config, object: 1, cell: cell).scrollbackLimits
+        XCTAssertEqual(limits?.bytes, 5_000_000)
+        XCTAssertEqual(limits?.lines, 1000)
+        config.scrollbackLimitBytes = nil
+        config.scrollbackLimitLines = nil
+        limits = PaneBackend.settings(config, object: 1, cell: cell).scrollbackLimits
+        XCTAssertNotNil(limits, "An explicit unlimited setting must replace the helper's earlier limit")
+        XCTAssertNil(limits?.bytes)
+        XCTAssertNil(limits?.lines)
+        limits = PaneBackend.settings(SwiftEngine.parse("", dark: true), object: 1, cell: cell).scrollbackLimits
+        XCTAssertEqual(limits?.bytes, 50_000_000)
+        XCTAssertNil(limits?.lines)
+    }
+
     /// The lines of history a new terminal with `config` keeps after 20,000 numbered lines, and its screen's rows.
     private func kept(_ config: String) throws -> (lines: [Substring], rows: Int) {
         let session = try Session(config: SwiftEngine.parse(config, dark: true), scale: 1, machine: System.machine.launch)
@@ -48,25 +66,28 @@ final class ScrollbackLineLimitTests: XCTestCase {
         XCTAssertEqual(try kept("scrollback-limit-bytes = 5000000\nscrollback-limit-lines = 1000").lines.count, limited.lines.count, "the line limit first")
     }
 
-    func testSettingsOfferLineCountsWithinTheMemoryLimit() throws {
+    func testSettingsOfferALineCountWithinTheMemoryLimit() throws {
         XCTAssertEqual(Scrollback.lines10k.limit(automatic: 123), "123", "a line count keeps the automatic size")
-        XCTAssertEqual(Scrollback.lines100k.lines, 100_000)
         XCTAssertNil(Scrollback.automatic.lines)
-        XCTAssertEqual(Scrollback.sizes + Scrollback.lineCounts, Scrollback.allCases)
+        XCTAssertEqual(Scrollback.allCases.map(\.title), ["Automatic", "10,000 lines", "Unlimited"])
         var preferences = Preferences()
         preferences.scrollback = .lines10k
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences)).scrollback, .lines10k)
         let config = SettingsExport.ghosttyConfig(preferences)
         XCTAssertTrue(config.contains("scrollback-limit-lines = 10000\n"))
         XCTAssertFalse(config.contains("scrollback-limit-bytes"))
-        // Dispatch's export reads back as itself; another line count by its size, as before.
+        // A choice Settings no longer offers, saved by an earlier Dispatch, reads as the one nearest it.
+        for (saved, now) in [("small", Scrollback.lines10k), ("large", .unlimited), ("lines100000", .automatic), ("nonsense", .automatic)] {
+            XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: Data(#"{"scrollback":"\#(saved)"}"#.utf8)).scrollback, now, saved)
+        }
+        // Dispatch's export reads back as itself; another line count by its size.
         func imported(_ text: String) -> Scrollback {
             var p = Preferences()
             for change in GhosttyImport.plan(text: text, fonts: [], theme: { _ in nil }).changes { change.apply(&p) }
             return p.scrollback
         }
         XCTAssertEqual(imported(config), .lines10k)
-        XCTAssertEqual(imported("scrollback-limit-lines = 100000"), .lines100k)
-        XCTAssertEqual(imported("scrollback-limit-lines = 5000"), .small)
+        XCTAssertEqual(imported("scrollback-limit-lines = 100000"), .automatic)
+        XCTAssertEqual(imported("scrollback-limit-lines = 5000"), .lines10k)
     }
 }

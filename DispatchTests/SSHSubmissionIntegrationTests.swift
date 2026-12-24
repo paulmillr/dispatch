@@ -3,7 +3,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class SSHSubmissionIntegrationTests: XCTestCase {
+final class SSHSubmissionIntegrationTests: RecordedCase {
     func testPlainExitAfterPastePreservesDraftAndDoesNotSendReturnToShell() async throws { try await exitAfterPaste("plain") }
     func testTmuxExitAfterPastePreservesDraftAndDoesNotSendReturnToShell() async throws { try await exitAfterPaste("tmux") }
     func testTmuxExitCommandRechecksOwnershipBeforeReturn() async throws { try await exitAfterPaste("tmux", draft: "/exit") }
@@ -12,7 +12,7 @@ final class SSHSubmissionIntegrationTests: XCTestCase {
     func testLocalHerdrExitAfterPastePreservesDraftAndDoesNotSendReturnToShell() async throws { try await exitAfterPaste("local-herdr") }
 
     private func exitAfterPaste(_ backend: String, draft: String = "DO_NOT_RUN_THIS_IN_A_SHELL\nsecond line · λ") async throws {
-        let server = try await SSHTestServer(); defer { server.stop() }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
         let binary = server.root.appendingPathComponent("codex")
         let state = server.root.appendingPathComponent("exit-boundary")
         let compiled = try await SSHCommand.run(executable: "/usr/bin/xcrun", arguments: ["clang", "-Wall", "-Wextra", "-Werror",
@@ -20,10 +20,10 @@ final class SSHSubmissionIntegrationTests: XCTestCase {
         XCTAssertEqual(compiled.status, 0, String(decoding: compiled.output, as: UTF8.self))
         let runtime = TerminalRuntime.shared, previousChat = runtime.chat
         runtime.chat = ChatCoordinator(enabled: true)
-        defer { runtime.chat = previousChat }
-        let app = try TmuxWalkthrough(autoClose: false); defer { app.close() }
+        defer { AppReplay.retire { runtime.chat = previousChat } }
+        let app = try await TmuxWalkthrough(autoClose: false); defer { await AppReplay.retire { await app.close() } }
         let socket = server.root.appendingPathComponent("herdr.sock").path
-        defer { _ = try? HerdrSocket(path: socket).request("server.stop") }
+        defer { await AppReplay.retire { _ = try? await HerdrSocket(path: socket).request("server.stop") } }
         let origin = try XCTUnwrap(app.workspace.activeTab?.id)
         try await app.wait { runtime.views[origin].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
         let original = try XCTUnwrap(runtime.views[origin])
@@ -31,7 +31,7 @@ final class SSHSubmissionIntegrationTests: XCTestCase {
         if remote {
             TerminalTestSupport.send("ssh " + (server.options + [server.destination]).map(HerdrLaunch.quote).joined(separator: " "), to: original)
             try await TestSupport.eventually(timeout: .seconds(20)) {
-                runtime.ssh.links.values.contains { $0.launch.tabID == origin && $0.shellPID != nil }
+                TerminalTestSupport.loggedIn(runtime, origin)
             }
         }
         if backend == "tmux" {
@@ -64,14 +64,17 @@ final class SSHSubmissionIntegrationTests: XCTestCase {
             XCTAssertTrue(session.draft.isEmpty, "The pending bubble owns the submitted draft during delivery")
         }
         try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "\(session.status ?? "No boundary result")\n\(TerminalTestSupport.screen(terminal: terminal))") {
-            System.exists(state.appendingPathComponent("shell.bin"))
+            await System.exists(state.appendingPathComponent("shell.bin"))
         }
         // The agent's exit reaches Chat on its own, after the submission settles.
         try await TestSupport.eventually { session.submissionID == nil && !session.busy && !session.active }
-        XCTAssertEqual(String(decoding: try System.read(state.appendingPathComponent("exit-status")), as: UTF8.self), "0")
-        XCTAssertEqual(try System.read(state.appendingPathComponent("paste.bin")), Data(("\u{1b}[200~" + draft + "\u{1b}[201~").utf8),
+        let got = try await System.read(state.appendingPathComponent("exit-status"))
+        XCTAssertEqual(String(decoding: got, as: UTF8.self), "0")
+        let got2 = try await System.read(state.appendingPathComponent("paste.bin"))
+        XCTAssertEqual(got2, Data(("\u{1b}[200~" + draft + "\u{1b}[201~").utf8),
                        "The verified live agent received the complete paste before it exited")
-        XCTAssertEqual(try System.read(state.appendingPathComponent("shell.bin")), Data(),
+        let got3 = try await System.read(state.appendingPathComponent("shell.bin"))
+        XCTAssertEqual(got3, Data(),
                        "Neither Return nor a retried paste may reach the resumed shell")
         XCTAssertEqual(session.draft, draft, "An incomplete checked submission must retain the draft")
         XCTAssertNotNil(session.submissionFailure, "An exit event cannot turn refused delivery into success")

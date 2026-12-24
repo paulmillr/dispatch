@@ -5,12 +5,12 @@ import XCTest
 
 /// A finished Claude turn's thinking folds into one step group in the real transcript document.
 @MainActor
-final class ThinkingFoldTests: XCTestCase {
-    override func setUp() async throws {
+final class ThinkingFoldTests: RecordedCase {
+    override func setUpCase() async throws {
         ChatSession.foldsThinkingEnabled = true
         ChatSession.thinkingFoldDelay = 1000  // These tests call the fold themselves, unless they say otherwise.
     }
-    override func tearDown() async throws {
+    override func tearDownCase() async throws {
         ChatSession.foldsThinkingEnabled = false
         ChatSession.thinkingFoldDelay = 1.2
     }

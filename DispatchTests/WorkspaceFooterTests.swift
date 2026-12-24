@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class WorkspaceFooterTests: XCTestCase {
+final class WorkspaceFooterTests: RecordedCase {
     func testFooterAlignmentAcrossHostsWrappingAndSpaceChanges() async throws {
         try DesktopTestSupport.requireUnlocked()
         let workspace = Workspace()
@@ -14,7 +14,7 @@ final class WorkspaceFooterTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 500),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
         func tree(hostHeight: CGFloat = 36, showChat: Bool = true) -> some View {
             NativeSplit(first: AnyView(VStack(spacing: 0) {
                 Spacer()

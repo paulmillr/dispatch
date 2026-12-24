@@ -1,10 +1,11 @@
 import AppKit
+import DispatchWire
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class NewSpacePresentationTests: XCTestCase {
+final class NewSpacePresentationTests: RecordedCase {
     func testCaseBoundaryClearsLocalAndRemoteDiscovery() async {
         let hosts: [HostID] = [.local, .authenticated("case-remote")]
         var calls = 0
@@ -143,11 +144,29 @@ final class NewSpacePresentationTests: XCTestCase {
         XCTAssertEqual(cache.cached(for: host), [.native, .tmux])
     }
 
+    func testLocalBackendProbeDoesNotSpawnShellAndHelperCatalogReportsInstalledBackends() async {
+        let localProbe = await SpaceBackend.installed(on: .local)
+        XCTAssertNil(localProbe, "Local hosts read multiplexers from the helper instead of spawning /bin/zsh")
+        XCTAssertNil(SpaceBackend.installed(from: []))
+        let nativeOnly = [Api.MuxMultiplexer(kind: .native, version: nil, external: false, program: nil)]
+        XCTAssertEqual(SpaceBackend.installed(from: nativeOnly), [.native])
+        let withMultiplexers: [Api.MuxMultiplexer] = [
+            .init(kind: .native, version: nil, external: false, program: nil),
+            .init(kind: .tmux, version: "3.7", external: true, program: "/opt/homebrew/bin/tmux"),
+            .init(kind: .herdr, version: nil, external: true, program: nil),
+        ]
+        XCTAssertEqual(SpaceBackend.installed(from: withMultiplexers), [.native, .tmux])
+        XCTAssertEqual(
+            SpaceBackend.installed(from: withMultiplexers,
+                                   backends: [.init(id: 2, kind: .herdr, name: "herdr", external: true)]),
+            [.native, .tmux, .herdr])
+    }
+
     func testRemoteBackendProbeLoadsZshInteractiveLoginPath() async throws {
         let directory = System.temporary.appendingPathComponent("backend probe '" + System.uuid().uuidString)
         let bin = directory.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         for name in ["tmux", "herdr"] {
             let executable = bin.appendingPathComponent(name)
             try "#!/bin/sh\nexit 0\n".write(to: executable, atomically: true, encoding: .utf8)
@@ -289,7 +308,7 @@ final class NewSpacePresentationTests: XCTestCase {
     func testInstalledBackendProbeHidesMissingCommandsAndHandlesFailure() async throws {
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
         let executable = directory.appendingPathComponent("ssh")
         let machine = TerminalMachine.ssh(SSHShell(destination: "fixture", executable: executable.path))
         for (output, status, expected): (String, Int, Set<SpaceBackend>?) in [
@@ -303,7 +322,7 @@ final class NewSpacePresentationTests: XCTestCase {
         ] {
             // The probe observes the machine: replay answers each probe from where this case's write left the
             // recording, so the write is recorded (an unrecorded one would leave all cases at one point).
-            _ = try TestSupport.fixture("backends.script", input: [output, String(status)]) { () throws -> Bool in
+            _ = try await TestSupport.fixture("backends.script", input: [output, String(status)]) { () throws -> Bool in
                 try "#!/bin/sh\nprintf '\(output)\\n'\nexit \(status)\n".write(to: executable, atomically: true, encoding: .utf8)
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
                 return true
@@ -338,7 +357,7 @@ final class NewSpacePresentationTests: XCTestCase {
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
         window.orderFront(nil)
-        defer { window.orderOut(nil); window.contentView = nil }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil } }
         try await Task.sleep(for: .milliseconds(300))
         let text = try await PresentationTestSupport.capture(window, named: "flat-host-glyphs", in: "new-space-validation").text()
         for name in ["mac-host", "ubuntu-host", "plain-host"] {
@@ -435,7 +454,7 @@ final class NewSpacePresentationTests: XCTestCase {
         window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings,
                                                                   controller: controller, windowControls: true))
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let root = try XCTUnwrap(window.contentView)
         func controls() -> [NewSpaceNativeButton] {
             root.layoutSubtreeIfNeeded()
@@ -471,12 +490,14 @@ final class NewSpacePresentationTests: XCTestCase {
         XCTAssertEqual(workspace.spaces.count, 4)
         XCTAssertEqual(workspace.current?.hostID, .local)
         controller.settings.values.spaceOrder = .flat
-        for style in SidebarStyle.bySize {
-            controller.settings.values.sidebarStyle = style
-            try await placed("\(style)")
+        try await placed("flat")
+        // Once the rows have moved into flat order (the switch animates them).
+        var flatText = ""
+        try await TestSupport.eventually(diagnostic: flatText) {
+            flatText = try await PresentationTestSupport.capture(window).text()
+            return flatText.contains("space") && flatText.contains("local") && flatText.contains("remote-work")
         }
-        let flatText = try await PresentationTestSupport.capture(window, named: "flat-list-buttons", in: "new-space-validation").text()
-        XCTAssertTrue(flatText.contains("space") && flatText.contains("local"), flatText)
+        _ = try await PresentationTestSupport.capture(window, named: "flat-list-buttons", in: "new-space-validation")
     }
 
     func testButtonCreatesImmediatelyAndOffersExplicitHostChoices() async throws {
@@ -487,7 +508,7 @@ final class NewSpacePresentationTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 90),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         window.contentView = NSHostingView(rootView: NewSpaceListButton(workspace: workspace)
             .frame(width: 280, height: 60))
         window.makeKeyAndOrderFront(nil)
@@ -521,7 +542,7 @@ final class NewSpacePresentationTests: XCTestCase {
         let button = NewSpaceNativeButton()
         window.contentView = button
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         var created = 0, menus = 0, points: [NSPoint] = []
         button.create = { created += 1 }
         button.options = { menus += 1; return [] }
@@ -560,7 +581,7 @@ final class NewSpacePresentationTests: XCTestCase {
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = button
-        defer { window.close(); window.contentView = nil }
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
         let choice = NewSpaceMenu.Choice(label: SpaceBackend.native.title, title: SpaceBackend.native.title, host: .local, backend: .native)
         let group = NewSpaceMenu.HostGroup(host: workspace.hosts.record(.local),
             options: [.init(choice: choice, unavailableReason: nil, action: {})])

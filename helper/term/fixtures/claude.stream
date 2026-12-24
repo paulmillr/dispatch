@@ -1,0 +1,1203 @@
+size 80 24 0 0
+size 154 44 15 31
+in 244
+'python3' '/tmp/dt-journal/checkout/scripts/claude_fixture.py' 'launch' '--state' '/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210' '--claude' '/tmp/dt-journal/checkout/build/test-tools/bin/claude' '--integration'
+
+out 245
+'python3' '/tmp/dt-journal/checkout/scripts/claude_fixture.py' 'launch' '--state' '/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210' '--claude' '/tmp/dt-journal/checkout/build/test-tools/bin/claude' '--integration'
+
+out 178
+[1m[7m%[27m[1m[0m                                                                                                                                                          
+out 123
+]7;kitty-shell-cwd://test.local/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 123
+]7;kitty-shell-cwd://test.local/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 75
+]2;…/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 62
+[0m[27m[24m[J]133;A;cl=lineuser@test work % ]133;B[K
+out 5
+[5 q
+out 8
+[?2004h
+out 6
+''pyt
+out 4
+hon3
+out 5
+' '/t
+out 2
+mp
+out 7
+/dt-jou
+out 3
+rna
+out 4
+l/ch
+out 5
+eckou
+out 5
+t/scr
+out 3
+ipt
+out 3
+s/c
+out 4
+laud
+out 4
+e_fi
+out 2
+xt
+out 4
+ure.
+out 4
+py' 
+out 2
+'l
+out 3
+aun
+out 3
+ch'
+out 3
+ '-
+out 3
+-st
+out 3
+ate
+out 3
+' '
+out 1
+/
+out 2
+tm
+out 2
+p/
+out 3
+dt-
+out 3
+jou
+out 1
+r
+out 1
+n
+out 2
+al
+out 2
+/t
+out 1
+m
+out 3
+p/d
+out 1
+i
+out 2
+sp
+out 1
+a
+out 1
+t
+out 2
+ch
+out 1
+-
+out 2
+cl
+out 1
+a
+out 1
+u
+out 2
+de
+out 1
+-
+out 2
+ch
+out 1
+a
+out 1
+t
+out 1
+-
+out 2
+A4
+out 1
+6
+out 1
+6
+out 2
+9F
+out 1
+9
+out 2
+A-
+out 1
+4
+out 2
+AB
+out 6
+3 [K
+out 4
+--4
+out 2
+62
+out 3
+6-9
+out 2
+C5
+out 3
+F-3
+out 2
+1E
+out 3
+9F9
+out 3
+36A
+out 2
+21
+out 2
+0'
+out 3
+ '-
+out 2
+-c
+out 3
+lau
+out 3
+de'
+out 2
+ '
+out 3
+/tm
+out 2
+p/
+out 1
+d
+out 2
+t-
+out 2
+jo
+out 2
+ur
+out 2
+na
+out 1
+l
+out 2
+/c
+out 2
+he
+out 2
+ck
+out 2
+ou
+out 4
+t/bu
+out 1
+i
+out 2
+ld
+out 2
+/t
+out 1
+e
+out 1
+s
+out 2
+t-
+out 2
+to
+out 2
+ol
+out 1
+s
+out 2
+/b
+out 2
+in
+out 2
+/c
+out 2
+la
+out 1
+u
+out 1
+d
+out 1
+e
+out 1
+'
+out 1
+ 
+out 1
+'
+out 2
+--
+out 2
+in
+out 1
+t
+out 2
+eg
+out 1
+r
+out 2
+at
+out 1
+i
+out 1
+o
+out 2
+n'
+out 5
+[5 q
+out 11
+[?2004l
+
+out 8
+]133;C
+out 253
+]2;'python3' '/tmp/dt-journal/checkout/scripts/claude_fixture.py' 'launch' '--state' '/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210' '--claude' '/tmp/dt-journal/checkout/build/test-tools/bin/claude' '--integration'[0 q
+out 542
+[33m"dispatch-fixture" isn't described by this version's model catalog; update Claude Code, or map it with behavesAs on a modelPicker row (or modelOverrides, if it is a provider id of a model this version knows). Until then auto-compact keeps this session within 200k tokens (the context window it assumes); if the model accepts more, append [1m] to the model name for 1M, or set CLAUDE_CODE_MAX_CONTEXT_TOKENS to its real window; CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1 restores the previous wait-for-the-API behavior.[39m
+
+out 13
+7[r8[?25h
+out 40
+[?2004h[?2031h[?1004h[<u[>5u[>4;2m
+out 20
+]0;✳ Claude Code
+in 3
+[I
+out 9
+]9;4;0;
+out 1024
+[?1049h[2J[H[<u[>5u[>4;2m[?1000h[?1002h[?1003h[?1006h[?25l[?25l[?2026h[H[11C[1B[1mClaude Code[24G[22m[38;2;153;153;153mv2.1.295[11C[1Bdispatch-fixture · API Usage Billing[11C[1B/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work[136C[36B● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [1B[27m[38;2;136;136;136m──────────────────────────────────────────────────────�
+out 409
+��───────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode on · ? for shortcuts · ← for agents[39m[44;1H[42;3H[?2026l
+out 21
+[>0q[?u]7501;?[c
+in 38
+P>|ghostty 1.3.2-HEAD-+31bdcd5\[?5u
+in 21
+]7501;?[?62;22;52c
+out 49
+[?2026$p_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\[16t
+out 12
+[?1016$p[c
+in 21
+[?2026;2$y[6;31;15t
+in 11
+[?1016;2$y
+in 12
+[?62;22;52c
+out 50
+]7501;state=idle:app=claude-code]0;Claude Code
+out 111
+[?2026h[H[1B[48;2;0;0;0m[38;2;215;119;87m█▟[1B█[49m█▀[1B▝▝ [39m[44;1H[42;3H[?2026l
+in 3
+[O
+out 46
+[?2026h[H[2C[41B[K[44;1H[42;3H[?2026l
+in 36
+[200~thinking hello from chat[201~
+out 53
+[?2026h[H[2C[41B[7m [27m[44;1H[42;3H[?2026l
+in 12
+[<35;23;43M
+out 103
+[?2026h[H[2C[41Bthinking[12Ghello[18Gfrom[23Gchat[7m [18C[2B[27m[K[44;1H[42;27H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 421
+[?2026h[H[6B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mthinking hello from chat[39m                                                                                                                                [32B[49m[38;2;215;119;87m✢[3GSeasoning… [3B[38;2;153;153;153m❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 117
+[?2026h[H[2C[38B[38;2;215;119;87mM[6Gndering… [38;2;153;153;153m(0s · thinking)[39m[44;1H[42;3H[?2026l
+out 65
+[?2026h[H[38B[38;2;215;119;87m✳[39m[44;1H[42;3H[?2026l
+out 56
+[?2026h[H[1B  [1B   [1B   [44;1H[42;3H[?2026l
+out 65
+[?2026h[H[38B[38;2;215;119;87m✶[39m[44;1H[42;3H[?2026l
+out 65
+[?2026h[H[38B[38;2;215;119;87m✻[39m[44;1H[42;3H[?2026l
+out 118
+[?2026h[H[1B[48;2;0;0;0m[38;2;215;119;87m██▟[1B██[49m█▀[1B ▝▝ [39m[44;1H[42;3H[?2026l
+out 254
+[?2026h[H[8B[38;2;153;153;153m [3G[39mThinking[12Gfor[16G[1m1s[22m…[1B[38;2;153;153;153m  ⎿  [39m[2m[3mSynthetic fixture trace: checking the request, preparing a small change, and verifying the result.[23m[22m[44;1H[42;3H[?2026l
+out 139
+[?2026h[H[38B[38;2;215;119;87m✽[21G[38;2;153;153;153m↓[39m [38;2;153;153;153m13 tokens · thinking)[39m[44;1H[42;3H[?2026l
+out 152
+[?2026h[H[2C[1B[48;2;0;0;0m[38;2;215;119;87m█▛█[49m▄[2C[1B[48;2;0;0;0m██[49m█▘[1C[1B  ▝▝ [39m[44;1H[42;3H[?2026l
+out 134
+[?2026h[H[8B [3G[38;2;153;153;153mThought for [1m1s[22m [39m[K[1B[K[1B[38;2;255;255;255m⏺[39m[44;1H[42;3H[?2026l
+out 69
+[?2026h[H[23C[38B[38;2;153;153;153m7[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 278
+[?2026h[H[2C[10BLocal[9GClaude[16Gfixture[24Greply:[31Gthinking[40Ghello[46Gfrom[51Gchat[2B[38;2;153;153;153m✻[3GSautéed for 0s · done 1:11 PM[26B[39m[K[3B❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+out 181
+[?2026h[H[1B[38;2;215;119;87m▗▟[48;2;0;0;0m▛█[6G█▛█[49m▄[1B ▜[5G[48;2;0;0;0m███[49m█▘[1C[1B▝▝  [7G▝▝ [39m[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 876
+[?2026h[H[2C[35B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently dispatch-fixture)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[2C[1B  /update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes[139Gthese,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[1B         [1C[1B[38;2;215;119;87m▐[48;2;0;0;0m▛[7G▛█[39m[49m [1B[38;2;153;153;153m·[38;2;215;119;87m▜[48;2;0;0;0m█████[49m█[38;2;153;153;153m·[27B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[3C[1B[22m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[5C[2B1. [39mDefault[17G(recommended)[32G[38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;15
+out 1024
+3m) · $4/$20 per Mtok[2C[1B[39m   [38;2;153;153;153m2. [39mOpus                   [38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for everyday, complex tasks · $4/$20 per Mtok[39m[K[2C[1B   [38;2;153;153;153m3. [39mFable                  [38;2;153;153;153mFable 5.1 ·[44GMost capable f[61Gyour[66Ghard[71Gst and longest-running tasks · $10/$50 per[114GMtok[39m[K[5C[1B[38;2;153;153;153m4. [39mSonnet[32G[38;2;153;153;153mSonnet 5.5 · Efficient for rout[64Gne[67Gtasks · $2/$10 p[84Gr Mtok[39m[K[2C[1B   [38;2;153;153;153m5. [39mHaiku                  [38;2;153;153;153mHaiku 5.5[42G· Fastest for q[58Gick answers ·[72G$0.10/$0.50 per Mtok ($0.50/$2[103G50 f[108Gr prompts ove[122G 100k)[39m[K[3C[1B[38;2;177;185;249m❯[6G[38;2;153;153;153m6. [38;2;78;186;101mdispatch-fixture[26G✔[32G[38;2;153;153;153mCustom model[39m[K[1B[K[1B   [38;2;215;119;87m●[38;2;153;153;153m High effort (default)[38;2;80;80;80m ←/→ to adjust[1B[39m[K[
+out 127
+2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[40;4H[?2026l
+in 1
+
+out 68
+[?2026h[H[3B[38;2;153;153;153m~[9G~[39m[44;1H[40;4H[?2026l
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[14B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[15B[39m[K[3C[1B[K[3C[1B[K[5C[2B[K[5C[1B[K[5C[1B[K[5C[1B[K[5C[1B[K[3C[1B [6G                   [26G [32G            [137G[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m───────────────────────────────�
+out 501
+��──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+out 168
+[?2026h[H[1B[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[1B[49m▝▜[48;2;0;0;0m█[7G█[49m█▀[1B ▝▝   ▝▝ [39m[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 876
+[?2026h[H[2C[35B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently dispatch-fixture)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[2C[1B  /update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes[139Gthese,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[30B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[3C[1B[22m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[5C[2B1. [39mDefault[17G(recommended)[32G[38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m   [38;2;153;153;153m2. [39mOpus                   [38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for everyday, complex tasks · $4/$20 per 
+out 966
+Mtok[39m[K[2C[1B   [38;2;153;153;153m3. [39mFable                  [38;2;153;153;153mFable 5.1 ·[44GMost capable f[61Gyour[66Ghard[71Gst and longest-running tasks · $10/$50 per[114GMtok[39m[K[5C[1B[38;2;153;153;153m4. [39mSonnet[32G[38;2;153;153;153mSonnet 5.5 · Efficient for rout[64Gne[67Gtasks · $2/$10 p[84Gr Mtok[39m[K[2C[1B   [38;2;153;153;153m5. [39mHaiku                  [38;2;153;153;153mHaiku 5.5[42G· Fastest for q[58Gick answers ·[72G$0.10/$0.50 per Mtok ($0.50/$2[103G50 f[108Gr prompts ove[122G 100k)[39m[K[3C[1B[38;2;177;185;249m❯[6G[38;2;153;153;153m6. [38;2;78;186;101mdispatch-fixture[26G✔[32G[38;2;153;153;153mCustom model[39m[K[1B[K[1B   [38;2;215;119;87m●[38;2;153;153;153m High effort (default)[38;2;80;80;80m ←/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[40;4H[?2026l
+in 3
+[A
+out 204
+[?2026h[H[3C[38B[38;2;177;185;249m❯[9GHaiku[3C[1B[39m [3C[2B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[39;4H[?2026l
+in 3
+[A
+out 99
+[?2026h[H[3C[37B[38;2;177;185;249m❯[9GSonnet[3C[1B[39m [9GHaiku[44;1H[38;4H[?2026l
+in 3
+[A
+out 215
+[?2026h[H[3C[36B[38;2;177;185;249m❯[9GFable[3C[1B[39m [9GSonnet[3C[4B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh effort (default)[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[37;4H[?2026l
+in 3
+[A
+out 212
+[?2026h[H[3C[35B[38;2;177;185;249m❯[9GOpus[3C[1B[39m [9GFable[3C[5B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[36;4H[?2026l
+in 3
+[D
+out 139
+[?2026h[H[3C[41B[38;2;215;119;87m○[6G[38;2;153;153;153mLow effort[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[36;4H[?2026l
+in 3
+[D
+in 3
+[C
+out 149
+[?2026h[H[3C[41B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[36;4H[?2026l
+in 3
+[C
+out 140
+[?2026h[H[3C[41B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh effort[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[36;4H[?2026l
+in 3
+[C
+out 142
+[?2026h[H[3C[41B[38;2;215;119;87m◉[6G[38;2;153;153;153mxHigh e[14Gfort[38;2;80;80;80m ←/→ to adjust[39m[44;1H[36;4H[?2026l
+in 3
+[C
+out 1024
+[?2026h[H[29B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[1B[39m   [38;2;177;185;249m[1mSelect model[22m[39m[K[3C[1B[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[3C[1B[39m[K[5C[1B[38;2;153;153;153m1. [39mDefault[17G(recommended)[32G[38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[3C[1B[38;2;177;185;249m❯[6G[38;2;153;153;153m2[9G[38;2;177;185;249mOpus[39m   [17G 
+out 952
+            [32G[38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Bes[48Gf[50Gr everyday, complex tasks · $4/$20 per Mtok[3C[1B[39m [6G[38;2;153;153;153m3[9G[39mFable[32G[38;2;153;153;153mFable 5.1 · Most capable for your hardest and[78Glongest-running tasks · $10/$50 per Mtok[5C[1B4[9G[39mSonn[14Gt[32G[38;2;153;153;153mSonn[37Gt 5.5 · Effi[50Gient for [60Goutine task[72G · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5[9G[39mHaiku [32G[38;2;153;153;153mHaiku 5.5 · Fastest for quick answers · $0.10[79G0.50 per Mtok ($0.50/$2.50 for prompts over 100k)[5C[1B6[9G[38;2;78;186;101mdispatch-fixture[26G✔[32G[38;2;153;153;153mCustom model[39m[K[5C[1B[K[3C[1B[38;2;215;119;87m◈[38;2;153;153;153m Max effort[38;2;80;80;80m ←/→ to adjust[3C[1BMay use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks.[39m[44;1H[35;4H[?2026l
+in 3
+[C
+in 3
+[D
+out 150
+[?2026h[H[3C[40B[38;2;215;119;87m◉[6G[38;2;153;153;153mxHigh effort[38;2;80;80;80m ←/→ to adjust[3C[1B[39m[K[44;1H[35;4H[?2026l
+in 3
+[D
+out 144
+[?2026h[H[3C[40B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh ef[14Gort[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[35;4H[?2026l
+in 3
+[D
+out 149
+[?2026h[H[3C[40B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[35;4H[?2026l
+in 1
+
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[17B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[11B[39m[K[3C[1B[K[3C[1B[K[5C[2B[K[3C[1B[K[5C[1B[K[5C[1B[K[5C[1B[K[5C[1B[K[136C[1B[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [1B[27m[38;2;136;136;136m─────────────────────────────────────────────�
+out 459
+��────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 876
+[?2026h[H[2C[35B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently dispatch-fixture)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[2C[1B  /update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes[139Gthese,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[30B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[3C[1B[22m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[5C[2B1. [39mDefault[17G(recommended)[32G[38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m   [38;2;153;153;153m2. [39mOpus                   [38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for everyday, complex tasks · $4/$20 per 
+out 966
+Mtok[39m[K[2C[1B   [38;2;153;153;153m3. [39mFable                  [38;2;153;153;153mFable 5.1 ·[44GMost capable f[61Gyour[66Ghard[71Gst and longest-running tasks · $10/$50 per[114GMtok[39m[K[5C[1B[38;2;153;153;153m4. [39mSonnet[32G[38;2;153;153;153mSonnet 5.5 · Efficient for rout[64Gne[67Gtasks · $2/$10 p[84Gr Mtok[39m[K[2C[1B   [38;2;153;153;153m5. [39mHaiku                  [38;2;153;153;153mHaiku 5.5[42G· Fastest for q[58Gick answers ·[72G$0.10/$0.50 per Mtok ($0.50/$2[103G50 f[108Gr prompts ove[122G 100k)[39m[K[3C[1B[38;2;177;185;249m❯[6G[38;2;153;153;153m6. [38;2;78;186;101mdispatch-fixture[26G✔[32G[38;2;153;153;153mCustom model[39m[K[1B[K[1B   [38;2;215;119;87m●[38;2;153;153;153m High effort (default)[38;2;80;80;80m ←/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[40;4H[?2026l
+in 3
+[A
+out 204
+[?2026h[H[3C[38B[38;2;177;185;249m❯[9GHaiku[3C[1B[39m [3C[2B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[39;4H[?2026l
+in 3
+[A
+out 99
+[?2026h[H[3C[37B[38;2;177;185;249m❯[9GSonnet[3C[1B[39m [9GHaiku[44;1H[38;4H[?2026l
+in 3
+[A
+out 215
+[?2026h[H[3C[36B[38;2;177;185;249m❯[9GFable[3C[1B[39m [9GSonnet[3C[4B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh effort (default)[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[37;4H[?2026l
+in 3
+[A
+out 212
+[?2026h[H[3C[35B[38;2;177;185;249m❯[9GOpus[3C[1B[39m [9GFable[3C[5B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[36;4H[?2026l
+in 3
+[D
+out 139
+[?2026h[H[3C[41B[38;2;215;119;87m○[6G[38;2;153;153;153mLow effort[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[36;4H[?2026l
+in 1
+s
+out 1024
+[?2026h[H[30B[K[3C[1B[K[3C[1B[K[5C[2B[K[1B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[38;2;255;193;7m[1mSwitch model?[32G[22m[39m[K[3C[1B[38;2;153;153;153mYour[9Gnext response will be sl[34Gwer and use more tokens[39m[K[5C[1B[K[3C[1BThis conversation is cached[32Gfor the current[48Gmodel.[55GSwitching[65Gto[68G[1mOpus 5.5[77G[22mmeans[83Gthe[87Gfull[92Ghistory[100Ggets[105Gre-read[113Gon[116Gyour[121Gnext[126Gmessage.[3C[2B[38;2;177;185;249m❯[39m [38;2;153;153;153m1. [38;2;177;185;249mYes, switch
+out 101
+ to Opus 5.5[5C[1B[38;2;153;153;153m2. [39mNo,[13Ggo[16Gback[3C[1B[K[44;1H[42;4H[?2026l
+in 1
+
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[11C[2B[38;2;153;153;153mOpus 5.5 w[23Gth low effort · API Usage Billing[18B[48;2;55;55;55m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mlow[59G[39meffort[14B[K[3C[1B[K[3C[1B[K[3C[2B    [9G            [22G  [25G      [32G   [36G   [40G       [48G      [55G         [65G  [68G        [77G     [83G   [87G    [92G       [100G    [105G       [113G  [116G    [121G    [126G        [138G[38;2;153;153;153m○ low · /effort[1B[38;2;136;136;136m────────────────────────────────────────────────────────────────────────
+out 870
+──────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode on · ? for shortcuts · ← for agents[39m[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 863
+[?2026h[H[2C[35B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently Opus 5.5)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[2C[1B  /update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes these,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[31B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[138G[38;2;153;153;153m○ low · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[3C[1B[22m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[2C[2B[39m   [38;2;153;153;153m1. [39mDefault (recommended)  [38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m [38;2;177;185;249m❯[39m [38;2;153;153;153m2. [38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m                 [38;
+out 903
+2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for[52Geveryday, complex tasks · $4/$20[85Gpe[88G M[91Gok[39m[K[5C[1B[38;2;153;153;153m3. [39mFable[32G[38;2;153;153;153mFable 5.1[42G· Most capable for your hardest[74Gand longest-running[94Gtasks[100G· $10/$50 per Mtok[39m[K[2C[1B   [38;2;153;153;153m4. [39mSonnet                 [38;2;153;153;153mSonne[38G 5.5 · Efficient for routine tasks · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5. [39mHaiku[32G[38;2;153;153;153mHa[35Gku[38G5.5[42G· Fastest[52Gfor[56Gquick answers[70G· $0.10/$0.50 per[88GMtok ($0.50/$2.50 for prompts[118Gov[121Gr 100k)[39m[K[1B[K[1B   [38;2;215;119;87m○[38;2;153;153;153m Low effort[38;2;80;80;80m ←/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[37;4H[?2026l
+in 1
+
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[23B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[7B[39m[K[3C[1B[K[3C[1B[K[5C[2B[K[3C[1B[K[5C[1B[K[5C[1B[K[5C[1B        [32G                                                                                                [138G[38;2;153;153;153m○ low · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m──────────────────
+out 541
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 863
+[?2026h[H[2C[35B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently Opus 5.5)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[2C[1B  /update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes these,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[31B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[138G[38;2;153;153;153m○ low · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[3C[1B[22m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[2C[2B[39m   [38;2;153;153;153m1. [39mDefault (recommended)  [38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m [38;2;177;185;249m❯[39m [38;2;153;153;153m2. [38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m                 [38;
+out 903
+2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for[52Geveryday, complex tasks · $4/$20[85Gpe[88G M[91Gok[39m[K[5C[1B[38;2;153;153;153m3. [39mFable[32G[38;2;153;153;153mFable 5.1[42G· Most capable for your hardest[74Gand longest-running[94Gtasks[100G· $10/$50 per Mtok[39m[K[2C[1B   [38;2;153;153;153m4. [39mSonnet                 [38;2;153;153;153mSonne[38G 5.5 · Efficient for routine tasks · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5. [39mHaiku[32G[38;2;153;153;153mHa[35Gku[38G5.5[42G· Fastest[52Gfor[56Gquick answers[70G· $0.10/$0.50 per[88GMtok ($0.50/$2.50 for prompts[118Gov[121Gr 100k)[39m[K[1B[K[1B   [38;2;215;119;87m○[38;2;153;153;153m Low effort[38;2;80;80;80m ←/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[37;4H[?2026l
+in 3
+[C
+out 149
+[?2026h[H[3C[41B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[37;4H[?2026l
+in 3
+[C
+out 140
+[?2026h[H[3C[41B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh effort[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[37;4H[?2026l
+in 1
+s
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[25C[2B[38;2;153;153;153mhigh e[33Gfort · API Usage Bi[53Gling[24B[48;2;55;55;55m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[4B[K[3C[1B[K[3C[1B[K[5C[2B[K[3C[1B[K[5C[1B[K[5C[1B[K[5C[1B        [32G                                                                                                [137G[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────
+out 827
+────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 868
+[?2026h[H[2C[35B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently Opus 5.5)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[2C[1B  /update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes[139Gthese,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[31B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[3C[1B[22m[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[2C[2B[39m   [38;2;153;153;153m1. [39mDefault (recommended)  [38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m [38;2;177;185;249m❯[39m [38;2;153;153;153m2. [38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m                 [38;2;
+out 902
+215;119;87mOpus 5.5[38;2;153;153;153m · Best for[52Geveryday, complex tasks · $4/$20[85Gpe[88G M[91Gok[39m[K[5C[1B[38;2;153;153;153m3. [39mFable[32G[38;2;153;153;153mFable 5.1[42G· Most capable for your hardest[74Gand longest-running[94Gtasks[100G· $10/$50 per Mtok[39m[K[2C[1B   [38;2;153;153;153m4. [39mSonnet                 [38;2;153;153;153mSonne[38G 5.5 · Efficient for routine tasks · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5. [39mHaiku[32G[38;2;153;153;153mHa[35Gku[38G5.5[42G· Fastest[52Gfor[56Gquick answers[70G· $0.10/$0.50 per[88GMtok ($0.50/$2.50 for prompts[118Gov[121Gr 100k)[39m[K[1B[K[1B   [38;2;215;119;87m●[38;2;153;153;153m High effort[38;2;80;80;80m ←/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[37;4H[?2026l
+in 1
+
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[29B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[3C[1B[K[3C[1B[K[5C[2B[K[3C[1B[K[5C[1B[K[5C[1B[K[5C[1B        [32G                                                                                                [137G[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m─────────────────�
+out 542
+�────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 34
+[200~tool check
+second line[201~
+out 649
+[?2026h[H[127C[38B[38;2;153;153;153mctrl+g to edit in VS Code[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ tool check[K[1B  second[10Gline[7m [18C[2B[27m[K[44;1H[42;14H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[32B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [4B[49m[38;2;215;119;87m✳[3GFrolicking… [1B[38;2;153;153;153m  ⎿  Tip: Send messages to Claude while it works to steer Claude in real-time[128G[39m[K[1B                                                                                                                                        [38;2;153;153;153m● high · /effort[39m[K[1B[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────
+out 372
+─────────────────────────────────────────────────────────────────────────────[1B[38;2;153;153;153m❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 113
+[?2026h[H[37B[38;2;215;119;87m✢[15G[38;2;153;153;153m(0s · ↓[23G2 tokens)[39m[44;1H[42;3H[?2026l
+out 66
+[?2026h[H[35B[38;2;255;255;255m⏺[39m[44;1H[42;3H[?2026l
+out 89
+[?2026h[H[37B[38;2;215;119;87m·[23G[38;2;153;153;153m3[39m[44;1H[42;3H[?2026l
+out 508
+[?2026h[H[2;39r[2S[r[H[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;153;153;153mOpus 5.5 with high effort · API Usage Billing[2C[33B[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[2B[38;2;153;153;153m [3G[39mRunning [1m1[22m shell command…[K[1B[K[1B[38;2;215;119;87m·[3GFrolicking… [38;2;153;153;153m(0s · ↓[23G3 tokens)[1B  ⎿  Tip: Send messages to Claude while it works to steer Claude in real-time[39m[44;1H[42;3H[?2026l
+out 69
+[?2026h[H[22C[37B[38;2;153;153;153m5[39m[44;1H[42;3H[?2026l
+out 69
+[?2026h[H[22C[37B[38;2;153;153;153m6[39m[44;1H[42;3H[?2026l
+out 66
+[?2026h[H[35B[38;2;153;153;153m⏺[39m[44;1H[42;3H[?2026l
+out 69
+[?2026h[H[22C[37B[38;2;153;153;153m8[39m[44;1H[42;3H[?2026l
+out 90
+]7501;state=working:app=claude-code:msg=UHJpbnRpbmcgdGhlIERpc3BhdGNoIGZpeHR1cmUgbWFya2Vy
+out 609
+[?2026h[H[2;39r[1S[r[H[38;2;215;119;87m ▝▝   ▝▝ [12G[38;2;153;153;153m/[14Grivate/tmp/dt-journal/[37Gmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work[2C[34B[39mPri[7Gting the Dispatch fixture[33Gmarker[1B[38;2;153;153;153m  ⎿  $ printf 'DISPATCH_CLAUDE_TOOL_OK\n'[1B[39m[K[1B[38;2;215;119;87m·[39m [38;2;230;149;117mFrolicking…[38;2;215;119;87m [38;2;153;153;153m(0s · ↓[39m [38;2;153;153;153m8[27Gkens)[39m[K[1B[38;2;153;153;153m  ⎿  Tip: Send messages to Claude while it works to steer Claude in real-time[39m[44;1H[42;3H[?2026l
+out 79
+[?2026h[H[2C[37B[38;2;215;119;87mFrolicking…[39m[44;1H[42;3H[?2026l
+out 99
+[?2026h[H[37B[38;2;215;119;87m✢[23G[38;2;153;153;153m33 tokens)[39m[44;1H[42;3H[?2026l
+out 233
+[?2026h[H[34B [3G[38;2;153;153;153mRan [1m1[22m shell command [39m[K[1B[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gtool[36Gcheck[1B [3Gsecond line[K[1B[K[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 251
+[?2026h[H[2;39r[3S[r[H[K[2C[36BTool[8Gresult[15Greceived:[25Gcompleted.[2B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[3B[39m❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 916
+[?2026h[H[2C[34B[K[2C[1B[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently Opus 5.5)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[32C[1Bcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[1B[39m [3G[38;2;153;153;153m  /up[9Gate-config    [24G    [29G    Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes[139Gthese,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[2C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept mo[15Gl as [38;2;177;185;249mdispatch-fixture[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mlow[59G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                       
+out 1024
+                                                                                                                           [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[39m I’ll run the[16Gl[18Gcal fixture check.[37G[K[2B  [38;2;
+out 1024
+153;153;153mRan [1m1[22m shell command [1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gtool[36Gcheck[1B  second line[K[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[1B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[1B[22m[39m [3G [38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[2C[2B[39m   [38;2;153;153;153m
+out 1024
+1. [39mDefault (recommended)  [38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m [38;2;177;185;249m❯[39m [38;2;153;153;153m2. [38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m                 [38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for[52Geveryday, complex tasks · $4/$20[85Gpe[88G M[91Gok[39m[K[5C[1B[38;2;153;153;153m3. [39mFable[32G[38;2;153;153;153mFable 5.1[42G· Most capable for your hardest[74Gand longest-running[94Gtasks[100G· $10/$50 per Mtok[39m[K[2C[1B   [38;2;153;153;153m4. [39mSonnet                 [38;2;153;153;153mSonne[38G 5.5 · Efficient for routine tasks · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5. [39mHaiku[32G[38;2;153;153;153mHa[35Gku[38G5.5[42G· Fastest[52Gfor[56Gquick answers[70G· $0.10/$0.50 per[88GMtok ($0.50/$2.50 for prompts[118Gov[121Gr 100k)[39m[K[1B[K[1B   [38;2;215;119;87m●[38;2;153;153;153m High effort[38;2;8
+out 169
+0;80;80m ←/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[37;4H[?2026l
+in 3
+[B
+out 162
+[?2026h[H[3C[36B [3C[1B[38;2;177;185;249m❯[9GFable[16C[4B[38;2;153;153;153m (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[38;4H[?2026l
+in 3
+[D
+out 146
+[?2026h[H[3C[41B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort[38;2;80;80;80m ←/→ to adjus[33G[39m[K[44;1H[38;4H[?2026l
+in 3
+[D
+out 143
+[?2026h[H[3C[41B[38;2;215;119;87m○[6G[38;2;153;153;153mLow effort[38;2;80;80;80m ←/→ to[24Gadjust[39m[K[44;1H[38;4H[?2026l
+in 3
+[D
+in 3
+[C
+out 143
+[?2026h[H[3C[41B[38;2;215;119;87m◐[6G[38;2;153;153;153mMedium effort[38;2;80;80;80m ←/→[24Gto adjust[39m[44;1H[38;4H[?2026l
+in 3
+[C
+out 151
+[?2026h[H[3C[41B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh effort (default)[38;2;80;80;80m ←/→ [33Go adjust[39m[44;1H[38;4H[?2026l
+in 3
+[C
+out 145
+[?2026h[H[3C[41B[38;2;215;119;87m◉[6G[38;2;153;153;153mxHigh e[14Gfort[38;2;80;80;80m ←/→ to adjust[39m[K[44;1H[38;4H[?2026l
+in 3
+[C
+out 1024
+[?2026h[H[2;31r[1S[r[H[30B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[1B[39m   [38;2;177;185;249m[1mSelect model[22m[39m[K[3C[1B[38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[3C[1B[39m[K[5C[1B[38;2;153;153;153m1. [39mDefault[17G(recommended)[32G[38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[5C[1B2[9G[38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m [17G     
+out 914
+        [32G[38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Bes[48Gf[50Gr everyday, complex tasks · $4/$20 per Mtok[3C[1B[38;2;177;185;249m❯[6G[38;2;153;153;153m3[9G[38;2;177;185;249mFable[39m [32G[38;2;153;153;153mFable 5.1 · Most capable for your hardest and[78Glongest-running tasks · $10/$50 per Mtok[3C[1B[39m [6G[38;2;153;153;153m4[9G[39mSonnet[32G[38;2;153;153;153mSonn[37Gt 5.5 · Effi[50Gient for [60Goutine task[72G · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5[9G[39mHaiku [32G[38;2;153;153;153mHaiku 5.5 · Fastest for quick answers · $0.10[79G0.50 per Mtok ($0.50/$2.50 for prompts over 100k)[5C[1B[39m[K[3C[1B[38;2;215;119;87m◈[38;2;153;153;153m Max effort[38;2;80;80;80m ←/→ to adjust[3C[1BMay use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks.[39m[44;1H[37;4H[?2026l
+in 3
+[C
+in 3
+[D
+out 150
+[?2026h[H[3C[40B[38;2;215;119;87m◉[6G[38;2;153;153;153mxHigh effort[38;2;80;80;80m ←/→ to adjust[3C[1B[39m[K[44;1H[37;4H[?2026l
+in 3
+[D
+out 151
+[?2026h[H[3C[40B[38;2;215;119;87m●[6G[38;2;153;153;153mHigh ef[14Gort (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[37;4H[?2026l
+in 1
+
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gthinking[40Ghello[46Gfrom[51Gchat[1B[K[1B[38;2;153;153;153m✻[39m [38;2;153;153;153mSautéed for 0s · done 1:11 PM[39m[K[9C[2B[K[5C[1BK[8Gpt model as [38;2;177;185;249mdi[23Gpatch-fixture[37G[39m[K[19C[3B[38;2;177;185;249mdispatch-fixture[54C[3Blow[39m ef[62Gort[K[1C[5B[48;2;55;55;55m [38;2;255;255;255m/m[6Gdel[39m    [1B[49m[38;2;153;153;153m  ⎿  [39mSet model to [38;2;177;185;249mOpus 5.5[39m for this session only with [38;2;177;185;249mhigh[39m effort[K[2B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[2C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [
+out 1024
+1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [2C[1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[2C[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [1B[39m[K[1B[38;2;255;255;255m⏺[39m Local Claude fixture reply: tool check[K[2C[1Bsecond line[K[3C[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[5C[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[32G[39m[K[3C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept model[17Gas[20G[38;2;177;185;249mOpus 5.5[32G[39m[K[136C[1B[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────
+out 968
+────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [1B[27m[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 6
+/model
+in 1
+
+out 927
+[?2026h[H[35B [3G[38;2;177;185;249m❯ /[1mmodel[22m                      Set the AI [1mmodel[22m for Claude Code (currently Opus 5.5)[2C[1B[38;2;153;153;153m  /code-review                Review the current diff, or a PR number/branch/path target, for correctness bugs (plus reuse/simplification/efficiency[1B[39m         [33G[38;2;153;153;153mcleanups where the [39m[1mmodel[22m[38;2;153;153;153m's review recipe covers them) at the given effort level (low|medium|high|xhigh|max: from few hi…[1B[39m  [38;2;153;153;153m [5G/update-config              Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each[32C[1Btime X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes[139Gthese,[146Gnot Cl…[2C[2B[38;2;177;185;249m/model[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[1B[38;2;153;153;153m  ⎿  [39mKept mo[15Gl as [38;2;177;185;249mdispatch-fixture[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mlow[59G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177
+out 1024
+;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[39m I’ll run the[16Gl[18Gcal fixture check.[37G[K[2B  [38;2;153;153;153mRan [1m1[22m shell command [1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gtool[36Gcheck[1B  second line[K[1B[K[2C[1BTool[8Gresult
+out 1024
+[15Greceived:[25Gcompleted.[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[2C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept mo[15Gl as [38;2;177;185;249mOpus 5.5[39m[K[1B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[2C[1B[22m[39m [38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[2C[2B[39m   [38;2;153;153;153m1. [39mDe
+out 1024
+fault (recommended)  [38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpus 5.5[38;2;153;153;153m) · $4/$20 per Mtok[2C[1B[39m [38;2;177;185;249m❯[39m [38;2;153;153;153m2. [38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m                 [38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for[52Geveryday, complex tasks · $4/$20[85Gpe[88G M[91Gok[39m[K[5C[1B[38;2;153;153;153m3. [39mFable[32G[38;2;153;153;153mFable 5.1[42G· Most capable for your hardest[74Gand longest-running[94Gtasks[100G· $10/$50 per Mtok[39m[K[2C[1B   [38;2;153;153;153m4. [39mSonnet                 [38;2;153;153;153mSonne[38G 5.5 · Efficient for routine tasks · $2/$10 per Mtok[39m[K[5C[1B[38;2;153;153;153m5. [39mHaiku[32G[38;2;153;153;153mHa[35Gku[38G5.5[42G· Fastest[52Gfor[56Gquick answers[70G· $0.10/$0.50 per[88GMtok ($0.50/$2.50 for prompts[118Gov[121Gr 100k)[39m[K[1B[K[1B   [38;2;215;119;87m●[38;2;153;153;153m High effort[38;2;80;80;80m �
+out 159
+��/→ to adjust[1B[39m[K[2C[1B [38;2;153;153;153mEnter to set[17Gas default · s to use this session only · Esc to cancel[39m[44;1H[37;4H[?2026l
+in 3
+[B
+out 162
+[?2026h[H[3C[36B [3C[1B[38;2;177;185;249m❯[9GFable[16C[4B[38;2;153;153;153m (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[38;4H[?2026l
+in 1
+s
+out 1024
+[?2026h[H[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mlow[59G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K
+out 1024
+[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[3G[38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [2C[2B[4
+out 1024
+9mI’ll run th[16Glocal fixture check.[K[2C[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [2C[1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gtool[36Gcheck[1B [3Gsecond line[K[2B  Tool result[15Greceived:[25Gcompleted.[1B[K[1B[38;2;153;153;153m✻[39m [38;2;153;153;153mCooked for 0s · done 1:11 PM[39m[K[3C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high �
+out 565
+� /effort[38;2;177;185;249m ▔[3C[1B[38;2;255;193;7m[1mSwitch model?[32G[22m[39m[K[3C[1B[38;2;153;153;153mYour[9Gnext response will be slower[38Gand[42Guse more tokens[39m[K[5C[1B[K[3C[1BThis conversation[22Gis[25Gcached[32Gfor the current model. Switching to [1mFable 5.1[22m means the full history gets re-read on your next message.[3C[2B[38;2;177;185;249m❯[39m [38;2;153;153;153m1. [38;2;177;185;249mYes, switch to Fable 5.1[39m[K[5C[1B[38;2;153;153;153m2. [39mNo,[13Ggo[16Gback[3C[1B[K[44;1H[42;4H[?2026l
+in 3
+[B
+out 123
+[?2026h[H[3C[41B [9GYes, switch to Fable 5.1[3C[1B[38;2;177;185;249m❯[9GNo, go back[39m[44;1H[43;4H[?2026l
+in 1
+
+out 1024
+[?2026h[H[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet model[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mlow[59G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept model as [38;2;177;185;249mOpus 5.5[39m[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet model[16Gto[19G[38;2;177;185;249mOp
+out 1024
+us 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept model as [38;2;177;185;249mOpus 5.5[39m[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B [3G[38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[1B[K[1B  [38;2;153;153;153mRan [1m1[22m shell command [39m[K[2C[2BLocal Claud[16Gfixture reply: tool check[2C[1Bsecond[10Gline[2C[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[1B[K[1B[38;
+out 1024
+2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[2B[48;2;55;55;55m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mSelect model[1B[22m[39m   [38;2;153;153;153mSwitch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.[1B[39m[K[1B     [38;2;153;153;153m1. [39mDefault (recommended)  [38;2;153;153;153mUse the default model (currently [38;2;215;119;87mOpu
+out 1006
+s 5.5[38;2;153;153;153m) · $4/$20 per Mtok[39m[K[3C[1B[38;2;177;185;249m❯[39m [38;2;153;153;153m2. [38;2;78;186;101mOpus[39m [38;2;78;186;101m✔[39m  [32G[38;2;215;119;87mOpus 5.5[38;2;153;153;153m · Best for everyday, complex tasks · $4/$20 per Mtok[3C[1B[39m  [38;2;153;153;153m3.[9G[39mFable                  [38;2;153;153;153mFable[38G5.1[42G· Most capable for your hardest and longest-running tasks · $10/$50 per Mtok[5C[1B4. [39mSonnet[32G[38;2;153;153;153mSonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok[3C[1B[39m  [38;2;153;153;153m5. [39mHaiku       [22G  [25G      [32G[38;2;153;153;153mHaiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)[39m[K[3C[2B[38;2;215;119;87m●[38;2;153;153;153m High effort[38;2;80;80;80m ←/→ to adjust[39m[K[3C[1B[K[3C[1B[38;2;153;153;153mEnter to set as default · s to use this session only · Esc to cancel[39m[44;1H[37;4H[?2026l
+in 3
+[B
+out 162
+[?2026h[H[3C[36B [3C[1B[38;2;177;185;249m❯[9GFable[16C[4B[38;2;153;153;153m (default)[38;2;80;80;80m ←/→ to adjust[39m[44;1H[38;4H[?2026l
+in 1
+
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept model as [38;2;177;185;249mdispatch-fixture[39m[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mdispatch-fixture[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet model to [38;2;177;185;249mOpus 5.5[39m for this session only with [38;2;177;185;249mlow[39m effort[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38
+out 1024
+;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet model to [38;2;177;185;249mOpus 5.5[39m for this session only with [38;2;177;185;249mhigh[39m effort[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept mod[15Gl as [38;2;177;185;249mOpus 5.5[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll run the[16Glocal[22Gfixture[30Gcheck.[2C[2B[38;2;153
+out 1024
+;153;153mRan [1m1[22m shell command [39m[K[2B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture reply: tool[36Gcheck[2C[1Bsecond[10Gline[1B[K[1B  Tool result received: completed.[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[3C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [1B[49m[38;2;153;153;153m  ⎿  [39mKept model[17Gas [38;2;177;185;249mOpus 5.5[39m[K[5C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept model[17Gas[20G[38;2;177;185;249mOpus 5.5[32G[39m[K[5C[1B        [32G                                                                                                [137G[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────
+out 923
+────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode[17Gon[20G· ? for[28Gshor[33Gcut[37G · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 38
+[200~thinking first queued turn[201~
+out 105
+[?2026h[H[2C[41Bthinking[12Gfirst[18Gqueued[25Gturn[7m [18C[2B[27m[K[44;1H[42;29H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 572
+[?2026h[H[2;39r[5S[r[H[35B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mthinking first queued turn[39m                                                                                                                              [2B[49m[38;2;215;119;87m·[3G[38;2;235;159;127mW[38;2;215;119;87mhirring… [1B[38;2;153;153;153m  ⎿  Tip: Double-tap esc to rewind the code and/or conversation to a previous point in time[3B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 139
+[?2026h[H[12C[37B[38;2;153;153;153m(0s · [38;2;177;177;177mthinking with high effort[38;2;153;153;153m)[39m[44;1H[42;3H[?2026l
+out 93
+[?2026h[H[18C[37B[38;2;169;169;169mthinking with high effort[39m[44;1H[42;3H[?2026l
+out 116
+[?2026h[H[2C[37B[38;2;215;119;87mW[19G[38;2;165;165;165mthinking with high effort[39m[44;1H[42;3H[?2026l
+out 93
+[?2026h[H[18C[37B[38;2;161;161;161mthinking with high effort[39m[44;1H[42;3H[?2026l
+out 114
+[?2026h[H[37B[38;2;215;119;87m✢[19G[38;2;157;157;157mthinking with high effort[39m[44;1H[42;3H[?2026l
+out 503
+[?2026h[H[2;39r[3S[r[H[34B[38;2;153;153;153m⏺[3G[39mThinking for [1m1s[22m…[K[4C[1B[38;2;153;153;153m [39m[2m[3mSynthetic fixture trace: checking the request, preparing a small change, and verifying the result.[2B[23m[22m[38;2;215;119;87m✢[3GWhirring… [38;2;153;153;153m(0s · [38;2;157;157;157mthinking with high effort[38;2;153;153;153m)[1B  ⎿  Tip: Double-tap esc to rewind the code and/or conversation to a previous point in time[39m[44;1H[42;3H[?2026l
+out 64
+[?2026h[H[34B[38;2;153;153;153m [39m[44;1H[42;3H[?2026l
+out 156
+[?2026h[H[37B[38;2;215;119;87m✳[19G[38;2;153;153;153m↓[39m [38;2;153;153;153m13 tokens · thinking with high effort)[39m[44;1H[42;3H[?2026l
+out 144
+[?2026h[H[2;39r[1S[r[H[33B [3G[38;2;153;153;153mThought for [1m1s[22m [39m[K[2B[38;2;255;255;255m⏺[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[1B[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mlow[59G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;
+out 1024
+2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[2C[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLo[6Gal C[11Gaude[16Gfixture[24Greply:[31Gtool[36Gcheck[2C[1Bsecond[10Gline[2C[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [
+out 641
+39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mthinking first queued turn[39m                                                                                                                              [2C[1B[49m[K[1B  [38;2;153;153;153mThought for [1m1s[22m [39m[K[1B[K[1B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture reply: thinking first queued turn[K[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:11 PM[3B[39m❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 30
+[200~second queued turn[201~
+out 93
+[?2026h[H[2C[41Bsecond[10Gqueued[17Gturn[7m [18C[2B[27m[K[44;1H[42;21H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 521
+[?2026h[H[2;39r[5S[r[H[35B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255msecond queued turn[39m                                                                                                                                      [2B[49m[38;2;215;119;87m✶[3GShimmying… [1B[38;2;153;153;153m  ⎿  Tip: Run claude --continue or claude --resume to resume a conversation[3B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 65
+[?2026h[H[37B[38;2;215;119;87m✻[39m[44;1H[42;3H[?2026l
+out 248
+[?2026h[H[2;39r[2S[r[H[35B[38;2;255;255;255m⏺[3G[39m[K[1B[K[1B[38;2;215;119;87m✻[3GShimmying… [1B[38;2;153;153;153m  ⎿  Tip: Run claude --continue or claude --resume to resume a conversation[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[1B[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[2C[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLo[6Gal C[11Gaude[16Gfixture[24Greply:[31Gtool[36Gcheck[2C[1Bsecond[10Gline[2C[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcomp
+out 1024
+leted.[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mthinking first queued turn[39m                                                                                                                              [2C[1B[49m[K[2C[1B[38;2;153;153;153mThought for [1m1s[22m [1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gthinking[40Gfirst[46Gqueued[53Gturn[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:11 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [
+out 495
+38;2;255;255;255msecond queued turn[39m                                                                                                                                      [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gsecond[38Gqueued[45Gturn[1B[K[1B[38;2;153;153;153m✻[39m [38;2;153;153;153mCooked for 0s · [20Gone 1:11 PM[39m[K[3B❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 18
+[200~/clear[201~
+out 282
+[?2026h[H[38B[K[2C[1B[38;2;177;185;249m❯ /[1mclear[22m                      Start a new session with empty context; previous session stays on disk (resumable with /resume)[137G[39m[K[2C[2B[38;2;177;185;249m/clear[39m[7m [18C[2B[27m[K[44;1H[42;9H[?2026l
+in 1
+
+out 34
+]7501;state=idle:app=claude-code
+out 962
+[?2026h[H[1B[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[10G[39m[49m  [1mClaude Code[22m [38;2;153;153;153mv2.1.295[39m[K[1B[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[12G[38;2;153;153;153mOpus 5.5 with high effort · API Usage Billing[1B[38;2;215;119;87m ▝▝   ▝▝ [12G[38;2;153;153;153m/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work[1B[39m[K[1C[2B[48;2;55;55;55m [38;2;255;255;255m/clear[39m    [1B[49m[K[2B[K[2C[2B[K[2B[K[2C[1B[K[2C[2B[K[2B[K[2B[K[1B[K[2B[K[1B[K[2B[K[2C[2B[K[2B[K[2B[K[2B[K[2B[K[2C[3B                                                                                                                             [137G[38;2;153;153;153m● high · /effort[2C[2B[39m[7m [27m[K[18C[2B[38;2;153;153;153m · ? for shortcuts · ← for agents[39m[44;1H[42;3H[?2026l
+in 28
+[200~new conversation[201~
+out 86
+[?2026h[H[2C[41Bnew[7Gconversation[7m [18C[2B[27m[K[44;1H[42;19H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 484
+[?2026h[H[8B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mnew conversation[39m                                                                                                                                        [29B[49m[38;2;215;119;87m✻[3GOnioning… [1B[38;2;153;153;153m  ⎿  Tip: Use ctrl+v to paste images from your clipboard[3B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 66
+[?2026h[H[10B[38;2;255;255;255m⏺[39m[44;1H[42;3H[?2026l
+out 113
+[?2026h[H[37B[38;2;215;119;87m✶[13G[38;2;153;153;153m(0s · ↓[21G2 tokens)[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 267
+[?2026h[H[2C[10BLocal[9GClaude[16Gfixture[24Greply:[31Gnew[35Gconversation[2B[38;2;153;153;153m✻[3GBaked for 0s · done 1:11 PM[25B[39m[K[1B[K[3B❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 17
+[200~/init[201~
+out 246
+[?2026h[H[2C[39B[38;2;177;185;249m❯ /[1minit[22m                       [1mInit[22mialize a new CLAUDE.md file with codebase documentation[137G[39m[K[2C[2B[38;2;177;185;249m/init[39m[7m [18C[2B[27m[K[44;1H[42;8H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 746
+[?2026h[H[14B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/init[39m                                                                                                                                                   [23B[49m[38;2;215;119;87m✢[3GNoodling… [1B[38;2;153;153;153m  ⎿  Tip: Run Claude Code in the Claude desktop app with your cloud provider or LLM gateway · ]8;id=53g77e;https://clau.de/desktop-3p[94mclau.de/desktop-3p]8;;[2C[1B[39m                                                                                         [137G[38;2;153;153;153m● high · /effort[2B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 66
+[?2026h[H[16B[38;2;255;255;255m⏺[39m[44;1H[42;3H[?2026l
+out 64
+[?2026h[H[37B[38;2;215;119;87m·[39m[44;1H[42;3H[?2026l
+out 92
+[?2026h[H[12C[37B[38;2;153;153;153m(0s · ↓[21G7 tokens)[39m[44;1H[42;3H[?2026l
+out 69
+[?2026h[H[20C[37B[38;2;153;153;153m9[39m[44;1H[42;3H[?2026l
+out 390
+[?2026h[H[2C[16BLocal[9GClaude[16Gfixture[24Greply:[31GPlease[38Ganalyze[46Gthis[51Gcodebase[60Gand[64Gcreate[71Ga[73GCLAUDE.md[83Gfile,[89Gwhich[95Gwill[100Gbe[103Ggiven[109Gto[112Gfuture[119Ginstances[129Gof[132GClaude[139GCode[144Gto[147Goperate[2C[1Bin[6Gthis[11Grepository.[2C[2BWhat[8Gto[11Gadd:[2C[2B1.[16B[K[1B[K[44;1H[42;3H[?2026l
+out 363
+[?2026h[H[5C[21BCommands[15Gthat[20Gwill[25Gbe[28Gcommonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[5C[1Bhow[10Gto[13Grun[17Ga[19Gsingle[26Gtest.[2C[1B2.[44;1H[42;3H[?2026l
+out 715
+[?2026h[H[2C[20B1.[6GCommands[15Gthat[20Gwill[25Gbe[28Gcommonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[2C[1B  [6Gh[8Gw to run [18G sing[24Ge test.[K[2C[1B2.[6GHigh-level[17Gcode architecture[35Gand[39Gstructure[49Gso[52Gthat[57Gfuture[64Ginstances[74Gcan[78Gbe[81Gproductive[92Gmore[97Gquickly.[106GFocus[112Gon[115Gthe[119G"big[124Gpicture"[133Garchitecture[146Gthat[2C[1B  [6Grequires[15Greading[23Gmultiple[32Gfiles[38Gto[41Gunderstand.[2C[2BUsage[9Gnotes:[2C[2B-[44;1H[42;3H[?2026l
+out 143
+[?2026h[H[4C[27BIf[8Gthere's[16Galready[24Ga[26GCLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[2C[1B-[44;1H[42;3H[?2026l
+out 285
+[?2026h[H[4C[28BWhen[10Gyou[14Gmake[19Gthe[23Ginitial[31GCLAUDE.md,[42Gdo[45Gnot[49Grepeat[56Gyourself[65Gand[69Gdo[72Gnot[76Ginclude[84Gobvious[92Ginstructions[105Glike[110G"Provide[119Ghelpful[127Gerror[133Gmessages[142Gto[145Gusers",[44;1H[42;3H[?2026l
+out 243
+[?2026h[H[4C[29B"Write[12Gunit[17Gtests[23Gfor[27Gall[31Gnew[35Gutilities",[47G"Never[54Ginclude[62Gsensitive[72Ginformation[84G(API[89Gkeys,[95Gtokens)[103Gin[106Gcode[111Gor[114Gcommits".[2C[1B-[44;1H[42;3H[?2026l
+out 175
+[?2026h[H[4C[30BAvoid[11Glisting[19Gevery[25Gcomponent[35Gor[38Gfile[43Gstructure[53Gthat[58Gcan[62Gbe[65Geasily[72Gdiscovered.[2C[1B-[44;1H[42;3H[?2026l
+out 113
+[?2026h[H[4C[31BDon't[11Ginclude[19Ggeneric[27Gdevelopment[39Gpractices.[2C[1B-[44;1H[42;3H[?2026l
+out 299
+[?2026h[H[4C[32BIf[8Gthere[14Gare[18GCursor[25Grules[31G(in[35G.cursor/rules/[50Gor[53G.cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[4C[1Bimportant[15Gparts.[2C[1B-[44;1H[42;3H[?2026l
+out 162
+[?2026h[H[4C[34BIf[8Gthere[14Gis[17Ga[19GREADME.md,[30Gmake[35Gsure[40Gto[43Ginclude[51Gthe[55Gimportant[65Gparts.[2C[1B-[44;1H[42;3H[?2026l
+out 344
+[?2026h[H[4C[35BDo[8Gnot[12Gmake[17Gup[20Ginformation[32Gsuch[37Gas[40G"Common[48GDevelopment[60GTasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[4C[1Bin[8Gother[14Gfiles[20Gthat[25Gyou[29Gread.[2C[1B-[44;1H[42;3H[?2026l
+out 1024
+[?2026h[H[2;39r[1S[r[H[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude Code[24G[22m[38;2;153;153;153mv2.1.295[2C[25B[39m-[5GIf[8Gthere's[16Galready[24Ga[26GCLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[4C[1BWhen you make the initial CLAUDE.md, do[45Gnot repeat yourself[65Gand[69Gdo[72Gnot[76Ginclude[84Gobvious[92Ginstructions[105Glike[110G"Provide[119Ghelpful[127Gerror[133Gmessages[142Gto[145Gusers",[2C[1B [5G"Write [13Gnit tests[23Gfor al[31Gnew utilities", "Never incl[59Gde sensitive[72Ginformation[84G(API keys, [96Gokens) in code o[113G commits".[K[2C[1B-[5GAvo[9Gd listing every component[35Gor f[40Gle [44Gtructur[52G that can[62Gb[64G eas[69Gly[72Gdiscovered.[84G[K[4C[1BDon't[11Ginclude[19Ggeneri[26G development practices.[K[4C[1BIf there are Curso[24G rul[29Gs (in .cursor/rul[48G/[50Gor[53G.cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[1
+out 624
+27Gsure[132Gto[135Ginclude[143Gthe[2C[1B [5Gimportant parts.[K[2C[1B-[5GIf there is a README.md,[30Gmake[35Gsure[40Gto[43Ginclude[51Gthe[55Gimportant[65Gparts.[4C[1BDo[8Gnot make[17Gup information such as[40G"Common D[50Gvelopment T[62Gsks", "Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[2C[1B [5Gin[8Gother files[20Gthat you read.[K[2C[1B-[5GBe[8Gsur[12G to prefix [24Ghe fil[31G with[37Gthe[41Gfollowing[51Gtext:[2C[1B[K[2C[1B[38;2;177;185;249m# CLAUDE.md[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 329
+[?2026h[H[2;39r[3S[r[H[K[2C[36B[38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[2B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[3B[39m❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 16
+[200~/mcp[201~
+out 798
+[?2026h[H[2C[34B[K[2C[1B[38;2;177;185;249m❯ /[1mmcp[22m                        Manage [1mMCP[22m servers[2C[1B[38;2;153;153;153m  /fewer-permission-prompts   Scan your transcripts for common read-only Bash and [39m[1mMCP[22m[38;2;153;153;153m tool calls, then add a prioritized allowlist to project[32C[1B.claude/settings.json to reduce permission prompts.[1B[39m [3G[38;2;153;153;153m  /doctor [14G  [17G [19G    [24G    [29G    Health-check the user's Claude Code setup and fix issues: diagnose installation health — what the `claude doctor`[32C[1Bterminal diagnostics cover — from local data (duplicate or leftover installs, PATH, unparseable settings files, broken …[2C[2B[38;2;177;185;249m/mcp[39m[7m [18C[2B[27m[K[44;1H[42;7H[?2026l
+in 1
+
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[1B[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[12G[39m[49m[1mClaude Code[24G[22m[38;2;153;153;153mv2.1.295[1B[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;153;153;153mOpus 5.5 with high effort · API Usage Billing[39m[K[1B[38;2;215;119;87m ▝▝   ▝▝ [12G[38;2;153;153;153m/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work[1B[39m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/clear[39m                                                                                                                                                  [2B[38;2;153;153;153m❯ [38;2;255;255;255mnew conversation[39m                                                                                                                                        [2B[49m[38;2;255;255;255m⏺[39m Local Claude fixture reply: new conversation[K[2B[38;2;153;153;153m✻[3GBaked for 0s · done 1:11 PM
+out 1024
+[31G[39m[K[2C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/init[39m                                                                                                                                                   [2C[1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture reply: Please analyze thi[51Gc[53Gdebase an[63G crea[69Ge[72G CLAUDE.md file, which will b[102G given to future instances of Claude Code to oper[152Gte[2C[1Bin[6Gthis repository.[K[2C[1B[K[2C[1BWhat to add:[K[2C[1B1.[6GCommands[15Gthat[20Gwill[25Gbe[28Gcommonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[2C[1B   how to run[17Ga[19Gsingle[26Gtest.[2C[1B2. Hig[10G-l[13Gvel code architecture and structure so tha[56G future instances[74Gcan[78Gbe[81Gproductive[92Gmore[97Gquickly.[106GFocu
+out 1024
+s[112Gon[115Gthe[119G"big[124Gpicture"[133Garchitecture[146Gthat[2C[1B [5G r[8Gquires reading[23Gmul[28Gp[30Ge files to unders[48Gand.[K[4C[1B[K[2C[1BUsage note[14G:[K[4C[1BIf there's already a CLAUDE.md, sugges[44G improvements[58Gto[61Git.[4C[1BWhen you[14Gmake the initial[31GCLAUDE.md, do not repeat you[60Gse[63Gf and do not include[84Gobvious instructi[102Gns like "Pr[114Gvide helpful[127Ger[130Gor messages to users",[4C[1B"Write unit te[20Gts[23Gfor[27Gall[31Gnew[35Gutilities",[47G"Never[54Ginclude[62Gsensitive[72Ginformation[84G(API[89Gkeys,[95Gtokens)[103Gin[106Gcode[111Gor[114Gcommits".[4C[1BAvoid listing[19Gevery component[35Gor file[43Gstructure that can be[65Ge[67Gsily[72Gdiscovered.[6C[1Bn't include ge[22Geric development practices.[K[2C[1B-[5GIf[8Gthere[14Gare Cursor[25Grules (in[35G.cursor/rules/[50Gor[53G.cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsur
+out 1024
+e[132Gto[135Ginclude[143Gthe[2C[1B [5Gimportan[14G pa[18Gts.[K[2C[1B-[5GIf[8Gthere[14Gis[17Ga[19GREADME.md,[30Gmake[35Gsure[40Gto[43Ginclude[51Gthe[55Gimportant[65Gparts.[2C[1B-[5GDo[8Gnot[12Gmake[17Gup[20Ginformation[32Gsuch[37Gas[40G"Common[48GDevelopment[60GTasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[2C[1B  in other files that you read.[K[2C[1B- Be sure to prefix the file with the following text:[K[32C[1B[K[2C[1B[38;2;177;185;249m# CLAUDE.md[39m[K[32C[1B[K[1B  [38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[39m[K[1B[K[1B[38;2;153;153;153m✻[39m [38;2;153;153;153mCooked for 4s · done 1:11 PM[39m[K[1B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔�
+out 349
+�▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[39m[44;1H[?2026l
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[1B[K[1B[38;2;255;255;255m⏺[39m Local Claude fixture reply: new conversation[K[1B[K[1B[38;2;153;153;153m✻[3GBaked for 0s · done 1:11 PM[3C[2B[48;2;55;55;55m[38;2;255;255;255minit[39m [2B[49m[38;2;255;255;255m⏺[39m Local Claude fixture reply: Please analyze this codebase and create a CLAUDE.md file, which will be given to future instances of Claude Code to operate[K[2C[1Bin[6Gthis[11Grepository.[1B[K[2C[1BWhat[8Gto[11Gadd:[1B [3G1. Commands that will be commonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[5C[1Bhow[10Gto[13Grun[17Ga[19Gsingle[26Gtest.[1B  2. High-level code architecture and structure so that future instances can be productive more quickly. Focus on the "big picture" architecture that[K[5C[1Brequires[15Greading[23Gmultiple[32Gfiles[38Gto[41Gunderstand.[
+out 1024
+1B[K[2C[1BUsage not[13Gs:[K[2C[1B-[5GIf[8Gthere's[16Galready[24Ga[26GCLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[2C[1B- When you make[19Gthe[23Ginitial[31GCLAUDE.md,[42Gdo[45Gnot[49Grepeat[56Gyourself[65Gand[69Gdo[72Gnot[76Ginclude[84Gobvious[92Ginstructions[105Glike[110G"Provide[119Ghelpful[127Gerror[133Gmessages[142Gto[145Gusers",[2C[1B  "Write uni[16G tests for all new utilitie[44G", "Never include sens[67Gtive informa[80Gion (API keys, tokens) in code or commits".[K[2C[1B-[5GAv[8Gid listing[19Gevery component[35Gor[38Gfile[43Gstructure[53Gthat[58Gcan[62Gbe[65Geasily[72Gdiscovered.[2C[1B- Don't include g[21Gne[24Gic d[29Gvelopme[37Gt[39Gpractices.[K[2C[1B-[5GIf the[13G a[17G Cursor rules (in .cursor/rules/ or[53G.cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[4C[1Bimportant[15Gparts.[2C[1B- If ther[13G is[17Ga[19GREADME.md
+out 1024
+,[30Gmake[35Gsure[40Gto[43Ginclude[51Gthe[55Gimportant[65Gparts.[4C[1BDo[8Gnot make up information such[37Gas "Common De[52Glopmen[59G Tasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[2C[1B [5Gin other[14Gfil[18Gs that you read.[K[2C[1B-[5GBe sure to pr[19Gfix[23Gthe[27Gfi[30Ge with the following text:[K[2C[1B[K[2C[1B[38;2;177;185;249m# CLAUDE.md[39m[K[2C[1B[K[2C[1B[38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[32G[39m[K[4C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/mcp[39m                                                                                                                                                    [1B[49m[38;2;153;153;153m  ⎿  [39mNo[9GMCP[13Gservers[2
+out 1024
+1Gconfigured.[33GRun[37G[38;2;177;185;249mclaude doctor[51G[39mif[54Gthis[59Gis[62Gunexpected[73G—[75Git[78Glists[84GMCP[88Gconfig[95Gfiles[101Gthat[106Gfailed[113Gvalidation.[125GOtherwise,[136Grun[140G[38;2;177;185;249mclaude mcp [2C[1B[39m   [38;2;177;185;249m--help[39m or[16Gvisit[22G]8;id=c415zw;https://code.claude.com/docs/en/mcp[94mhttps://code.claude.com/docs/en/mcp[58G]8;;[39mto[61Glearn[67Gmore.[136C[1B[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [1B[27m[38;2;136;
+out 586
+136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m  [38;2;153;153;153m⏸ manual mode on · ? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 20
+[200~/compact[201~
+out 388
+[?2026h[H[37B[K[2C[1B[38;2;177;185;249m❯ /[1mcompact[22m                    Free up context by summarizing the conversation so far[2C[1B[38;2;153;153;153m  /auto[39m[1mcompact[22m[38;2;153;153;153m                Set how full the context gets before auto-summarizing[137G[39m[K[2C[2B[38;2;177;185;249m/compact[39m[7m [18C[2B[27m[K[44;1H[42;11H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/init[39m                                                                                                                                                   [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GPlease[38Ganalyze[46Gthis[51Gcodebase[60Gand[64Gcreate[71Ga[73GCLAUDE.md[83Gfile,[89Gwhich[95Gwill[100Gbe[103Ggiven[109Gto[112Gfuture[119Ginstances[129Gof[132GClaude[139GCode[144Gto[147Goperate[1B [3Gin this repository.[K[2B  What to add:[K[2C[1B1.[6GCommands[15Gthat[20Gwill[25Gbe[28Gcommonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[1B [3G   how to run a single test.[K[2C[1B2.[6GHigh-l[13Gvel c[19Gde architecture[35Gand[39Gstructure[49Gso[52Gthat[57Gfuture[64Ginstances[74
+out 1024
+Gcan[78Gbe[81Gproductive[92Gmore[97Gquickly.[106GFocus[112Gon[115Gthe[119G"big[124Gpicture"[133Garchitecture[146Gthat[5C[1Brequires[15Greading[23Gmultiple[32Gfiles[38Gto[41Gunderstand.[2C[1B[K[2C[1BUsage note[14G:[K[2C[1B-[5GIf there's already a[26GCLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[2C[1B- When you make the initial CLAUDE.md, do not[49Grepeat yo[59Grself and do not include obvious[92Ginstructions like "Provid[119Ghelpful er[130Gor[133Gmessag[140Gs to users",[4C[1B"Write unit tests[23Gfor al[30G new utilities", "Never[54Ginclude[62Gsensitive[72Ginformation[84G(API[89Gkeys,[95Gtokens)[103Gin[106Gcode[111Gor[114Gcommits".[2C[1B-[5GAvoid[11Glisting[19Gevery[25Gcomponent[35Gor[38Gfile[43Gstructure[53Gthat[58Gcan[62Gbe[65Geasily[72Gdiscovered.[2C[1B- Don't include[19Ggeneric[27Gdevelopment[39Gpractices.[12C[1B are Cursor rules (in .cursor/rules/ or .cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copi
+out 1024
+lot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[2C[1B [5Gimportant parts.[K[2C[1B-[5GIf th[11Gre [15Gs[17Ga README.md, make[35Gsure [41Go includ[50G the important parts.[72G[K[4C[1BDo not make up informati[31G such as "Common Dev[52Glopment Tasks", "Tips for Development",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[2C[1B [5Gin o[10Gher fil[18Gs that you r[31Gad.[K[4C[1BBe[8Gsure to prefix the file with the following text:[K[4C[1B[K[2C[1B[38;2;177;185;249m# CLAUDE.md[39m[K[2C[1B[K[2C[1B[38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[2C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/mcp[39m                                                                                                             
+out 1024
+                                       [1B[49m[38;2;153;153;153m  ⎿  [39mNo MCP servers configured. Run [38;2;177;185;249mclaude doctor[39m if this is unexpected — it lists MCP config files that[106Gfailed[113Gvalidation.[125GOtherwise,[136Grun[140G[38;2;177;185;249mclaude mcp [5C[1B--help[13G[39mor[16Gvisit[22G]8;id=c415zw;https://code.claude.com/docs/en/mcp[94mhttps://code.claude.com/docs/en/mcp[58G]8;;[39mto[61Glearn[67Gmore.[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255m/compact[39m                                                                                                                                                [1B[49m[K[1B[38;2;147;165;255m✶[3GCompacting [38;2;177;195;255mcon[38;2;147;165;255mversation… [38;2;153;153;153m(0s)[1B  ⎿  Tip: Say [38;2;177;185;249m"fan[20Gout[24Gsubagents"[38;2;153;153;153m and Claude sends a team. Each one digs deep so nothing gets missed.[2C[1B[39m                              
+out 219
+                                                     [137G[38;2;153;153;153m● high · /effort[2B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 71
+[?2026h[H[13C[37B[38;2;147;165;255mcon[39m[44;1H[42;3H[?2026l
+out 111
+[?2026h[H[37B[38;2;147;165;255m✻[31G[38;2;153;153;153m · ↓[36G2 tokens)[39m[44;1H[42;3H[?2026l
+out 98
+[?2026h[H[17C[37B[38;2;177;195;255mers[34G[38;2;153;153;153m↑[39m[44;1H[42;3H[?2026l
+out 119
+[?2026h[H[17C[37B[38;2;147;165;255me[21G[38;2;177;195;255ma[36G[38;2;153;153;153m3[39m[44;1H[42;3H[?2026l
+out 122
+[?2026h[H[37B[38;2;147;165;255m✽[19Gr[22G[38;2;177;195;255mt[36G[38;2;153;153;153m4[39m[44;1H[42;3H[?2026l
+out 119
+[?2026h[H[19C[37B[38;2;147;165;255ms[23G[38;2;177;195;255mi[36G[38;2;153;153;153m5[39m[44;1H[42;3H[?2026l
+out 96
+[?2026h[H[20C[37B[38;2;147;165;255mat[24G[38;2;177;195;255mon[39m[44;1H[42;3H[?2026l
+out 121
+[?2026h[H[22C[37B[38;2;147;165;255mi[26G[38;2;177;195;255m…[36G[38;2;153;153;153m7[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/init[39m                                                                                                                                                   [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture[24Greply:[31GPlease[38Ganalyze[46Gthis[51Gcodebase[60Gand[64Gcreate[71Ga[73GCLAUDE.md[83Gfile,[89Gwhich[95Gwill[100Gbe[103Ggiven[109Gto[112Gfuture[119Ginstances[129Gof[132GClaude[139GCode[144Gto[147Goperate[2C[1Bin[6Gthis[11Grepository.[2C[1B[K[2C[1BWhat to a[13Gd:[K[2C[1B1.[6GC[8Gmmands th[18Gt wil[24G be commonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[2C[1B  [6Ghow to run[17Ga single test.[K[2C[1B2.[6GHigh-l[13Gvel code architecture and structure so that[57Gfuture[64Ginstances
+out 1024
+[74Gcan[78Gbe[81Gproductive[92Gmore[97Gquickly.[106GFocus[112Gon[115Gthe[119G"big[124Gpicture"[133Garchitecture[146Gthat[5C[1Brequires[15Greading[23Gmultiple[32Gfiles[38Gto[41Gunderstand.[2C[1B[K[2C[1BUsage not[13Gs:[16G[K[4C[1BIf there's already a CLAUDE.md, suggest[45Gimprovements to it.[65G[K[2C[1B-[5GWhen yo[13G make the[23Ginitia[31GCLAUDE.md, do not repeat yo[59Grself and do[72Gnot include[84Gobvious ins[96Gructions like "P[113Govide helpful[127Gerror[133Gmessages[142Gto[145Gusers",[2C[1B [5G"Wr[9Gte unit tests for all new[35Gutil[40Gtie[44G", "Nev[52Gr include[62Gs[64Gnsit[69Gve[72Ginformation[84G(API[89Gkeys,[95Gtokens)[103Gin[106Gcode[111Gor[114Gcommits".[4C[1BAvoid[11Glisting[19Gevery [26Gomponent or file structure[53Gthat[58Gcan[62Gbe[65Geasily[72Gdiscovered.[4C[1BDon't include gene[24Gic d[29Gvelopment practic[48G.[50G[K[2C[1B-[5GIf there are Cursor[25Grules[31G(in[35G.cursor/rules/[50Gor[53G.cursorr
+out 1024
+ules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[2C[1B [5Gimportant parts.[K[4C[1BIf[8Gthere is[17Ga README.md, make sure[40Gto includ[50G the import[62Gnt parts.[K[2C[1B-[5GDo[8Gnot make up[20Ginformation such[37Gas[40G"Common[48GDevelopment[60GTasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[2C[1B [5Gin[8Goth[12Gr files tha[24G you r[31Gad.[K[2C[1B-[5GBe[8Gsure[13Gto[16Gprefix[23Gthe[27Gfile[32Gwith[37Gthe[41Gfollowing[51Gtext:[2C[1B[K[2C[1B[38;2;177;185;249m# CLAUDE.md[2C[1B[39m[K[2C[1B[38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[1B[39m[K[1B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/mcp[39m      
+out 1024
+                                                                                                                                              [1B[49m[38;2;153;153;153m  ⎿  [39mNo MCP[13Gser[17Gers configured. Run [38;2;177;185;249mclaude doctor[39m if this is unexpect[71Gd[73G—[75Git[78Glists[84GMCP[88Gconfig[95Gfiles[101Gthat[106Gfailed[113Gvalidation.[125GOtherwise,[136Grun[140G[38;2;177;185;249mclaude mcp [5C[1B--help[13G[39mor[16Gvisit[22G]8;id=c415zw;https://code.claude.com/docs/en/mcp[94mhttps://code.claude.com/docs/en/mcp[58G]8;;[39mto[61Glearn[67Gmore.[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/compact[39m                                                                                                                                                [1B[49m[38;2;153;153;153m  ⎿  [39m[2mCompacted (ctrl+o to see full summary)[22m[K[5C[1B[38;2;153;153;153mSkills restored (init)[39m[K[3B❯ [21C[2B[38;2;153;15
+out 69
+3;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 17
+[200~/help[201~
+out 527
+[?2026h[H[36B[K[1B  [38;2;177;185;249m❯ /[1mhelp[22m                       Show [1mhelp[22m and available commands[1B[39m  [38;2;153;153;153m [5G/debug [13G        [22G           Enable debug logging for this session and [39m[1mhelp[22m[38;2;153;153;153m diagnose issues[2C[1B  /team-onboarding            [39m[1mHelp[22m[38;2;153;153;153m teammates ramp on Claude Code with a guide from your usage[137G[39m[K[2C[2B[38;2;177;185;249m/help[39m[7m [18C[2B[27m[K[44;1H[42;8H[?2026l
+in 1
+
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[5G"Write[12Gunit[17Gtests[23Gfor[27Gall[31Gnew[35Gutilities",[47G"Never[54Ginclude[62Gsensitive[72Ginformation[84G(API[89Gkeys,[95Gtokens)[103Gin[106Gcode[111Gor[114Gcommits".[2C[1B-[5GAvoid[11Glisting[19Gevery[25Gcomponent[35Gor[38Gfile[43Gstructure[53Gthat[58Gcan[62Gbe[65Geasily[72Gdiscovered.[1B  - Don't include generic development practices.[K[2C[1B-[5GIf[8Gthere[14Gare[18GCursor[25Grules[31G(in[35G.cursor/rules/[50Gor[53G.cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[1B [3G  import[12Gnt parts.[K[2C[1B- If the[13G i[16G a README.md,[30Gmake[35Gsure[40Gto[43Ginclude[51Gthe[55Gimportant[65Gparts.[2C[1B-[5GDo[8Gnot[12Gmake[17Gup[20Ginformation[32Gsuch[37Gas[40G"Common[48GDevelopment[60GTasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded
+out 1024
+[2C[1B  in[8Gother files[20Gthat[25Gyou[29Gread.[2C[1B- Be sure to prefix the file with[37Gth[40G following[51Gtext:[K[5C[1B[K[2C[1B[38;2;177;185;249m# CLAUDE.md[39m[K[5C[1B[K[2C[1B[38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[2C[1B[39m[K[1B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[39m[K[2C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/mcp[39m                                                                                                                                                    [1B[49m[38;2;153;153;153m  ⎿  [39mN[8G MCP [14Gervers configured. Run [38;2;177;185;249mclaude doctor[39m if this is[62Gunexpected — it lists[84GMCP[88Gconfig[95Gfiles[101Gthat[106Gfailed[113Gvalidation.[125GOtherwise,[136Grun[140G[38;2;177;185;249mclaude mcp [2C[1B[39m [5G [38;2;177;185;249m--help[39m or visit ]8;id=c415zw;https://code
+out 1024
+.claude.com/docs/en/mcp[94mhttps://code.claude.com/docs/en/mcp[58G]8;;[39mto[61Glearn[67Gmore.[2C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/compact[39m                                                                                                                                                [1B[49m[38;2;153;153;153m  ⎿  [39m[2mCompacted (ctrl+o to see full summary)[22m[K[1B[38;2;153;153;153m  ⎿  Skills restored (init)[39m[K[1B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[2C[1B[39m [38;2;106;155;204m[
+out 1024
+1mHelp[22m[39m [48;2;106;155;204m[38;2;0;0;0m[1m General [22m[39m[49m  Commands   Cus[35Gom commands[K[2C[2B[K[3C[1BClaude[11Gunderstands[23Gyour[28Gcodebase,[38Gmakes[44Gedits[50Gwith[55Gyour[60Gpermission,[72Gand[76Gexecutes[85Gcommands[94G—[96Gright[102Gfrom[107Gyour[112Gterminal.[2C[1B[K[3C[1B[38;2;153;153;153mNew here? Run [38;2;177;185;249m/powerup[38;2;153;153;153m to learn the features most people miss.[1B[39m[K[3C[1B[1mShortcuts[1B[22m   ! for shell mode          double tap esc to clear input        ctrl + shift + _ to undo[K[1B   / f[8Gr commands  [21G         shift + tab to auto-accept ed[60Gts     ctrl + z [77Go suspend[K[3C[1B@[6Gfor file paths [22G        ctrl + o for verbose output[58G  [61G     [67Gct[70Gl +[74Gv[76Gto[79Gpaste[85Gimages[3C[1B/btw[9Gfor[13Gside[18Gquestion[30Gctrl[35G+[37Gt[39Gto[42Gtoggle[49Gtasks[67Gopt[71G+[73Gp[75Gto[78Gswitch[85Gmodel[29C[1Bshift[36G+[38G⏎[40Gfor[44Gnew
+out 523
+line[67Gctrl[72G+[74Gs[76Gto[79Gstash[85Gprompt[2C[1B                                                              [67Gctrl[72G+[74Gg[76Gto[79Gedit[84Gin[87G$EDITOR[2C[1B                                                                /keybindings to customize[K[2C[1B[K[1B[K[1B   For more[13Ghelp:[19G]8;id=sdguk7;https://code.claude.com/docs/en/overviewhttps://code.claude.com/docs/en/overview]8;;[1B[K[2C[1B [38;2;153;153;153m[3mEsc to cancel[23m[39m[K[44;1H[25;10H[?2026l
+in 5
+[27u
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[5G[K[2C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/init[39m                                                                                                                                                   [2C[1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mLocal Cl[12Gude fixture[24Greply:[31GPlease[38Ganalyze[46Gthis[51Gcodebase[60Gand[64Gcreate[71Ga[73GCLAUDE.md[83Gfile,[89Gwhich[95Gwill[100Gbe[103Ggiven[109Gto[112Gfuture[119Ginstances[129Gof[132GClaude[139GCode[144Gto[147Goperate[2C[1Bin this [13Gpo[16Gitory.[K[2C[1B[K[2C[1BWhat[8Gto add:[K[2C[1B1. Commands that will be commonly[37Gus[40Gd, such as[51Ghow to[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[5C[1Bhow[10Gto[13Grun[17Ga[19Gsingle[26Gtest.[2C[1B2. High-level[17Gcode[22Garchitecture[35Gand[39Gstructure[49Gso[52Gthat[5
+out 1024
+7Gfuture[64Ginstances[74Gcan[78Gbe[81Gproductive[92Gmore[97Gquickly.[106GFocus[112Gon[115Gthe[119G"big[124Gpicture"[133Garchitecture[146Gthat[5C[1Brequires[15Greading[23Gmultiple[32Gfiles[38Gto[41Gunderstand.[2C[1B[K[2C[1BUsage[9Gnotes:[1B [3G- If there's already a CLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[2C[1B-[5GWhen[10Gyou[14Gmake[19Gthe[23Ginitial[31GCLAUDE.md,[42Gdo[45Gnot[49Grepeat[56Gyourself[65Gand[69Gdo[72Gnot[76Ginclude[84Gobvious[92Ginstructions[105Glike[110G"Provide[119Ghelpful[127Gerror[133Gmessages[142Gto[145Gusers",[1B    "Write unit tests for all new utilities", "Never include sensitive information (API keys, tokens) in code or commits".[K[1B  - Av[8Gid li[14Gting every component or file structure that can[62Gbe easily discovered.[84G[K[2C[1B-[5GDon't include generic development practices.[K[2C[1B-[5GIf[8Gthere[14Gare[18GCursor[25Grules[31G(in[35G.cursor/rules/[50Gor[53G.cursorrules)[67Gor[70GC
+out 1024
+opilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[1B    important parts.[K[1B  - If there is a README.md, make sure to include[51Gthe[55Gimportant[65Gparts.[1B  - Do not make up information[32Gsuch[37Gas[40G"Common[48GDevelopment[60GTasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[1B    in other files that you read.[K[2C[1B- Be sure to prefix the file wi[35Gh the following[51Gtext:[2C[2B[38;2;177;185;249m# CLAUDE.md[3C[1B[39m[K[2C[1B[38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[3C[1B[39m[K[1B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[3C[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/mcp[39m                                                                                                     
+out 1024
+                                               [1B[49m[38;2;153;153;153m  ⎿  [39mN[8G MCP servers[21Gconfigured. Run [38;2;177;185;249mclaude doctor[39m if this [60Gs unexpected — i[77G lists MCP[88Gconfig[95Gfiles[101Gthat[106Gfailed[113Gvalidation.[125GOtherwise,[136Grun[140G[38;2;177;185;249mclaude mcp [3C[1B[39m [6G[38;2;177;185;249m--help[39m or visit[22G]8;id=c415zw;https://code.claude.com/docs/en/mcp[94mhttps://code.claude.com/docs/en/mcp[58G]8;;[39mto[61Glearn[67Gmo[70Ge.[K[3C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/compact[39m                                                                                                                                                [1B[49m[38;2;153;153;153m  ⎿  [39m[2mCompacted (ctrl+o to see full summary)[67G[22m[K[1B[38;2;153;153;153m  ⎿  Skills restored (init)[67G[39m[K[136C[1B[38;2;153;153;153m● high · /effort[1B[38;2;136;136;136m───────�
+out 1024
+��──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [27m[K[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[2C[1B[38;2;153;153;153m⏸ manual mode on · ? for shortcuts · �
+out 40
+�� for agents[39m[44;1H[42;3H[?2026l
+in 56
+[200~/resume 2ef462b6-a69d-49fe-878c-cf1457197ce2[201~
+out 139
+[?2026h[H[2C[41B[38;2;177;185;249m/resume[11G[39m2ef462b6-a69d-49fe-878c-cf1457197ce2[7m [18C[2B[27m[K[44;1H[42;47H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 758
+[?2026h[H[2;39r[6S[r[H[34B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255m/resume 2ef462b6-a69d-49fe-878c-cf1457197ce2[39m                                                                                                            [2B[49m[38;2;215;119;87m✳[3GTopsy-turvying… [1B[38;2;153;153;153m  ⎿  Tip: You can control how big a workflow is just by prompting. Ask for a small workflow, cap it with [38;2;177;185;249m"use at most 5 agents"[38;2;153;153;153m, or set a default with [5C[1B[38;2;177;185;249mDynamic workflow size[38;2;153;153;153m in [38;2;177;185;249m/config[38;2;153;153;153m.[3B❯ [39m[7m [27m[K[18C[2B[38;2;153;153;153m · esc to interrupt · ← for agents[39m[44;1H[42;3H[?2026l
+out 34
+]7501;state=idle:app=claude-code
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[2;39r[8S[r[H[1B[38;2;153;153;153m  ⎿  [39mS[8Gt[10Gm[12Gdel to[19G[38;2;177;185;249mOpus 5.5[39m for this session[45Gonly with [38;2;177;185;249mhigh[39m effort[K[4C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKep[11Gmodel as [38;2;177;185;249mOpus 5.5[39m[K[2C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [2C[1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll[8Grun the [17Gocal fixture check.[2C[1B[K[2C[1B[38;2;153;153;153mRan [1m1[22m shell command [2C[1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLocal
+out 1024
+[9GClaude[16Gfixture[24Greply:[31Gtool[36Gcheck[2C[1Bsecond line[K[2B [3GTool result received: completed.[2B[38;2;153;153;153m✻[39m [38;2;153;153;153mCooked for 0s · done 1:11 PM[39m[K[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [49m[K[4C[1B[38;2;153;153;153m [39mKept model as [38;2;177;185;249mOpus 5.5[2C[2B[48;2;55;55;55m[38;2;255;255;255mthinking first queue[24G turn[39m                  [2B[49m [3G[38;2;153;153;153mThought for [1m1s[22m [39m[K[1B[K[1B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture reply: thinking[40Gfirst[46Gqueued[53Gturn[2B[38;2;153;153;153m✻[3GChurned for 0s · done 1:11 PM[2B[48;2;55;55;55m❯ [38;2;255;255;255msecond queued turn[39m                                                        
+out 355
+                                                                              [2B[49m[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gsecond[38Gqueued[45Gturn[2B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[3B[39m❯ [21C[2B[38;2;153;153;153m? for shortcuts · ← for agents[39m[K[44;1H[42;3H[?2026l
+in 19
+[200~/resume[201~
+out 775
+[?2026h[H[36B [3G[38;2;177;185;249m❯ /[1mresume[22m                     [1mResume[22m a previous conversation[2C[1B[38;2;153;153;153m  /workflow-authoring         Reference for writing a Workflow tool script (script API and gotchas, [39m[1mresume[22m[38;2;153;153;153m, quality patterns, worked examples). Load[1B[39m [3G                            [33G[38;2;153;153;153mbefore authoring a script for a workflow the user already opted into; it does not itself authorize running one.[2C[1B  /clear                      Start a new session with empty context; previous session stays on disk (resumable with /[39m[1mresume[22m[38;2;153;153;153m)[137G[39m[K[2C[2B[38;2;177;185;249m/resume[39m[7m [18C[2B[27m[K[44;1H[42;10H[?2026l
+in 1
+
+out 9
+]9;4;3;
+out 1024
+[?2026h[H[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m                                                                                                                                                  [1B[49m[38;2;153;153;153m  ⎿  [39mSet[10Gmodel[16Gto[19G[38;2;177;185;249mOpus 5.5[28G[39mfor[32Gthis[37Gsession[45Gonly[50Gwith[55G[38;2;177;185;249mhigh[60G[39meffort[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m [1B  [38;2;255;255;255msecond line[39m                                                                                                                                             [1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mI’ll[8Grun[12Gthe[16Glocal[22Gfixture[30Gcheck.[2C[1B[K[2C[1B[38;2;153
+out 1024
+;153;153mRan [1m1[22m shell command [1B[39m[K[1B[38;2;255;255;255m⏺[3G[39mLo[6Gal C[11Gaude[16Gfixture[24Greply:[31Gtool[36Gcheck[2C[1Bsecond[10Gline[2C[1B[K[2C[1BTool[8Gresult[15Greceived:[25Gcompleted.[1B[K[1B[38;2;153;153;153m✻[3GCooked for 0s · done 1:11 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/model[39m [11G[49m[K[1B[38;2;153;153;153m  ⎿  [39mKept[11Gmodel[17Gas[20G[38;2;177;185;249mOpus 5.5[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mthinking first queued turn[39m                                                                                                                              [2C[1B[49m[K[2C[1B[38;2;153;153;153mThought for [1m1s[22m [1B[39m[K[1B[38;2;255
+out 1024
+;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31Gthinking[40Gfirst[46Gqueued[53Gturn[1B[K[1B[38;2;153;153;153m✻[3GChurned for 0s · done 1:11 PM[1B[39m[K[1B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255msecond queued turn[39m                                                                                                                                      [2C[1B[49m[K[1B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture reply: second queued turn[K[32C[1B[K[1B[38;2;153;153;153m✻[3GCooked for[14G0s[17G·[19Gdone[24G1:11[29GPM[39m[K[1B[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+out 225
+▔▔▔▔[39m [38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[1B[39m   [38;2;177;185;249m[1mResume session[1B[22m[39m[K[2C[1B [38;2;255;255;255m✻[39m  Loading conversations…[44;1H[?2026l
+out 1024
+[?2026h[H[2;40r[7S[r[H[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;255;255;255mtool check[39m                                                                                                                                              [33B[49m[38;2;177;185;249m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[137G[38;2;153;153;153m● high · /effort[38;2;177;185;249m ▔[3C[1B[1mResume session[3C[1B[22m[39m[2m╭───────────────────────────────────────────────────────────────────────────�
+out 1024
+��──────────────────────────────────────────────────────────────────────╮[3C[1B│[6G[22m[38;2;153;153;153m⌕ Search…[151G[39m[2m│[3C[1B╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[3B[22m   [38;2;177;185;249m❯[39m [38;2;177;185;249m/compact[39m[K[3C[1B  [38;2;153;153;153m3 seconds ago · HEAD · 153.1KB[3C[2B[39m [6G[38;2;153;153;153mCtrl+A to show all projects · Ctrl+B to only show current branch · Space to preview · Ctrl+R to rename · 
+out 58
+Type to search · Esc to cancel[39m[44;1H[41;4H[?2026l
+in 3
+[I
+in 1
+
+out 114
+[?2026h[H[5C[38B[38;2;153;153;153mwork[5C[2B[38;2;78;186;101m/compact[15G✔[39m[44;1H[41;4H[?2026l
+out 9
+]9;4;0;
+out 1024
+[?2026h[H[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;153;153;153mOpus 5.5 with high effort · API Usage Billing[39m[K[1B[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;153;153;153m/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work[39m[K[2B[K[1B[38;2;255;255;255m⏺[3G[39mLocal[9GClaude[16Gfixture[24Greply:[31GPlease[38Ganalyze[46Gthis[51Gcodebase[60Gand[64Gcreate[71Ga[73GCLAUDE.md[83Gfile,[89Gwhich[95Gwill[100Gbe[103Ggiven[109Gto[112Gfuture[119Ginstances[129Gof[132GClaude[139GCode[144Gto[147Goperate[2C[1Bin this repository.[K[2B [3GWhat to [12Gd[14G:[16G[K[2C[1B1. Commands[15Gthat[20Gwill[25Gbe[28Gcommonly[37Gused,[43Gsuch[48Gas[51Ghow[55Gto[58Gbuild,[65Glint,[71Gand[75Grun[79Gtests.[86GInclude[94Gthe[98Gnecessary[108Gcommands[117Gto[120Gdevelop[128Gin[131Gthis[136Gcodebase,[146Gsuch[151Gas[5C[1Bhow[10Gto[13Grun[17Ga[19Gsingle[26Gtest.[2C[1B2. High
+out 1024
+-level [18Gode architecture and[39Gstructure[49Gso[52Gthat[57Gfuture[64Ginstances[74Gcan[78Gbe[81Gproductive[92Gmore[97Gquickly.[106GFocus[112Gon[115Gthe[119G"big[124Gpicture"[133Garchitecture[146Gthat[5C[1Brequires[15Greading[23Gmultiple[32Gfiles[38Gto[41Gunderstand.[1B[K[2C[1BUsage[9Gnotes:[1B  - If there's[16Galready[24Ga[26GCLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[1B  - Wh[8Gn you make the initial[31GCLAUDE.md,[42Gdo[45Gnot[49Grepeat[56Gyourself[65Gand[69Gdo[72Gnot[76Ginclude[84Gobvious[92Ginstructions[105Glike[110G"Provide[119Ghelpful[127Gerror[133Gmessages[142Gto[145Gusers",[4C[1B"Write[12Gunit[17Gtests[23Gfor[27Gall[31Gnew[35Gutilities",[47G"Never[54Ginclude[62Gsensitive[72Ginformation[84G(API[89Gkeys,[95Gtokens)[103Gin[106Gcode[111Gor[114Gcommits".[1B  - Avoid[11Glisting[19Gevery[25Gcomponent[35Gor[38Gfile[43Gstructure[53Gthat[58Gcan[62Gbe[65Geasily[72Gdiscovered.[1B  - Don'[11Ginclude generic 
+out 1024
+development[39Gpractices.[2C[1B-[5GIf[8Gthere[14Gare[18GCursor[25Grules[31G(in[35G.cursor/rules/[50Gor[53G.cursorrules)[67Gor[70GCopilot[78Grules[84G(in[88G.github/copilot-instructions.md),[122Gmake[127Gsure[132Gto[135Ginclude[143Gthe[1B    important parts.[K[2C[1B-[5GIf[8Gthere[14Gis[17Ga[19GREADME.md,[30Gmake[35Gsure[40Gto[43Ginclude[51Gthe[55Gimportant[65Gparts.[2C[1B- Do not make up[20Ginformation[32Gsuch[37Gas[40G"Common[48GDevelopment[60GTasks",[68G"Tips[74Gfor[78GDevelopment",[92G"Support[101Gand[105GDocumentation"[120Gunless[127Gthis[132Gis[135Gexpressly[145Gincluded[4C[1Bin[8Gother[14Gfiles[20Gthat[25Gyou[29Gread.[1B [3G- Be sure to[16Gprefix th[26G file w[34Gth the following text:[K[2B [3G[38;2;177;185;249m# CLAUDE.md[39m[K[2B  [38;2;177;185;249mThis file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.[39m[K[2B[38;2;153;153;153m✻[3GCooked for 4s · done 1:11 PM[3
+out 1024
+9m[K[2B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/mcp[39m                                                                                                                                                    [1B[49m[38;2;153;153;153m  ⎿  [39mNo MCP servers configured. Run [38;2;177;185;249mclaude doctor[39m if this is unexpected — it lists MCP config files that failed validation. Otherwise, run [38;2;177;185;249mclaude mcp [39m[K[3C[1B  [38;2;177;185;249m--help[39m or visit[22G]8;id=c415zw;https://code.claude.com/docs/en/mcp[94mhttps://code.claude.com/docs/en/mcp[58G]8;;[39mto[61Glearn[67Gmore.[3C[1B[K[1B[48;2;55;55;55m[38;2;153;153;153m❯[39m [38;2;255;255;255m/compact[39m                                                                                                                                                [1B[49m[38;2;153;153;153m  ⎿  [39m[2mCompacted (ctrl+o to see full summary)[22m[K[1B[38;2;153;153;153m  ⎿  Skills resto
+out 1024
+red (init)[136C[1B● high · /effort[1B[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1B[39m❯ [7m [6G[27m[K[1B[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────�
+out 145
+��──────[2C[1B[38;2;153;153;153m⏸ manual mode on · ? fo[27G shortcuts · ← for[46Gagent[52G[39m[K[44;1H[42;3H[?2026l
+in 3
+[O
+out 46
+[?2026h[H[2C[41B[K[44;1H[42;3H[?2026l
+in 36
+[200~```
+/terminal
+λ😀
+```[201~
+out 53
+[?2026h[H[2C[41B[7m [27m[44;1H[42;3H[?2026l
+out 156
+[?2026h[H[2C[41B[Pasted[11Gtext[16G#1[19G+3[22Glines][7m [2C[2B[27m[38;2;153;153;153mpaste [10Ggain to expand[39m[K[44;1H[42;28H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 584
+[?2026h[H[2;39r[5S[r[H  in this[11Grepository.[K[35B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;177;185;249m/terminal[39m                                                                                                                                               [1B  [38;2;177;185;249mλ😀[39m                                                                                                                                                     [2B[49m[38;2;215;119;87m✽[3GOrchestrating… [3B[38;2;153;153;153m❯ [39m[7m [27m[K[44;1H[42;3H[?2026l
+out 113
+[?2026h[H[38B[38;2;215;119;87m✻[18G[38;2;153;153;153m(0s · ↓[26G2 tokens)[39m[44;1H[42;3H[?2026l
+out 73
+[?2026h[H[38B[38;2;255;255;255m⏺[3G[39m[K[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 239
+[?2026h[H[2;39r[2S[r[H[3GWha[7G to[11Gadd:[K[2C[36BLocal[9GClaude[16Gfixture[24Greply:[31G[38;2;177;185;249m/terminal λ😀[2B[38;2;153;153;153m✻[3GBrewed for 0s · done 1:11 PM[3B[39m❯ [44;1H[42;3H[?2026l
+in 59
+[200~````
+!printf LITERAL_PREFIX_SAMPLE
+```
+~~~
+````[201~
+out 95
+[?2026h[H[2C[41B[Pasted[11Gtext[16G#2[19G+4[22Glines][7m [27m[44;1H[42;28H[?2026l
+in 1
+
+out 37
+]7501;state=working:app=claude-code
+out 9
+]9;4;3;
+out 756
+[?2026h[H[2;39r[6S[r[H[3GUs[6Gge notes[34B[48;2;55;55;55m[38;2;153;153;153m❯ [38;2;177;185;249m!printf LITERAL_PREFIX_SAMPLE[39m                                                                                                                           [1B  [38;2;177;185;249m```[39m                                                                                                                                                     [1B  [38;2;177;185;249m~~~[39m                                                                                                                                                     [2B[49m[38;2;215;119;87m✳[3GFiddle-faddling… [3B[38;2;153;153;153m❯ [39m[7m [27m[K[44;1H[42;3H[?2026l
+out 266
+[?2026h[H[2;39r[1S[r[H[3G- If ther[13G's[16Galready[24Ga[26GCLAUDE.md,[37Gsuggest[45Gimprovements[58Gto[61Git.[37B[38;2;255;255;255m⏺[3G[39mLocal Claude fixture[24Greply:[31G````[2C[1B!printf[11GLITERAL_PREFIX_SAMPLE[44;1H[42;3H[?2026l
+out 34
+]7501;state=done:app=claude-code
+out 9
+]9;4;0;
+out 263
+[?2026h[H[2;39r[3S[r[H[5GAvoid listing [20Gvery component or fil[42G structur[52G that[58Gcan be[65Geasily[72Gdiscovered.[2C[36B[38;2;177;185;249m~~~[2B[38;2;153;153;153m✻[3GWorked for 0s · done 1:11 PM[3B[39m❯ [44;1H[42;3H[?2026l
+in 17
+[200~/exit[201~
+out 294
+[?2026h[H[38B [3G[38;2;177;185;249m❯ /[1mexit[22m                       [1mExit[22m the CLI[2C[1B[38;2;153;153;153m  /context                    Visualize current context usage as a colored grid[137G[39m[K[2C[2B[38;2;177;185;249m/exit[39m[7m [27m[44;1H[42;8H[?2026l
+in 1
+
+out 32
+[?1006l[?1003l[?1002l[?1000l
+out 22
+[?2026h[?25h[?2026l
+out 135
+[?1004l[<u[?1049l[>4m[>4m[<u[?2031l[?2004l(B[?1016l[?1006l[?1003l[?1002l[?1000l[?25h7[r8]9;4;0;]7501;state=clear
+out 6
+[?25h
+out 19
+]7501;state=clear
+out 9
+]9;4;0;
+out 123
+(B[?1016l[?1006l[?1003l[?1002l[?1000l[>4m[?1004l[?2031l[?2004l[<u[?25h7[r8]9;4;0;]7501;state=clear]0;
+out 119
+[2m[22m
+[2mResume this session with:[22m
+[2mclaude --resume a8820323-35bb-4c99-ac65-9deebe0b8e75[22m
+[2m[22m
+out 6
+[?25h
+out 178
+[1m[7m%[27m[1m[0m                                                                                                                                                          
+out 10
+]133;D;0
+out 123
+]7;kitty-shell-cwd://test.local/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 75
+]2;…/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 62
+[0m[27m[24m[J]133;A;cl=lineuser@test work % ]133;B[K
+out 5
+[5 q
+out 8
+[?2004h
+in 26
+printf 'CHAT_EXIT_%s\n' OK
+out 1
+p
+out 6
+print
+out 7
+f 'CHAT
+out 1
+_
+out 2
+EX
+out 2
+IT
+out 4
+_%s\
+out 4
+n' O
+out 1
+K
+in 1
+
+out 16
+[5 q[?2004l
+
+out 8
+]133;C
+out 36
+]2;printf 'CHAT_EXIT_%s\n' OK[0 q
+out 14
+CHAT_EXIT_OK
+
+out 188
+[1m[7m%[27m[1m[0m                                                                                                                                                          ]133;D;0
+out 123
+]7;kitty-shell-cwd://test.local/private/tmp/dt-journal/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 75
+]2;…/tmp/dispatch-claude-chat-A4669F9A-4AB3-4626-9C5F-31E9F936A210/work
+out 75
+[0m[27m[24m[J]133;A;cl=lineuser@test work % ]133;B[K[5 q[?2004h

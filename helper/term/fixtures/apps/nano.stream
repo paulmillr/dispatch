@@ -1,0 +1,123 @@
+size 120 40 10 20
+out 8
+[?2004h
+out 67
+[?1049h[22;0;0t[1;40r(B[m[4l[?7h[39;49m[?1h=[?1h=[?25l
+out 29
+[39;49m(B[m[H[2J[38;54H
+out 29
+(B[0;7m[ Reading... ](B[m
+out 41
+[38;52H(B[0;7m[ Read 846 lines ](B[m
+out 146
+[H(B[0;7m  GNU nano 8.4                            helper/core/src/system/capture/screen.rs                                      [1;119H(B[m
+in 4
+[6~
+in 4
+[6~
+in 3
+OB
+in 3
+OB
+in 1
+
+in 1
+f
+in 1
+n
+in 1
+ 
+in 1
+f
+in 1
+e
+in 1
+e
+in 1
+d
+in 1
+
+in 3
+OF
+in 1
+
+in 1
+ 
+in 1
+ 
+in 1
+ 
+in 1
+ 
+in 1
+/
+in 1
+/
+in 1
+ 
+in 1
+a
+in 1
+ 
+in 1
+n
+in 1
+o
+in 1
+t
+in 1
+e
+in 1
+
+in 1
+
+in 4
+[5~
+in 1
+
+out 477
+[39d(B[0;7m^G(B[m Help[39;16H(B[0;7m^O(B[m Write Out   (B[0;7m^F(B[m Where Is    (B[0;7m^K(B[m Cut[39;61H(B[0;7m^T(B[m Execute     (B[0;7m^C(B[m Location    (B[0;7mM-U(B[m Undo[106G(B[0;7mM-A(B[m Set Mark[40d(B[0;7m^X(B[m Exit[40;16H(B[0;7m^R(B[m Read File   (B[0;7m^\(B[m Replace     (B[0;7m^U(B[m Paste[61G(B[0;7m^J(B[m Justify     (B[0;7m^/(B[m Go To Line  (B[0;7mM-E(B[m Redo[106G(B[0;7mM-6(B[m Copy
+out 648
+[2d[34m//! A terminal screen fed a stream's bytes (docs/replay.md, Scrub captures): a program that redraws only the cells that[39m(B[0;7m>[3;1H(B[0m[34m//! jumps the cursor over cells already showing the right byte, so a needle it draws is whole on the screen and in no[4d//! run of bytes. It draws what the terminal that showed the stream drew (Ghostty, the app's and herdr's: its tests[5d//! compare with it, screen.fixtures): the stream's size, autowrap, scroll regions, insert and delete, the alternate[6d//! screen, origin mode, tab stops, wide characters, and the rewrap a resize does; escape sequences cut by pieces keep[7d
+out 1997
+//! their meaning. Each cell keeps the byte it shows and where that byte was written.[8d[33muse[39m(B[m std::collections::[35mVecDeque[39m(B[m;[10d[33mmod[39m(B[m width;[12d[34m/// A screen whose stream names no size: large, no autowrap, scrolling at its last row only.[13d[33mpub[39m(B[m [33mconst[39m(B[m [35mROWS[39m(B[m: usize = 256;[14d[33mpub[39m(B[m [33mconst[39m(B[m [35mCOLS[39m(B[m: usize = 1024;[15d[34m/// Rows a sized screen keeps above itself: a resize that adds rows brings them back, as the terminal does (a resize[16d/// adds at most this many).[17d[33mconst[39m(B[m [35mHISTORY[39m(B[m: usize = [35mROWS[39m(B[m;[19d[34m/// A line as drawn (a row and the rows it wraps into): its text (a blank is a space), each cell's writer and the bytes[20d/// written just before and after that writer in one run of text (no control or escape between: what text the cell's[21d/// byte belongs to); `row` is its first row, None for a line the piece took off the screen (scrolled out, deleted,[22d/// cleared).[23d[39m(B[m#[derive([35mClone[39m(B[m, [35mDebug[39m(B[m, [35mPartialEq[39m(B[m, [35mEq[39m(B[m)][24d[33mpub[39m(B[m [33mstruct[39m(B[m [35mLine[39m(B[m<P> {[25;5H[33mpub[39m(B[m row: [35mOption[39m(B[m<usize>,[26;5H[33mpub[39m(B[m text: [35mVec[39m(B[m<u8>,[27;5H[33mpub[39m(B[m cells: [35mVec[39m(B[m<[35mOption[39m(B[m<P>>,[28;5H[33mpub[39m(B[m links: [35mVec[39m(B[m<([35mOption[39m(B[m<u8>, [35mOption[39m(B[m<u8>)>,[29d}[31d#[derive([35mClone[39m(B[m, [35mCopy[39m(B[m, [35mPartialEq[39m(B[m, [35mEq[39m(B[m)][32d[33menum[39m(B[m [35mWide[39m(B[m {[33;5H[35mNo[39m(B[m,[34;5H[35mHead[39m(B[m,[35;5H[35mTail[39m(B[m,[36;5H[34m/// The last cell of a row a wide character did not fit in: no character, dropped by a rewrap.[37;5H[35mSpacer[39m(B[m,[2d[?12l[?25h[?25l
+out 142
+#[derive([35mClone[39m(B[m, [35mCopy[39m(B[m, [35mDefault[39m(B[m)][K[3d[33mstruct[39m(B[m [35mCursor[39m(B[m {[K[4d
+out 1593
+    r: usize,[K[5d    c: usize,[K[6d    pending: bool,[K[7d    origin: bool,[K[8d}[K[10d[34m/// Where the parser is between bytes: in text, an escape, its intermediates, a CSI (its bytes in `params`), a string[11d/// (OSC, DCS, ...) or its terminating ESC, a charset designation's last byte, or a UTF-8 character's later bytes.[12d[39m(B[m#[derive([35mClone[39m(B[m, [35mCopy[39m(B[m)][K[13d[33menum[39m(B[m [35mState[39m(B[m {[K[14d    [35mGround[39m(B[m,[K[15d    [35mEsc[39m(B[m,[K[16d    [35mIntermediate[39m(B[m,[K[17d    [35mCsi[39m(B[m,[K[18;5H[35mString[39m(B[m { bell: bool },[19d    [35mStringEsc[39m(B[m { bell: bool },[K[20d    [35mDesignate[39m(B[m,[K[21d    [35mUtf8[39m(B[m,[K[22d}[K[23d[K[24;12H[35mScreen[39m(B[m<P> {[25;5H[34m/// The normal and the alternate buffer; `history`: rows scrolled off the normal one.[26;5H[39m(B[mbuffers: [[35mVecDeque[39m(B[m<[35mRow[39m(B[m<P>>; 2],[27;5Hhistory: [35mVecDeque[39m(B[m<[35mRow[28;5H[39m(B[malternate: bool,[K[29d    size: [35mOption[39m(B[m<(usize, usize)>,[30;5Hrows: usize,[31d    cols: usize,[K[32d    cursor: [35mCursor[39m(B[m,[33;5H[34m/// Cursors saved by DECSC (per buffer) and by entering the alternate buffer with 1049.[34;5H[39m(B[msaved: [[35mCursor[39m(B[m; 2],[35;5Htop: usize,[36;5Hbottom: usize,[K[37;5Hautowrap: bool,[39;16H         (B[0;7mM-C(B[m Case Sens           (B[0;7mM-B(B[m Backwards           (B[0;7m^P(B[m Older[16X[39;97H
+out 646
+(B[0;7m^T(B[m Go To Line[K[40;2H(B[0;7mC(B[m Cancel[16G         (B[0;7mM-R(B[m Reg.exp.            (B[0;7m^R(B[m Replace[14X[40;73H(B[0;7m^N(B[m Newer[K[39;110H[A[K[39;16H(B[0;7m^O(B[m Write Out   (B[0;7m^F(B[m Where Is    (B[0;7m^K(B[m Cut         (B[0;7m^T(B[m Execute     (B[0;7m^C(B[m Location    (B[0;7mM-U(B[m Undo       (B[0;7mM-A(B[m Set Mark[40;2H(B[0;7mX(B[m Exit  [16G(B[0;7m^R(B[m Read File   (B[0;7m^\(B[m Replace     (B[0;7m^U(B[m Paste       (B[0;7m^J(B[m Justify     (B[0;7m^/(B[m Go To Line  (B[0;7mM-E(B[m Redo[106G(B[0;7mM-6(B[m Copy
+out 35
+[1;84H(B[0;7m*[2;12H(B[m[1K 
+out 2278
+[33mself[39m(B[m.buffers[1] = alternate.into();[3;8H[1K }[K[4;5H    [33mif[39m(B[m [33mself[39m(B[m.alternate {[5;12H[1K [33mself[39m(B[m.cursor = other;[6;5H    }[K[7;5H    ([33mself[39m(B[m.size, [33mself[39m(B[m.rows, [33mself[39m(B[m.cols, [33mself[39m(B[m.top, [33mself[39m(B[m.bottom) = ([35mSome[39m(B[m((rows, columns)), rows, columns, 0, rows - 1);[8;8H[1K [33mself[39m(B[m.tabs = [35mNone[39m(B[m;[9;9H[33mlet[39m(B[m clamp = |cursor: [35mCursor[39m(B[m| [35mCursor[39m(B[m { r: cursor.r.min(rows - 1), c: cursor.c.min(columns - 1), pending: [33mfalse[39m(B[m, (B[0;7m>[10;8H(B[m[1K [33mif[39m(B[m [33mself[39m(B[m.alternate {[K[11;12H[1K ([33mself[39m(B[m.saved[1], [33mself[39m(B[m.cursor) = (clamp(main), clamp([33mself[39m(B[m.cursor));[K[12;8H[1K } [33melse[39m(B[m {[K[13;12H[1K [33mself[39m(B[m.cursor = clamp(main);[14;5H    }[K[15;5H    [33mself[39m(B[m.saved[0] = clamp([33mself[39m(B[m.saved[0]);[16;5H}[K[17d[K[18;5H[34m/// Feeds a piece (its byte i written at `at(i)`): each line it takes off the screen goes to `gone` as it goes (a[19;5H/// piece can be megabytes); returns the lines it drew on.[20;5H[33mpub[39m(B[m [30m[103mfn feed[39;49m(B[m(&[33mmut[39m(B[m [33mself[39m(B[m, bytes: &[u8], at: &[33mdyn[39m(B[m [35mFn[39m(B[m(usize) -> P, gone: &[33mmut[39m(B[m [33mdyn[39m(B[m [35mFnMut[39m(B[m([35mLine[39m(B[m<P>)) -> [35mVec[39m(B[m<[35mLine[39m(B[m<P>> {[21;5H    [33mfor[39m(B[m (index, byte) [33min[39m(B[m bytes.iter().enumerate() {[22;12H[1K [33mself[39m(B[m.step(*byte, &|| at(index));[23;13H[33mself[39m(B[m.gone.drain(..).for_each(&[33mmut[39m(B[m *gone);[24;8H[1K }[K[25;5H    [33mlet[39m(B[m [33mmut[39m(B[m out = [35mVec[39m(B[m::new();[K[26;5H    [33mlet[39m(B[m starts: [35mVec[39m(B[m<usize> = (0..[33mself[39m(B[m.rows).filter(|row| [33mself[39m(B[m.rows()[*row].drawn).map(|row| [33mself[39m(B[m.start(row)).collec(B[0;7m>[27;5H(B[m    [33mfor[39m(B[m row [33min[39m(B[m starts.iter().copied().collect::<std::collections::[35mBTreeSet[39m(B[m<_>>() {[28;12H[1K 
+out 457
+out.push([33mself[39m(B[m.line(row));[29;5H    }[K[30;5H    [33mfor[39m(B[m row [33min[39m(B[m [33mself[39m(B[m.rows_mut() {[31;12H[1K row.drawn = [33mfalse[39m(B[m;[32;5H    }[K[33;5H    out[K[34;5H}[K[35d[K[36;5H[34m/// Every line of the shown buffer holding a written cell (tests).[37;5H[33mpub[39m(B[m [33mfn[35m lines[39m(B[m(&[33mself[39m(B[m) -> [35mVec[39m(B[m<[35mLine[39m(B[m<P>> {[1;119H
+out 80
+[2;9H[33mlet[39m(B[m [33mmut[39m(B[m screen = [35mSelf[39m(B[m::new
+out 2719
+();[K[3;9Hscreen.resize(rows, columns);[4;9Hscreen[K[5;5H}[K[6d[K[7;5H[34m/// (rows, columns), once the stream named its size.[39m(B[m[K[8;5H[33mpub[39m(B[m [33mfn[35m size[39m(B[m(&[33mself[39m(B[m) -> [35mOption[39m(B[m<(usize, usize)> {[9;9H[33mself[39m(B[m.size[K[10;5H}[K[11d[K[12;5H[34m/// The terminal's new size: the normal buffer rewraps its lines (wrapped rows join, rows past the width wrap) and[13;5H/// keeps the cursor's row on the screen (blank rows below it go first, then rows above it, into the history; rows[14;5H/// added come back from the history), the alternate buffer is cut; the scroll region becomes the whole screen.[15;5H[33mpub[39m(B[m [33mfn[35m resize[39m(B[m(&[33mmut[39m(B[m [33mself[39m(B[m, rows: usize, columns: usize) {[16;5H    [33mlet[39m(B[m (rows, columns) = (rows.max(1), columns.max(1));[17;9H[33mself[39m(B[m.run = [35mNone[39m(B[m;[18;5H    [33mlet[39m(B[m main = [33mif[39m(B[m [33mself[39m(B[m.alternate { [33mself[39m(B[m.saved[1] } [33melse[39m(B[m { [33mself[39m(B[m.cursor };[K[19;5H    [33mlet[39m(B[m (history, _) = rewrap([33mself[39m(B[m.history.drain(..).collect(), [35mNone[39m(B[m, [33mself[39m(B[m.cols, columns);[20;5H    [33mlet[39m(B[m ([33mmut[39m(B[m screen, main) = rewrap([33mself[39m(B[m.buffers[0].drain(..).collect(), [35mSome[39m(B[m(main), [33mself[39m(B[m.cols, columns);[K[21;9H[33mlet[39m(B[m ([33mmut[39m(B[m history, [33mmut[39m(B[m main): ([35mVecDeque[39m(B[m<[35mRow[39m(B[m<P>>, [35mCursor[39m(B[m) = (history.into(), main.unwrap_or_default());[22;9Hfit(&[33mmut[39m(B[m screen, &[33mmut[39m(B[m main, rows, [35mSome[39m(B[m(&[33mmut[39m(B[m history));[23;9H[33mwhile[39m(B[m history.len() > [35mHISTORY[39m(B[m {[K[24;9H    history.pop_front();[25;9H}[K[26d([33mself[39m(B[m.history, [33mself[39m(B[m.buffers[0]) = (history, screen.into());[K[27;9H[33mlet[39m(B[m [33mmut[39m(B[m alternate: [35mVec[39m(B[m<[35mRow[39m(B[m<P>> = [33mself[39m(B[m.buffers[1].drain(..).collect();[K[28;9H[33mlet[39m(B[m used = !alternate.is_empty();[29;9H[33mfor[39m(B[m row [33min[39m(B[m alternate.iter_mut() {[30;9H    cut(&[33mmut[39m(B[m row.cells, columns);[31;17Hwrapped = [33mfalse[39m(B[m;[33;9H[33mlet[39m(B[m [33mmut[39m(B[m other = [33mif[39m(B[m [33mself[39m(B[m.alternate { [33mself[39m(B[m.cursor } [33melse[39m(B[m { [33mself[39m(B[m.saved[1] };[34;5H    fit(&[33mmut[39m(B[m alternate, &[33mmut[39m(B[m other, rows, [35mNone[39m(B[m);[35;9H
+out 559
+[33mif[39m(B[m used {[36;12H[1K [33mself[39m(B[m.buffers[1] = alternate.into();[K[37;5H    }[K[39;16H[15X[39;31H(B[0;7mM-D(B[m DOS Format       [39;61H(B[0;7mM-A(B[m Append[16X[39;93H(B[0;7mB(B[m Backup File[K[40;2H(B[0;7mC(B[m Cancel[16G[15X[40;31H(B[0;7mM-M(B[m Mac Format         [61G(B[0;7mM-P(B[m Prepend[19X[40;91H(B[0;7m^T(B[m Browse[K[38d(B[0;7mWrite to File: helper/core/src/system/capture/screen.rs                                                                 [38;56H(B[m[?12l[?25h
+in 1
+
+out 46
+[?25l[1K (B[0;7m[ Writing... ](B[m[K
+out 7
+[1;84H
+out 531
+(B[0;7m [119G(B[m[38;51H(B[0;7m[ Wrote 847 lines ](B[m[39;16H(B[0;7m^O(B[m Write Out   (B[0;7m^F(B[m Where Is    (B[0;7m^K(B[m Cut[39;61H(B[0;7m^T(B[m Execute     (B[0;7m^C(B[m Location[93G(B[0;7mU(B[m Undo       (B[0;7mM-A(B[m Set Mark[40;2H(B[0;7mX(B[m Exit  [16G(B[0;7m^R(B[m Read File   (B[0;7m^\(B[m Replace     (B[0;7m^U(B[m Paste[61G(B[0;7m^J(B[m Justify     (B[0;7m^/(B[m Go To Line  (B[0;7mM-E(B[m Redo [106G(B[0;7mM-6(B[m Copy[?12l[?25h[22d
+in 1
+
+out 6
+[?25l
+out 5
+[38d
+out 8
+[J[40d
+out 12
+[?12l[?25h
+out 32
+[40;1H[?1049l[23;0;0t[?1l>
+out 8
+[?2004l

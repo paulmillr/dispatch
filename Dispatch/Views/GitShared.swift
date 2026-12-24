@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 
@@ -9,7 +10,7 @@ struct GitChangeBadge: View {
     let kind: GitChangeKind
     var side: CGFloat = 20
     var corner: CGFloat = 5
-    /// The letter alone, its colour saying the kind: the Review tab's quieter rows.
+    /// The letter alone, its colour saying the kind: the diff header's quieter badge.
     var plain = false
     @Environment(\.appTypography) private var typography
 

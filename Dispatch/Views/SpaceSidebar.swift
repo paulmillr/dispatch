@@ -3,21 +3,20 @@ import Term
 
 struct SpaceSidebar: View {
     private var typography: AppTypography { AppTypography(contentSize: settings.values.fontSize) }
-    /// Both densities share every layout below; only these numbers differ.
+    /// The rows' measures (`SidebarMetrics.icons`).
     private var metrics: SidebarMetrics {
-        var metrics = settings.values.sidebarMetrics(glass: glass)
-        // The icons style grouped by host draws each host's icon once, in its heading, and its rows lead with activity.
-        if metrics.icons && settings.values.spaceOrder == .tree {
+        var metrics = settings.values.sidebarMetrics
+        // Grouped by host, each host's icon is drawn once, in its heading, and its rows lead with activity.
+        if settings.values.spaceOrder == .tree {
             metrics = metrics.hostInHeaders(contentSize: settings.values.fontSize)
         }
         return glass ? metrics.nested(cornerRadius: Self.glassRadius - Self.glassRowInset) : metrics
     }
     private var sidebarFont: Font { AppFont.ui(size: metrics.nameSize) }
-    private var sidebarDetailFont: Font { AppFont.ui(size: metrics.detailSize) }
     /// How far the header row's last control ends from the sidebar's trailing edge (windowRow, or full screen's header).
     private var barTrailing: CGFloat { windowControls ? (glass ? 8 + Self.glassRowInset : 8) : 8 }
     /// The rows' inset from the sidebar's edges (rowsScroll, SpaceTabsList).
-    private var listInset: CGFloat { glass ? Self.glassInset + Self.glassRowInset : metrics.large ? 10 : 8 }
+    private var listInset: CGFloat { glass ? Self.glassInset + Self.glassRowInset : 10 }
     /// The selected row: the current space.
     private var selectedRow: UUID? { workspace.selectedSpace }
     private func select(_ row: UUID) { workspace.selectSpace(row) }
@@ -46,6 +45,10 @@ struct SpaceSidebar: View {
     var headerRowHeight: CGFloat? = nil
     /// Outside full screen the sidebar's top row carries the traffic lights, sidebar toggle, and header buttons.
     var windowControls = false
+    /// The sidebar dragged to its minimum: the rail, a disc per space (`railBody`).
+    var rail = false
+    /// Outside full screen the window's title row runs across the rail (MainView.railTopInset): the discs start under it.
+    var railTopInset: CGFloat = 0
 
     @MotionReduced private var reduceMotion
     @Namespace private var selection
@@ -65,7 +68,6 @@ struct SpaceSidebar: View {
     @State private var rowsHeight: CGFloat = 0
     @State private var flatDetachedExpanded = true
     @State private var expandedDetached: Set<HostID> = []
-    @State private var branches: [UUID: String] = [:]
     /// Nautical: the host whose radar sector was clicked, narrowing the traffic list to its traffic.
     @State private var harbourHost: HostID?
     /// The tree's heading under the pointer, which shows its + (`headingPlus`).
@@ -147,10 +149,18 @@ struct SpaceSidebar: View {
     }
 
     var body: some View {
+        Group {
+            if rail { railBody } else { columnBody }
+        }
+        .onAppear { workspace.spaceOrder = settings.values.spaceOrder }
+        .onChange(of: settings.values.spaceOrder) { _, order in workspace.spaceOrder = order }
+    }
+
+    private var columnBody: some View {
         let attention = attentionIDs
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let listed = workspace.spaces(matching: query)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             VStack(spacing: 0) {
                 // Outside full screen the window row carries the header's buttons. Search opens above the footer.
                 if windowControls { windowRow } else { header }
@@ -193,23 +203,164 @@ struct SpaceSidebar: View {
         .animation(InterfaceMotion.animation(reduce: reduceMotion), value: attention.count)
         .font(typography.font(.label)).foregroundStyle(Chrome.ink)
         .environment(\.appTypography, typography)
-        .onPreferenceChange(SpaceBranchNames.self) { branches = $0 }
-        .onAppear { workspace.spaceOrder = settings.values.spaceOrder }
         .task(id: controller.windowState.spaceSearchFocusRequest) {
-            print("Sidebar search mounted: controller=\(ObjectIdentifier(controller)), request=\(String(describing: controller.windowState.spaceSearchFocusRequest))")
+            diagnostic("Sidebar search mounted: controller=\(ObjectIdentifier(controller)), request=\(String(describing: controller.windowState.spaceSearchFocusRequest))")
             guard controller.windowState.spaceSearchFocusRequest != nil else { return }
-            print("Sidebar search requested: request=\(String(describing: controller.windowState.spaceSearchFocusRequest)), open=\(searchOpen), focused=\(searchFocused)")
+            diagnostic("Sidebar search requested: request=\(String(describing: controller.windowState.spaceSearchFocusRequest)), open=\(searchOpen), focused=\(searchFocused)")
             // Let the split view reveal the sidebar and mount the field before focusing it.
             await Task.yield()
             guard !Task.isCancelled else { return }
             searchFocused = true
         }
-        .onChange(of: settings.values.spaceOrder) { _, order in workspace.spaceOrder = order }
+    }
+
+    // MARK: Rail
+
+    /// The rail's width: its disc and 10 points either side, growing with the text like the strip's controls.
+    static func railWidth(_ typography: AppTypography) -> CGFloat { railDisc(typography) + 2 * (typography.expanded(10)).rounded() }
+    /// A space's disc on the rail: its host's icon on a circle, as the icons style's but a size up.
+    static func railDisc(_ typography: AppTypography) -> CGFloat { typography.expanded(28).rounded() }
+
+    /// The sidebar dragged under half its minimum (mockups/Mac R1): a disc per space in the sidebar's order, its host's
+    /// icon, the selected one larger on a lighter circle, its activity a badge on the disc's corner; under the pointer
+    /// a card names the space with its host and folder. "+" under them makes a space (a right-click lists the
+    /// backends). With Vertical tabs the selected space's tabs are a tray under its disc (`RailTabsTray`, mockups/Mac
+    /// R2). Outside full screen the window's title row runs across the rail with the traffic lights; in full screen the
+    /// rail leads with the toggle.
+    private var railBody: some View {
+        let disc = Self.railDisc(typography), pitch = disc + typography.expanded(10).rounded()
+        // Each disc's card names its space's shortcut, which the rail does not show (unbound: none).
+        let shortcuts = StripSpaceMenu.shortcuts(workspace.presentationSpaces, keys: settings.values.keyGroups)
+        return VStack(spacing: 0) {
+            if windowControls {
+                Color.clear.frame(height: railTopInset)
+            } else {
+                SidebarToggle(controller: controller, onRail: true).frame(height: headerHeight)
+            }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(workspace.presentationSpaces) { space in
+                            let selected = workspace.selectedSpace == space.id
+                            let tray = selected && workspace.verticalTabs
+                            SpaceRailRow(sidebar: self, space: space, selected: selected, tray: tray,
+                                         shortcut: shortcuts[space.id] ?? "", disc: disc, pitch: pitch).equatable()
+                            if tray {
+                                RailTabsTray(space: space, workspace: workspace, settings: settings, controller: controller,
+                                             fontSize: metrics.nameSize)
+                                    .padding(.bottom, typography.expanded(6).rounded())
+                                    .transition(.opacity)
+                            }
+                        }
+                        railNewSpace(disc: disc).frame(height: pitch)
+                    }
+                    .padding(.vertical, typography.expanded(4).rounded())
+                    .frame(maxWidth: .infinity)
+                    // The tray closes under the space left and opens under the one shown, as the discs resize.
+                    .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.spaceSwitchDuration),
+                               value: selectedRow)
+                }
+                .scrollIndicators(.never)
+                .onChange(of: selectedRow) { _, id in
+                    if let id { DispatchQueue.main.async { scroll.scrollTo(id) } }
+                }
+                // With Vertical tabs, the shown tab stays in view as ⌘1…9 or ⌘[ / ⌘] move it.
+                .onChange(of: workspace.verticalTabs ? workspace.selectedSidebarTab : nil) { _, id in
+                    if let id { DispatchQueue.main.async { scroll.scrollTo(id) } }
+                }
+                .onAppear { if let id = selectedRow { scroll.scrollTo(id) } }
+            }
+            // The footer's hosts in one disc: the Mac, a count of the others, every host beside the rail on hover.
+            RailHostsButton(workspace: workspace, hosts: footerHosts, size: disc)
+                .padding(.top, typography.expanded(4).rounded()).padding(.bottom, typography.expanded(10).rounded())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Under the title row, which keeps the window's colour across the rail as it does behind the strip.
+        .background {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: windowControls ? railTopInset : 0)
+                if let fill { fill } else if glass { glassPanel } else { Chrome.sidebar }
+            }
+            .ignoresSafeArea()
+        }
+        .buttonStyle(.plain)
+        .font(typography.font(.label)).foregroundStyle(Chrome.ink)
+        .environment(\.appTypography, typography)
+        .accessibilityIdentifier("sidebar-rail")
+    }
+
+    /// The rail's "+": New Space as "+ space" makes it (on the shown space's host), in a glass circle a disc's size.
+    private func railNewSpace(disc: CGFloat) -> some View { RailNewSpaceButton(workspace: workspace, size: disc) }
+
+    /// A rail row's body (`SpaceRailRow`): the disc, and over it the reorder view, which selects on a click, drags to
+    /// reorder or takes a dropped tab, and shows the card.
+    fileprivate func railRowContent(_ space: Space, selected: Bool, tray: Bool, shortcut: String, disc: CGFloat, pitch: CGFloat,
+                                    hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
+        let host = workspace.hosts.record(space.hostID)
+        let name = workspace.liveName(space)
+        let place = SpaceTabPlace.spaceDirectory(space, in: workspace)
+        var hover = SpaceHoverDetails.make(space: space, host: host, runtime: .shared)
+        // The card's ✕ is the space menu's Close Space, or Detach for a server's session.
+        hover.rail = SpaceHoverDetails.Rail(name: name, host: host, folder: SpaceHoverDetails.distinct(
+            place.flatMap { SpaceHoverDetails.folderName($0.path, home: $0.home) }, from: name),
+            shortcut: shortcut.isEmpty ? nil : shortcut, closeLabel: space.structured ? "Detach space" : "Close space")
+        let surfaces = space.tabs.flatMap(\.surfaceIDs)
+        return Button { workspace.selectSpace(space.id) } label: {
+            // With its tray showing, the tabs' chips carry the activity: the disc shows no badge of its own.
+            SpaceRailDisc(host: host, surfaceIDs: tray ? [] : surfaces,
+                          connecting: !tray && surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
+                          selected: selected, hovered: hovered, size: disc, iconSize: typography.hostIconSize)
+                .frame(maxWidth: .infinity).frame(height: pitch)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(name)
+        .accessibilityHint(hover.summary)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("space-\(space.id)")
+        .overlay {
+            LocalReorder(item: .space(space.id), edge: .vertical,
+                         reorderGroup: settings.values.spaceOrder == .tree ? space.hostID.rawValue : nil, spaceHover: hover,
+                         hoverFontSize: metrics.nameSize, hoverClose: { [controller] in controller.closeSpace(space.id) },
+                         hovering: hovering,
+                         select: { workspace.selectSpace(space.id) }, accepts: { accepts($0, on: space) }) { item, after in
+                drop(item, on: space, after: after)
+            }
+        }
+        .contextMenu { spaceMenu(space) }
+        .id(space.id)
+        .modifier(HostMoveRow(motion: workspace.hostMoveMotion, id: space.id))
+    }
+
+    /// What a space's row takes when dropped on: a space to reorder beside (in tree order, of its host), a tab or a
+    /// server window that can move into it.
+    private func accepts(_ item: ReorderItem, on space: Space) -> Bool {
+        switch item {
+        case .space(let id):
+            return workspace.spaceOrder != .tree || workspace.spaces.first(where: { $0.id == id })?.hostID == space.hostID
+        case .tab(let id): return workspace.canMoveTab(id, to: space.focusedPane)
+        case .window(let id):
+            guard let window = workspace.spaces.flatMap(\.windows).first(where: { $0.id == id }),
+                  let target = space.windows.first, workspace.canMoveWindow(id, beside: target.id) else { return false }
+            return window.terminals.allSatisfy {
+                (workspace.hosts.terminals[$0.id]?.host ?? .local) == space.hostID
+            }
+        case .host, .queued: return false
+        }
+    }
+
+    private func drop(_ item: ReorderItem, on space: Space, after: Bool) {
+        switch item {
+        case .space(let id): workspace.reorderSpace(id, relativeTo: space.id, after: after)
+        case .tab(let id): workspace.moveTab(id, to: space.focusedPane)
+        case .window(let id):
+            if let last = space.windows.last { workspace.moveWindow(id, beside: last.id) }
+        case .host, .queued: break
+        }
     }
 
     private var glass: Bool { LiquidGlassStore.shared.active }
     /// Settings › Theme › Appearance › Match sidebar to terminal: the column's color in place of glass or the palette's.
-    private var fill: Color? { SidebarFill.color(settings.values) }
+    private var fill: Color? { SidebarFill.color }
     /// Nautical draws the sidebar as a vessel traffic service: a radar plot of the spaces over a traffic list.
     private var harbour: Bool { SidebarThemeStore.shared.current == .nautical }
     /// Whether the overflow control rides over the list as a bar (GlassScrollEdge) rather than below it.
@@ -221,9 +372,9 @@ struct SpaceSidebar: View {
     private var newSpaceButtons: some View {
         let remote = workspace.liveHosts.contains(where: { $0.id != .local })
         return HStack(spacing: glass ? 4 : 6) {
-            NewSpaceListButton(workspace: workspace, metrics: metrics)
+            NewSpaceListButton(workspace: workspace)
             if remote {
-                NewSpaceListButton(workspace: workspace, host: workspace.hosts.record(.local), metrics: metrics)
+                NewSpaceListButton(workspace: workspace, host: workspace.hosts.record(.local))
             } else {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: 0).accessibilityHidden(true)
             }
@@ -254,7 +405,7 @@ struct SpaceSidebar: View {
 
     /// The rows' height, for telling which spaces the viewport hides; the glass panel takes its own size from layout.
     private func measureRows(_ height: CGFloat) {
-        print("Sidebar rows: previous=\(rowsHeight), height=\(height), viewport=\(viewportHeight), glass=\(glass), large=\(metrics.large)")
+        diagnostic("Sidebar rows: previous=\(rowsHeight), height=\(height), viewport=\(viewportHeight), glass=\(glass)")
         rowsHeight = height
     }
 
@@ -295,7 +446,7 @@ struct SpaceSidebar: View {
                 .allowsHitTesting(false)
         }
         .onChange(of: searchFocused) { _, focused in
-            print("Sidebar search focus: focused=\(focused), open=\(searchOpen), empty=\(searchQuery.isEmpty), responder=\(String(describing: controller.window?.firstResponder))")
+            diagnostic("Sidebar search focus: focused=\(focused), open=\(searchOpen), empty=\(searchQuery.isEmpty), responder=\(String(describing: controller.window?.firstResponder))")
             if !focused && searchQuery.isEmpty { controller.windowState.spaceSearchFocusRequest = nil }
         }
     }
@@ -316,7 +467,7 @@ struct SpaceSidebar: View {
     }
 
     private var shortcutsButton: some View {
-        ShortcutSheetButton(presented: Binding(get: { controller.windowState.shortcutsPresented && controller.sidebarVisible },
+        ShortcutSheetButton(presented: Binding(get: { controller.windowState.shortcutsPresented && controller.sidebarExpanded },
                                                set: { controller.windowState.shortcutsPresented = $0 }),
                             keyFont: typography.shortcut(), ink: Chrome.ink, muted: Chrome.palette.detailText,
                             label: "Keyboard shortcuts", identifier: "sidebar-shortcuts",
@@ -351,9 +502,8 @@ struct SpaceSidebar: View {
     }
 
     /// The space between a header row (the window row or the full-screen header) and the first space. The row's
-    /// controls (the glass track's height, or the flat header buttons') sit as far above it as large spaces sit apart,
-    /// or the glass panel's row inset where compact rows touch; the row's own extra height around them counts toward
-    /// that.
+    /// controls (the glass track's height, or the flat header buttons') sit as far above it as spaces sit apart, or at
+    /// least the glass panel's row inset; the row's own extra height around them counts toward that.
     private func headerGap(rowHeight: CGFloat) -> CGFloat {
         let controls = glass ? StripTab.glassTrackHeight(typography) : Self.headerButtonSize
         return max(metrics.rowSpacing, Self.glassRowInset) - (rowHeight - controls) / 2
@@ -465,7 +615,7 @@ struct SpaceSidebar: View {
                 Spacer(minLength: 0)
                     .frame(maxWidth: .infinity)
                     .overlay { trailingDrop }
-            }.padding(.horizontal, glass ? Self.glassInset + Self.glassRowInset : metrics.large ? 10 : 8)
+            }.padding(.horizontal, glass ? Self.glassInset + Self.glassRowInset : 10)
                 .frame(minHeight: minHeight, alignment: .top)
         }
         .coordinateSpace(name: "space-list")
@@ -518,14 +668,12 @@ struct SpaceSidebar: View {
                    value: listed.map { "\($0.id):\($0.hostID.rawValue)" })
     }
 
-    /// A tree group's heading: the host's name in capitals, as the space picker's headings (HostHeadingText), its
-    /// connection state while not connected after it in a quieter tone. Compact leads with the host's icon; the icons style's heading ends with the host's disc
+    /// A tree group's heading: the host's name in capitals (HostHeadingText), its
+    /// connection state while not connected after it in a quieter tone. The heading ends with the host's disc
     /// (hostGroup), its rows leading with their activity instead. Remote hosts keep their color.
     private func hostHeading(_ host: HostRecord) -> some View {
         let state = workspace.hosts.state(host.id)
         return HStack(spacing: 6) {
-            // Sized to the heading's text, not the app's host icons, so it fits the compact header.
-            if !metrics.large { HostGlyph(host: host, size: metrics.headerSize + 3) }
             HostHeadingText(host: host, size: metrics.headerSize, weight: .semibold)
             if host.id != .local && state != .connected {
                 Text(state.shownShortLabel).interfaceFont(size: metrics.headerSize).foregroundStyle(Chrome.muted)
@@ -533,42 +681,8 @@ struct SpaceSidebar: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(host.tint?.foreground ?? Chrome.palette.sidebarHostLabel)
-        // The icons style lines its heading up as the host picker does, past the rows' inset.
-        .padding(.leading, metrics.icons ? 10 : 2).frame(height: metrics.headerHeight).contentShape(Rectangle())
-    }
-
-    /// Large's group header: the host's icon, name and connection state on a chip of its color, glass on Liquid Glass.
-    /// The chip brightens as a space arrives from another host, as the compact rule does.
-    private func hostChip(_ host: HostRecord, arriving: Bool) -> some View {
-        let hue = host.tint?.foreground
-        let dark = Chrome.palette.isDark
-        let state = workspace.hosts.state(host.id)
-        return HStack(spacing: 0) {
-            HStack(spacing: 2) {
-                hostHeader(host) {
-                    HStack(spacing: 6) {
-                        HostGlyph(host: host, size: metrics.hostIconSize).foregroundStyle(hue ?? Chrome.palette.secondary)
-                        HostHeadingText(host: host, size: metrics.headerSize, weight: .semibold)
-                        if host.id != .local && state != .connected {
-                            Text(state.shownShortLabel).interfaceFont(size: metrics.headerSize).foregroundStyle(Chrome.muted)
-                        }
-                    }
-                    .padding(.leading, 8).frame(height: metrics.headerHeight).contentShape(Rectangle())
-                }.help(host.id == .local ? "Local" : host.details)
-                    .accessibilityIdentifier("host-card-\(host.id.rawValue)")
-                    .padding(.trailing, 10)
-            }
-            .frame(height: metrics.headerHeight)
-            .background { Capsule().fill((hue ?? Chrome.ink).opacity(glass ? 0.06 : dark ? 0.12 : 0.08)) }
-            .liquidGlass(in: Capsule(), tint: host.tint?.glassWash)
-            .overlay {
-                Capsule().strokeBorder((hue ?? Chrome.ink).opacity(arriving ? 0.8 : dark ? 0.28 : 0.2), lineWidth: arriving ? 1.5 : 0.75)
-                    .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.2), value: arriving)
-                    .allowsHitTesting(false)
-            }
-            Spacer(minLength: 0)
-            headingPlus(host).padding(.trailing, metrics.shortcutInset)
-        }
+        // Past the rows' inset.
+        .padding(.leading, 10).frame(height: metrics.headerHeight).contentShape(Rectangle())
     }
 
     /// The + a tree heading shows while the pointer is over it (mockups/Mac E1): a click makes a space on that host, as ⌘N
@@ -591,29 +705,21 @@ struct SpaceSidebar: View {
         }
     }
 
-    /// A host's group: its heading (or Large's chip), then `rows` (its spaces) and its detached work.
+    /// A host's group: its heading, then `rows` (its spaces) and its detached work.
     private func hostGroup<Rows: View>(_ host: HostRecord, @ViewBuilder rows: () -> Rows) -> some View {
-        let tint = host.tint?.foreground ?? Chrome.palette.secondary
-        let arriving = workspace.hostMoveMotion.arrivals.values.contains(host.id)
-        return LazyVStack(spacing: metrics.rowSpacing) {
-            Group {
-                if metrics.cards {
-                    hostChip(host, arriving: arriving)
-                } else {
-                    HStack(spacing: 8) {
-                        hostHeader(host) { hostHeading(host) }
-                            .help(host.id == .local ? "Local" : host.details)
-                            .accessibilityIdentifier("host-card-\(host.id.rawValue)")
-                        // Before the host's mark, which still opens its widget.
-                        headingPlus(host)
-                        // The icons style's heading ends in the host's mark, which opens its widget, centered under the
-                        // header's New Space as a space's heading centers it under New Tab.
-                        if metrics.hostInHeader {
-                            hostButton(host) { HostHeadingMark(host: host, metrics: metrics) }
-                                .help(host.id == .local ? "Local · Host stats" : host.details)
-                                .padding(.trailing, metrics.shortcutInset + (SidebarGlassCircle<EmptyView>.side(typography) - metrics.discSize) / 2)
-                        }
-                    }
+        LazyVStack(spacing: metrics.rowSpacing) {
+            HStack(spacing: 8) {
+                hostHeader(host) { hostHeading(host) }
+                    .help(host.id == .local ? "Local" : host.details)
+                    .accessibilityIdentifier("host-card-\(host.id.rawValue)")
+                // Before the host's mark, which still opens its widget.
+                headingPlus(host)
+                // The heading ends in the host's mark, which opens its widget, centered under the header's New Space as a
+                // space's heading centers it under New Tab.
+                if metrics.hostInHeader {
+                    hostButton(host, removable: false) { HostHeadingMark(host: host, metrics: metrics) }
+                        .help(host.id == .local ? "Local · Host stats" : host.details)
+                        .padding(.trailing, metrics.shortcutInset + (SidebarGlassCircle<EmptyView>.side(typography) - metrics.discSize) / 2)
                 }
             }
             .frame(height: metrics.headerHeight)
@@ -624,20 +730,8 @@ struct SpaceSidebar: View {
             .accessibilityAction(named: host.id == .local ? "New local space" : "New space on \(host.name)") {
                 workspace.newSpace(on: host.id)
             }
-            // Compact rows have no gaps; keep the header off the first row.
-            .padding(.bottom, metrics.large ? 0 : 2)
             rows()
             detachedSection(host.id)
-        }
-        // A rule down a compact group's leading edge marks its host; the icons style marks every row with its icon,
-        // Large's cards each carry an orb under the group's chip.
-        .padding(.leading, metrics.large ? 0 : 8)
-        .overlay(alignment: .leading) {
-            if !metrics.large {
-                RoundedRectangle(cornerRadius: 2).fill(tint.opacity(arriving ? 0.9 : 0.55))
-                    .frame(width: metrics.large ? 3 : 2).allowsHitTesting(false)
-                    .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.2), value: arriving)
-            }
         }
         .opacity(workspace.hosts.state(host.id) == .disconnected ? 0.65 : 1)
     }
@@ -686,7 +780,7 @@ struct SpaceSidebar: View {
             Button { workspace.restoreDetached([entry.id]) } label: {
                 HStack(spacing: 10) {
                     Image(systemName: restoring ? "arrow.triangle.2.circlepath" : "rectangle.dashed")
-                        .font(metrics.large ? sidebarFont : sidebarDetailFont).foregroundStyle(Chrome.muted).frame(width: metrics.activitySize)
+                        .font(sidebarFont).foregroundStyle(Chrome.muted).frame(width: metrics.activitySize)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.name).interfaceFont(size: metrics.nameSize).foregroundStyle(Chrome.palette.secondary)
                             .lineLimit(1).truncationMode(.middle)
@@ -698,7 +792,7 @@ struct SpaceSidebar: View {
                     Image(systemName: "arrow.uturn.backward")
                         .interfaceFont(size: metrics.detailSize).foregroundStyle(Chrome.muted)
                 }
-                .padding(.leading, 8).padding(.trailing, 4).padding(.vertical, metrics.large ? 6 : 3)
+                .padding(.leading, 8).padding(.trailing, 4).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.disabled(restoring)
                 .help("Restore " + entry.name + (entry.host == .local ? "" : " on " + host.name))
@@ -723,7 +817,7 @@ struct SpaceSidebar: View {
         Button { workspace.forgetDetached(entry.id) } label: {
             Image(systemName: "xmark")
                 .interfaceFont(size: metrics.detailSize).foregroundStyle(Chrome.muted)
-                .frame(width: metrics.large ? 30 : 20, height: metrics.large ? 30 : 20).contentShape(Rectangle())
+                .frame(width: 30, height: 30).contentShape(Rectangle())
         }
         .help("Remove from sidebar; keep server work running")
         .accessibilityLabel("Remove \(entry.name) from sidebar")
@@ -737,7 +831,7 @@ struct SpaceSidebar: View {
     @ViewBuilder private func detachedSection(_ host: HostID) -> some View {
         let entries = detachedEntries(host)
         if !entries.isEmpty {
-            VStack(alignment: .leading, spacing: metrics.large ? 6 : 2) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Button {
                         if !expandedDetached.insert(host).inserted { expandedDetached.remove(host) }
@@ -776,18 +870,18 @@ struct SpaceSidebar: View {
                     }
                 }
             }.interfaceFont(size: metrics.detailSize).foregroundStyle(Chrome.muted)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(metrics.large ? 8 : 4)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
         }
     }
 
     private func spaceRow(_ space: Space, pending: Bool, shortcut: String) -> some View {
         SpaceSidebarRow(sidebar: self, space: space, selected: workspace.selectedSpace == space.id, pending: pending,
-                        shortcut: shortcut, branch: branches[space.id], selection: selection).equatable()
+                        shortcut: shortcut, selection: selection).equatable()
     }
 
-    /// The body of `SpaceSidebarRow`. It reads selection and branch only through its arguments,
+    /// The body of `SpaceSidebarRow`. It reads selection only through its arguments,
     /// so a space switch re-renders the two rows whose selection changed, not every row.
-    fileprivate func rowContent(_ space: Space, selected: Bool, pending: Bool, shortcut: String, branch: String?, selection: Namespace.ID,
+    fileprivate func rowContent(_ space: Space, selected: Bool, pending: Bool, shortcut: String, selection: Namespace.ID,
                                 hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
         let flat = settings.values.spaceOrder != .tree
         let hover = SpaceHoverDetails.make(space: space, host: workspace.hosts.record(space.hostID), runtime: .shared)
@@ -796,40 +890,19 @@ struct SpaceSidebar: View {
             let mixed = Set(surfaces.compactMap { workspace.hosts.terminals[$0]?.host }).subtracting([space.hostID])
             SidebarSpaceTile(entry: SidebarEntry(space: space), host: workspace.hosts.record(space.hostID),
                              mixedHost: workspace.hosts.ordered(mixed).first(where: { $0.id != .local }),
-                             grouped: !flat, selected: selected, pending: pending, shortcut: shortcut,
+                             selected: selected, pending: pending, shortcut: shortcut,
                              connecting: surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
-                             branch: branch,
-                             showBranch: settings.values.showsGitBranches, metrics: metrics, selection: selection)
+                             metrics: metrics, selection: selection)
         }
         .environment(\.pointerOver, hovered)
-        .background(SpaceBranchObserver(space: space, enabled: settings.values.showsGitBranches))
         .accessibilityHint(hover.summary)
         .accessibilityIdentifier("space-\(space.id)")
         .overlay {
             LocalReorder(item: .space(space.id), edge: .vertical,
                          reorderGroup: flat ? nil : space.hostID.rawValue, spaceHover: hover,
                          hoverFontSize: metrics.nameSize, hovering: hovering,
-                         select: { workspace.selectSpace(space.id) }, accepts: { item in
-                switch item {
-                case .space(let id):
-                    return workspace.spaceOrder != .tree || workspace.spaces.first(where: { $0.id == id })?.hostID == space.hostID
-                case .tab(let id): return workspace.canMoveTab(id, to: space.focusedPane)
-                case .window(let id):
-                    guard let window = workspace.spaces.flatMap(\.windows).first(where: { $0.id == id }),
-                          let target = space.windows.first, workspace.canMoveWindow(id, beside: target.id) else { return false }
-                    return window.terminals.allSatisfy {
-                        (workspace.hosts.terminals[$0.id]?.host ?? .local) == space.hostID
-                    }
-                case .host, .queued: return false
-                }
-            }) { item, after in
-                switch item {
-                case .space(let id): workspace.reorderSpace(id, relativeTo: space.id, after: after)
-                case .tab(let id): workspace.moveTab(id, to: space.focusedPane)
-                case .window(let id):
-                    if let last = space.windows.last { workspace.moveWindow(id, beside: last.id) }
-                case .host, .queued: break
-                }
+                         select: { workspace.selectSpace(space.id) }, accepts: { accepts($0, on: space) }) { item, after in
+                drop(item, on: space, after: after)
             }
         }
         .contextMenu { spaceMenu(space) }
@@ -875,12 +948,10 @@ struct SpaceSidebar: View {
         // Each space's key is its number, the first digit of its tabs' channels.
         let order = workspace.presentationSpaces.map(\.id)
         let numbers = Dictionary(order.enumerated().map { ($1, "\($0 + 1)") }, uniquingKeysWith: { first, _ in first })
-        let heading = settings.values.showsGitBranches
         let ready = readyIDs
         let vessels = listed.map {
             HarbourVessel.make($0, workspace: workspace, selected: workspace.selectedSpace == $0.id,
-                               pending: attention.contains($0.id), ready: ready.contains($0.id), shortcut: numbers[$0.id] ?? "",
-                               heading: heading ? branches[$0.id] : nil)
+                               pending: attention.contains($0.id), ready: ready.contains($0.id), shortcut: numbers[$0.id] ?? "")
         }
         let listedSpaces = Set(listed.map(\.id))
         let plotted = workspace.sidebarTabs.filter { listedSpaces.contains($0.space) }
@@ -890,8 +961,7 @@ struct SpaceSidebar: View {
                                             state: workspace.hosts.state(tab.host), surfaceIDs: tab.surfaceIDs,
                                             selected: workspace.selectedSidebarTab == tab.id,
                                             pending: Self.needsAttention(tab.surfaceIDs), ready: Self.ready(tab.surfaceIDs),
-                                            shortcut: numbers[tab.id] ?? "",
-                                            heading: heading ? branches[tab.space] : nil)
+                                            shortcut: numbers[tab.id] ?? "")
             vessel.convoy = tab.space
             vessel.convoyName = workspace.spaces.first { $0.id == tab.space }.map { workspace.liveName($0) }
             vessel.channel = channels[tab.id]
@@ -919,10 +989,6 @@ struct SpaceSidebar: View {
                     .padding(.horizontal, glass ? Self.glassInset + Self.glassRowInset : 10).padding(.top, 10)
             }
             .frame(width: area.size.width, height: area.size.height, alignment: .top)
-        }
-        // Each row's branch, read as the regular rows read it, for its heading.
-        .background {
-            ForEach(listed) { SpaceBranchObserver(space: $0, enabled: heading) }
         }
     }
 
@@ -964,7 +1030,7 @@ struct SpaceSidebar: View {
                         .foregroundStyle(Chrome.accent)
                 }
                 Spacer(minLength: 0)
-            }.interfaceFont(size: metrics.detailSize).lineLimit(1).padding(.horizontal, 10).padding(.vertical, metrics.large ? 6 : 4)
+            }.interfaceFont(size: metrics.detailSize).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 6)
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
                 // On glass it is a bar over the rows' soft scroll edge, not a panel of its own.
                 .modifier(OverflowPanel(glass: glass))
@@ -974,9 +1040,13 @@ struct SpaceSidebar: View {
         .padding(.horizontal, 8).padding(.vertical, 6)
     }
 
+    /// The footer's hosts: This Mac, every live host and every host with detached work, in the hosts' order.
+    private var footerHosts: [HostRecord] {
+        workspace.hosts.ordered(Set(workspace.liveHosts.map(\.id)).union(workspace.detached.map(\.host)))
+    }
+
     private var hostStrip: some View {
-        let hosts = workspace.hosts.ordered(Set(workspace.liveHosts.map(\.id))
-            .union(workspace.detached.map(\.host)))
+        let hosts = footerHosts
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(4, hosts.count)), spacing: 4) {
             ForEach(hosts) { hostCell($0) }
         }
@@ -987,19 +1057,18 @@ struct SpaceSidebar: View {
     @ViewBuilder private func hostCell(_ host: HostRecord) -> some View {
         if host.id == .local { hostStatsButton }
         else {
+            // The glyph alone, as This Mac's: whether it is connected is in its tooltip and its information.
             hostButton(host) {
-                HStack(spacing: 5) {
-                    HostGlyph(host: host, size: footerIconSize).foregroundStyle(host.tint?.foreground ?? Chrome.ink)
-                    Circle().fill(workspace.hosts.state(host.id) == .connected ? host.tint?.border ?? Chrome.muted : Chrome.muted.opacity(0.45))
-                        .frame(width: 4, height: 4)
-                }.modifier(FooterHostCell(glass: glass, height: footerCellHeight))
+                HostGlyph(host: host, size: footerIconSize).foregroundStyle(host.tint?.foreground ?? Chrome.ink)
+                    .modifier(FooterHostCell(glass: glass, height: footerCellHeight))
             }.help("\(host.name) · \(workspace.hosts.state(host.id).shownLabel)")
                 .accessibilityIdentifier("host-strip-\(host.id.rawValue)")
         }
     }
 
-    private func hostButton<Label: View>(_ host: HostRecord, alignment: VerticalAlignment = .center, @ViewBuilder label: () -> Label) -> some View {
-        HostInformationButton(host: host, workspace: workspace, label: label(), rowAlignment: alignment)
+    private func hostButton<Label: View>(_ host: HostRecord, alignment: VerticalAlignment = .center, removable: Bool = true,
+                                         @ViewBuilder label: () -> Label) -> some View {
+        HostInformationButton(host: host, workspace: workspace, label: label(), rowAlignment: alignment, removable: removable)
     }
 
     /// Tree-mode host headers double as drag handles for host order.
@@ -1055,19 +1124,283 @@ private struct SpaceSidebarRow: View, Equatable {
     let selected: Bool
     let pending: Bool
     let shortcut: String
-    let branch: String?
     let selection: Namespace.ID
     @State private var hovered = false
 
     var body: some View {
         // Live: its tabs' titles and directories re-render this row, not the sidebar.
         sidebar.rowContent(sidebar.workspace.liveSpace(space), selected: selected, pending: pending, shortcut: shortcut,
-                           branch: branch, selection: selection, hovered: hovered) { hovered = $0 }
+                           selection: selection, hovered: hovered) { hovered = $0 }
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.space == rhs.space && lhs.selected == rhs.selected && lhs.pending == rhs.pending
-            && lhs.shortcut == rhs.shortcut && lhs.branch == rhs.branch && lhs.selection == rhs.selection
+            && lhs.shortcut == rhs.shortcut && lhs.selection == rhs.selection
+    }
+}
+
+/// A rail row, equatable on its own inputs as `SpaceSidebarRow` is.
+private struct SpaceRailRow: View, Equatable {
+    let sidebar: SpaceSidebar
+    let space: Space
+    let selected: Bool
+    /// Its tabs show in a tray under it (Vertical tabs).
+    let tray: Bool
+    let shortcut: String
+    let disc: CGFloat
+    let pitch: CGFloat
+    @State private var hovered = false
+
+    var body: some View {
+        sidebar.railRowContent(sidebar.workspace.liveSpace(space), selected: selected, tray: tray, shortcut: shortcut,
+                               disc: disc, pitch: pitch, hovered: hovered) { hovered = $0 }
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.space == rhs.space && lhs.selected == rhs.selected && lhs.tray == rhs.tray && lhs.shortcut == rhs.shortcut
+            && lhs.disc == rhs.disc && lhs.pitch == rhs.pitch
+    }
+}
+
+/// A space on the rail: its host's icon on a disc (glass on Liquid Glass), the selected one 4 points larger on a
+/// lighter circle (in the host's wash), the hovered one on the hover tone; its activity, when it has any, a badge on
+/// the lower trailing corner, cut out of the sidebar's colour.
+struct SpaceRailDisc: View {
+    let host: HostRecord
+    let surfaceIDs: [UUID]
+    let connecting: Bool
+    let selected: Bool
+    let hovered: Bool
+    let size: CGFloat
+    let iconSize: CGFloat
+    @Environment(\.appTypography) private var typography
+    @MotionReduced private var reduceMotion
+
+    var body: some View {
+        let side = selected ? size + 4 : size
+        HostGlyph(host: host, size: iconSize)
+            .foregroundStyle(host.tint?.foreground ?? (selected ? Chrome.ink : Chrome.palette.secondary))
+            .frame(width: side, height: side)
+            .background {
+                if selected {
+                    Circle().fill(host.tint?.glassWash ?? .clear).background(Circle().fill(Chrome.ink.opacity(0.16)))
+                } else if hovered {
+                    Circle().fill(Chrome.palette.hover)
+                }
+            }
+            .liquidGlass(in: Circle(), fallback: Chrome.palette.hover, tint: host.tint?.glassWash, enabled: !selected)
+            // On the unselected disc's corner whatever the disc's size, so selecting a space leaves its badge in place.
+            .overlay {
+                RailActivityBadge(surfaceIDs: surfaceIDs, connecting: connecting, size: typography.size(.label))
+                    .offset(x: 3, y: 2).frame(width: size, height: size, alignment: .bottomTrailing)
+            }
+            .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.spaceSwitchDuration), value: selected)
+    }
+}
+
+/// A rail disc's or chip's activity, when it has any to show: its glyph on a circle of what it stands on (`well`: a
+/// tray's tone over the rail), so it reads cut out of the disc or chip.
+struct RailActivityBadge: View {
+    let surfaceIDs: [UUID]
+    let connecting: Bool
+    let size: CGFloat
+    var well = false
+
+    /// The rail's own colour, which a badge's circle repeats.
+    @MainActor static var railColor: Color { SidebarFill.color ?? (LiquidGlassStore.shared.active ? Chrome.window : Chrome.sidebar) }
+
+    var body: some View {
+        let activity = AgentActivity(tabIDs: surfaceIDs, connecting: connecting)
+        if activity.reconnecting || activity.offline || activity.blocked || activity.failed || activity.bellOnly
+            || activity.finished || activity.working {
+            AgentActivityGlyph(tabIDs: surfaceIDs, connecting: connecting, size: size, showsQuiet: false)
+                .frame(width: size + 4, height: size + 4)
+                .background {
+                    Circle().fill(Self.railColor)
+                        .overlay { if well { Circle().fill(RailTabsTray.wellTone) } }
+                }
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Vertical tabs on the rail (mockups/Mac R2): the selected space's tabs as chips in a tray under its disc, in the
+/// column's order (a split's under a heading per pane: the layout with that pane filled, in the accent while focused;
+/// a click focuses it), then "+" (New Tab). A chip is the tab's kind (the chat bubble for an agent, the terminal for a
+/// shell) on a rounded square, where spaces are circles: focused, the selection's fill; shown in another pane, the
+/// hover tone; its activity a badge cut out of the tray. It has no ⌘ digit: its card says it, with the title, place
+/// and program (`SpaceHoverDetails.Rail`), and closes the tab by its ✕. A chip does what a column row does: click to
+/// show, drag among the tabs or onto a space's disc, the tab's menu on a right-click (Close among it). A space with one
+/// tab still has its tray.
+struct RailTabsTray: View {
+    let space: Space
+    let workspace: Workspace
+    let settings: SettingsStore
+    let controller: AppDelegate
+    /// The column's name size, which the cards use.
+    let fontSize: CGFloat
+    @Environment(\.appTypography) private var typography
+
+    /// The tray's well over the rail.
+    static var wellTone: Color { Chrome.ink.opacity(0.06) }
+    static func chip(_ typography: AppTypography) -> CGFloat { typography.expanded(24).rounded() }
+
+    var body: some View {
+        let space = workspace.liveSpace(space)
+        let tabs = workspace.sidebarTabs(in: space)
+        let chip = Self.chip(typography), pitch = chip + typography.expanded(6).rounded()
+        VStack(spacing: 0) {
+            if space.usesPaneShortcuts {
+                let panes = SpaceTabsList.panes(of: space, tabs: tabs)
+                ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
+                    if index > 0 {
+                        Rectangle().fill(Chrome.ink.opacity(0.12)).frame(width: chip - 4, height: 1).padding(.vertical, 3)
+                    }
+                    paneHeading(pane, cells: panes.map(\.cell), index: index)
+                    ForEach(pane.tabs) { chipRow($0, in: space, size: chip, pitch: pitch) }
+                }
+            } else {
+                ForEach(tabs) { chipRow($0, in: space, size: chip, pitch: pitch) }
+            }
+            RailNewTabButton(workspace: workspace, size: chip).frame(height: pitch)
+        }
+        .padding(.top, typography.expanded(4).rounded())
+        .frame(width: chip + typography.expanded(12).rounded())
+        .background(RoundedRectangle(cornerRadius: typography.expanded(12).rounded(), style: .continuous).fill(Self.wellTone))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sidebar-rail-tabs")
+    }
+
+    private func chipRow(_ tab: SidebarTab, in space: Space, size: CGFloat, pitch: CGFloat) -> some View {
+        SpaceRailTab(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
+                     selection: SpaceTabsList.selection(tab, in: space),
+                     shortcut: SpaceTabsList.shortcut(tab, in: space, keys: settings.values.keyGroups),
+                     size: size, fontSize: fontSize)
+            .frame(height: pitch)
+            .id(tab.id)
+    }
+
+    /// A pane's heading: the layout with it filled, a click focusing it, its place and ⌘ digit in its help.
+    private func paneHeading(_ pane: SpaceTabsList.SplitPane, cells: [CGRect], index: Int) -> some View {
+        let key = settings.values.keyGroups.shortcut(\.tabs, String(index + 1)) ?? ""
+        let place = SpaceTabsList.place(cells[index], among: cells, index: index)
+        return Button { workspace.selectPane(at: index) } label: {
+            SidebarPaneGlyph(cells: cells, cell: index, lit: pane.focused, size: typography.size(.label))
+                .frame(maxWidth: .infinity).frame(height: typography.expanded(18).rounded())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Focus the \(place.lowercased()) pane" + (key.isEmpty ? "" : " · \(key)"))
+        .accessibilityLabel("Focus \(place) pane")
+        .accessibilityIdentifier("sidebar-rail-pane-\(index + 1)")
+    }
+}
+
+/// A tab's chip in the rail's tray (`RailTabsTray`).
+private struct SpaceRailTab: View {
+    let tab: SidebarTab
+    let space: Space
+    let workspace: Workspace
+    let settings: SettingsStore
+    let controller: AppDelegate
+    let selection: SpaceTabRow.Selection
+    let shortcut: String
+    let size: CGFloat
+    let fontSize: CGFloat
+    @Environment(\.appTypography) private var typography
+    @State private var hovered = false
+
+    var body: some View {
+        let name = SpaceTabLabel.name(tab, in: workspace, settings: settings)
+        let host = workspace.hosts.record(tab.host)
+        let focused = selection == .focused
+        let shape = RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous)
+        let connecting = tab.surfaceIDs.contains { workspace.hostMoveMotion.connecting.contains($0) }
+        SpaceTabLabel.kind(tab, in: workspace)
+            .font(.system(size: typography.size(.label), weight: focused ? .semibold : .regular))
+            .foregroundStyle(focused ? Chrome.ink : Chrome.palette.secondary)
+            .frame(width: size, height: size)
+            .background {
+                shape.fill(focused ? Chrome.palette.selection : selection == .shown || hovered ? Chrome.palette.hover : .clear)
+            }
+            .overlay {
+                RailActivityBadge(surfaceIDs: tab.surfaceIDs, connecting: connecting, size: typography.size(.label) - 2, well: true)
+                    .offset(x: 3, y: 2).frame(width: size, height: size, alignment: .bottomTrailing)
+            }
+            .modifier(AttentionMotion(pending: SpaceSidebar.needsAttention(tab.surfaceIDs), cornerRadius: (size * 0.3).rounded()))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .overlay {
+                LocalReorder(item: tab.window ? .window(tab.id) : .tab(tab.id), edge: .vertical,
+                             spaceHover: hover(name: name, host: host), hoverFontSize: fontSize,
+                             hoverClose: { SidebarTabActions.close(tab, controller: controller) }, dragLabel: name,
+                             hovering: { hovered = $0 }, select: { SidebarTabActions.select(tab, in: workspace) },
+                             accepts: { SidebarTabActions.accepts($0, beside: tab, in: workspace) },
+                             drop: { SidebarTabActions.drop($0, beside: tab, after: $1, in: workspace) })
+            }
+            .contextMenu { SpaceTabMenu(tab: tab, space: space, workspace: workspace, controller: controller, name: name) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { SidebarTabActions.select(tab, in: workspace) }
+            .accessibilityAction(named: "Close") { SidebarTabActions.close(tab, controller: controller) }
+            .accessibilityIdentifier("sidebar-rail-tab-\(tab.id)")
+    }
+
+    /// The rail's card for the tab: its title and ⌘ digit, its host and folder, its agent or program's state.
+    private func hover(name: String, host: HostRecord) -> SpaceHoverDetails? {
+        guard var hover = SpaceTabLabel.hover(tab, name: name, host: host, in: workspace, space: space) else { return nil }
+        let folder = SpaceHoverDetails.liveDirectory(SpaceTabPlace.terminal(tab, in: space), runtime: .shared)
+            .flatMap { SpaceHoverDetails.folderName($0.path, home: $0.home) }
+        hover.rail = SpaceHoverDetails.Rail(name: name, host: host, folder: SpaceHoverDetails.distinct(folder, from: name),
+                                            detail: hover.activity, shortcut: shortcut.isEmpty ? nil : shortcut,
+                                            closeLabel: "Close tab")
+        return hover
+    }
+}
+
+/// The tray's "+": New Tab (⌘T) in the shown space.
+private struct RailNewTabButton: View {
+    let workspace: Workspace
+    let size: CGFloat
+    @Environment(\.appTypography) private var typography
+    @State private var hovered = false
+    var body: some View {
+        Button { workspace.newTab() } label: {
+            Image(systemName: "plus").font(.system(size: (size * 0.46).rounded(), weight: .medium))
+                .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
+                .frame(width: size, height: size)
+                .background { if hovered { Circle().fill(Chrome.palette.hover) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("New Tab · ⌘T")
+        .accessibilityLabel("New tab")
+        .accessibilityIdentifier("sidebar-rail-new-tab")
+    }
+}
+
+/// The rail's New Space: a plus in a glass circle (the sidebar's action fill without glass); a click makes a space as
+/// "+ space" does, a right-click lists the backends (`NewSpaceControl`).
+private struct RailNewSpaceButton: View {
+    let workspace: Workspace
+    let size: CGFloat
+    @State private var hovered = false
+    var body: some View {
+        Image(systemName: "plus").font(.system(size: (size * 0.42).rounded(), weight: .medium))
+            .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
+            .frame(width: size, height: size)
+            .background { if hovered { Circle().fill(Chrome.palette.hover) } }
+            .liquidGlass(in: Circle(), fallback: Chrome.palette.sidebarAction)
+            .allowsHitTesting(false)
+            .overlay {
+                NewSpaceControl(workspace: workspace, host: nil, identifier: "sidebar-new-space")
+                    .accessibilityLabel("New space")
+                    .accessibilityIdentifier("sidebar-new-space")
+            }
+            .onHover { hovered = $0 }
+            .help("New space (⌘N) · Right-click or hold for options")
     }
 }
 
@@ -1185,8 +1518,6 @@ struct HarbourVessel: Equatable, Identifiable {
     let since: Date?
     let selected: Bool
     let shortcut: String
-    /// Its git branch, the course it is set on.
-    var heading: String? = nil
     /// Subagents its agents run: escorts trailing it.
     var escorts = 0
     /// Whether an agent or a watched program is aboard; a plain shell plots as a bare contact.
@@ -1207,16 +1538,15 @@ struct HarbourVessel: Equatable, Identifiable {
     }
 
     @MainActor static func make(_ space: Space, workspace: Workspace, selected: Bool, pending: Bool, ready: Bool,
-                                shortcut: String, heading: String? = nil) -> HarbourVessel {
+                                shortcut: String) -> HarbourVessel {
         make(id: space.id, name: workspace.liveName(space), host: workspace.hosts.record(space.hostID),
              state: workspace.hosts.state(space.hostID), surfaceIDs: space.tabs.flatMap(\.surfaceIDs), selected: selected,
-             pending: pending, ready: ready, shortcut: shortcut, heading: heading)
+             pending: pending, ready: ready, shortcut: shortcut)
     }
 
     /// A vessel for any row: a space, or a tab, by its terminals' agents and programs.
     @MainActor static func make(id: UUID, name: String, host: HostRecord, state: HostConnectionState, surfaceIDs: [UUID],
-                                selected: Bool, pending: Bool, ready: Bool, shortcut: String,
-                                heading: String? = nil) -> HarbourVessel {
+                                selected: Bool, pending: Bool, ready: Bool, shortcut: String) -> HarbourVessel {
         let runtime = TerminalRuntime.shared
         let sessions = surfaceIDs.compactMap { runtime.chat.sessions[$0] }
         let working = sessions.filter { AgentWorkingState.isWorking($0) }
@@ -1224,7 +1554,7 @@ struct HarbourVessel: Equatable, Identifiable {
                              inRange: host.id == .local || state != .disconnected,
                              status: pending ? .calling : ready ? .inbound : working.isEmpty ? .anchor : .underWay,
                              since: working.compactMap(\.workingSince).min(), selected: selected, shortcut: shortcut,
-                             heading: heading, escorts: sessions.reduce(0) { $0 + $1.subagents.count },
+                             escorts: sessions.reduce(0) { $0 + $1.subagents.count },
                              crewed: !sessions.isEmpty || surfaceIDs.contains { !runtime.programs.visible($0).isEmpty })
     }
 
@@ -1623,11 +1953,9 @@ struct HarbourRadar: View, Equatable {
             let first = context.resolve(title.font(font))
             let second = context.resolve(Text(detail.filter { !$0.isEmpty }.joined(separator: " · ")).font(font)
                 .foregroundColor(vessel.status == .anchor ? palette.muted : vessel.status.tint(palette)))
-            let third = vessel.heading.map { context.resolve(Text("heading " + $0).font(font).foregroundColor(palette.detail)) }
             let firstSize = first.measure(in: size), secondSize = second.measure(in: size)
-            let thirdSize = third?.measure(in: size) ?? .zero
-            let width = max(firstSize.width, secondSize.width, thirdSize.width)
-            let height = firstSize.height + secondSize.height + thirdSize.height
+            let width = max(firstSize.width, secondSize.width)
+            let height = firstSize.height + secondSize.height
             let spots = [CGPoint(x: p.x + 18, y: p.y - 2), CGPoint(x: p.x - 18 - width, y: p.y - 2),
                          CGPoint(x: p.x + 18, y: p.y + 2 - height), CGPoint(x: p.x - 18 - width, y: p.y + 2 - height),
                          CGPoint(x: p.x - width / 2, y: p.y + 18), CGPoint(x: p.x - width / 2, y: p.y - 18 - height)]
@@ -1655,7 +1983,6 @@ struct HarbourRadar: View, Equatable {
             placed.append(frame)
             context.draw(first, at: CGPoint(x: frame.minX, y: frame.minY), anchor: .topLeading)
             context.draw(second, at: CGPoint(x: frame.minX, y: frame.minY + firstSize.height), anchor: .topLeading)
-            if let third { context.draw(third, at: CGPoint(x: frame.minX, y: frame.minY + firstSize.height + secondSize.height), anchor: .topLeading) }
         }
 
         // Convoys are named on the rim within their arc, where there is room.
@@ -1759,10 +2086,6 @@ private struct HarbourTrafficList: View {
                         .truncationMode(.middle)
                     Text(vessel.host).foregroundStyle(vessel.selected ? Chrome.muted : Chrome.palette.detail)
                         .truncationMode(.tail).layoutPriority(-1)
-                    if let heading = vessel.heading {
-                        Text("⎇ " + heading).foregroundStyle(Chrome.palette.detailText)
-                            .truncationMode(.tail).layoutPriority(-2)
-                    }
                 },
                 Text(vessel.status == .anchor ? "anchor" : vessel.statusLabel).foregroundStyle(vessel.status == .anchor ? Chrome.palette.secondary : tint),
                 TimelineView(.animation(minimumInterval: 1, paused: vessel.since == nil)) { timeline in
@@ -2062,16 +2385,14 @@ struct PointerTracker: NSViewRepresentable {
     }
 }
 
-/// Settings › Theme › Appearance › Match sidebar to terminal: the sidebar in the background the terminal and chat
-/// share (`ChatTheme.terminal`, the color scheme's), and its divider a hairline in the scheme's colors. Only while the
-/// scheme is as dark or light as the app: the sidebar's text keeps the app's colors, which a light scheme under a dark
-/// app (or the reverse) would leave unreadable.
+/// The sidebar in the background the terminal and chat share (`ChatTheme.terminal`, the color scheme's), and its
+/// divider a hairline in the scheme's colors. Only while the scheme is as dark or light as the app: the sidebar's text
+/// keeps the app's colors, which a light scheme under a dark app (or the reverse) would leave unreadable; then the
+/// sidebar keeps its own glass or flat fill.
 @MainActor enum SidebarFill {
-    static func color(_ preferences: Preferences) -> Color? { theme(preferences)?.terminal }
-    static func divider(_ preferences: Preferences) -> Color { theme(preferences)?.hairline ?? Chrome.palette.sidebarDivider }
-    private static func theme(_ preferences: Preferences) -> ChatTheme? {
-        // Off, the chat theme is not read: the sidebar and the window do not observe it.
-        guard preferences.sidebarFollowsTerminal else { return nil }
+    static var color: Color? { theme?.terminal }
+    static var divider: Color { theme?.hairline ?? Chrome.palette.sidebarDivider }
+    private static var theme: ChatTheme? {
         let theme = ChatThemeStore.shared.current
         return theme.isDark == Chrome.palette.isDark ? theme : nil
     }

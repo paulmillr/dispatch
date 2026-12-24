@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 /// Chat's colours, from the terminal's scheme as the Mac's chat takes them (`ChatTheme`): the thread on the scheme's
@@ -39,7 +40,7 @@ struct ChatPalette: Equatable {
     static let standard = ChatPalette(
         id: "app", canvas: .canvas, ink: .primary, muted: .secondary, faint: Color(uiColor: .tertiaryLabel),
         agentFill: .bubbleAgent, agentBorder: nil, userFill: .bubbleUser, userBorder: nil, userText: .bubbleUserText,
-        codeFill: .faintFill, codeBorder: nil, hairline: .hairline, accent: .dispatchPink, syntax: .standard,
+        codeFill: .faintFill, codeBorder: nil, hairline: .hairline, accent: .chatAccent, syntax: .standard,
         glass: true, chromeBorder: nil, themed: false)
 
     /// The schemes drawn outlined.
@@ -50,7 +51,7 @@ struct ChatPalette: Equatable {
         let file = TerminalSchemes.stored(file) ?? TerminalConfiguration.defaultScheme
         guard file != TerminalConfiguration.defaultScheme else { return .standard }
         if cache[file] == nil {
-            let text = TerminalSchemes.url(file).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            let text = TerminalSchemes.text(file)
             cache[file] = .some(text.flatMap { derived(file: file, text: $0) })
         }
         guard let derived = cache[file] ?? nil, derived.dark == dark else { return .standard }

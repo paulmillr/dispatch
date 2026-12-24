@@ -4,18 +4,17 @@ import XCTest
 @testable import DispatchMobile
 
 @MainActor
-final class HostScreensTests: XCTestCase {
+final class HostScreensTests: RecordedCase {
     private func sessions(_ steps: [ScriptedHostSessionDriver.Step], record: HostRecord? = nil) -> (HostSessions, HostSession) {
         let record = record ?? HostRecord(name: "studio", address: "studio.tail3f.ts.net", user: "alex", auth: .password)
-        let sessions = HostSessions(store: HostStore(url: nil, hosts: [record]),
+        let sessions = TestSupport.owned(HostSessions(store: HostStore(url: nil, hosts: [record]),
                                     keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false),
-                                    knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver { _ in steps })
+                                    knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver { _ in steps }))
         return (sessions, sessions.ordered[0])
     }
 
     private var ready: ScriptedHostSessionDriver.Step {
-        .ready(hello: HostFixture.hello(home: "/Users/alex"), multiplexers: HostFixture.multiplexers(["tmux"]),
-               versions: ["tmux": "3.7"],
+        .ready(machine: HostFixture.machine(home: "/Users/alex"), backends: HostFixture.backends(["tmux"], versions: ["tmux": "3.7"]),
                topology: HostFixture.topology([.init(name: "docs", cwd: "/Users/alex/src/docs", tabs: 2, agents: 1),
                                                .init(name: "billing", cwd: "/srv/api", tabs: 1, agents: 1)]))
     }
@@ -23,7 +22,8 @@ final class HostScreensTests: XCTestCase {
     /// M1f's status follows the link: "Connected · mosh · 38 ms" (the mockup's word, kept by decision), offline
     /// hosts in gray with their last OS.
     func testStatusFollowsTheLink() async throws {
-        let (registry, session) = sessions([.event(.link(.connecting)), .sleep(.milliseconds(200)), ready, .event(.latency(.milliseconds(38))), .hold])
+        let registry = try await TestSupport.fixtureSessions([ResilienceFixture.host("studio")])
+        let session = registry.ordered[0]
         var summary = HostSummary(session: session)
         XCTAssertEqual(summary.status, "Offline")
         XCTAssertTrue(summary.offline)
@@ -34,14 +34,16 @@ final class HostScreensTests: XCTestCase {
         XCTAssertFalse(HostSummary(session: session).offline, "A connecting host keeps its colour")
         try await TestSupport.eventually { session.latency != nil }
         summary = HostSummary(session: session)
-        XCTAssertEqual(summary.status, "Connected · mosh · 38 ms")
-        XCTAssertEqual(summary.osLabel, "macOS 26.1")
+        let label = try XCTUnwrap(session.machine?.identity?.osLabel)
+        let latency = try XCTUnwrap(session.latency)
+        XCTAssertEqual(summary.status, "Connected · mosh · " + HostSummary.milliseconds(latency))
+        XCTAssertEqual(summary.osLabel, label)
 
         session.disconnect()
         summary = HostSummary(session: session)
         XCTAssertEqual(summary.status, "Offline")
-        XCTAssertEqual(summary.osLabel, "macOS 26.1", "Offline hosts keep their OS")
-        XCTAssertEqual(registry.store.hosts.first?.osLabel, "macOS 26.1")
+        XCTAssertEqual(summary.osLabel, label, "Offline hosts keep their OS")
+        XCTAssertEqual(registry.store.hosts.first?.osLabel, label)
     }
 
     func testReconnectingAndFailedStatus() async throws {
@@ -87,9 +89,7 @@ final class HostScreensTests: XCTestCase {
     func testHostManagement() async throws {
         let a = HostRecord(name: "a", address: "a.local", user: "alex", auth: .password)
         let b = HostRecord(name: "b", address: "b.local", user: "alex", auth: .password)
-        let registry = HostSessions(store: HostStore(url: nil, hosts: [a, b]),
-                                    keys: KeyStore(url: nil, vault: MemoryVault(), keyProtection: .none, secureEnclaveAvailable: false),
-                                    knownHosts: KnownHostStore(url: nil), driver: ScriptedHostSessionDriver(), active: true)
+        let registry = try await TestSupport.fixtureSessions([a, b], active: true)
         let actions: any SpacesHostActions = registry
         let hosts = { registry.ordered.map(TabsHost.init) }
         XCTAssertEqual(hosts().map(\.name), ["a", "b"])
@@ -127,14 +127,16 @@ final class HostScreensTests: XCTestCase {
     /// The host sheet (both detents), New host, Edit host, the trust sheets and the hint lay out in a window.
     /// Each screen is attached to the result; `DISPATCH_MOBILE_HOSTS_PNG` also names a folder to write them to.
     func testScreensRender() async throws {
-        let (sessions, session) = sessions([ready, .event(.latency(.milliseconds(38))), .hold])
-        try sessions.keys.generateED25519(label: "id_ed25519")
+        let sessions = try await TestSupport.fixtureSessions([ResilienceFixture.host("studio")], active: false)
+        let session = try XCTUnwrap(sessions.ordered.first)
+        try await sessions.keys.generateED25519(label: "id_ed25519")
         session.connect()
         try await TestSupport.eventually { session.latency != nil }
         let offer = HostKeyOffer(host: "studio.tail3f.ts.net", port: 22, algorithm: "ssh-ed25519",
-                                 key: SSHKeyEncoding.string("ssh-ed25519") + SSHKeyEncoding.string(Array(repeating: UInt8(3), count: 32)))
+                                 key: SSHKeyEncoding.string("ssh-ed25519") + SSHKeyEncoding.string(Array(repeating: UInt8(3), count: 32)), fingerprint: SSHKeyEncoding.fingerprint(SSHKeyEncoding.string("ssh-ed25519") + SSHKeyEncoding.string(Array(repeating: UInt8(3), count: 32))))
         let trusted = KnownHostStore.Entry(algorithm: "ssh-ed25519", key: SSHKeyEncoding.string("ssh-ed25519")
-            + SSHKeyEncoding.string(Array(repeating: UInt8(4), count: 32)), firstSeen: Date(timeIntervalSince1970: 1_790_000_000))
+            + SSHKeyEncoding.string(Array(repeating: UInt8(4), count: 32)), firstSeen: Date(timeIntervalSince1970: 1_790_000_000), fingerprint: SSHKeyEncoding.fingerprint(SSHKeyEncoding.string("ssh-ed25519")
+            + SSHKeyEncoding.string(Array(repeating: UInt8(4), count: 32))))
         let screens: [(String, AnyView)] = [
             ("W1a", AnyView(HostStatsSheet(hostID: session.id))),
             ("W1", AnyView(HostStatsSheet(hostID: session.id, launch: HostStatsLaunch(detent: .large)))),
@@ -197,11 +199,10 @@ final class HostScreensTests: XCTestCase {
 
     private var windows: [UIWindow] = []
 
-    override func tearDown() async throws {
+    override func tearDownCase() async throws { try await AppReplay.retire {
         for window in windows { window.isHidden = true }
         windows = []
-        try await super.tearDown()
-    }
+    } }
 
     private static func labels(_ elements: [NSObject]) -> [String] { elements.compactMap(\.accessibilityLabel) }
 
@@ -280,7 +281,7 @@ final class HostScreensTests: XCTestCase {
     func testAHostWithoutTheHelperShowsNoCachedSpacesOffline() async throws {
         let record = HostRecord(name: "studio", address: "studio.tail3f.ts.net", user: "alex", auth: .password)
         let (registry, session) = sessions([.hold], record: record)
-        session.restore(hello: HostFixture.hello(), multiplexers: HostFixture.multiplexers(["tmux"]), versions: ["tmux": "3.7"],
+        session.restore(machine: HostFixture.machine(), multiplexers: HostFixture.backends(["tmux"], versions: ["tmux": "3.7"]).multiplexers,
                         following: "tmux", topology: HostFixture.topology())
         XCTAssertNotNil(session.topology)
         XCTAssertEqual(TabsHost(session).multiplexer, "tmux")
@@ -299,11 +300,11 @@ final class HostScreensTests: XCTestCase {
         var plain = record
         plain.helper = false
         let (_, cached) = sessions([.hold], record: plain)
-        cached.restore(hello: HostFixture.hello(), multiplexers: HostFixture.multiplexers(["tmux"]), versions: [:],
+        cached.restore(machine: HostFixture.machine(), multiplexers: HostFixture.backends(["tmux"]).multiplexers,
                        following: "tmux", topology: HostFixture.topology())
         XCTAssertNil(cached.topology, "the cache's spaces are an earlier helper's")
         XCTAssertNil(cached.following)
-        XCTAssertNotNil(cached.hello, "kept for the host's labels")
+        XCTAssertNotNil(cached.machine, "kept for the host's labels")
         XCTAssertTrue(TabsHost(cached).plain)
     }
 

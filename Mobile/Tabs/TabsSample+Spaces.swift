@@ -15,7 +15,7 @@ extension TabsSample {
     static func spacesMockup(variant: String, now: Date = Date()) -> MobileTabs {
         let defaults = UserDefaults(suiteName: "tabs-sample-spaces")!
         defaults.removePersistentDomain(forName: "tabs-sample-spaces")
-        let store = TabActivityStore(url: nil)
+        let store = TabActivityStore()
         let model = MobileTabs(activity: store, defaults: defaults,
                                deviceState: SpacesDeviceState(url: nil))
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
@@ -80,8 +80,7 @@ extension TabsSample {
                 host.live = false
                 host.offlineSince = offline[sample.id]
             }
-            let workspace = MobileWorkspace(host: host, client: up ? sampleClient : nil, activity: store, now: { now })
-            workspace.features = ["projects.recent", "multiplexers.versions"]
+            let workspace = MobileWorkspace(host: host, route: up ? route : nil, activity: store, now: { now })
             workspace.multiplexers = multiplexers([multiplexer])
             workspace.choice = workspace.multiplexers.first
             workspace.apply(sketch.topology)
@@ -119,8 +118,8 @@ extension TabsSample {
 
     /// New tab's agents on the sample's hosts (P2e): Claude, Codex and Pi with the models New chat would use.
     static let agentLauncher = SpacesAgentLauncher(choices: { _ in
-        [SpacesAgentChoice(key: "claude", label: "Claude", note: "fable-5.1"),
-         SpacesAgentChoice(key: "codex", label: "Codex", note: "astra-6"),
+        [SpacesAgentChoice(key: "claude", label: "Claude", note: "fable 5.1"),
+         SpacesAgentChoice(key: "codex", label: "Codex", note: "astra 6"),
          SpacesAgentChoice(key: "pi", label: "Pi", note: "pi 1.3")]
     }, start: { _, _ in throw TabsFailure(message: "The sample's hosts start no agents.") })
 

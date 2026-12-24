@@ -62,7 +62,7 @@ enum RSAKeys {
     switch algorithm {
     case .rsaSHA512: .rsaSignatureMessagePKCS1v15SHA512
     case .rsaSHA256: .rsaSignatureMessagePKCS1v15SHA256
-    case .ed25519, .ecdsaP256, .ecdsaP384, .ecdsaP521: nil
+    case .ed25519, .ecdsaP256, .ecdsaP384, .ecdsaP521, .mldsa65, .mldsa87, .mldsa87P384: nil
     }
   }
 }

@@ -1,0 +1,173 @@
+command zsh -f -i
+size 120 40 0
+out 144 1789
+[1m[7m%[27m[1m[0m                                                                                                                        
+out 45 2292
+[0m[27m[24m[Juser@hostname % [K[?2004h
+wait 13 2403
+user@hostname
+key 1 2700
+e
+out 1 2790
+e
+key 1 123029
+c
+out 3 123140
+ec
+key 1 243404
+h
+out 1 243497
+h
+key 1 363735
+o
+out 1 363831
+o
+key 1 484068
+ 
+out 1 484172
+ 
+key 1 604407
+o
+out 1 604526
+o
+key 1 724774
+n
+out 1 724883
+n
+key 1 845151
+e
+out 1 845236
+e
+key 1 965484
+ 
+out 1 965574
+ 
+key 1 1085848
+t
+out 1 1085943
+t
+key 1 1206171
+w
+out 1 1206230
+w
+key 1 1326476
+o
+out 1 1326535
+o
+key 1 1446783
+ 
+out 1 1446906
+ 
+key 1 1567181
+t
+out 1 1567289
+t
+key 1 1687507
+h
+out 1 1687597
+h
+key 1 1807842
+r
+out 1 1807960
+r
+key 1 1928230
+e
+out 1 1928319
+e
+key 1 2048569
+e
+out 1 2048657
+e
+key 3 2168935
+[D
+out 1 2169047
+
+key 3 2289320
+[D
+out 1 2289436
+
+key 3 2409701
+[D
+out 1 2409811
+
+key 3 2530081
+[D
+out 1 2530177
+
+key 3 2650414
+[D
+out 1 2650483
+
+key 3 2770723
+[D
+out 1 2770818
+
+key 1 2891092
+2
+out 13 2891185
+2 three
+key 1 3011462
+
+out 15 3011561
+ three 
+key 1 3131838
+
+out 4 3131954
+[6C
+key 1 3252224
+ 
+out 1 3252333
+ 
+key 1 3372604
+f
+out 1 3372711
+f
+key 1 3492980
+o
+out 1 3493075
+o
+key 1 3613344
+u
+out 1 3613450
+u
+key 1 3733717
+r
+out 1 3733826
+r
+key 1 3854099
+
+out 11 3854218
+[?2004l
+
+out 20 3854267
+one two three four
+
+out 144 3854295
+[1m[7m%[27m[1m[0m                                                                                                                        
+out 37 3854311
+[0m[27m[24m[Juser@hostname % [K
+out 8 3854319
+[?2004h
+wait 18 3974679
+one two three four
+key 1 3974695
+e
+out 1 3974782
+e
+key 1 4095049
+x
+out 3 4095135
+ex
+key 1 4215408
+i
+out 1 4215473
+i
+key 1 4335720
+t
+out 1 4335805
+t
+key 1 4456074
+
+out 11 4456163
+[?2004l
+

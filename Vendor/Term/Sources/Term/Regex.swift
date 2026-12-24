@@ -116,6 +116,50 @@ public struct Regex {
             return .literal(Array(repeating: text, count: count).flatMap { $0 })
         }
 
+        private enum SimpleRepeat {
+            case optional, star, plus, lazyOptional, lazyStar, lazyPlus
+
+            init?(_ lo: Int, _ hi: Int?, _ greedy: Bool) {
+                switch (lo, hi) {
+                case (0, 1): self = greedy ? .optional : .lazyOptional
+                case (0, nil): self = greedy ? .star : .lazyStar
+                case (1, nil): self = greedy ? .plus : .lazyPlus
+                default: return nil
+                }
+            }
+        }
+
+        // Oniguruma reduces adjacent quantifiers before measuring a lookbehind.
+        // For example, (?:a?)* becomes a*, so the leading repeat can be dropped.
+        // A capture between the two repeats prevents this reduction.
+        func repeatedInLookbehind(_ lo: Int, _ hi: Int?, _ greedy: Bool) -> Node {
+            if lo == 1 && hi == 1 { return self }
+            if hi == lo, let string = fixedString(lo) { return string }
+            let nested = Node.loop(self, min: lo, max: hi, greedy: greedy)
+            guard case .loop(let body, let lower, let upper, let innerGreedy) = self,
+                  let inner = SimpleRepeat(lower, upper, innerGreedy),
+                  let outer = SimpleRepeat(lo, hi, greedy) else { return nested }
+
+            switch (inner, outer) {
+            case (.optional, .lazyPlus), (.plus, .lazyOptional), (.lazyPlus, .optional):
+                return nested
+            case (.star, .lazyOptional), (.star, .lazyStar), (.plus, .lazyStar):
+                return .loop(.loop(body, min: 1, max: nil, greedy: true), min: 0, max: 1, greedy: false)
+            case (.optional, .lazyOptional):
+                return .loop(body, min: 0, max: 1, greedy: false)
+            case (.optional, .star), (.optional, .plus), (.plus, .optional), (.plus, .star), (.lazyPlus, .star):
+                return .loop(body, min: 0, max: nil, greedy: true)
+            case (.lazyPlus, .plus):
+                return .loop(body, min: 1, max: nil, greedy: true)
+            case (.optional, .lazyStar), (.lazyOptional, .star), (.lazyOptional, .plus),
+                 (.lazyOptional, .lazyStar), (.lazyOptional, .lazyPlus), (.lazyPlus, .lazyOptional), (.lazyPlus, .lazyStar):
+                return .loop(body, min: 0, max: nil, greedy: false)
+            case (.optional, .optional), (.star, _), (.plus, .plus), (.plus, .lazyPlus),
+                 (.lazyOptional, .optional), (.lazyOptional, .lazyOptional), (.lazyStar, _), (.lazyPlus, .lazyPlus):
+                return self
+            }
+        }
+
         private var requiredHead: Node? {
             switch self {
             case .scalar(.any): return nil
@@ -141,8 +185,8 @@ public struct Regex {
         }
     }
 
-    /// Scalar lengths for lookbehind. Saturate finite arithmetic one past the
-    /// permitted width. An unbounded repeat is distinct from a large finite one.
+    /// An unbounded lookbehind can include fixed arms longer than the validation
+    /// limit. Preserve their exact search distances up to the largest possible input.
     struct Width {
         static let limit = 65_535
         var min: Int
@@ -190,7 +234,7 @@ public struct Regex {
                 groups[w.min, default: []].append(arm)
                 return true
             }
-            guard collect(node), groups.count < end - width.min + 1 else { return ordinary }
+            guard collect(node), groups.count <= end - width.min else { return ordinary }
             // No backreferences. Check only reachable distances, nearest
             // first, and apply the sign to the union once.
             let checks = groups.keys.sorted().map { length -> Node in
@@ -209,8 +253,13 @@ public struct Regex {
         }
 
         private static func times(_ length: Int, _ count: Int) -> Int {
-            if length == 0 { return 0 }
-            return count > limit / length ? limit + 1 : length * count
+            let (value, overflow) = length.multipliedReportingOverflow(by: count)
+            return overflow ? Int.max : value
+        }
+
+        private static func plus(_ a: Int, _ b: Int) -> Int {
+            let (value, overflow) = a.addingReportingOverflow(b)
+            return overflow ? Int.max : value
         }
 
         enum Prefix { case none, validate, search }
@@ -218,9 +267,7 @@ public struct Regex {
         static func of(_ node: Node, prefix: Prefix = .none) -> Width {
             switch node {
             case .scalar: return Width(min: 1, max: 1)
-            case .literal(let text):
-                let length = Swift.min(limit + 1, text.count)
-                return Width(min: length, max: length)
+            case .literal(let text): return Width(min: text.count, max: text.count)
             case .anchor, .look: return Width(min: 0, max: 0, minimumIsSure: false)
             case .capture(let body):
                 let w = of(body)
@@ -239,17 +286,17 @@ public struct Regex {
                         w = of(part)
                         leading = false
                     }
-                    sum.min = Swift.min(limit + 1, sum.min + w.min)
+                    sum.min = plus(sum.min, w.min)
                     sum.minimumIsSure = sum.minimumIsSure && w.minimumIsSure
                     if let a = sum.max, let b = w.max {
-                        sum.max = Swift.min(limit + 1, a + b)
+                        sum.max = plus(a, b)
                     } else {
                         sum.max = nil
                     }
                 }
                 return sum
             case .alt(let branches):
-                var result = Width(min: limit + 1, max: 0, minimumIsSure: false)
+                var result = Width(min: Int.max, max: 0, minimumIsSure: false)
                 for part in branches {
                     let w = prefix == .validate ? leadingArm(part) : of(part, prefix: prefix)
                     if w.min < result.min {
@@ -399,11 +446,8 @@ public struct Regex {
                         _ = fail("repeat minimum >= 2 on a pattern that can match empty is not supported")
                         return nil
                     }
-                    if lookbehind != .none, hi == lo, let string = node.fixedString(lo) {
-                        node = string
-                    } else if lookbehind == .none || lo != 1 || hi != 1 {
-                        node = .loop(node, min: lo, max: hi, greedy: greedy)
-                    }
+                    node = lookbehind == .none ? .loop(node, min: lo, max: hi, greedy: greedy)
+                                               : node.repeatedInLookbehind(lo, hi, greedy)
                     if isQuantifierStart() {
                         _ = fail("chained quantifier is not supported")
                         return nil

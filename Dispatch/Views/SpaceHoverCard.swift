@@ -1,3 +1,4 @@
+import DispatchCore
 import AppKit
 import SwiftUI
 import Term
@@ -15,6 +16,22 @@ struct SpaceHoverDetails: Equatable {
     var activity: String? = nil
     /// The host the line names in its colour ("ssh build-box"); a login without a host of its own is named by its route.
     var host: HostRecord? = nil
+    /// The sidebar's rail (mockups/Mac R1): the card names the space, which the rail's disc does not, over its host and
+    /// the folder most of its tabs are in ("build-box · billing"), and says nothing else.
+    var rail: Rail? = nil
+
+    struct Rail: Equatable {
+        let name: String
+        let host: HostRecord
+        let folder: String?
+        /// A tab's chip on the rail (Vertical tabs, mockups/Mac R2): its agent or reporting program under the place
+        /// ("Claude Code · Working").
+        var detail: String? = nil
+        /// The shortcut that shows it (a space's ⌃ digit, a tab's ⌘ one), right of the place: the rail shows none.
+        var shortcut: String? = nil
+        /// What the card's ✕ does ("Close tab", "Close space", "Detach space"), its help and VoiceOver label.
+        var closeLabel: String? = nil
+    }
 
     var tabCount: String? { tabs.map { $0 == 1 ? "1 tab" : "\($0) tabs" } }
 
@@ -32,7 +49,8 @@ struct SpaceHoverDetails: Equatable {
     }
 
     var summary: String {
-        ([title, line, activity].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
+        if let rail { return ([rail.name, rail.host.name, rail.folder, rail.detail].compactMap { $0 }).joined(separator: " · ") }
+        return ([title, line, activity].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// A folder's name unless the name beside it already says it: never "api" under "api".
@@ -88,8 +106,6 @@ struct SpaceHoverDetails: Equatable {
             return session.agentTitle + " · Integration unavailable"
         } else if let session = sessions.first(where: { $0.terminalAttention != nil }) {
             return session.agentTitle + " · Needs attention"
-        } else if let session = sessions.first(where: { $0.activityCheck != nil }) {
-            return session.agentTitle + " · Checking activity"
         } else if let program, program.state != .working { return program.summary }
         else if let session = sessions.first(where: \.busy) {
             return session.agentTitle + " · " + (session.nativeActivity ?? "Working")
@@ -170,7 +186,49 @@ struct SpaceHoverCard: View {
     private var secondary: Color { glass ? StatsStyle.secondary : Chrome.muted }
     private var muted: Color { glass ? StatsStyle.muted : Chrome.palette.faint }
 
+    /// A rail card's ✕, which closes what it names (`LocalReorder.hoverClose`).
+    var close: (() -> Void)? = nil
+
     var body: some View {
+        if let rail = details.rail { railCard(rail) } else { card }
+    }
+
+    /// The rail's card: the name, and under it the host and folder with the shortcut at the end; a tab's program under
+    /// them. With a close action, a ✕ leads it, as a browser's tab rail shows (the panel then takes clicks). A capsule on
+    /// glass, a rounded rectangle for three lines.
+    private func railCard(_ rail: SpaceHoverDetails.Rail) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if let close {
+                RailCardCloseButton(label: rail.closeLabel ?? "Close", size: fontSize + 6, color: secondary, action: close)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(rail.name).interfaceFont(size: fontSize + 1, weight: .semibold).foregroundStyle(Chrome.ink)
+                    .lineLimit(1).truncationMode(.middle)
+                    .accessibilityLabel(details.summary)
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    SpaceTabPlaceText(host: rail.host, folder: rail.folder, size: fontSize - 1)
+                    if let shortcut = rail.shortcut, !shortcut.isEmpty {
+                        Spacer(minLength: 14)
+                        Text(shortcut).font(.system(size: fontSize - 2).monospacedDigit()).foregroundStyle(muted)
+                            .accessibilityIdentifier("space-rail-card-shortcut")
+                    }
+                }
+                .accessibilityHidden(true)
+                if let detail = rail.detail {
+                    Text(detail).interfaceFont(size: fontSize - 1).foregroundStyle(secondary).lineLimit(1)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.leading, close != nil ? (glass ? 10 : 8) : (glass ? 16 : 11)).padding(.trailing, glass ? 18 : 12).padding(.vertical, 7)
+        .frame(minHeight: max(36, fontSize * 2 + 14))
+        // Three lines (a tab's) read better in a rounded rectangle than in a capsule.
+        .modifier(SpaceHoverSurface(glass: glass, below: false, above: false, capsule: rail.detail == nil))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("space-rail-card")
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 HStack(spacing: 5) {
@@ -209,13 +267,20 @@ struct SpaceHoverCard: View {
 /// The card's ground. Flat, an opaque card with an arrow toward its row. On Liquid Glass a glass card without the
 /// arrow, with room on every side for the glass's own shadow, which a window sized to the card would cut off; the
 /// card keeps the flat card's place, since the arrow's side had that room already.
-private struct SpaceHoverSurface: ViewModifier {
+/// A hover card's surface: glass (a capsule for the rail's cards), or the stats popover's fill with an arrow toward
+/// what it describes.
+struct SpaceHoverSurface: ViewModifier {
     let glass: Bool
     let below: Bool
     let above: Bool
+    var capsule = false
+    /// Without glass, the arrow toward what it describes; none for a card not centred on it.
+    var arrow = true
 
     func body(content: Content) -> some View {
-        if glass {
+        if glass && capsule {
+            content.liquidGlass(in: Capsule()).padding(5)
+        } else if glass {
             content.liquidGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(5)
         } else {
             content
@@ -223,10 +288,12 @@ private struct SpaceHoverSurface: ViewModifier {
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Chrome.border) }
                 .padding(.leading, below || above ? 0 : 5).padding(.top, below ? 5 : 0).padding(.bottom, above ? 5 : 0)
                 .overlay(alignment: above ? .bottom : below ? .top : .leading) {
-                    SpaceHoverArrow().fill(StatsStyle.popover)
-                        .overlay { SpaceHoverArrow().stroke(Chrome.border, lineWidth: 1) }
-                        .frame(width: 5, height: 8)
-                        .rotationEffect(.degrees(above ? -90 : below ? 90 : 0))
+                    if arrow {
+                        SpaceHoverArrow().fill(StatsStyle.popover)
+                            .overlay { SpaceHoverArrow().stroke(Chrome.border, lineWidth: 1) }
+                            .frame(width: 5, height: 8)
+                            .rotationEffect(.degrees(above ? -90 : below ? 90 : 0))
+                    }
                 }
         }
     }
@@ -242,12 +309,51 @@ private struct SpaceHoverArrow: Shape {
     }
 }
 
-/// A child panel floats over the terminal without stealing focus or mouse input.
+/// A rail card's ✕: a filled circle, brighter under the pointer.
+private struct RailCardCloseButton: View {
+    let label: String
+    let size: CGFloat
+    let color: Color
+    let action: () -> Void
+    @State private var hovered = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill").font(.system(size: size))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(hovered ? Chrome.ink : color)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("space-rail-card-close")
+    }
+}
+
+/// The card's hosting view takes the first click: its panel never becomes key, so the ✕ acts at once.
+final class SpaceHoverHostingView: NSHostingView<SpaceHoverCard> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A child panel floats over the terminal without stealing focus or mouse input; a rail card with a ✕ takes clicks
+/// and stays while the pointer crosses to it.
 @MainActor final class SpaceHoverPresenter {
     private var task: Task<Void, Never>?
     private var observation: NSObjectProtocol?
     private var anchor: NSRect?
     private(set) var panel: NSPanel?
+    /// The panel shown is a rail disc's card.
+    private var railCard = false
+    /// The rail card shown has a ✕: it takes clicks and stays while the pointer is on its row, on it or between them.
+    private var interactive = false
+    /// The rail card showing, whichever row's: a lingering one goes as the next row's shows.
+    private static weak var shownRail: SpaceHoverPresenter?
+    /// How long a rail card with a ✕ stays once the pointer has left its row and it.
+    static let grace: Duration = .milliseconds(300)
+    /// A rail card went away moments ago: the pointer is moving along the rail, so the next disc's card shows at once.
+    private static var railWarm = false
+    private static var railCooling: Task<Void, Never>?
 
     private func frame(of view: NSView) -> NSRect? {
         guard let window = view.window, !view.isHiddenOrHasHiddenAncestor else { return nil }
@@ -258,8 +364,12 @@ private struct SpaceHoverArrow: Shape {
     func schedule(from view: ReorderTrackingView) {
         dismiss()
         guard let row = frame(of: view) else { return }
+        // The rail's discs say little without their card: it comes almost at once, as a browser's tab rail's does (a
+        // moment still, so crossing the rail to the terminal flashes none), and at once from one disc to the next.
+        let rail = view.configuration.spaceHover?.rail != nil
+        let delay = rail ? (Self.railWarm ? 0 : 50) : 450
         task = Task { [weak self, weak view] in
-            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            if delay > 0 { do { try await Task.sleep(for: .milliseconds(delay)) } catch { return } }
             guard let self, let view, let window = view.window, window.isKeyWindow,
                   NSEvent.pressedMouseButtons == 0,
                   frame(of: view) == row,
@@ -268,11 +378,28 @@ private struct SpaceHoverArrow: Shape {
             present(from: view)
             // Keep dismissal tied to the original row even while the terminal
             // scrolls or another window gains focus.
+            var away: ContinuousClock.Instant?
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                guard view.window === window, window.isKeyWindow, window.isVisible, NSEvent.pressedMouseButtons == 0,
-                      view.visibleRect.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil)),
-                      frame(of: view) == row else {
+                guard view.window === window, window.isKeyWindow, window.isVisible, frame(of: view) == row else {
+                    self.dismiss(); return
+                }
+                if self.interactive, let panel = self.panel {
+                    // The row, the card and the strip between them, so the pointer can cross the gap to the ✕.
+                    let mouse = NSEvent.mouseLocation, card = panel.frame
+                    let bridge = NSRect(x: row.maxX, y: min(row.minY, card.minY), width: max(0, card.minX - row.maxX),
+                                        height: max(row.maxY, card.maxY) - min(row.minY, card.minY))
+                    if row.insetBy(dx: -4, dy: -4).contains(mouse) || card.insetBy(dx: -4, dy: -4).contains(mouse)
+                        || bridge.contains(mouse) {
+                        away = nil; continue
+                    }
+                    let now = ContinuousClock.now
+                    if let away, now - away >= Self.grace { self.dismiss(); return }
+                    if away == nil { away = now }
+                    continue
+                }
+                guard NSEvent.pressedMouseButtons == 0,
+                      view.visibleRect.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil)) else {
                     self.dismiss(); return
                 }
             }
@@ -283,13 +410,14 @@ private struct SpaceHoverArrow: Shape {
         guard panel == nil, let window = view.window, let row = frame(of: view),
               let details = view.configuration.spaceHover else { return }
         let screen = window.screen?.visibleFrame ?? window.frame
-        let content = NSHostingView(rootView: SpaceHoverCard(details: details, fontSize: view.configuration.hoverFontSize, below: view.configuration.edge == .horizontal))
+        let interactive = details.rail != nil && view.configuration.hoverClose != nil
+        let content = SpaceHoverHostingView(rootView: card(details, from: view, below: view.configuration.edge == .horizontal))
         let fitting = content.fittingSize
         let size = NSSize(width: min(fitting.width, screen.width - 20, details.title == nil ? screen.width : 560), height: fitting.height)
         let below = view.configuration.edge == .horizontal
         let above = below && row.minY - size.height - 6 < screen.minY + 10
             && row.maxY + size.height + 6 <= screen.maxY - 10
-        content.rootView = SpaceHoverCard(details: details, fontSize: view.configuration.hoverFontSize, below: below && !above, above: above)
+        content.rootView = card(details, from: view, below: below && !above, above: above)
         let preferredY = below ? (above ? row.maxY + 6 : row.minY - size.height - 6) : row.midY - size.height / 2
         let origin = NSPoint(x: min(max(screen.minX + 10, below ? row.midX - size.width / 2 : row.maxX + 10), screen.maxX - size.width - 10),
                              y: min(max(screen.minY + 10, preferredY), screen.maxY - size.height - 10))
@@ -298,10 +426,14 @@ private struct SpaceHoverArrow: Shape {
         panel.isReleasedWhenClosed = false
         panel.backgroundColor = .clear; panel.isOpaque = false
         // Glass draws its own shadow; the window's would trace the translucent card.
-        panel.hasShadow = !LiquidGlassStore.shared.active; panel.ignoresMouseEvents = true
+        panel.hasShadow = !LiquidGlassStore.shared.active; panel.ignoresMouseEvents = !interactive
         panel.hidesOnDeactivate = true
         panel.contentView = content
-        self.panel = panel
+        if details.rail != nil {
+            if let shown = Self.shownRail, shown !== self { shown.dismiss() }
+            Self.shownRail = self
+        }
+        self.panel = panel; railCard = details.rail != nil; self.interactive = interactive
         anchor = row
         if let clip = view.enclosingScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
@@ -316,7 +448,7 @@ private struct SpaceHoverArrow: Shape {
     func refresh(from view: ReorderTrackingView) {
         guard let details = view.configuration.spaceHover, let row = frame(of: view), row == anchor else { dismiss(); return }
         guard let panel, let content = panel.contentView as? NSHostingView<SpaceHoverCard> else { return }
-        content.rootView = SpaceHoverCard(details: details, fontSize: view.configuration.hoverFontSize, below: view.configuration.edge == .horizontal)
+        content.rootView = card(details, from: view, below: view.configuration.edge == .horizontal)
         let screen = view.window?.screen?.visibleFrame ?? panel.frame
         let fitting = content.fittingSize
         var frame = panel.frame
@@ -325,18 +457,51 @@ private struct SpaceHoverArrow: Shape {
             let below = view.configuration.edge == .horizontal
             let above = below && row.minY - frame.height - 6 < screen.minY + 10
                 && row.maxY + frame.height + 6 <= screen.maxY - 10
-            content.rootView = SpaceHoverCard(details: details, fontSize: view.configuration.hoverFontSize, below: below && !above, above: above)
+            content.rootView = card(details, from: view, below: below && !above, above: above)
             frame.origin.x = min(max(screen.minX + 10, below ? row.midX - frame.width / 2 : row.maxX + 10), screen.maxX - frame.width - 10)
             frame.origin.y = min(max(screen.minY + 10, below ? (above ? row.maxY + 6 : row.minY - frame.height - 6) : row.midY - frame.height / 2), screen.maxY - frame.height - 10)
         }
         panel.setFrame(frame, display: true)
     }
 
+    /// The card for a row; a rail card's ✕ closes the card, then what the row stands for (read when clicked).
+    private func card(_ details: SpaceHoverDetails, from view: ReorderTrackingView, below: Bool, above: Bool = false) -> SpaceHoverCard {
+        let close: (() -> Void)? = details.rail != nil && view.configuration.hoverClose != nil
+            ? { [weak self, weak view] in
+                let action = view?.configuration.hoverClose
+                self?.dismiss()
+                action?()
+            }
+            : nil
+        return SpaceHoverCard(details: details, fontSize: view.configuration.hoverFontSize, below: below, above: above, close: close)
+    }
+
+    /// The pointer left the row: a card with a ✕ stays while it crosses to the card (the watch decides); any other
+    /// goes, as does one still waiting to show.
+    func pointerLeft() {
+        if interactive, panel != nil { return }
+        dismiss()
+    }
+
     func dismiss() {
         task?.cancel(); task = nil
         if let observation { NotificationCenter.default.removeObserver(observation) }
         observation = nil; anchor = nil
-        if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
-        panel = nil
+        if let panel {
+            panel.parent?.removeChildWindow(panel); panel.orderOut(nil)
+            if railCard { Self.warmRail() }
+        }
+        panel = nil; railCard = false; interactive = false
+        if Self.shownRail === self { Self.shownRail = nil }
+    }
+
+    /// Keeps the rail's cards instant for 300 ms after one goes, the pointer's way to the next disc.
+    private static func warmRail() {
+        railWarm = true
+        railCooling?.cancel()
+        railCooling = Task {
+            do { try await System.sleep(for: .milliseconds(300), "rail hover card warmth") } catch { return }
+            railWarm = false
+        }
     }
 }

@@ -13,20 +13,23 @@ struct ChatReplyPlaceholderStatus: View {
     @State private var hovering = false
 
     var body: some View {
-        let state = AgentWorkingState(session, details: false)
-        let moving = !reduceMotion && session.showChat
+        let state = AgentWorkingState(session)
+        let moving = !reduceMotion && session.showChat && state.activity.running
         ZStack(alignment: .leading) {
             Text("\u{00A0}").accessibilityHidden(true)
             HStack(spacing: 8) {
                 ChatComposerOrbit(moving: moving)
                 ChatComposerStatus(label: state.label, moving: moving)
-                if session.showChat {
-                    // A tick a hair after each whole second of the clock, as its text changes (AgentWorkingIndicator's).
-                    TimelineView(.periodic(from: (state.started ?? appeared).addingTimeInterval(-0.99), by: 1)) { timeline in
-                        clock(state, now: timeline.date)
+                // Waiting or stopping: the words alone, as the footer says it.
+                if state.activity.running {
+                    if session.showChat {
+                        // A tick a hair after each whole second of the clock, as its text changes (AgentWorkingIndicator's).
+                        TimelineView(.periodic(from: (state.started ?? appeared).addingTimeInterval(-0.99), by: 1)) { timeline in
+                            clock(state, now: timeline.date)
+                        }
+                    } else {
+                        clock(state, now: .now)
                     }
-                } else {
-                    clock(state, now: .now)
                 }
                 Spacer(minLength: 8)
                 if hovering, coordinator.canInterrupt(session) {

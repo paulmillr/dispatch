@@ -1,9 +1,12 @@
+import DispatchCore
 import Foundation
+import TermApple
 
-/// The terminal's color schemes (Settings, Terminal, Color scheme): Dispatch's (the app's `ghostty` folder,
-/// `extras/ghostty`: Dispatch, and the phone's own Dispatch Night and Dispatch Darkroom) and Ghostty's bundled themes
-/// (the app's `themes` folder, `Vendor/Term/Resources/ghostty/themes`), the files the Mac's scheme picker lists. Chat
-/// takes its colours from the scheme too (`ChatPalette`).
+/// The terminal's color schemes (Settings, Terminal, Color scheme): Dispatch's (`extras/ghostty`: Dispatch, and the
+/// phone's own Dispatch Night and Dispatch Darkroom) and Ghostty's bundled themes
+/// (`Vendor/Term/Resources/ghostty/themes`), which the Mac's scheme picker lists too, packed in one file of the app
+/// (`ThemePack`). Chat and the app take their colours from the scheme too (`ChatPalette`,
+/// `SchemeColors`).
 enum TerminalSchemes {
     /// One scheme: its file name, the name shown, and what its swatch draws.
     struct Scheme: Identifiable, Equatable, Sendable {
@@ -19,6 +22,9 @@ enum TerminalSchemes {
         /// nil means the scheme belongs in both sections, as in the Mac's picker.
         var side: Bool?
         var isDark: Bool { side != true }
+        /// The side the app takes its colours on and lists it under (`SchemeColors.dark`): by its background alone, so a
+        /// scheme that reads as either is on one.
+        var darkBackground: Bool { 0.2126 * background.red + 0.7152 * background.green + 0.0722 * background.blue < 0.5 }
         /// Its section among the dark or the light schemes.
         var group: SchemeGroup { group(light: !isDark) }
 
@@ -43,39 +49,35 @@ enum TerminalSchemes {
 
     /// Dispatch's own, first in the list in this order, by their titles (SchemeGroup.titles).
     static let own = ["dispatch-black", "dispatch-night", "dispatch-darkroom"]
-    static let dispatch = Dictionary(uniqueKeysWithValues: own.map { ($0, SchemeGroup.title($0)) })
+    static let dispatch = Dictionary(uniqueKeysWithValues: own.map { ($0, SchemeGroup.title($0)) }) // unique-keys: a fixed list of distinct names
     /// Dispatch Gray (`dispatch`): the Mac's, no longer the phone's. A phone that chose it shows Dispatch.
     static let retired = ["dispatch"]
 
     /// The scheme a stored choice stands for: nil for none, a retired scheme's or one the app does not have.
     static func stored(_ file: String?) -> String? {
-        guard let file, !retired.contains(file), url(file) != nil else { return nil }
+        guard let file, !retired.contains(file), text(file) != nil else { return nil }
         return file
     }
 
-    static var dispatchFolder: URL { Bundle.main.bundleURL.appendingPathComponent("ghostty") }
-    static var ghosttyFolder: URL { Bundle.main.bundleURL.appendingPathComponent("themes") }
-
-    /// The scheme file's location; nil when the app has no such scheme.
-    static func url(_ file: String, folders: [URL] = [dispatchFolder, ghosttyFolder]) -> URL? {
-        guard !file.isEmpty, !file.contains("/") else { return nil }
-        return folders.map { $0.appendingPathComponent(file) }.first { FileManager.default.fileExists(atPath: $0.path) }
+    /// The scheme chosen for a side of the app (`MobileSettings`). Until a light one is chosen, light mode keeps the
+    /// one scheme there was before the sides had their own.
+    static func chosen(_ defaults: UserDefaults, dark: Bool) -> String {
+        let light = dark ? nil : defaults.string(forKey: MobileSettings.terminalSchemeLightKey)
+        return stored(light ?? defaults.string(forKey: MobileSettings.terminalSchemeKey)) ?? TerminalConfiguration.defaultScheme
     }
+
+    /// Every bundled scheme's theme text by its name (`DispatchMobile.app/ghostty/themes.conf`), read once.
+    private static let texts = ThemePack(resources: Bundle.main.bundleURL.appendingPathComponent("ghostty").path).themes
+
+    /// The scheme's theme text; nil when the app has no such scheme.
+    static func text(_ file: String) -> String? { texts[file] }
 
     /// The name the row shows (SchemeGroup.title): a few by title, the rest by file name.
     static func title(_ file: String) -> String { SchemeGroup.title(file) }
 
     /// Every scheme the app lists: Dispatch's own, then Ghostty's by name (a retired one of Dispatch's left out).
-    static func all(folders: [URL] = [dispatchFolder, ghosttyFolder]) -> [Scheme] {
-        var files: [URL] = []
-        for folder in folders {
-            files += ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-                .filter { !$0.hasDirectoryPath && !$0.lastPathComponent.hasPrefix(".") }
-        }
-        let schemes = files.compactMap { url -> Scheme? in
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-            return parse(text, file: url.lastPathComponent)
-        }
+    static func all() -> [Scheme] {
+        let schemes = texts.map { parse($0.value, file: $0.key) }
         let own = Self.own.compactMap { file in schemes.first { $0.file == file } }
         let rest = schemes.filter { dispatch[$0.file] == nil && !retired.contains($0.file) }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }

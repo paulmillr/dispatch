@@ -1,0 +1,12 @@
+[package]
+name = "dispatch-protocol-isolation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Tests that start processes run in the bed's world, never the host's (src/lib.rs); a dev-dependency only.
+[lib]
+path = "src/lib.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

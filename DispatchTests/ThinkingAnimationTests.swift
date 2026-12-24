@@ -1,15 +1,17 @@
+import DispatchCore
 import AppKit
 import ImageIO
 import SwiftUI
+import DispatchWire
 import XCTest
 @testable import DispatchApp
 
 @MainActor
-final class ThinkingAnimationTests: XCTestCase {
+final class ThinkingAnimationTests: RecordedCase {
     func testActivityStaysDockedWhileReadingHistoryAndHidesAfterCompletion() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "persistent-activity"; session.active = true; session.busy = true
         session.showChat = true; session.atBottom = false; session.activeTurnID = "live"
@@ -18,7 +20,7 @@ final class ThinkingAnimationTests: XCTestCase {
         } + [.init(id: "live", items: [.init(id: "summary", kind: .reasoning, text: "Inspecting every queued operation before committing.")])]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false))
         window.makeKeyAndOrderFront(nil)
         func composerTop() throws -> CGFloat {
@@ -62,44 +64,31 @@ final class ThinkingAnimationTests: XCTestCase {
         XCTAssertFalse(session.atBottom, "Activity updates must not drag a history reader to the latest message")
     }
 
-    func testCompletedActivityKeepsDetailsWithoutLastFragment() {
+    func testCompletedActivityFinishesOnItsClock() {
         let session = ChatSession(id: System.uuid())
         session.active = true; session.busy = true; session.activeTurnID = "turn"
         session.turns = [.init(id: "turn", items: [.init(id: "tool", kind: .tool, text: "git status", title: "Shell", completed: true)])]
         let state = AgentWorkingState(session)
         XCTAssertEqual(state.label, "thinking")
-        XCTAssertEqual(state.fragment, "")
         let end = Date(timeIntervalSince1970: 100)
         let finished = state.finished(at: end, label: "Finished")
         XCTAssertFalse(finished.visible)
         XCTAssertEqual(finished.label, "Finished")
         XCTAssertEqual(finished.finishedAt, end)
-        XCTAssertEqual(finished.details, state.details)
-        session.awaitingPromptAck = true
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
     }
 
-    func testLastActivityStaysHiddenRegardlessOfRowExpansion() throws {
+    /// One word for a turn whatever it does (a tool, a command, reasoning): the command and its arguments are the step's
+    /// own row, never the activity's.
+    func testATurnIsThinkingWhateverItRuns() {
         let session = ChatSession(id: System.uuid())
         session.active = true; session.busy = true; session.activeTurnID = "turn"
-        session.turns = [.init(id: "turn", items: [
-            .init(id: "assistant", kind: .assistant, text: "Checking the changes."),
-            .init(id: "tool", kind: .tool, text: "git status", title: "Shell", completed: true)])]
-        let group = try XCTUnwrap(session.transcriptRows.first?.group)
-        let row = try XCTUnwrap(group.children.last)
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        session.expanded.insert(row.id)
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        session.setGroupExpanded(group, false)
-        XCTAssertEqual(AgentWorkingState(session).fragment, "", "Collapsed groups must not bring back last activity")
-        session.setGroupExpanded(group, true)
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        session.expanded.remove(row.id)
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        session.turns[0].items[1].title = "apply_patch"
-        XCTAssertEqual(AgentWorkingState(session).fragment, "", "Expanded patches must not show last activity")
-        session.collapsedLiveTools.insert(row.id)
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
+        for item in [ChatItem(id: "shell", kind: .tool, text: #"{"command":"rg timer src"}"#, title: "Bash"),
+                     ChatItem(id: "read", kind: .tool, text: #"{"file_path":"/tmp/a.swift"}"#, title: "Read"),
+                     ChatItem(id: "agent", kind: .tool, text: #"{"description":"Find the timer"}"#, title: "Agent"),
+                     ChatItem(id: "why", kind: .reasoning, text: "Checking")] {
+            session.turns = [.init(id: "turn", items: [item])]
+            XCTAssertEqual(AgentWorkingState(session).label, "thinking", item.title)
+        }
     }
 
     func testClockSurvivesRebuiltViewAfterTurnEndsWhileAgentsRun() throws {
@@ -118,25 +107,24 @@ final class ThinkingAnimationTests: XCTestCase {
         XCTAssertNil(session.workingSince)
     }
 
-    func testRunningSubagentsNameTheActivity() {
+    /// A turn waiting on its subagents is still "thinking"; subagents outliving their turn keep the activity as
+    /// "working", with no turn to stop: the composer's badge counts and names them.
+    func testRunningSubagentsAreWorking() {
         let session = ChatSession(id: System.uuid())
         session.active = true; session.busy = true; session.activeTurnID = "turn"
         session.turns = [.init(id: "turn", items: [.init(id: "agent", kind: .tool, text: #"{"description":"Find the timer"}"#, title: "Agent")])]
         session.subagents = ["Explore", "general-purpose", "Explore"].enumerated().map { .init(id: "a\($0.offset)", kind: $0.element, started: .now) }
-        var state = AgentWorkingState(session)
-        XCTAssertEqual(state.label, "waiting on agents")
-        XCTAssertEqual(state.fragment, "Explore, general-purpose")
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
         XCTAssertEqual(ChatComposerAgents.title(3), "3 agents running")
-        session.turns[0].items.append(.init(id: "shell", kind: .tool, text: #"{"command":"git status"}"#, title: "Bash"))
-        XCTAssertEqual(AgentWorkingState(session).label, "running", "The agent's own tool work keeps its label")
         // Background agents: the turn ended and the agent is idle, but its agents still run.
         session.turns[0].ended = .now; session.busy = false; session.subagents = [.init(id: "a1", kind: "Explore", started: .now)]
-        state = AgentWorkingState(session)
+        let state = AgentWorkingState(session)
         XCTAssertTrue(state.visible)
         XCTAssertTrue(AgentWorkingState.isWorking(session))
-        XCTAssertEqual(state.label, "waiting on agents")
+        XCTAssertEqual(state.label, "working")
+        XCTAssertEqual(state.activity.state, .working)
+        XCTAssertFalse(state.waiting)
         XCTAssertEqual(ChatComposerAgents.title(1), "1 agent running")
-        XCTAssertEqual(state.fragment, "Explore")
         session.subagents = []
         XCTAssertFalse(AgentWorkingState(session).visible)
         XCTAssertFalse(AgentWorkingState.isWorking(session))
@@ -176,52 +164,6 @@ final class ThinkingAnimationTests: XCTestCase {
         XCTAssertEqual(AgentWorkingAnimation.timeText(active.finished(at: finish, label: "Stopped"), now: finish.addingTimeInterval(300), appeared: start, timeZone: zone), "5m 13s")
     }
 
-    func testAdaptiveActivityUsesCurrentEventsAndKeepsRecentDetails() {
-        let session = ChatSession(id: System.uuid())
-        session.active = true; session.busy = true; session.activeTurnID = "turn"
-        session.turns = [.init(id: "turn", items: [.init(id: "summary", kind: .reasoning, text: "Checking references")])]
-        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
-        session.turns[0].items.append(.init(id: "tool", kind: .tool, text: #"{"cmd":"rg references Sources"}"#, title: "exec_command"))
-        var state = AgentWorkingState(session)
-        XCTAssertEqual(state.label, "searching")
-        XCTAssertEqual(state.fragment, "rg references Sources")
-        XCTAssertEqual(state.details.map(\.text), ["rg references Sources"])
-        session.turns[0].items[1].completed = true
-        state = AgentWorkingState(session)
-        XCTAssertEqual(state.label, "thinking"); XCTAssertEqual(state.fragment, "")
-        XCTAssertEqual(state.details.last?.title, "Completed tool")
-        session.turns[0].items.append(.init(id: "next-summary", kind: .reasoning, text: "Reviewing the matches"))
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        session.turns[0].items.append(.init(id: "read", kind: .tool, text: #"{"path":"Sources/App.swift"}"#, title: "read_file"))
-        state = AgentWorkingState(session)
-        XCTAssertEqual(state.label, "reading"); XCTAssertEqual(state.fragment, "Sources/App.swift")
-        XCTAssertEqual(state.details.count, 2)
-        session.awaitingPromptAck = true
-        state = AgentWorkingState(session)
-        XCTAssertEqual(state.fragment, ""); XCTAssertTrue(state.details.isEmpty)
-    }
-
-    func testActivityFormatsShellArgumentsLikeToolCards() {
-        let session = ChatSession(id: System.uuid())
-        session.active = true; session.busy = true; session.activeTurnID = "turn"
-        let cases: [(String, String, String)] = [
-            (#"["\/bin\/zsh", "-lc", "cp index.js \/tmp\/index.js"]"#, "cp index.js /tmp/index.js", "running"),
-            (#"{"command":["/bin/zsh","-lc","rg TODO Sources"]}"#, "rg TODO Sources", "searching"),
-            (#"{"cmd":["/bin/bash","-c","cat index.js"]}"#, "cat index.js", "reading"),
-            (#"["cp","a b.js","/tmp/a b.js"]"#, "cp 'a b.js' '/tmp/a b.js'", "running"),
-            (#"{"cmd":"git status"}"#, "git status", "running")
-        ]
-        for (payload, expected, label) in cases {
-            var item = ChatItem(id: "tool", kind: .tool, text: payload, title: "shell")
-            session.turns = [.init(id: "turn", items: [item])]
-            XCTAssertEqual(AgentWorkingState(session).fragment, expected)
-            XCTAssertEqual(AgentWorkingState(session).label, label)
-            XCTAssertEqual(AgentWorkingState(session).details.last?.text, ToolPresentation(item).input)
-            item.completed = true; session.turns[0].items = [item]
-            XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        }
-    }
-
     func testToolActivityFooterExpandsStopAndStatistics() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let session = ChatSession(id: System.uuid())
@@ -229,19 +171,18 @@ final class ThinkingAnimationTests: XCTestCase {
         session.turns = [.init(id: "turn", items: [
             .init(id: "summary", kind: .reasoning, text: "Checking the workspace before committing."),
             .init(id: "tool", kind: .tool, text: "git status", title: "Shell")])]
-        session.usage = ChatUsage(["info": ["total_token_usage": ["input_tokens": 1200, "output_tokens": 340],
-                                          "last_token_usage": ["total_tokens": 250], "model_context_window": 1000]])
+        session.usage = ChatUsage(Api.ChatUsage(input: 1200, output: 340, last: 250, window: 1000))
         var stopCount = 0
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 330), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: AgentWorkingIndicator(session: session, canStop: true, stop: { stopCount += 1 })
             .padding(20).background(Chrome.terminal).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(600))
         let collapsed = try await PresentationTestSupport.capture(window, named: "activity-collapsed", in: "thinking-animation-validation")
         XCTAssertFalse(try collapsed.text().contains("Checking the workspace"))
-        let content = try XCTUnwrap(window.contentView), box = try XCTUnwrap(collapsed.box(of: "running"))
+        let content = try XCTUnwrap(window.contentView), box = try XCTUnwrap(collapsed.box(of: "thinking"))
         let point = NSPoint(x: box.midX * content.bounds.width, y: (content.isFlipped ? 1 - box.midY : box.midY) * content.bounds.height)
         try PresentationTestSupport.click(window, at: content.convert(point, to: nil))
         // The expanded footer, once drawn (its stats can land a frame after the stop control).
@@ -308,8 +249,6 @@ final class ThinkingAnimationTests: XCTestCase {
             XCTAssertTrue(state.loading)
             XCTAssertEqual(state.label, "loading conversation…")
             XCTAssertNil(state.started)
-            XCTAssertTrue(state.fragment.isEmpty)
-            XCTAssertTrue(state.details.isEmpty)
         }
         session.busy = false; session.loadingHistory = false
         XCTAssertFalse(AgentWorkingState(session).visible)
@@ -327,26 +266,25 @@ final class ThinkingAnimationTests: XCTestCase {
         session.active = true; session.busy = true; session.activeTurnID = "current"
         session.turns = [ChatTurn(id: "old", ended: .now, items: [.init(id: "reason", kind: .reasoning, text: "Old summary")]),
                          ChatTurn(id: "current", items: [.init(id: "reason", kind: .reasoning, text: "Current\nsummary")])]
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
-        XCTAssertTrue(AgentWorkingState(session).details.isEmpty)
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
         XCTAssertEqual(session.transcriptRows.compactMap { $0.item?.text }, ["Old summary", "Current\nsummary"])
         XCTAssertEqual(session.visibleTranscriptRows.count, 2)
         XCTAssertEqual(session.turns.flatMap(\.items).count, 2, "Source reasoning is retained for transcript reconciliation")
         session.awaitingPromptAck = true
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
         XCTAssertTrue(AgentWorkingState(session).visible)
         session.loadingHistory = true
         XCTAssertTrue(AgentWorkingState(session).visible, "Discovering the new rollout must not hide a submitted turn")
         session.loadingHistory = false
         session.awaitingPromptAck = false; session.activeTurnID = "next"
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
         session.activeTurnID = "current"
         let approval = PendingApproval(key: "thinking-test", operation: "Approval") { _ in }
         session.approvals = [approval]
         XCTAssertTrue(AgentWorkingState(session).waiting)
         approval.resolve(.deny)
         session.turns[1].items.append(.init(id: "answer", kind: .assistant, text: "Answer"))
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
         XCTAssertTrue(AgentWorkingState(session).visible)
         session.busy = false
         XCTAssertFalse(AgentWorkingState(session).visible)
@@ -374,9 +312,9 @@ final class ThinkingAnimationTests: XCTestCase {
         ]
         let root = System.temporary.appendingPathComponent("dispatch-thinking-" + System.uuid().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: root) } }
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
-        defer { chat.stop() }
+        defer { AppReplay.retire { chat.stop() } }
         let session = try await chat.archived(lines, agent: "codex", session: "thinking", in: root)
         XCTAssertEqual(session.turns.flatMap(\.items).map(\.text), ["Reported summary"])
     }
@@ -388,7 +326,7 @@ final class ThinkingAnimationTests: XCTestCase {
         session.awaitingPromptAck = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: AgentWorkingIndicator(session: session)
             .padding(20).background(Chrome.terminal).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -399,7 +337,7 @@ final class ThinkingAnimationTests: XCTestCase {
         CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
         var sweepPositions: [[Double]] = [[], []]
         var sweepRow: Int?
-        // A shimmer moves across the label, so OCR can misread one frame ("runing") while the next reads fine.
+        // A shimmer moves across the label, so OCR can misread one frame ("thinkng") while the next reads fine.
         // Each checkpoint's text must be read by OCR on that frame or a later one of the same phase.
         var unread: [String] = []
         let clock = ContinuousClock(), began = ContinuousClock.now
@@ -417,7 +355,9 @@ final class ThinkingAnimationTests: XCTestCase {
                 [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
             // The one-pixel rule has many violet pixels in the same row. The
             // orbit/diamond cannot satisfy this, so a rotating icon alone fails.
-            for y in sweepRow.map({ [$0] }) ?? Array(0..<bitmap.pixelsHigh) {
+            // The row found first is tried first, then every row: the first frame can be drawn before the window's
+            // layout settled (a row higher, after another case ran), and locking onto it lost the sweep for good.
+            for y in (sweepRow.map { [$0] } ?? []) + Array(0..<bitmap.pixelsHigh) {
                 var xs: [Double] = []
                 for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) {
                     guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
@@ -433,10 +373,11 @@ final class ThinkingAnimationTests: XCTestCase {
             }
             if [5, 25, 65, 85].contains(frame) {
                 try PresentationTestSupport.save(bitmap, named: "thinking-frame-\(frame)", in: "thinking-animation-validation")
-                let expected = frame < 30 ? ["thinking"] : frame == 65 ? ["running", "git status"] : ["running"]
+                // One word whatever the turn runs: its command is the step's own row, never the activity's.
+                let expected = ["thinking"]
                 for text in expected { try PresentationTestSupport.assertRendered(text, in: try XCTUnwrap(window.contentView)) }
                 unread += expected
-                if frame == 65 { XCTAssertFalse(try snapshot.text().contains("two files changed")) }
+                if frame == 65 { XCTAssertFalse(try snapshot.text().contains("two files changed") || snapshot.text().contains("git status")) }
             }
             try unread.removeAll { try snapshot.reads([$0]) }
             if frame == 29 || frame == 99 { XCTAssertEqual(unread, [], "OCR never read these in the frames after their checkpoint") }
@@ -450,11 +391,11 @@ final class ThinkingAnimationTests: XCTestCase {
 
     func testRealCodexShowsThinkingBeforeAndDuringReportedSummary() async throws {
         let restoreRuntime = TestSupport.preserveRuntime()
-        defer { restoreRuntime() }
+        defer { AppReplay.retire { restoreRuntime() } }
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
-        let fixture = try CodexEndpointFixture(prefix: "dispatch-thinking-e2e-", delay: 0.04, hooks: false)
+        let fixture = try await CodexEndpointFixture(prefix: "dispatch-thinking-e2e-", delay: 0.04, hooks: false)
         var passed = false
-        defer { fixture.stop(removeState: passed) }
+        defer { await AppReplay.retire { await fixture.stop(removeState: passed) } }
         try await fixture.start(timeout: .seconds(15))
         let runtime = TerminalRuntime.shared, controller = AppDelegate()
         let previousChat = runtime.chat
@@ -467,7 +408,7 @@ final class ThinkingAnimationTests: XCTestCase {
         window.isReleasedWhenClosed = false; controller.window = window
         window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
         window.makeKeyAndOrderFront(nil)
-        defer { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat }
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
         let id = try XCTUnwrap(workspace.activeTab).id
         try await TestSupport.eventually {
             runtime.views[id].map { $0.surface != nil && !TerminalTestSupport.screen(terminal: $0).isEmpty } == true
@@ -484,14 +425,13 @@ final class ThinkingAnimationTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(450))
         let pending = try await PresentationTestSupport.capture(window, named: "real-codex-before-summary", in: "thinking-animation-validation")
         XCTAssertTrue(try pending.text().contains("thinking"))
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
         try await TestSupport.eventually(timeout: .seconds(10)) {
             session.busy && session.turns.flatMap(\.items).contains { $0.kind == .reasoning && $0.text.contains("two files changed") }
         }
         try await Task.sleep(for: .milliseconds(900))
         let reported = try await PresentationTestSupport.capture(window, named: "real-codex-reported-summary", in: "thinking-animation-validation")
         XCTAssertFalse(try reported.text().contains("two files changed"))
-        XCTAssertEqual(AgentWorkingState(session).fragment, "")
         XCTAssertTrue(session.visibleTranscriptRows.contains { $0.item?.kind == .reasoning })
         try await TestSupport.eventually(timeout: .seconds(10)) { !session.busy }
         XCTAssertFalse(AgentWorkingState(session).visible)
@@ -503,7 +443,7 @@ final class ThinkingAnimationTests: XCTestCase {
     func testLiveActivityStaysReadableAndExpandsWithoutDuplicateIndicator() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let coordinator = ChatCoordinator(enabled: false)
-        defer { coordinator.stop() }
+        defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "thinking-animation"; session.showChat = true
         session.active = true; session.busy = true; session.activeTurnID = "turn"
@@ -512,7 +452,7 @@ final class ThinkingAnimationTests: XCTestCase {
                                                 .init(id: "reason", kind: .reasoning, text: summary)])]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
             .foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
         window.makeKeyAndOrderFront(nil)
@@ -582,7 +522,7 @@ final class ThinkingAnimationTests: XCTestCase {
         session.turns = [.init(id: "turn", items: [.init(id: "reason", kind: .reasoning, text: "Supplied thought fragment")])]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         window.contentView = NSHostingView(rootView: AgentWorkingIndicator(session: session).padding(12).background(Chrome.terminal))
         // Shown at once: AppKit's opening animation moves the window's pixels for a moment (a frame that is not the indicator's).
         window.animationBehavior = .none

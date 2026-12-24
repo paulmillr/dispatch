@@ -1,0 +1,1 @@
+{"name":"example_moment","kind":"union","variants":[{"id":0,"name":"none"},{"id":1,"name":"stamp","type":"example_stamp"},{"name":"plain","id":2,"type":"[u64]"}]}
