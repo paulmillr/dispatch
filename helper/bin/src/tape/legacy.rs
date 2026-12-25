@@ -100,12 +100,16 @@ fn fused(row: &Record) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
 /// its row is next, and otherwise answers it as not known, so the job's leader stays unknown, as it was. Those helpers
 /// (before 851bad726) also checked a tmux pane in full at every sample; a sample of a shell the helper verified before
 /// is served from that check (tape.rs `verified`).
+///
+/// Captures from helpers before those of a host took turns to type into an agent (parts/chat/backend.rs `turn`:
+/// `chat/typing` `take`) have none of those rows: it is answered as not known, and the helper types as if alone.
 pub fn unasked(records: &[Record], passes: &[usize]) -> BTreeSet<(String, String)> {
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let pty = |section: &str| section.strip_prefix("native/pty/").is_some_and(number);
     let physical = |section: &str| section.strip_prefix("mux/").and_then(|rest| rest.split_once("/physical/")).is_some_and(|(n, pane)| number(n) && number(pane));
     let mut asked = BTreeMap::<&str, usize>::new();
     let mut unasked = BTreeSet::new();
+    if !records.iter().any(|row| row.section == "chat/typing") { unasked.insert(("chat/typing".to_owned(), "take".to_owned())); }
     let (mut last, mut looked) = (BTreeMap::<&str, (&str, usize)>::new(), BTreeSet::<&str>::new());
     for (row, pass) in records.iter().zip(passes).filter(|(row, _)| physical(&row.section)) {
         if row.op == "uid" && last.get(row.section.as_str()) == Some(&("process", *pass)) { looked.insert(&row.section); }
@@ -126,5 +130,5 @@ pub fn unasked(records: &[Record], passes: &[usize]) -> BTreeSet<(String, String
 /// (`native/idle` `request`, then its `complete`) at every sample; the helper now asks again only once the terminal
 /// changed (native.rs `inspect`: its screen, job or process), so it leaves the inspections of an unchanged one.
 pub fn resampled(unasked: &BTreeSet<(String, String)>) -> BTreeSet<String> {
-    if unasked.is_empty() { BTreeSet::new() } else { BTreeSet::from(["native/idle".to_owned()]) }
+    if unasked.iter().all(|(section, _)| section == "chat/typing") { BTreeSet::new() } else { BTreeSet::from(["native/idle".to_owned()]) }
 }

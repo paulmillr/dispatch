@@ -13,6 +13,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     /// The removal waiting for confirmation: everything, or everything but the SSH keys.
+    /// The chat log's files, to share; read as Settings opens.
+    @State private var chatLogs = ChatLog.shared.files
     @State private var confirmingRemoval: MobileComposition.Removal?
     /// Why background refresh stayed off (notifications not allowed).
     @State private var refreshNote: String?
@@ -160,6 +162,13 @@ struct SettingsView: View {
                             .onChange(of: settings.chatKeepHistory) { _, keep in
                                 if !keep { composition.conversations.archive?.removeAll() }
                             }
+                        Toggle("Keep a chat log", isOn: $settings.chatLog)
+                            .accessibilityIdentifier("settings-chat-log")
+                            .onChange(of: settings.chatLog) { chatLogs = ChatLog.shared.files }
+                        if !chatLogs.isEmpty {
+                            ShareLink(items: chatLogs) { Text("Share chat log") }
+                                .accessibilityIdentifier("settings-chat-log-share")
+                        }
                         NavigationLink {
                             DictationSettingsView(settings: settings)
                         } label: {
@@ -179,6 +188,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Queue sends after the turn, Steer into it. Hold Send for the other.")
                             Text("History keeps chats readable while a host is offline. Turning it off deletes it.")
+                            Text("The log says when a message was sent, refused or retried and why, never what it said. It stays on this iPhone unless you share it.")
                         }
                     }
 
@@ -319,6 +329,7 @@ extension MobileComposition {
         modelMemory.removeAll()
         tabs.removeDeviceState()
         SafetyHistory.shared.erase()
+        ChatLog.shared.clear()
         MobileFiles.removeUnreadable()
         AppLocalStores.wipeAll()
     }

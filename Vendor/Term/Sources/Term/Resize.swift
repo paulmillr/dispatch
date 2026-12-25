@@ -106,16 +106,14 @@ extension PageList {
         let cap = page.capacity.resized(newCols, orRows: min(page.rows, Int(page.capacity.rows)))
         var copied = 0
         if let prev = page.prev, prev.rows < Int(prev.capacity.rows) {
-            let len = min(Int(prev.capacity.rows) - prev.rows, page.rows)
-            var failed = false
-            for sy in 0..<len {
+            let base = prev.rows
+            for sy in 0..<min(Int(prev.capacity.rows) - base, page.rows) {
                 prev.rows += 1
-                do { try prev.cloneRow(from: page, sy, to: prev.rows - 1, 0, prev.cols) } catch { prev.rows -= 1; failed = true; break }
+                do { try prev.cloneRow(from: page, sy, to: prev.rows - 1, 0, prev.cols) } catch { prev.rows -= 1; break }
                 copied += 1
             }
-            if !failed {
-                for t in pins(on: page) where t.pin.y < len { (t.pin.page, t.pin.y) = (prev, t.pin.y + prev.rows - len) }
-            }
+            // The rows copied before `prev` ran out of space stay there, so their pins go along: `page` is destroyed below.
+            for t in pins(on: page) where t.pin.y < copied { (t.pin.page, t.pin.y) = (prev, base + t.pin.y) }
         }
         while copied < page.rows {
             let n = createPage(cap)

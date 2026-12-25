@@ -36,8 +36,9 @@ python3 test/xcode.py --capture DispatchTests/Class/testX   # record one test; t
 - **Recordings.** A Debug build replays the helper recordings in `replays/`, a git repository of its own, and fails on a
   mismatch. Replay first, record last: re-record only tests you changed on purpose and understand
   ([replay](replay.md)).
-- **Published protocol versions are frozen** (`helper/protocol/messages/api/<N>.json`): a change is a new, complete
-  `<N+1>.json` that only appends.
+- **Protocol versions are frozen once an app release ships them** (`helper/protocol/messages/api/<N>.json`): a change
+  is then a new, complete `<N+1>.json` that only appends. Until then it goes into the newest file
+  ([how](../helper/protocol/messages/README.md#extending-the-api)).
 - **App I/O and machine facts go through `System`** (`Dispatch/Helper/System.swift`), ids through `System.uuid()`, test
   waits through `TestSupport.eventually`; otherwise tests cannot replay.
 - **State is sent as its newest value**, never once per change; events are never merged or dropped

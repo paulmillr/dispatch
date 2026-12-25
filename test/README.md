@@ -315,6 +315,30 @@ Anything else echoes `Antigravity fixture reply: <prompt>` word by word. A `FIXT
   `method`, `request` (the prompt), `after_tool`, `scenario`, the tool names and `contents`. Each new conversation
   also sends a tool-less title request (`scenario` `title`).
 
+### Chat torture test
+
+```sh
+python3 test/chat-torture.py                        # every agent, three fresh plans each: about a minute and a half
+python3 test/chat-torture.py claude --seed 4711 --trace   # one plan again, with each device's view of the chat
+python3 test/chat-torture.py --only kill --seeds 10
+python3 test/chat-torture.py --log docs/tmp/chat-torture.md   # append the results to a file
+```
+
+The real agents, offline against the loopback models above, in a private tmux. Two devices (two helpers of one account)
+send numbered messages while helpers are killed or frozen and links end in the middle of a request
+(`helper/bin/tests/process/torture.rs`). What the model was asked is then compared with what each device was told: no
+message twice, none lost without a word, no two joined, the queue in order, and the chat at rest by itself. It also checks
+that Codex runs what comes over its App Server on the model, permissions and speed chosen in its terminal.
+
+- Run it before a release, before taking a new agent version, and after changing how Chat sends, queues or reconnects. It
+  needs the pinned agents and is no part of `cargo test` (its cases are ignored there).
+- Plans are random: **one pass proves little**, and a failure names its seed. The seed fixes the plan, not the timing, so
+  repeat it a few times.
+- "Left to the user" counts messages nobody could account for (killed between the queue's claim and the paste). A few in
+  hundreds is expected, and more than that is a regression although nothing fails.
+- `agy --seed 834500` has two devices send within about 20 ms: before helpers took turns to type (`Backend::turn`), their
+  texts joined in the prompt and "the chat did not come to rest".
+
 ### Native Chat validation
 
 Batch the relevant classes in one `vm.py test` run: Chat\* (discovery, drafts, queue, side, patch, presentation),
@@ -413,9 +437,10 @@ stop only the pid you started.
 Merging branches made in parallel worktrees: `Dispatch.xcodeproj/project.pbxproj` and
 `DispatchMobile.xcodeproj/project.pbxproj` conflict every time (take either side, then
 `python3 scripts/generate-project.py`), and `test/suites.json` conflicts on neighbouring additions (union the `cases`,
-keeping the base order). A branch that adds protocol fields carries its new complete
-`helper/protocol/messages/api/<N>.json` and the generated output; two branches that each added the same `<N>` need one
-renumbered.
+keeping the base order). A branch that adds protocol fields carries its
+`helper/protocol/messages/api/<N>.json` and the generated output. Two branches that changed the same unreleased `<N>`
+need both additions in that file, with no id used twice and the fields already on the base branch first; then build again
+for the generated output.
 
 ## Troubleshooting
 

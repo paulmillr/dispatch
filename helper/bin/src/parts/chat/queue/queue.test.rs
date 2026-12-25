@@ -423,6 +423,75 @@ fn a_fresh_idle_check_is_required_and_the_next_send_awaits_the_agent() {
     q.lines.get_mut(&key).unwrap().checking = false;
     end(&mut q);
 }
+/// The head is claimed and its send answered with `outcome` at `now`.
+fn attempt(q: &mut Queues, id: u64, outcome: &api::Outcome, now: u64) {
+    let (b, key) = (binding(false), key(false));
+    let item = q.snapshot(&b)[0].id.clone();
+    let op = Op::Claim { id: item.clone(), owner: store::UNSET, binding: Bound::of(&b) };
+    let line = q.lines.get_mut(&key).unwrap();
+    line.sending = true;
+    line.waiting = true;
+    q.change(&key, op, None).unwrap();
+    q.send(id, key, None, Some(item));
+    q.reply(id, outcome, &[], now).unwrap();
+}
+#[test]
+fn a_waiting_item_says_why_once_its_refusal_lasts_and_tries_less_often() {
+    let root = Directory::new();
+    let mut q = helper(&root, false);
+    let (b, key) = (binding(false), key(false));
+    q.change(&key, add("q-1", "one", false), None).unwrap();
+    let refused = api::Outcome::Error("terminal_draft: Clear it first.".into());
+    let mut now = 0;
+    let mut waits = Vec::new();
+    for id in 1..=20 {
+        attempt(&mut q, id, &refused, now);
+        let at = q.lines[&key].retry.unwrap();
+        waits.push(at - now);
+        let shown = q.snapshot(&b).remove(0);
+        assert_eq!(shown.paused, None, "it goes on trying");
+        assert_eq!(shown.error.is_some(), id >= u64::from(TOLD), "attempt {id}");
+        now = at;
+        q.lines.get_mut(&key).unwrap().retry = None;
+    }
+    assert_eq!((waits[0], waits[5], waits[19]), (1000, 2000, 8000));
+    let sent = api::ChatSent { written: true, ..Default::default() };
+    attempt(&mut q, 21, &api::Outcome::Ok(sent.encoded()), now);
+    assert!(q.lines[&key].refused.is_none());
+    end(&mut q);
+}
+#[test]
+fn a_refusal_that_never_passes_waits_for_an_edit_and_says_why() {
+    let root = Directory::new();
+    let mut q = helper(&root, false);
+    q.change(&key(false), add("q-1", "one", false), None).unwrap();
+    attempt(&mut q, 1, &api::Outcome::Error("invalid_input: Not this.".into()), 0);
+    let shown = q.snapshot(&binding(false)).remove(0);
+    assert_eq!(shown.paused, Some(api::ChatPause::NEEDS_EDIT));
+    assert_eq!(shown.error.as_deref(), Some("invalid_input: Not this."));
+    end(&mut q);
+}
+#[test]
+fn a_send_the_agent_never_shows_holds_the_queue_only_for_a_while() {
+    let root = Directory::new();
+    let mut q = helper(&root, false);
+    let (b, key) = (binding(false), key(false));
+    q.change(&key, add("q-1", "/quiet", false), None).unwrap();
+    q.change(&key, add("q-2", "two", false), None).unwrap();
+    let sent = api::ChatSent { written: true, ..Default::default() };
+    attempt(&mut q, 1, &api::Outcome::Ok(sent.encoded()), 5);
+    q.lines.get_mut(&key).unwrap().sending = false;
+    q.events();
+    q.step(5 + ACKNOWLEDGED - 1).unwrap();
+    q.step(5 + ACKNOWLEDGED - 1).unwrap();
+    assert!(q.events().is_empty(), "it waits for the agent first");
+    assert_eq!(q.deadline(6), Some(5 + ACKNOWLEDGED));
+    for _ in 0..3 { q.step(5 + ACKNOWLEDGED).unwrap(); }
+    assert!(q.events().iter().any(|e| matches!(e, Event::Check(_, bound) if *bound == b)), "then asks whether it is idle");
+    assert_eq!(q.snapshot(&b)[0].id, "q-2", "the one sent is never sent again");
+    q.lines.get_mut(&key).unwrap().checking = false;
+    end(&mut q);
+}
 #[test]
 fn an_uncertain_send_is_never_retried_automatically() {
     let root = Directory::new();

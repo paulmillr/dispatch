@@ -246,6 +246,19 @@ final class SSHTestServer {
         guard stopped, resumed else { throw ShownFailure("No UDP helper of the test SSH daemon to silence") }
     }
 
+    /// Stops (`STOP`) or lets go on (`CONT`) the helpers this server's logins run now: over ssh (a grant without UDP) each
+    /// login has its own, so a later login works while the earlier ones' links only fall silent; nothing of them ends.
+    func signalHelpers(_ name: String) async throws {
+        let pattern = root.path + "/home/.dispatch/bin/versions/.*/dispatch-helper"
+        let found = try await AppReplay.call("fixture.helpers.\(name)", root) {
+            let kill = Process(); kill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            kill.arguments = ["-" + name, "-f", pattern]
+            kill.standardOutput = FileHandle.nullDevice; kill.standardError = FileHandle.nullDevice
+            return try TestSupport.live(kill).status == 0
+        }
+        guard found else { throw ShownFailure("No helper of the test SSH daemon to signal") }
+    }
+
     func stop() async {
         do {
             _ = try await AppReplay.call("fixture.ssh.stop", root) {

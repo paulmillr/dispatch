@@ -194,6 +194,10 @@ pub(crate) enum Op {
     },
     /// The agent acknowledged this send (only this one: a later send awaits its own).
     Acknowledge(Awaiting),
+    /// The agent's prompt still holds this uncertain head: it was typed and never submitted, so it goes on.
+    Unsent {
+        id: String,
+    },
     /// These owners' processes are gone: their sends become uncertain, their marks go.
     Release(Vec<Owner>),
     /// This helper lost track of its own send (its result never reached the file): uncertain,
@@ -503,6 +507,15 @@ impl Record {
                     .is_some_and(|awaiting| awaiting.owner == *owner)
                 {
                     self.awaiting = None;
+                }
+            }
+            Op::Unsent { id } => {
+                if let Some(item) = self
+                    .items
+                    .first_mut()
+                    .filter(|item| item.id == *id && item.claim.is_none() && item.pause == Some(Pause::UNCERTAIN))
+                {
+                    item.pause = None;
                 }
             }
             Op::Release(owners) => {

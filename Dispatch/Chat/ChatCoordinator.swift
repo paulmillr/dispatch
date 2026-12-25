@@ -456,6 +456,7 @@ final class ChatCoordinator {
                 let confirmsPrompt = acknowledges && session.matchesPrompt(item)
                 let inserted = acknowledges ? session.reconcilePrompt(item) : item
                 insert(inserted, from: record)
+                if !earlier { settle(item, session: session) }
                 if confirmsPrompt {
                     // Steering may add a user message to the current turn,
                     // without emitting another turn-start event.
@@ -464,6 +465,24 @@ final class ChatCoordinator {
             }
         }
         if historical { session.mergeHistorical(historicalRecords) }
+    }
+
+    /// The transcript shows a message whose delivery was uncertain: the draft that came back, or the row that waited
+    /// for the user, goes. Without this the user had to look, and sent it twice when they did not.
+    private func settle(_ item: ChatItem, session: ChatSession) {
+        if let unsettled = session.unsettled, unsettled.settled(by: item) {
+            session.unsettled = nil
+            if session.drafts.current.text == unsettled.text,
+               ChatAttachment.same(session.drafts.current.attachments, unsettled.attachments) { session.clearDraft() }
+            session.submissionFailure = nil
+            session.recentlySent.append(unsettled.text)
+            session.log(.settled, mode: "prompt")
+        } else if let row = session.queuedMessages.first(where: { $0.held && $0.pause == .uncertain && $0.unsettled?.settled(by: item) == true }) {
+            if let delivery = row.delivery { session.drafts.finish(delivery, success: true) }
+            session.queuedMessages.removeAll { $0.id == row.id }
+            session.recentlySent.append(row.text)
+            session.log(.settled, mode: "queue")
+        }
     }
 
     func sendFromComposer(_ session: ChatSession) {
@@ -757,8 +776,18 @@ final class ChatCoordinator {
         session.interruptionID = nil
         session.submissionFailure = nil
         session.command = nil
+        // Cut off while a message was on its way: the transcript may still show that it arrived.
+        let sending = session.submissionID != nil && session.optimisticPrompt != nil && !session.optimisticPromptDelivered
+        if sending, session.queuedSubmissionID == nil { session.unsettled = session.settling }
         session.failOptimisticPrompt(restoreDraft: session.queuedSubmissionID == nil)
-        if let id = session.queuedSubmissionID { session.pauseQueued(id, reason: .uncertain) }
+        if let id = session.queuedSubmissionID {
+            session.pauseQueued(id, reason: .uncertain)
+            if sending, let index = session.queuedMessages.firstIndex(where: { $0.id == id }) {
+                session.queuedMessages[index].unsettled = session.settling
+            }
+        }
+        if sending { session.log(.uncertain, code: "cut_off", mode: session.queuedSubmissionID == nil ? "prompt" : "queue") }
+        session.settling = nil
         session.queuedSubmissionID = nil
         session.modelPicker?.abandon(); session.modelPicker = nil
         session.submissionID = nil

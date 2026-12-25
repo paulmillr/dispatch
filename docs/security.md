@@ -130,6 +130,7 @@ login that made them ends; a crash's leftovers are removed when a later helper s
 | Path | Purpose |
 | --- | --- |
 | `~/.dispatch/run/native-<pid>-<n>/` | A running helper: its lock, hook sockets (`h<token>`), the `hooks` record that says which agents it serves, private startup files and wrappers |
+| `~/.dispatch/run/typing.lock` | An empty file, 0600, that stays: your devices' helpers lock a byte of it while one types into an agent in tmux, so that two messages do not join |
 | `~/.dispatch/run/<pid>/` | A typed `ssh` or `mosh`: its socket (`ssh.sock`), its ControlMaster (`master`) and, while it logs in, the SendEnv file. A reconnect's master and askpass are in `replace-<n>/` of the app's helper; a mosh view's socket is `mosh-<n>.sock` |
 | `~/.dispatch/run/codex-<random>/` | The private Codex app-server's socket |
 | `/tmp/dispatch-socket-<random>/` | A link (folder 0700) to a socket's folder when its path is too long for macOS; removed once used |
@@ -358,12 +359,16 @@ once. After that the agent shows its own prompt.
 
 ### Sending prompts
 
-- For Codex and Claude, Dispatch types your text into the terminal as a bracketed paste, then presses Return. Before
+- A Codex started through shell integration gets your text over its own private App Server, on the socket whose peer the
+  helper has verified ([Agent chat](#agent-chat)); nothing else is sent with it but the speed setting the terminal
+  itself would name.
+- For Claude and any other Codex, Dispatch types your text into the terminal as a bracketed paste, then presses Return. Before
   typing, it checks that exactly one matching agent is in the foreground, that the text has no control characters other
   than newline and tab, and (for Claude) that the agent is idle and its input is empty. Before pressing Return, it
   checks ownership again.
 - Text starting with `/` or `!` is protected so the agent takes it literally. Pi receives prompts over its local socket.
-- If Dispatch cannot tell whether a prompt was delivered, it never resends it automatically; the queue pauses instead.
+- If Dispatch cannot tell whether a prompt was delivered, it never resends it automatically; the queue pauses instead. It
+  goes on only when the agent's prompt still holds exactly that text, which shows it was never submitted.
   If it can no longer verify the agent, input is paused, but history and drafts stay.
 
 ### Attachments
@@ -965,6 +970,7 @@ The app's folder, `~/Library/Application Support/Dispatch/`, is owner-only (0700
 | Color schemes | `~/.config/dispatch/themes/` | Your own color schemes, as Ghostty theme files: colors only | When you make, add or import one; deleted (to the Trash) in Settings; kept by Reset and Remove Dispatch | Default file mode, atomic |
 | Dictation models | `…/Dispatch/Whisper/`, `…/Dispatch/Parakeet/` | The model files you downloaded | When you download one in Settings; deleted there | Default file mode |
 | Diagnostics | `~/Library/Logs/Dispatch/Diagnostics/` | Chat scroll and viewport events and geometry. Row IDs are replaced with keyed hashes; no conversation text, hosts or paths | Only while **Diagnostics** is on (off). Turning it off doesn't delete existing files | 0600, rotated at 4 MiB |
+| Chat log | `~/Library/Logs/Dispatch/Chat/` | When a chat opened and a message was sent, refused, retried or stopped: the time, the agent and its version, whether it is remote, a reason code, how long it took. Chats are random tokens that change with each launch; no messages, titles, paths, hosts or accounts | While **Chat log** is on (on). Turning it off doesn't delete existing files | 0600, two files of at most 1 MiB, excluded from backups |
 | UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`), window frame, the sidebar's width and state | On change | Default |
 
 Full approval cards, statistics and model lists stay in memory. Agent histories and tmux sessions belong to
@@ -973,7 +979,7 @@ shell is logged as a reason only, never a host or an account.
 
 **Reset (Settings › General › Troubleshooting).** Dispatch quits without saving its spaces or terminal
 output, runs this Mac's helper `uninstall` (every Dispatch hook, Pi's extension, `~/.dispatch`), then deletes everything
-in `~/Library/Application Support/Dispatch/` but the dictation models, the diagnostics logs and this build's
+in `~/Library/Application Support/Dispatch/` but the dictation models, the diagnostics and chat logs and this build's
 UserDefaults, and opens again as a fresh install. It keeps your color schemes, as Remove Dispatch does. Nothing changes
 on SSH hosts.
 
@@ -1073,13 +1079,12 @@ These views include what can remain after a disconnect. They cannot enumerate ot
 ## Notifications
 
 With **Notifications** on (default), Dispatch asks macOS for notification permission. When an agent needs you while its
-pane isn't visible, it sends a notification that names only the event. **Display text content** (off by default) adds
-the tab's name as the title, the space and host in the subtitle, and up to 160 characters of the agent's reply, the
-requested operation or the question as the body.
+pane isn't visible, it sends a notification: the tab's name as the title, the event, space and host in the subtitle, and
+up to 160 characters of the agent's reply, the requested operation or the question as the body.
 
 These can appear on the lock screen, depending on your macOS notification settings. With **Show previews** set to When
 Unlocked or Never (System Settings › Notifications › Dispatch), a hidden banner shows only "An agent needs you". Turning
-the setting off removes notifications already delivered. The Dock badge (on) shows how many panes are waiting.
+**Notifications** off removes notifications already delivered. The Dock badge (on) shows how many panes are waiting.
 
 ## Build and distribution
 
@@ -1237,6 +1242,7 @@ can use them. The saved chat history is class B.
 | Activity | `cache.sqlite` | When each pane last changed (seen live), at most 400 panes per host and 60 days |
 | Chat history | `chat-history/<host>/<sha256 of the pane>.chat` | With Keep history on this iPhone: what each chat showed, compressed; class B, at most 32 MiB per chat and 512 MiB in all |
 | Decision history | `Safety/decisions.tsv` | [Decision history](#decision-history) |
+| Chat log | `chat-log/` | As the Mac's [chat log](#data-stored-on-your-mac), while Settings › Keep a chat log is on (on); turning it off deletes it. It leaves the phone only when you share it from there |
 | Spaces | `spaces.json` | Per host: the space New tab goes to, collapsed sections, the phone's order of its spaces (keys hold tmux session names) |
 | Settings | UserDefaults | Appearance, fonts, filters, notification and dictation choices, Background refresh; nothing that names a host |
 | Notification sound | `Library/Sounds/ships-bell-<fingerprint>.wav` | Synthesized by the app, nothing personal |

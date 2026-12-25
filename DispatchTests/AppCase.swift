@@ -160,6 +160,7 @@ struct Corpus {
         "DispatchTests/SSHConfigurationIntegrationTests/testOptionsTypedAfterTheHostAreFollowed",
         "DispatchTests/SSHConfigurationIntegrationTests/testRelativeConfigurationReconnectsFromTheFolderSSHWasTypedIn",
         "DispatchTests/SSHConfigurationIntegrationTests/testResumedShellForwardsNoAgentTheConnectionDidNotRequest",
+        "DispatchTests/SSHConfigurationIntegrationTests/testSendEnvAndRequestedAgentForwardingReachHelperAndResumedChannels",
         "DispatchTests/SSHHostIsolationIntegrationTests/testDistinctAuthenticatedHostsIsolateCollidingTmuxAndCodexIdentities",
         "DispatchTests/SSHLinuxIntegrationTests/testLinuxTmuxChatCompatibilityAndRemoteFiles",
         "DispatchTests/SSHLinuxPiIntegrationTests/testLinuxTmuxTransportAndSessionLifecycle",
@@ -177,6 +178,7 @@ struct Corpus {
         "DispatchTests/SSHReconnectIntegrationTests/testReconnectAnywayAfterFailedRelaunchRestoreShowsTheServerAsItIs",
         "DispatchTests/SSHReconnectIntegrationTests/testReconnectAnywayAfterLiveDropDropsGoneTabsAndSpaces",
         "DispatchTests/SSHReconnectIntegrationTests/testTypedAttachAfterFailedRelaunchRestoreNewTabAddsNoSpace",
+        "DispatchTests/SSHShellIntegrationTests/testHostTintFollowsSSHAcrossMixedPanesAndReconnect",
         "DispatchTests/SSHSpaceTests/testConnectingSpinnerPrecedesAuthenticationAndClearsOnFailure",
         "DispatchTests/SSHSpaceTests/testNewPlainSpaceFromImportedRemotePaneStaysRemote",
         "DispatchTests/SSHStatisticsStoreTests/testFailoverUsesOnlyAlreadyLiveSameAccountConnections",
@@ -189,6 +191,7 @@ struct Corpus {
         "DispatchTests/UIWalkthroughTests/testCompactSplitKeepsSelectedTabClosableWithChatControls",
         "DispatchTests/UIWalkthroughTests/testLargeFontKeepsTabCloseButtonInsideVisibleStrip",
         "DispatchTests/UIWalkthroughTests/testLongTabTitlesKeepCloseButtonInsideVisibleStrip",
+        "DispatchTests/VerticalTabsTests/testAttentionBannerGoesOnceClicked",
     ]
 
     /// The test's recorded case (`<bundle>/Class/test`): its folder, whose helpers' app links (`link-<name>-0`) hold

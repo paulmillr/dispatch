@@ -259,6 +259,82 @@ final class SSHSpaceTests: RecordedCase {
         XCTAssertEqual(app.workspace.spaces.count, 1)
     }
 
+    /// The same host and session attached from a second ssh login: one space, not two. The new attach selects the space
+    /// there is, its own client leaves the server and its login closes.
+    func testAttachingAShownSessionFromAnotherLoginSelectsItsSpace() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["new-window", "-d", "/bin/sh"])
+        _ = try await app.login(server, surface: try XCTUnwrap(app.workspace.activeTab?.id))
+        try await app.attach(); try await app.ready()
+        let space = try XCTUnwrap(app.workspace.current), tabs = space.tabs.map(\.id)
+        app.workspace.newLocalSpace()
+        let login = try XCTUnwrap(app.workspace.activeTab?.id)
+        _ = try await app.login(server, surface: login)
+        try await app.attach()
+        try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "spaces: \(app.workspace.spaces.map { ($0.id, $0.name, $0.remote) })") {
+            app.runtime.views[login] == nil && app.settled && app.runtime.ssh.links.count == 1
+        }
+        XCTAssertEqual(app.workspace.spaces.map(\.id), [space.id], "The session shows once")
+        XCTAssertEqual(app.workspace.selectedSpace, space.id)
+        XCTAssertEqual(app.workspace.current?.remote, space.remote)
+        XCTAssertEqual(app.workspace.current?.tabs.map(\.id), tabs)
+        XCTAssertTrue(app.workspace.detached.isEmpty)
+        try await app.ready()
+        let clients = try await app.controlClients()
+        XCTAssertEqual(clients, 1, "The second client left the server")
+    }
+
+    /// Another session of the same server from a second login is its own space.
+    func testAttachingAnotherSessionFromAnotherLoginAddsItsSpace() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.server(["new-session", "-d", "-s", "other", "/bin/sh"])
+        _ = try await app.login(server, surface: try XCTUnwrap(app.workspace.activeTab?.id))
+        try await app.attach(); try await app.ready()
+        let space = try XCTUnwrap(app.workspace.selectedSpace)
+        app.workspace.newLocalSpace()
+        _ = try await app.login(server, surface: try XCTUnwrap(app.workspace.activeTab?.id))
+        try await app.attach(command: "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -L \(app.socket) -CC attach -t other")
+        try await app.ready()
+        XCTAssertEqual(app.workspace.spaces.count, 2)
+        XCTAssertNotEqual(app.workspace.selectedSpace, space)
+        XCTAssertTrue(app.workspace.spaces.allSatisfy(\.structured))
+        let clients = try await app.controlClients()
+        XCTAssertEqual(clients, 2)
+    }
+
+    /// A second login because the first one's link fell silent, before the app noticed: the connection that does not
+    /// answer keeps nothing back, and the session opens over the new one.
+    func testAttachingAgainWhileTheFirstConnectionIsStalledShowsTheSession() async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        // Without UDP: each login has a helper of its own on the host.
+        let server = try await SSHTestServer(grant: .init(profile: .full)); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await app.login(server, surface: try XCTUnwrap(app.workspace.activeTab?.id))
+        try await app.attach(); try await app.ready()
+        let stalled = try XCTUnwrap(app.workspace.current), helper = try XCTUnwrap(app.workspace.helper(stalled))
+        app.workspace.newLocalSpace()
+        let login = try XCTUnwrap(app.workspace.activeTab?.id)
+        try await app.wait { app.settled }
+        try await server.signalHelpers("STOP")
+        var silent = true
+        defer { if silent { await AppReplay.retire { try? await server.signalHelpers("CONT") } } }
+        _ = try await app.login(server, surface: login)
+        let terminal = try XCTUnwrap(app.runtime.views[login])
+        TerminalTestSupport.send(app.attachCommand(), to: terminal)
+        try await TestSupport.eventually(timeout: .seconds(45), diagnostic: "spaces: \(app.workspace.spaces.map { ($0.id, $0.name, $0.remote) })") {
+            app.workspace.current.map { $0.structured && $0.remote != nil && $0.remote != stalled.remote } == true
+        }
+        XCTAssertFalse(helper.stopped)
+        XCTAssertFalse(helper.offline(stalled), "The app had not noticed that the first link fell silent")
+        XCTAssertTrue(app.workspace.spaces.contains { $0.id == stalled.id })
+        // What the app sent to the silent link is answered before the test ends: the order would depend on timing.
+        try await server.signalHelpers("CONT")
+        silent = false
+        try await app.ready()
+        try await app.wait { app.settled }
+    }
+
     /// The SSH login running tmux -CC becomes the remote helper's hidden gateway while its own shell stays in this
     /// Mac's topology. A later local topology (a new local space) must not show that login again: neither while it
     /// carries tmux, nor after the last tmux space closes and the gateway ends.

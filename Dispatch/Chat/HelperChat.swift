@@ -475,9 +475,10 @@ final class HelperChat {
 
     func confirmed() throws {
       guard written else {
+        let refusal = reason.map(HelperChat.refusal)
         throw Delivery(
-          errorDescription: reason ?? "The message was not sent. Your draft is preserved.",
-          uncertain: may_have_sent)
+          errorDescription: refusal?.message ?? "The message was not sent. Your draft is preserved.",
+          uncertain: may_have_sent, code: refusal?.code)
       }
     }
   }
@@ -511,6 +512,16 @@ final class HelperChat {
   struct Delivery: LocalizedError {
     let errorDescription: String?
     let uncertain: Bool
+    /// The helper's code for why, when it gave one ("deadline").
+    var code: String? = nil
+  }
+
+  /// The helper's words for why a message waits or was not typed, their code apart ("terminal_draft: Claude's prompt…"):
+  /// the apps act on the code and show the words.
+  nonisolated static func refusal(_ text: String) -> HelperFailure {
+    let parts = text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2, !parts[0].isEmpty, parts[0].allSatisfy({ $0.isLowercase || $0 == "_" }) else { return .init(code: "other", message: text) }
+    return .init(code: String(parts[0]), message: parts[1].trimmingCharacters(in: .whitespaces))
   }
 
   struct Transcript: Sendable {
@@ -569,6 +580,11 @@ final class HelperChat {
   func linked() throws -> ChatLink {
     guard !closed, let link, ChatLink.route(endpoint) == link.route else { throw LinkError.lost }
     return link
+  }
+
+  /// `linked` for a message: without a connection it certainly was not sent.
+  func delivering() throws -> ChatLink {
+    do { return try linked() } catch LinkError.lost { throw ChatLink.unsent }
   }
 
   /// One history page before `earlier` (nil: the newest), live or archived.

@@ -56,7 +56,20 @@ with each app.
   generations, and a remote PID is never a local PID. Agent hooks on a remote connection need that connection's grant.
   Ordinary SSH works without the helper.
 - **Delivery.** After async work or reconnect, a submission revalidates its destination. Uncertain delivery is never
-  retried automatically.
+  retried automatically. What a failed send means is one rule for both apps (`ChatDeliveryPolicy.refusal`):
+  - *It passes* (nothing was typed: the prompt is not showing yet, a menu covers it, another input is being typed, the
+    connection ended before the request left). The message waits in the queue and goes again, less often each time
+    (`ChatRetry`); what only the agent's screen ends is waited out, anything else for about a minute.
+  - *It needs the user* (text in the agent's own prompt, another conversation, a command's arguments): said, draft kept.
+  - *Uncertain*: kept for the user, unless a row that is new since the send shows it in the transcript
+    (`ChatUnsettled`). Words sent or shown shortly before never count: they may be the earlier message's.
+- **A chat leaves a stuck state by itself.** `ChatWatchdog` notices an open nothing answers (15 s), a message the agent
+  took and never showed (30 s) and a working agent nothing is heard of (90 s, only while shown), again after twice the
+  time. It opens the chat again, or asks the helper for its state, whose answer decides; it never types or resends. An
+  open that failed for a reason that can pass is tried again for about five minutes (`ChatRetry.opening`). Tests run
+  without it unless they set `ChatRecovery.enabled`.
+- **The chat log** (`ChatLog`) has each open, send, refusal, retry and recovery of both apps with its reason code. An
+  entry's fields are fixed words, numbers and codes: never pass it text (`ChatLog.word` drops it).
 - **Terminal input order.** Each attached pane sends its calls in typing order, each as soon as the one before it is on
   the wire, not when its reply comes: waiting would cost a round trip per key (`HelperInputQueue`, `PaneBackend`). Each
   call goes on its own; nothing is joined in the app. What is typed before the pane is bound, or refused because its

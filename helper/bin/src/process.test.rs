@@ -53,6 +53,36 @@ fn an_ancestry_walk_holds_while_foregrounds_move() {
     assert_eq!([walk(|s, calls| s.foreground = calls as i32), walk(|s, calls| if calls > 3 { s.process.seconds += 1 })], [Ok(true), Err(io::ErrorKind::NotFound)]);
 }
 
+/// A launcher whose build was deleted while it runs (`~/.dispatch` removed, then a new connection) still links its agent to
+/// the pane's shell, under a name no check of a program takes for it.
+#[test]
+fn a_process_whose_executable_was_deleted_still_links_its_child() {
+    let folder = std::env::temp_dir().join(format!("dispatch-deleted-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    // Copied, not linked, on Linux too: the path is gone, whatever else names the file.
+    let program = folder.join("launcher");
+    std::fs::copy(stand_in(&folder, "whole"), &program).unwrap();
+    let marker = folder.join("launcher.stand-in");
+    std::fs::write(&marker, b"").unwrap();
+    let mut child = std::process::Command::new(&program).stdin(std::process::Stdio::null()).spawn().unwrap();
+    let before = spawned(child.id());
+    assert_eq!(before.executable, program.canonicalize().unwrap().to_string_lossy());
+    let (own, agent) = (snapshot(std::process::id()).unwrap(), SshProcess { pid: 2_000_000, executable: "/opt/claude".into(), seconds: 1, microseconds: 0 });
+    std::fs::remove_file(&program).unwrap();
+    let after = raw(child.id());
+    // The agent is the launcher's child: its own sample is made up, the launcher's and the shell's are the system's.
+    let linked = descendant_with(&agent, &own.process, uid(), |pid| if pid == agent.pid {
+        Ok(Snapshot { process: agent.clone(), tty: 0, group: 0, foreground: 0, parent: child.id(), uid: uid() })
+    } else { raw(pid) });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let after = after.unwrap().process;
+    assert!(after.executable.ends_with("/launcher (deleted)"), "{}", after.executable);
+    assert_eq!((after.pid, after.seconds, after.microseconds), (before.pid, before.seconds, before.microseconds));
+    assert!(linked.unwrap());
+}
+
 /// The shared table has this process with its parent and terminal as its full sample says, and callers close together
 /// share one walk of the process table.
 #[test]

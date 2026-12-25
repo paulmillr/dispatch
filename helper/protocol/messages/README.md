@@ -17,9 +17,15 @@ Capture headers hold neither an API version nor a schema hash, so a new version 
 
 ## Extending the API
 
-A change is a new complete `api/<N+1>.json`: copy the newest file and add to it. Published files stay frozen.
-`api::check` refuses anything but additions: ids, names, types and the order of fields stay, and new fields go at the
-end, optional or with a default.
+A version is frozen once an app release ships it (the release's tag has the file). A change is then a new complete
+`api/<N+1>.json`: copy the newest file and add to it. While no release has the newest file, change that file instead of
+adding another.
+
+Only add, in both cases: ids, names, types and the order of fields stay, and new fields go at the end, optional or with
+a default. Between two files `api::check` refuses anything else. Inside an unreleased file nothing checks it, but
+development builds and the helpers they left on hosts already talk by it.
+
+The number is for the definitions only. It is never sent: peers skip what they do not know and default what they lack.
 
 ## Use
 

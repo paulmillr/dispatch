@@ -304,7 +304,8 @@ The client must:
   and survives the helper; after reconnecting the device matches its items by id, and an item the host no longer holds
   was sent or removed there. Only a queue of a conversation the agent has not named yet dies with its helper; the device
   re-adds those, and anything possibly in flight at the drop is paused for the user, never sent twice.
-- **Expect input refusals** right after an agent starts (`input`: nothing was typed); send once more shortly after.
+- **Expect input refusals** right after an agent starts (`input`: nothing was typed); send once more shortly after. One
+  refused again for a reason that passes waits in the device queue ([architecture](architecture.md), Delivery).
 - **History is the helper's.** The helper parses every terminal and sends its screen as whole states (`pty`); the phone
   draws them and asks for a scroll step (`TerminalFeed.scroll`), whatever the multiplexer.
 

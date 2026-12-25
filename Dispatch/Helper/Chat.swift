@@ -1026,6 +1026,18 @@ final class ChatLink {
   /// The chat a command goes to: a pane's input names its conversation (`session`), and goes to that conversation's
   /// chat (the helper refuses one whose binding moved on), never to another; one this link never followed has no chat
   /// to go to. A chat named directly (a side conversation, pane nil) is the chat itself.
+  /// `target` for a message: what ends the search for its chat proves that nothing of it was sent.
+  private func destination(_ session: String?) async throws -> Target {
+    do { return try await target(session) } catch LinkError.lost { throw Self.unsent }
+    // No chat was found to send it to (just after a reconnect, before the host's list names it).
+    catch let failure as HelperFailure where failure.code == "unavailable" { throw ChatInputNotSent(failure) }
+  }
+
+  /// The link went before the command left: the agent has nothing of it, so it may go again.
+  static var unsent: ChatInputNotSent {
+    ChatInputNotSent(HelperFailure(code: "connection_closed", message: "The connection ended before this was sent."))
+  }
+
   private func target(_ session: String?) async throws -> Target {
     try Task.checkCancellation()
     guard !closed else { throw LinkError.lost }
@@ -1077,7 +1089,7 @@ final class ChatLink {
     #if DEBUG
     if let sent = demo(sending: text) { return sent }
     #endif
-    let target = try await self.target(session)
+    let target = try await self.destination(session)
     return Self.sent(try await run(Api.Commands.ChatSend.self, .init(chat: target.chat, text: text, mode: mode,
                                                                attachments: (attachments ?? []).map { Array($0.utf8) }), target: target))
   }
@@ -1093,7 +1105,7 @@ final class ChatLink {
   /// A composer command; a refusal the harness displayed (rejected: nothing was accepted) fails with command_arguments,
   /// on which the app keeps the draft and starts no work.
   func command(_ text: String, session: String?) async throws -> HelperChat.Outcome {
-    let target = try await self.target(session)
+    let target = try await self.destination(session)
     let outcome = try await run(Api.Commands.ChatCommand.self, .init(chat: target.chat, text: text), target: target)
     if case .result(let r) = outcome, r.rejected { throw HelperFailure(code: "command_arguments", message: r.text) }
     return Self.outcome(outcome)
@@ -1154,7 +1166,7 @@ final class ChatLink {
   }
 
   func queue(_ text: String, mode: Api.ChatMode, command: Bool, attachments: [String]?, session: String?) async throws -> HelperChat.Queued {
-    let target = try await self.target(session)
+    let target = try await self.destination(session)
     return Self.queued(try await run(Api.Commands.ChatQueueAdd.self, .init(chat: target.chat, text: text, mode: mode, command: command,
                                                                       attachments: (attachments ?? []).map { Array($0.utf8) }), target: target))
   }
@@ -1184,7 +1196,7 @@ final class ChatLink {
   }
 
   func start(_ item: String, revision: UInt64, mode: Api.ChatMode, session: String?) async throws -> HelperChat.Sent {
-    let target = try await self.target(session)
+    let target = try await self.destination(session)
     return Self.sent(try await run(Api.Commands.ChatQueueSend.self, .init(chat: target.chat, item: item, revision: revision, mode: mode), target: target))
   }
 
@@ -1331,7 +1343,7 @@ final class ChatLink {
       }
     }
     return .init(id: q.id, mode: q.mode.name ?? "prompt", revision: q.revision, preview: preview, editable: q.editable, editing: q.editing,
-                 paused: q.paused?.name, error: q.error.map { HelperFailure(code: "queue", message: $0) })
+                 paused: q.paused?.name, error: q.error.map(HelperChat.refusal))
   }
 
   nonisolated static func interaction(_ i: Api.ChatInteraction) -> HelperChat.Interaction {

@@ -157,7 +157,7 @@ fn a_send_while_pis_prompt_holds_text_is_a_terminal_draft() {
         assert_eq!(methods,["state"],"nothing sent to Pi");
         let reply=events.iter().find_map(|event|match event{crate::chat::Event::Reply{call:7,outcome}=>Some(outcome.clone()),_=>None}).unwrap();
         if busy {
-            assert!(matches!(&reply,api::Outcome::Ok(bytes) if api::ChatSent::decode(bytes).is_some_and(|sent|!sent.written)),"{reply:?}");
+            assert!(matches!(&reply,api::Outcome::Error(message) if message.starts_with("not_ready: ")),"a busy Pi passes: {reply:?}");
         } else {
             assert!(matches!(&reply,api::Outcome::Error(message) if message=="terminal_draft: Pi's prompt in Terminal already has \u{201c}half a thought\u{201d}. Clear it or send it there first."),"{reply:?}");
         }
@@ -416,6 +416,8 @@ fn registration(&self)->io::Result<Registration> {
 
 struct Discovery {
     worker:discovery::worker::Worker,native:std::rc::Rc<std::cell::RefCell<crate::native::Native>>,home:PathBuf,revision:u64,sealed:bool,scanned:discovery::Scanned,
+    /// The running Pis without a readable registration, by pid, and how often each was looked at; when the next look is.
+    looks:BTreeMap<u32,u8>,retry:Option<u64>,
 }
 
 enum Effect { Probe(Found),Subscribe,State,Send(String),Prompt,Stop,Command(String),Model,Answer,Catalog(Option<String>),Limits }
@@ -440,16 +442,21 @@ impl Connection {
         Some(crate::chat::Event::Reply{call,outcome:if matches!(self.effect,Effect::State|Effect::Limits){api::Outcome::Error(reason.into())}else{api::Outcome::Ok(api::ChatSent{written:false,uncertain:self.written&&!matches!(self.effect,Effect::Send(_)),reason:Some(reason.into())}.encoded())}})
     }
 }
+/// How many more times a running Pi without a readable registration is looked at, and how long (ms) after the first look;
+/// each next one waits twice as long (about 13 s in all).
+const LOOKS:u8=6;const LOOK:u64=200;
 impl Discovery {
-    fn new(helper:&crate::parts::helper::Helper)->Self{Self{worker:discovery::worker::Worker::paced(helper.tape(),"chat/pi/discovery".into()),native:helper.native(),home:helper.home(),revision:0,sealed:false,scanned:Default::default()}}
+    fn new(helper:&crate::parts::helper::Helper)->Self{Self{worker:discovery::worker::Worker::paced(helper.tape(),"chat/pi/discovery".into()),native:helper.native(),home:helper.home(),revision:0,sealed:false,scanned:Default::default(),looks:BTreeMap::new(),retry:None}}
     fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.worker.descriptors()}
     fn refresh(&mut self)->io::Result<()>{self.revision=self.revision.checked_add(1).ok_or_else(invalid)?;Ok(())}
-    fn close(&mut self){self.worker.close();self.scanned=Default::default();}
+    fn close(&mut self){self.worker.close();self.scanned=Default::default();self.looks.clear();self.retry=None;}
+    fn deadline(&self)->Option<u64>{self.worker.deadline().into_iter().chain(self.retry).min()}
     fn seal(&mut self){self.sealed=true;self.close()}
     fn finished(&mut self)->io::Result<bool>{self.worker.finished()}
     fn step(&mut self,allowed:bool,known:&[Found],now:u64)->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>> {
         self.worker.at(now);
         let allowed=allowed&&!self.sealed;
+        if self.retry.is_some_and(|at|now>=at){self.retry=None;self.refresh()?;}
         if !allowed{self.close()}else if !self.worker.resume()?{return Ok(None)}
         let query=||value::map(vec![("panes",value::bytes(&discovery::panes(&self.native.borrow(),|program|named(&program.name).is_some()))),("home",value::bytes(self.home.as_os_str().as_encoded_bytes())),("revision",value::unsigned(self.revision)),("known",value::list(known.iter().map(|found|value::map(vec![("pane",value::unsigned(found.pane.into())),("owner",value::bytes(&found.owner.encoded())),("process",value::bytes(&found.process.encoded())),("arguments",value::list(found.arguments.iter().map(|s|value::text(s)).collect())),("directory",value::bytes(found.directory.as_os_str().as_encoded_bytes()))])).collect()))]).encoded();
         let complete=self.worker.step_with(query,|query,stop|{
@@ -520,6 +527,13 @@ impl Discovery {
             })();
             if let Ok(value)=checked{found.push(value)}
         }
+        // Pi registers itself once it has started, and a read can meet that, or the process as it changes. Nothing else
+        // would look again at a Pi that waits quietly at its prompt, and its chat never came: so it is looked at a few
+        // more times, less often each time. One without the extension never registers.
+        let looks=std::mem::take(&mut self.looks);
+        self.looks=authority.values().filter(|p|!found.iter().any(|f|f.process==p.process&&f.registration().is_ok()))
+            .map(|p|(p.process.pid,looks.get(&p.process.pid).copied().unwrap_or(0).saturating_add(1))).collect();
+        self.retry=self.looks.values().filter(|&&looks|looks<=LOOKS).min().map(|looks|now.saturating_add(LOOK<<(looks-1)));
         Ok(Some((found,ended)))
     }
 }
@@ -534,7 +548,7 @@ pub(super) struct Pi {
 impl Pi {
     pub fn new(helper:&crate::parts::helper::Helper)->Self{Self{discovery:Discovery::new(helper),tape:helper.tape(),policy:helper.policy(),attachments:super::attachments::root(&helper.storage()),sessions:BTreeMap::new(),connections:BTreeMap::new(),serial:0,closing:false}}
     pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.discovery.descriptors().into_iter().chain(self.connections.values().flat_map(|c|c.channel.descriptors())).collect()}
-    pub fn deadline(&self)->Option<u64>{self.connections.values().filter_map(|c|c.deadline).chain(self.discovery.worker.deadline()).min()}
+    pub fn deadline(&self)->Option<u64>{self.connections.values().filter_map(|c|c.deadline).chain(self.discovery.deadline()).min()}
     pub fn discover(&mut self,allowed:bool,now:u64)->io::Result<Option<(Vec<Found>,Vec<api::SshProcess>)>>{
         self.discovery.step(allowed&&!self.closing,&self.sessions.values().map(|s|s.found.clone()).collect::<Vec<_>>(),now)
     }
@@ -688,7 +702,7 @@ impl Pi {
                                     // Idle with text in its own prompt: the refusal names that text (0.1.9 terminal_draft).
                                     let draft=session.value.draft.as_deref().unwrap_or("");
                                     let outcome=if !session.value.busy&&session.value.dialog.is_none()&&!draft.is_empty(){api::Outcome::Error(super::backend::terminal_draft("Pi",draft))}
-                                        else{api::Outcome::Ok(api::ChatSent{written:false,uncertain:false,reason:Some("Pi is busy or has input in Terminal. Your Chat draft is preserved.".into())}.encoded())};
+                                        else{api::Outcome::Error("not_ready: Pi is busy or has input in Terminal. Your Chat draft is preserved.".into())};
                                     events.push(Event::Reply{call,outcome});
                                 }
                                 connection.close()?;continue
@@ -702,7 +716,12 @@ impl Pi {
                 }Ok(())
             })();
             if let Err(error)=result{failure=Some(error.to_string());if let Err(error)=connection.close(){events.push(Event::Failed{chat:connection.chat,reason:error.to_string()});}}
-            if let Some(reason)=failure {
+            // The extension took nothing (pi.js checks before it hands the message over): a refusal of now, neither an unknown
+            // delivery nor something the user must see to in Terminal.
+            let busy=failure.as_deref().is_some_and(|reason|reason.starts_with("Pi is busy or has input in Terminal."));
+            if busy&&let Some(call)=connection.call.take(){
+                events.push(Event::Reply{call,outcome:api::Outcome::Error(format!("not_ready: {}",failure.as_deref().unwrap_or_default()))});
+            }else if let Some(reason)=failure {
                 events.extend(connection.failed(&reason));
                 if !matches!(connection.effect,Effect::Subscribe|Effect::Limits)&&let Some(session)=self.sessions.get_mut(&connection.chat){session.value.attention=Some(reason.clone());events.push(Event::Value{chat:session.binding.chat,value:session.value.clone()});if matches!(connection.effect,Effect::Catalog(_)){session.catalog=Some(api::ChatCatalog{error:Some(reason),..Default::default()});}}
             }

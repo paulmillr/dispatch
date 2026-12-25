@@ -337,8 +337,6 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
         }
         content.title = entry.title
         content.subtitle = event + " · " + entry.place
-        // Without text content a banner says only which pane and what happened (it can show on the lock screen).
-        if !TerminalRuntime.shared.preferences.attentionTextContent { (content.title, content.body, content.subtitle) = ("Dispatch", "", event) }
         content.categoryIdentifier = "pane-attention"
         content.threadIdentifier = "pane-\(entry.id)"
         content.userInfo = ["surface": entry.id.uuidString, "conversation": session.sessionID ?? "", "row": rowID, "event": key]

@@ -122,12 +122,12 @@ enum DispatchRemoval {
     static let resetKeeps: Set<String> = ["Whisper", "Parakeet"]
 
     /// What Reset deletes: the support folder (settings, the setup sheet's record, spaces, terminal output, drafts) but
-    /// `resetKeeps`, and the diagnostics logs. Your color schemes (`CustomThemes.directory`) are yours, as
+    /// `resetKeeps`, and the diagnostics and chat logs. Your color schemes (`CustomThemes.directory`) are yours, as
     /// the models are: Reset keeps them, as Remove Dispatch does.
     static func resetTargets(support: URL = Home.support, home: URL = System.home) async -> [URL] {
         let entries = ((try? await System.list(support)) ?? []).filter { !resetKeeps.contains($0) }.sorted()
         return entries.map { support.appendingPathComponent($0) }
-            + [home.appendingPathComponent("Library/Logs/Dispatch/Diagnostics")]
+            + ["Diagnostics", "Chat"].map { home.appendingPathComponent("Library/Logs/Dispatch/" + $0) }
     }
 
     /// Deletes `resetTargets` and this build's defaults (SSH grants, host records, chat and hook switches, the window

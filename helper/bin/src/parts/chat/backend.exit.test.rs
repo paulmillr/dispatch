@@ -19,7 +19,7 @@ fn an_agent_that_ends_during_a_submission_ends_after_its_result() {
         backend.receive(Event::Bound{binding:binding(1),value:api::ChatValue{key:"codex".into(),..Default::default()}});
         backend.clients.insert(3,Client::default());backend.requests.insert(7,(3,70,"chat.command"));
         backend.written.insert(1,Written{call:7,chat:1,pane:0,token:1,length:0,control:None,command:true,binding:binding(1),owner:None,
-            input:VecDeque::from([codex::native::menu::Input::Key(term::Key::Enter)]),typed:true,settle,drain,settled:false,rpc:false,result:None,wait:None,moved:0,left:usize::MAX});
+            input:VecDeque::from([codex::native::menu::Input::Key(term::Key::Enter)]),typed:true,settle,drain,settled:false,rpc:false,result:None,wait:None,moved:0,left:usize::MAX,begun:true});
         let observe=|backend:&Backend|(backend.clients[&3].replies.iter().map(|(call,_)|*call).collect::<Vec<_>>(),backend.live[&1].retired);
         backend.expire(vec![1]);let mut seen=vec![observe(&backend)];
         for _ in 0..2 {backend.step(0).unwrap();seen.push(observe(&backend));}

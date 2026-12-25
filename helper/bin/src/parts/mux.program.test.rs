@@ -504,3 +504,21 @@ fn a_launchers_quiet_child_is_found_when_the_pace_ends() {
     step(&mut r, read + crate::native::PACE);
     assert!(found(&r), "the first sample after the pace finds it, with nothing more printed");
 }
+
+/// A pane whose check failed is checked again by itself three times, then only once something changed.
+#[test]
+fn a_refused_pane_is_checked_again_by_itself_for_a_while() {
+    let (mut now, mut times, mut at) = (0, 0, Vec::new());
+    loop {
+        let refused = Refused::new(now, times, false, true);
+        times = refused.times;
+        let Some(wake) = refused.wake else { assert_eq!(refused.from, now + RECHECK); break };
+        assert_eq!(refused.from, wake, "it may be checked once it is");
+        at.push(wake); now = wake;
+    }
+    assert_eq!(at, [250, 1250, 6250]);
+    let gone = Refused::new(70, 0, true, true);
+    assert_eq!((gone.from, gone.wake), (70, Some(320)), "the shell of a pane that passed is gone: the next change checks it, or time");
+    let recorded = Refused::new(70, 0, false, false);
+    assert_eq!((recorded.from, recorded.wake), (70 + RECHECK, None), "as a recording from before replays");
+}

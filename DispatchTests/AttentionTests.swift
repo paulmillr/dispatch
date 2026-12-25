@@ -46,7 +46,7 @@ final class AttentionTests: RecordedCase {
         XCTAssertTrue(old.attentionNotifications, "Notifications are on by default")
         XCTAssertTrue(old.attentionDockBadge)
         XCTAssertTrue(old.attentionSound)
-        XCTAssertFalse(old.attentionTextContent)
+        XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: Data(#"{"fontFamily":"Hack"}"#.utf8)).fontFamily, TerminalFontScale.lowercaseHeight("Hack") == nil ? "Menlo" : "Hack")
         XCTAssertFalse(old.shipsBell, "Nautical's bell is off until chosen")
         XCTAssertTrue(old.enableHostDetection)
         XCTAssertFalse(old.allowClipboardWrites)
@@ -202,9 +202,6 @@ final class AttentionTests: RecordedCase {
         controller.workspace.updateTab(id, customTitle: "billing")
         let session = runtime.chat.session(for: id), attention = controller.attention
         defer { AppReplay.retire { runtime.chat.close(id) } }
-        let original = runtime.preferences
-        defer { AppReplay.retire { runtime.preferences = original } }
-        runtime.preferences.attentionTextContent = true
         session.active = true; session.sessionID = "notification-preview"
         session.insert(ChatItem(id: "response", kind: .assistant, text: "Fixed **duplicate webhook processing**. All `12` tests pass."), turnID: "turn")
         session.turns[0].ended = .now
@@ -215,16 +212,6 @@ final class AttentionTests: RecordedCase {
         XCTAssertEqual(response.content.subtitle, "Done · " + entry.place)
         XCTAssertEqual(response.content.body, "Fixed duplicate webhook processing. All 12 tests pass.")
         XCTAssertEqual(response.content.userInfo["row"] as? String, session.transcriptRows.first?.id)
-        // Without text content: only the event, even when the tab name is sensitive.
-        // Set directly, as the cases above do: applying would also replace the chat theme and Liquid Glass the case
-        // began with.
-        let preferences = runtime.preferences
-        runtime.preferences.attentionTextContent = false
-        let bare = try XCTUnwrap(attention.notificationRequest(for: entry))
-        XCTAssertEqual(bare.content.title, "Dispatch")
-        XCTAssertEqual(bare.content.body, "")
-        XCTAssertEqual(bare.content.subtitle, "Done")
-        runtime.preferences = preferences
         session.busy = true
         XCTAssertNil(attention.notificationRequest(for: entry), "Resuming work invalidates the previous alert")
         session.approvals = [PendingApproval(key: "permission", operation: "Run `npm test` to verify the webhook changes?", turnID: "turn") { _ in }]

@@ -407,13 +407,15 @@ pub struct Mux {
     #[cfg(feature="local")] scopes:BTreeMap<u16,(api::SshProcess,api::SshDestination)>,
     #[cfg(feature="local")] resolving:BTreeMap<u16,(api::SshProcess,api::SshDestination,Option<crate::ssh::Configuration>)>,
     #[cfg(feature="local")] closing:bool,
+    /// Its close waits for a message Chat is still typing.
+    #[cfg(feature="local")] finishing:bool,
     #[cfg(feature="local")] configured:BTreeMap<u16,(api::SshProcess,Vec<String>)>,
     /// Each tmux pane as last checked: what named it (its server's and shell's pids, its tty) and
-    /// the shell it verified (the shell a descendant of that server), or when the check failed. While the same names
+    /// the shell it verified (the shell a descendant of that server), or how its check failed. While the same names
     /// stand, a verified pane's sample reads the shell alone and a refused one is checked again only after `RECHECK`
     /// (upstream identifies a pane once): every pane's walk to its server every sample read the server hundreds of
     /// times a second.
-    #[cfg(feature="local")] verified:BTreeMap<u16,(Checked,Result<api::SshProcess,u64>)>,
+    #[cfg(feature="local")] verified:BTreeMap<u16,(Checked,Result<api::SshProcess,Refused>)>,
     /// What the last read of the processes on the panes' terminals was read by (`discover`), and what it read.
     #[cfg(feature="local")] walked:Option<(Walked,Vec<crate::process::Snapshot>)>,
     /// When that read was, and when output that came since is looked at (native::PACE).
@@ -432,7 +434,7 @@ struct Target {backend:u16,seen:bool,owner:Option<api::SshProcess>}
 struct Gateway {identity:api::SshProcess,targets:BTreeMap<(u64,String),Target>}
 #[cfg(feature="local")]
 impl Mux {
-    pub fn new(helper:Helper,links:crate::ssh::Panes,client:std::rc::Rc<Client>)->std::io::Result<Self>{let owner=helper.native();let mut native=owner.borrow_mut();native.hooks.resume();let startup=native.startup.clone();native.tmux.initialize(&helper.tape(),startup.search_path())?;native.initialize(helper.tape(),helper.home(),helper.storage());let source=client.source;drop(native);Ok(Self{helper,client,receiver:Receiver::default(),states:BTreeMap::new(),version:0,source,inspecting:BTreeMap::new(),links,terminals:BTreeMap::new(),scan:(0,0),scopes:BTreeMap::new(),resolving:BTreeMap::new(),closing:false,configured:BTreeMap::new(),verified:BTreeMap::new(),walked:None,walked_at:0,printed:None,finding:BTreeMap::new(),starting:BTreeMap::new(),found:BTreeMap::new(),handoff:BTreeMap::new(),#[cfg(test)] held:false})}
+    pub fn new(helper:Helper,links:crate::ssh::Panes,client:std::rc::Rc<Client>)->std::io::Result<Self>{let owner=helper.native();let mut native=owner.borrow_mut();native.hooks.resume();let startup=native.startup.clone();native.tmux.initialize(&helper.tape(),startup.search_path())?;native.initialize(helper.tape(),helper.home(),helper.storage());let source=client.source;drop(native);Ok(Self{helper,client,receiver:Receiver::default(),states:BTreeMap::new(),version:0,source,inspecting:BTreeMap::new(),links,terminals:BTreeMap::new(),scan:(0,0),scopes:BTreeMap::new(),resolving:BTreeMap::new(),closing:false,finishing:false,configured:BTreeMap::new(),verified:BTreeMap::new(),walked:None,walked_at:0,printed:None,finding:BTreeMap::new(),starting:BTreeMap::new(),found:BTreeMap::new(),handoff:BTreeMap::new(),#[cfg(test)] held:false})}
     fn authority(&self,command:&api::command::Mux)->bool{
         if self.helper.policy().borrow().is_none(){return true}
         use api::command::Mux as C;
@@ -511,12 +513,17 @@ impl Mux {
         }
     }
     /// One recorded process sample joins native and external panes to the same SSH discovery owner.
+    /// When a pane whose check failed is checked again although nothing changed.
+    fn again(&self)->Option<u64>{self.verified.values().filter_map(|(_,check)|check.as_ref().err()?.wake).min()}
+    /// Whether discovery looks at anything now.
+    fn discovers(&self)->bool{!self.closing&&{let native=self.helper.native();let native=native.borrow();native.attended&&!native.startup.searching()}}
     fn discover(&mut self,now:u64)->std::io::Result<()> {
-        if self.closing||!self.helper.native().borrow().attended||self.helper.native().borrow().startup.searching(){return Ok(())}
+        if !self.discovers(){return Ok(())}
         use crate::value::{self,View};
         use std::os::unix::fs::MetadataExt;
         let owner=self.helper.native();let native=owner.borrow();
-        let epoch=(native.observation(),native.tmux.revision);if self.scan==epoch&&self.printed.is_none_or(|at|now<at){return Ok(())}self.scan=epoch;self.printed=None;
+        let epoch=(native.observation(),native.tmux.revision);if self.scan==epoch&&self.printed.is_none_or(|at|now<at)&&self.again().is_none_or(|at|now<at){return Ok(())}self.scan=epoch;self.printed=None;
+        for (_,check) in self.verified.values_mut(){if let Err(refused)=check&&refused.wake.is_some_and(|at|at<=now){refused.wake=None;}}
         let panes=native.model.nodes().iter().filter(|(id,_)|native.detached.get(id).is_none_or(|owner|*owner==self.source)).filter_map(|(id,node)|{
             let mux::Body::Pane(pane)=&node.body else{return None};Some((*id,pane.tty.clone()))
         }).collect::<Vec<_>>();
@@ -548,8 +555,8 @@ impl Mux {
             // What names the pane now, and what its check under the same names found before.
             let checked=(server,pid,*tty);
             let before=self.verified.get(&id).filter(|(names,_)|*names==checked).map(|(_,shell)|shell.clone());
-            if let Some(Err(at))=before&&now<at.saturating_add(RECHECK){if let Some(pane)=native.panes.get_mut(&id){pane.unobserve();}continue}
-            let known=before.and_then(Result::ok);
+            if let Some(Err(refused))=before&&now<refused.from{if let Some(pane)=native.panes.get_mut(&id){pane.unobserve();}continue}
+            let times=before.as_ref().map_or(0,|before|before.as_ref().map_or_else(|refused|refused.times,|_|0));let known=before.and_then(Result::ok);
             let observed=crate::process::observed::Observed::new(self.helper.tape(),format!("mux/{}/physical/{id}",self.source));
             let sample=(||->std::io::Result<_>{
                 let uid=observed.uid()?;
@@ -580,7 +587,11 @@ impl Mux {
                 Err(_)=>{pane.unobserve();false},
             });
             // A verified shell gone from a known pane (its process changed) is checked in full again next time.
-            if known.is_some()&&!observing{self.verified.remove(&id);}else{self.verified.insert(id,(checked,shell.filter(|_|observing).ok_or(now)));}
+            let check=match shell.filter(|_|observing) {
+                Some(shell)=>Ok(shell),
+                None=>Err(Refused::new(now,times,known.is_some(),native.rechecks()?)),
+            };
+            self.verified.insert(id,(checked,check));
         }
         self.verified.retain(|pane,_|self.terminals.contains_key(pane));
         // The processes on the panes' terminals, read again only when what could have changed them did: the terminals,
@@ -699,6 +710,18 @@ fn targets(command:&api::command::Mux)->(Option<u16>,Vec<u16>){
 /// What names a tmux pane for its check (parts/mux.rs `discover`): its server's pid, its shell's, its tty.
 #[cfg(feature="local")]
 type Checked=(u32,u32,u64);
+/// A pane's failed checks in a row: from when it may be checked again, and when it is although nothing changed (`AGAIN`).
+#[cfg(feature="local")]
+#[derive(Clone,Copy)]
+struct Refused {from:u64,wake:Option<u64>,times:usize}
+#[cfg(feature="local")]
+impl Refused {
+    /// Failed at `now` after `times` failures in a row; a pane that passed before (`known`) is checked at the next change.
+    fn new(now:u64,times:usize,known:bool,rechecks:bool)->Self {
+        let wake=AGAIN.get(times).filter(|_|rechecks).map(|wait|now.saturating_add(*wait));
+        Self{from:if known{now}else{wake.unwrap_or(now.saturating_add(RECHECK))},wake,times:times+1}
+    }
+}
 /// What reads the processes on the panes' terminals again (`discover`): the terminals, each tmux pane's
 /// foreground job (its terminal, group and the group's leader), each owned pane's programs generation; and, at most once
 /// in native::PACE, each borrowed pane's output.
@@ -707,6 +730,11 @@ type Walked=((BTreeMap<u16,u64>,BTreeMap<u16,(u64,i32,Option<api::SshProcess>)>,
 /// How long a pane whose check failed waits for another (its names unchanged), ms.
 #[cfg(feature="local")]
 const RECHECK:u64=5000;
+/// How long after each failed check of a pane, in a row, it is checked again by itself, ms. A program that replaced itself
+/// while it was read (a launcher becoming its agent) fails one, and an agent that then waits for its user changes nothing
+/// that would ask again: its chat stayed missing. After these only a change does, so a pane that never passes costs little.
+#[cfg(feature="local")]
+const AGAIN:[u64;3]=[250,1000,5000];
 
 /// A layout as the app gets it: each split names its divider, the last common one of its panes' paths in the full layout (`paths`).
 #[cfg(feature="local")]
@@ -932,7 +960,10 @@ impl Part for Mux {
         None=>vec![(crate::io::Descriptor::Recorded{section:format!("mux/{}/ssh/{pane}",self.source),id:i32::from(*pane)},false)],
     }).map(|(fd,write)|(fd,true,write))).collect()}
     #[cfg(feature="local")]
-    fn deadline(&self,now:u64)->Option<u64>{self.helper.native().borrow().deadline(now).into_iter().chain(self.resolving.values().filter_map(|(_,_,job)|job.as_ref().map(|job|job.deadline))).chain(self.states.values().filter(|s|!s.paused).filter_map(|s|s.resend.deadline())).min()}
+    fn deadline(&self,now:u64)->Option<u64>{
+        // Chat finished what the close waited for: go on at once.
+        if self.finishing&&!self.helper.chat().borrow().typing(){return Some(now)}
+        self.helper.native().borrow().deadline(now).into_iter().chain(self.discovers().then(||self.again()).flatten()).chain(self.resolving.values().filter_map(|(_,_,job)|job.as_ref().map(|job|job.deadline))).chain(self.states.values().filter(|s|!s.paused).filter_map(|s|s.resend.deadline())).min()}
     #[cfg(feature="local")]
     fn begin(&mut self){self.helper.native().borrow_mut().begin();}
     #[cfg(feature="local")]
@@ -1071,7 +1102,8 @@ impl Part for Mux {
         // its close is always a reset, and leaves the endpoint accepting.
         let reason=if self.client.viewer.is_some(){crate::parts::Close::Reset}else{native.hooks.pause();reason};
         // An app that leaves for good ends every tmux client; a reset keeps them for the app that comes back.
-        if reason==crate::parts::Close::End{native.tmux.leave();}Ok(self.resolving.is_empty()&&self.inspecting.is_empty()&&!native.tmux.closing(self.source))}
+        // A message Chat has pasted still needs its Return: its terminal stays that long (`Backend::typing`, at most 3 s).
+        if reason==crate::parts::Close::End{self.finishing=self.helper.chat().borrow().typing();if self.finishing{return Ok(false)}native.tmux.leave();}Ok(self.resolving.is_empty()&&self.inspecting.is_empty()&&!native.tmux.closing(self.source))}
     #[cfg(feature="local")]
     fn release(&mut self,reason:crate::parts::Close,now:u64,_out:&mut Out)->std::io::Result<bool>{
         let owner=self.helper.native();let mut native=owner.borrow_mut();

@@ -228,7 +228,7 @@ final class SettingsStyleTests: RecordedCase {
         // The Mac's list and order (`SettingsView.fontMenuChoices`): the default, the system's, then Dispatch's own by name.
         XCTAssertEqual(TerminalFont.all.map(\.name), [
             "Source Code Pro", "Menlo", "0xProto", "Cascadia Code", "CommitMono", "Departure Mono", "Fira Code", "Geist Mono",
-            "Hack", "Hasklig", "IBM Plex Mono", "Inconsolata", "Intel One Mono", "Ioskeley Mono Term", "JetBrains Mono",
+            "Hasklig", "IBM Plex Mono", "Inconsolata", "Intel One Mono", "Ioskeley Mono Term", "JetBrains Mono",
             "Latin Modern Mono", "Maple Mono", "Rec Mono Casual", "Victor Mono",
         ])
         for font in TerminalFont.all {

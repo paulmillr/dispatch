@@ -188,6 +188,50 @@ final class SplitSizingTests: RecordedCase {
         XCTAssertEqual(leading.leading(window, sidebarVisible: false), 85)
     }
 
+    /// The server moved the split while its divider was dragged: Escape shows the server's share, not where the drag began.
+    func testACancelledDividerDragTakesTheShareGivenMeanwhile() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let split = TerminalSplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.delegate = split
+        split.addArrangedSubview(NSView())
+        split.addArrangedSubview(NSView())
+        window.contentView = split
+        window.layoutIfNeeded()
+        var commits = 0
+        split.onDividerChange = { _ in commits += 1 }
+        let length = split.bounds.width - split.dividerThickness
+        func share() -> CGFloat { split.arrangedSubviews[0].frame.width / length }
+        for given: CGFloat? in [nil, 0.6] {
+            split.applyControlledFraction(0.4)
+            XCTAssertEqual(share(), 0.4, accuracy: 0.01)
+            var dragged = false
+            let observer = NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split, queue: nil) { _ in
+                MainActor.assumeIsolated {
+                    guard !dragged else { return }
+                    dragged = true
+                    split.applyControlledFraction(given)
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            let start = split.convert(NSPoint(x: split.arrangedSubviews[0].frame.maxX + split.dividerThickness / 2, y: split.bounds.midY), to: nil)
+            let end = NSPoint(x: start.x + length * 0.1, y: start.y)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: end, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            let events = [try PresentationTestSupport.mouseEvent(.leftMouseDragged, in: window, at: end), escape]
+            for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
+            split.mouseDown(with: try PresentationTestSupport.mouseEvent(.leftMouseDown, in: window, at: start))
+            XCTAssertTrue(dragged, "The divider followed the drag")
+            XCTAssertEqual(share(), given ?? 0.4, accuracy: 0.01)
+        }
+        XCTAssertEqual(commits, 0, "A cancelled drag sends the server nothing")
+    }
+
     private func nested(_ axis: SplitAxis, count: Int) -> PaneLayout {
         guard count > 1 else { return .pane(System.uuid()) }
         return .split(System.uuid(), axis, nested(axis, count: count - 1), .pane(System.uuid()))

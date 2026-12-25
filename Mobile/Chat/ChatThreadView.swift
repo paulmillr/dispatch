@@ -1130,7 +1130,13 @@ struct ChatThreadView: View {
         if !shownFollow.following, delta > 0, let scroll = follower.scrollView { scroll.contentOffset.y += delta }
         // The scroll view's own offset, not only the last near-top change told: SwiftUI drops geometry changes that
         // come several to a frame, and a top no longer near drew on to the transcript's start and asked for its page.
-        Task { if follower.nearTop, follower.nearTopNow { reachedTop() } }
+        // Again a moment later: a scroll back to the top within the frame that moved the offset tells no change either (near
+        // before, near after), and the thread stayed there with older rows undrawn.
+        Task {
+            if follower.nearTop, follower.nearTopNow { return reachedTop() }
+            try? await Task.sleep(for: .milliseconds(100))
+            if follower.nearTop, follower.nearTopNow { reachedTop() }
+        }
     }
 
     private enum Entry: Identifiable {

@@ -72,8 +72,8 @@ Recordings from helpers that registered herdr's typed launch replay with the she
 - **I fix a bug.** Reproduce it from a recording first ([below](#a-test-that-fails-live-sometimes)). After the fix,
   replay the class, then everything: the tests that now fail are the ones the fix changed. Check each, then record it
   again. For a fix on both sides, do the helper first.
-- **I change the protocol.** Add a new complete definitions file
-  ([its README](../helper/protocol/messages/README.md)); older ones stay as they are. Recordings made before an
+- **I change the protocol.** Add to the newest definitions file, or to a new complete one when a release has shipped
+  that ([its README](../helper/protocol/messages/README.md#extending-the-api)). Recordings made before an
   addition still replay: values compare on the recording's fields only (`Schema::same`). A capture whose recorded
   values change is recorded again.
 - **I want to know that no recording is stale** (rare): record everything into an emptied corpus, then replay it.

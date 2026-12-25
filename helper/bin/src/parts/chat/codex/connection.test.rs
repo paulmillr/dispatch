@@ -199,3 +199,14 @@ fn a_snapshot_message_still_streaming_takes_its_later_deltas() {
     let grown = live.read("item/agentMessage/delta", &parse(r#"{"turnId":"turn","itemId":"msg","delta":"ture reply"}"#)).unwrap();
     assert_eq!(grown.first().map(|item| item.record.text.as_str()), Some("Local fixture reply"));
 }
+
+/// A message on its way into Codex's own queue as the connection ends may be there: said so, or the user sends it twice.
+#[test]
+fn a_queue_change_cut_off_by_the_connections_end_is_uncertain() {
+    let binding=Binding{chat:1,terminal:2,process:Default::default(),session:Some(ID.into()),transcript:None,directory:PathBuf::from("/")};
+    let mut connection=Connection::with(binding,ChatValue::default(),Role::Borrowed,Tape::default(),"chat/codex/1".into(),8_000);
+    connection.rpc.request(1,"thread/queue/add",Json::Null,0,20_000).unwrap();
+    connection.effects.insert(1,(None,Effect::QueueChange(9,QueueAction::Add(messages::api::ChatMode::PROMPT))));
+    let answers=connection.abandon();
+    assert!(answers.iter().any(|event|matches!(event,Event::Reply{call:9,outcome:Outcome::Error(error)} if error.starts_with("uncertain: "))));
+}

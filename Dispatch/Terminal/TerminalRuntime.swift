@@ -152,6 +152,7 @@ final class TerminalRuntime {
         SecureKeyboardEntry.enabled = preferences.secureKeyboardEntry
         if !System.testing {
             ChatViewportTrace.shared.setEnabled(preferences.enableDiagnostics)
+            ChatLog.shared.isEnabled = preferences.chatLog
         }
         SidebarThemeStore.shared.current = preferences.resolvedSidebarTheme
         InterfaceFontStore.shared.current = preferences.interfaceFont

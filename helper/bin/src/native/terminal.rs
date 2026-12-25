@@ -55,17 +55,17 @@ impl Snapshot {
                 .unwrap_or(fallback)
         };
         let s = |key: &str| self.state.get(key).map_or("", String::as_str);
-        // A preserving renderer keeps its history but can be on either screen (it missed the
-        // pane's switch while detached): the primary screen first, then the pane's own screen.
+        // A preserving renderer is on the alternate screen, as the pane is, and only that screen is drawn again: tmux keeps
+        // the primary one at its size of before, and its rows would go into the history once more.
         out.put(if self.preserve {
-            b"\x1b[?1049l\x1b[H\x1b[2J"
+            b"\x1b[?6l\x1b[r\x1b[4l\x1b[?7h\x1b[0m\x1b[H\x1b[2J"
         } else {
             b"\x1bc"
         })?;
         let last = n("pane_height", 24).clamp(1, i64::from(term::MAX_SIDE)) - 1;
         let upper = n("scroll_region_upper", 0).clamp(0, last);
         let lower = n("scroll_region_lower", last).clamp(upper, last);
-        if n("alternate_on", 0) == 1 {
+        if n("alternate_on", 0) == 1 && !self.preserve {
             out.rows(&self.saved)?;
             out.cursor(n("alternate_saved_x", 0), n("alternate_saved_y", 0).clamp(0, last))?;
             out.put(b"\x1b[?1049h")?;

@@ -4,6 +4,7 @@ mod tmux;
 mod capture;
 #[path="native/io.rs"] pub(crate) mod resource;
 pub(crate) mod startup;
+pub(crate) mod typing;
 pub(crate) use startup::Startup;
 use messages::api;
 use mux::{Adapter, Body, Channel, Command as Action};
@@ -138,6 +139,8 @@ pub(crate) struct Native {
     held: BTreeMap<u64,std::collections::BTreeSet<u16>>,
     /// Whether `PACE` holds (`paced`), once asked.
     paced: Option<bool>,
+    /// Whether `rechecks` holds, once asked.
+    rechecks: Option<bool>,
 }
 
 impl Native {
@@ -150,7 +153,7 @@ impl Native {
         let root=model.create("native/session",Body::Session(mux::Session{name:"Native".into(),..Default::default()}));
         model.edit(backend,|b:&mut mux::Backend|{b.sessions.push(root);b.active=Some(root);});
         model.commit();
-        Ok(Self{programs:crate::assemble::TYPED.iter().map(|(_,key)|*key).collect(),startup_failure:None,events:VecDeque::new(),event:0,eventbytes:0,tmux:Default::default(),idle:None,hooks:crate::hooks::Hub::new(startup.clone()),model,panes:BTreeMap::new(),shown:Shown::default(),focus:None,backend,detached:BTreeMap::new(),logins:BTreeMap::new(),orphans:Vec::new(),login_used:BTreeSet::new(),root,serial:0,terminals:1,sample:0,seen:0,observed:0,recheck_idle:false,attended:true,startup,tape:tape.clone(),remote,advanced:false,search:None,searched:false,grants:Default::default(),held:BTreeMap::new(),paced:None})
+        Ok(Self{programs:crate::assemble::TYPED.iter().map(|(_,key)|*key).collect(),startup_failure:None,events:VecDeque::new(),event:0,eventbytes:0,tmux:Default::default(),idle:None,hooks:crate::hooks::Hub::new(startup.clone()),model,panes:BTreeMap::new(),shown:Shown::default(),focus:None,backend,detached:BTreeMap::new(),logins:BTreeMap::new(),orphans:Vec::new(),login_used:BTreeSet::new(),root,serial:0,terminals:1,sample:0,seen:0,observed:0,recheck_idle:false,attended:true,startup,tape:tape.clone(),remote,advanced:false,search:None,searched:false,grants:Default::default(),held:BTreeMap::new(),paced:None,rechecks:None})
     }
     pub fn initialize(&mut self,tape:crate::tape::Tape,home:PathBuf,storage:PathBuf){
         if self.idle.is_none(){self.idle=Some(crate::process::idle::Worker::new(tape.clone(),"native/idle".into()));}
@@ -202,6 +205,14 @@ impl Native {
         let section="native/programs";let paced=!self.tape.replaying()||self.tape.holds(section);
         if paced{self.tape.call(section,"paced",Vec::new(),||Ok(Vec::new()))?;}
         self.paced=Some(paced);Ok(paced)
+    }
+    /// Whether a tmux pane whose check failed is checked again by itself (parts/mux.rs `AGAIN`): always live. A recording from
+    /// before that holds no such check, and replays without them.
+    pub fn rechecks(&mut self)->io::Result<bool>{
+        if let Some(rechecks)=self.rechecks{return Ok(rechecks)}
+        let section="native/recheck";let rechecks=!self.tape.replaying()||self.tape.holds(section);
+        if rechecks{self.tape.call(section,"again",Vec::new(),||Ok(Vec::new()))?;}
+        self.rechecks=Some(rechecks);Ok(rechecks)
     }
     /// Discovery samples by this epoch: the inputs changed, or an older idle answer was superseded.
     pub fn observation(&self)->u64 {self.observed}

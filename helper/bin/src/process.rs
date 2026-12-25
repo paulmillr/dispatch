@@ -291,15 +291,30 @@ mod platform {
         let info=bsd(pid)?;
         let mut path=[0u8;4096];
         let n=unsafe{proc_pidpath(pid as i32,path.as_mut_ptr().cast(),path.len() as u32)};
-        if n<=0 {return Err(io::Error::last_os_error())}
-        if n as usize>=path.len(){return Err(invalid())}
-        let end=path.iter().position(|b|*b==0).ok_or_else(invalid)?;
-        let executable=String::from_utf8(path[..end].to_vec()).map_err(|_|invalid())?;
+        let executable=if n<=0 {
+            let error=io::Error::last_os_error();
+            if error.raw_os_error()!=Some(2){return Err(error)}
+            deleted(pid).ok_or(error)?
+        }else{
+            if n as usize>=path.len(){return Err(invalid())}
+            let end=path.iter().position(|b|*b==0).ok_or_else(invalid)?;
+            String::from_utf8(path[..end].to_vec()).map_err(|_|invalid())?
+        };
         if !Path::new(&executable).is_absolute(){return Err(invalid())}
         Ok(Snapshot{process:SshProcess{pid,executable,seconds:info.seconds,microseconds:info.micros},parent:info.parent,tty:info.tty as u64,foreground:info.foreground as i32,group:info.group as i32,uid:info.uid})
     }
+    /// The executable of a live process whose file was deleted or replaced, which Darwin gives no path for (ENOENT): the
+    /// path it was started by, named as Linux names one, so a launcher whose build is gone still links its agent to the
+    /// pane's shell. The process itself could rewrite that path: with the suffix it passes no check of a program's name
+    /// or file.
+    fn deleted(pid:u32)->Option<String> {
+        let data=procargs(pid).ok()?;let data=data.get(4..)?;
+        let path=std::str::from_utf8(&data[..data.iter().position(|b|*b==0)?]).ok()?;
+        (Path::new(path).is_absolute()&&path.len()<4096).then(||format!("{path} (deleted)"))
+    }
     unsafe extern "C" { fn sysctl(name:*mut i32,count:u32,old:*mut std::ffi::c_void,length:*mut usize,new:*const std::ffi::c_void,newlen:usize)->i32; }
-pub(super) fn argdata(pid: u32, environment: bool) -> io::Result<Vec<u8>> {
+/// KERN_PROCARGS2: the argument count, the path it was started by, its arguments, its environment.
+fn procargs(pid: u32) -> io::Result<Vec<u8>> {
     let mut data = vec![0; 262_144];
     let mut length = data.len();
     let mut mib = [1, 49, pid as i32];
@@ -320,6 +335,10 @@ pub(super) fn argdata(pid: u32, environment: bool) -> io::Result<Vec<u8>> {
         return Err(invalid());
     }
     data.truncate(length);
+    Ok(data)
+}
+pub(super) fn argdata(pid: u32, environment: bool) -> io::Result<Vec<u8>> {
+    let data = procargs(pid)?;
     let count = i32::from_ne_bytes(data[..4].try_into().unwrap());
     if !(1..=8192).contains(&count) {
         return Err(invalid());

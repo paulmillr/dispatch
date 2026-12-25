@@ -280,7 +280,7 @@ fn typing(backend:&mut Backend,call:u64,control:Option<&'static str>) {
     let owner=backend.native.clone().unwrap();let mut native=owner.borrow_mut();
     let mut pane=crate::native::Pane::external(String::new(),80,24);pane.input(backend.source,1,b"0123456789".to_vec());native.panes.insert(0,pane);
     backend.written.insert(1,Written{call,chat:1,pane:0,token:1,length:10,control,command:false,binding:binding(1),owner:None,input:VecDeque::new(),
-        typed:false,settle:0,drain:None,settled:false,rpc:false,result:None,wait:None,moved:0,left:usize::MAX});
+        typed:false,settle:0,drain:None,settled:false,rpc:false,result:None,wait:None,moved:0,left:usize::MAX,begun:true});
 }
 /// A plain send in flight: client 3's call 70, `typing`.
 fn sending()->Backend {

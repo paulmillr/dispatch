@@ -169,6 +169,25 @@ final class TerminalCoreTests: XCTestCase {
         XCTAssertEqual(p.page.link(id: link).uri, Array("https://example.com".utf8))
     }
 
+    /// Widening moves a page's rows into the free rows of the one before it. When that one's link table fills up midway,
+    /// the cursor on a row already moved goes with it: left behind, it wrote to the freed page.
+    func testWideningKeepsTheCursorWhenThePreviousPageRunsOutOfLinkSpace() throws {
+        let s = surface(TerminalOptions(cols: 209, rows: 30)), screen = s.terminal.view.primary
+        // Without wraparound rows keep their pages. The first page keeps free rows once its history is cleared.
+        feed(s, "\u{1B}[?7l" + String(repeating: "x\r\n", count: Int(try XCTUnwrap(screen.pageChain.first).capacity.rows) - 10))
+        s.terminal.resize(cols: 103, rows: 30)
+        feed(s, String(repeating: "x\r\n", count: 24) + "\u{1B}[3J")
+        XCTAssertEqual(screen.pageChain.map(\.size.rows), [15, 15])
+        for y in 20..<30 { feed(s, "\u{1B}[\(y);1H\u{1B}]8;;https://example.com/\(y)\u{1B}\\link\u{1B}]8;;\u{1B}\\") }
+        feed(s, "\u{1B}[18;4Hhere")
+        s.terminal.resize(cols: 209, rows: 30)
+        XCTAssertEqual(cursor(s).x, 7)
+        XCTAssertEqual(cursor(s).y, 17)
+        feed(s, "!")
+        let rows = String(decoding: s.readPrimaryText(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        XCTAssertEqual(rows[17], "x  here!")
+    }
+
     func testShrinkingBlankRowsBalancesTheCursorStyleAndLink() throws {
         let s = surface()
         feed(s, "\u{1B}[31m\u{1B}]8;id=example;https://example.com\u{1B}\\hello")

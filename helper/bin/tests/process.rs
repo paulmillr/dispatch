@@ -65,7 +65,7 @@ impl App {
             // to that session's address while its viewers send to loopback.
             .env_remove("SSH_CONNECTION").env("DISPATCH_PROTOCOL_UDP_BIND", "127.0.0.1")
             .env_remove(dispatch_helper::surface::HEARTBEAT)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(std::fs::File::create(root.join("helper.log")).unwrap()).process_group(0);
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(std::fs::File::create({let log=root.join("helper.log");let _=std::fs::remove_file(&log);log}).unwrap()).process_group(0);
         if remote { command.env(dispatch_helper::surface::HEARTBEAT, "1"); }
         configure(&mut command);
         command.spawn().unwrap()
@@ -666,6 +666,8 @@ mod flood;
 mod history;
 #[path="process/neighbours.rs"]
 mod neighbours;
+#[path="process/torture.rs"]
+mod torture;
 
 
 #[test]

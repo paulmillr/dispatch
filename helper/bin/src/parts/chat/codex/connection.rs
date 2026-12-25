@@ -157,7 +157,12 @@ impl Opening {
 }
 
 enum QueueAction {Add(messages::api::ChatMode),Edit(String),Order(Vec<String>),Start(String),Take(native::queue::Row,String),Steered}
-enum Effect {QueueList(native::queue::Pages,u64),QueueChange(u64,QueueAction),Configuration,CatalogConfiguration,Parent,Fork,Send,Initialize,Loaded,Candidate(VecDeque<String>,Vec<Json>,Option<String>),Switch(String,String),Resume,Read,Get(u64),Limits(u64),User(u64,bool),Model(u64,String,String),Catalog(Vec<native::Model>,Option<String>)}
+/// What `Connection::tell` asks of the main conversation.
+#[derive(Clone)]
+pub(super) enum Direct {Message{text:String,attachments:Vec<messages::api::ChatAttachment>,steer:bool},Stop}
+/// The request went and its answer never came: Codex may have taken it.
+fn unanswered(call:u64)->Event{Event::Reply{call,outcome:Outcome::Ok(messages::api::ChatSent{written:false,uncertain:true,reason:Some("Codex did not answer. Check whether the message arrived before sending it again.".into())}.encoded())}}
+enum Effect {QueueList(native::queue::Pages,u64),QueueChange(u64,QueueAction),Configuration,CatalogConfiguration,Parent,Fork,Send,Initialize,Loaded,Candidate(VecDeque<String>,Vec<Json>,Option<String>),Switch(String,String),Resume,Read,Get(u64),Limits(u64),User(u64,bool),Direct(u64,Direct),Model(u64,String,String),Catalog(Vec<native::Model>,Option<String>)}
 pub struct Connection {
     pub binding:Binding,
     pub value:ChatValue,
@@ -165,6 +170,14 @@ pub struct Connection {
     pub(super) peer:Option<messages::api::SshProcess>,
     /// The peer is the private server of this TUI's typed launch (Endpoint::private).
     private:bool,
+    /// Messages and Stops Codex refused (`tell`), to be typed.
+    pub(super) refused:Vec<(u64,Direct)>,
+    /// Models and efforts Codex refused for the main conversation (`model`), to be chosen in its menu.
+    pub(super) unset:Vec<(u64,String,String)>,
+    /// The conversation's own service tier, when it has one (`tier`), and messages waiting for the model list to say what
+    /// the model's is.
+    speed:Option<String>,
+    untold:VecDeque<(u64,Direct)>,
     channel:Option<Channel>,
     socket:Option<WebSocket>,
     lines:json::Lines,
@@ -257,7 +270,7 @@ impl Connection {
         // Upstream Codex::commands: native terminal commands are available independently of model discovery.
         if matches!(role,Role::Borrowed) && value.key=="codex" {value.commands=commands();}
         let inherited_attention=if matches!(role,Role::Borrowed)&&value.dialog.is_none(){value.attention.clone()}else{None};
-        Self{binding,value,endpoint:None,peer:None,private:false,channel:None,socket:None,lines:json::Lines::strict(4_194_304),role,tape,section,rpc:Default::default(),effects:BTreeMap::new(),serial:0,sent:0,questions:Default::default(),answers:BTreeMap::new(),ready:false,closed:false,until:Some(until),snapshot:None,inherited_attention,live:Default::default(),waiting:VecDeque::new(),catalog:None,catalog_pending:false,initialized:false,subscribed:false,main:false,confirmed:None,statuses:BTreeMap::new(),checked:BTreeSet::new(),queue:Default::default(),queue_pending:false,queue_error:None,queue_allowed:false,held:None,started:None,again:false}
+        Self{binding,value,endpoint:None,peer:None,private:false,refused:Vec::new(),unset:Vec::new(),speed:None,untold:VecDeque::new(),channel:None,socket:None,lines:json::Lines::strict(4_194_304),role,tape,section,rpc:Default::default(),effects:BTreeMap::new(),serial:0,sent:0,questions:Default::default(),answers:BTreeMap::new(),ready:false,closed:false,until:Some(until),snapshot:None,inherited_attention,live:Default::default(),waiting:VecDeque::new(),catalog:None,catalog_pending:false,initialized:false,subscribed:false,main:false,confirmed:None,statuses:BTreeMap::new(),checked:BTreeSet::new(),queue:Default::default(),queue_pending:false,queue_error:None,queue_allowed:false,held:None,started:None,again:false}
     }
     fn fork(&mut self,now:u64)->io::Result<()> {
         let side=self.role.side().ok_or(io::ErrorKind::InvalidData)?;
@@ -304,6 +317,46 @@ impl Connection {
         let mut fields=vec![("threadId",self::text(&session)),("input",Json::List(native::queue::input(&text,attachments)))];
         if self.role.side().is_some_and(|side|side.readonly){fields.extend([("environments",Json::List(Vec::new())),("sandboxPolicy",object(vec![("type",self::text("readOnly")),("networkAccess",Json::Bool(false))])),("approvalPolicy",self::text("never"))]);}
         self.request("turn/start",object(fields),Effect::User(call,true),now)
+    }
+    /// Whether the main conversation takes input over its App Server: a typed launch's private one, which serves only the
+    /// TUI on this terminal. A shared daemon's threads are told apart by guesses good enough to read, not to write.
+    pub(super) fn direct(&self)->bool{self.main&&self.private&&self.ready&&self.initialized&&!self.closed&&self.binding.session.is_some()&&self.value.conversation==self.binding.session}
+    /// The user's message or Stop for the main conversation. Codex answers whether it took it: nothing is typed, so the
+    /// TUI's own prompt and menus are out of the way, and a Stop names the turn it stops (typed, it was Ctrl-C, which quits
+    /// an idle Codex). A refusal took nothing, and the backend types it instead (`Codex::written`).
+    pub(super) fn tell(&mut self,call:u64,direct:Direct,now:u64)->io::Result<()>{
+        // Known before a turn starts, else asked for first; a list that does not come leaves the message to be typed.
+        if matches!(&direct,Direct::Message{steer,..} if !(*steer&&self.value.busy))&&self.speed.is_none() {
+            match &self.catalog {
+                None=>{if !self.catalog_pending{self.catalog_open(now)?;}self.untold.push_back((call,direct));return Ok(())}
+                Some(Err(_))=>{self.refused.push((call,direct));return Ok(())}
+                Some(Ok(_)) if self.value.model.is_none()=>{self.refused.push((call,direct));return Ok(())}
+                Some(Ok(_))=>{}
+            }
+        }
+        let session=self.binding.session.as_deref().ok_or(io::ErrorKind::NotConnected)?.to_owned();
+        let turn=self.value.activity.clone().filter(|_|self.value.busy);
+        let mut fields=vec![("threadId",self::text(&session))];
+        let method=match (&direct,turn) {
+            (Direct::Stop,Some(turn))=>{fields.push(("turnId",self::text(&turn)));"turn/interrupt"},
+            (Direct::Stop,None)=>return Err(io::ErrorKind::NotFound.into()),
+            (Direct::Message{text,attachments,steer},turn)=>{
+                fields.push(("input",Json::List(native::queue::input(text,attachments))));
+                // Into the turn it was meant for, or into a turn of its own: never by accident into another.
+                match turn.filter(|_|*steer) {Some(turn)=>{fields.push(("expectedTurnId",self::text(&turn)));"turn/steer"},None=>{if let Some(tier)=self.tier(){fields.push(("serviceTier",self::text(&tier)));}"turn/start"}}
+            }
+        };
+        self.request(method,object(fields),Effect::Direct(call,direct),now)
+    }
+    /// The service tier a turn typed now would name, as the TUI does: the conversation's, else its model's default, and none
+    /// for a model without tiers. Left out, Codex 0.179 kept none for the conversation, and the TUI took the next model's own
+    /// default, which for some is its fast (and dearer) one.
+    fn tier(&self)->Option<String>{
+        self.speed.clone().or_else(||{
+            let models=self.catalog.as_ref()?.as_ref().ok()?;let named=self.value.model.as_deref()?;
+            let model=models.iter().find(|model|model.native==named||model.model.choice.id==named)?;
+            (!model.tiers.is_empty()).then(||model.tier.clone().unwrap_or_else(||"default".into()))
+        })
     }
     pub fn stop(&mut self,call:u64,now:u64)->io::Result<()>{
         let session=self.binding.session.as_deref().ok_or(io::ErrorKind::NotConnected)?.to_owned();
@@ -377,6 +430,10 @@ impl Connection {
         self.value.model=Some(model.into());self.value.effort=effort.map(Into::into);
         self.held=Some((model.into(),effort.map(Into::into),now.saturating_add(30_000)));
     }
+    /// Why a model change nobody answered failed. Nothing is lost by choosing again.
+    fn unconfirmed(&self)->&'static str{if self.owned(){"The side agent did not confirm the model."}else{"Codex did not confirm the model. Check which one it shows, then choose again."}}
+    /// A model was confirmed in the last 2 s (`selected` holds it 30).
+    pub(super) fn switching(&self,now:u64)->bool{self.held.as_ref().is_some_and(|(..,until)|now.saturating_add(28_000)<*until)}
     fn state(&mut self,value:&Json,now:u64)->io::Result<()>{
         let thread=value.get("thread").unwrap_or(value);
         if let Some(id)=thread.get("id").and_then(Json::text){
@@ -402,6 +459,7 @@ impl Connection {
         }
         if let Some(version)=thread.get("cliVersion").and_then(Json::text){self.value.version=Some(version.into())}
         if let Some(settings)=value.get("settings"){native::settings(settings,&mut self.value)}
+        if let Some(tier)=value.get("serviceTier"){self.speed=tier.text().map(str::to_owned);}
         Ok(())
     }
     fn queue_refresh(&mut self,now:u64)->io::Result<()> {
@@ -512,7 +570,7 @@ impl Connection {
         Event::Reply{call,outcome:super::limits::answer(&self.tape,&self.section,self.binding.transcript.as_deref(),failure)}
     }
     pub(super) fn model(&mut self,call:u64,model:String,effort:String,now:u64)->io::Result<()> {
-        if !self.owned()||!self.ready||self.closed{return Err(io::ErrorKind::NotConnected.into())}
+        if !(self.owned()||self.direct())||!self.ready||self.closed{return Err(io::ErrorKind::NotConnected.into())}
         let session=self.binding.session.as_deref().ok_or(io::ErrorKind::NotConnected)?;
         self.request("thread/settings/update",object(vec![("threadId",text(session)),("model",text(&model)),("effort",text(&effort))]),Effect::Model(call,model,effort),now)
     }
@@ -521,6 +579,7 @@ impl Connection {
         if self.binding.session.as_deref()==Some(id){return Ok(())}
         let previous=self.questions.interactions();self.questions=Default::default();self.forms(&previous);
         if self.binding.session.is_some(){for call in self.waiting.drain(..){events.push(Event::Reply{call,outcome:Outcome::Error("destination_changed: The agent conversation changed.".into())});}}
+        for (call,_) in self.untold.drain(..){events.push(Event::Reply{call,outcome:Outcome::Error("destination_changed: The agent conversation changed.".into())});}self.speed=None;
         self.queue=Default::default();self.queue_pending=false;self.queue_error=None;self.value.queue_error=None;self.value.queue.clear();self.binding.session=None;self.value.conversation=None;self.ready=false;self.subscribed=false;self.snapshot=None;self.live=Default::default();
         self.value.busy=false;self.value.activity=None;self.value.goal=None;self.value.usage=None;self.value.compacting=false;
         self.binding.transcript=path.map(Into::into);self.state(thread,now)?;
@@ -669,6 +728,12 @@ impl Connection {
                             for call in self.waiting.drain(..){events.push(Event::Reply{call,outcome:Outcome::Ok(Vec::new())});}
                             return Ok(())
                         }
+                        if let Effect::Direct(call,direct)=effect {
+                            // The turn it steered had just ended: the message starts the next one.
+                            if let Direct::Message{text,attachments,steer:true}=direct{return self.tell(call,Direct::Message{text,attachments,steer:false},now)}
+                            self.refused.push((call,direct));return Ok(())
+                        }
+                        let effect=match effect{Effect::Model(call,model,effort) if !self.owned()=>{self.unset.push((call,model,effort));return Ok(())},effect=>effect};
                         let call=match effect {Effect::Get(call)|Effect::User(call,_)|Effect::Model(call,..)=>Some(call),_=>None};
                         if let Some(call)=call {events.push(Event::Reply{call,outcome:if error.code==Some(-32601){Outcome::Unsupported}else{Outcome::Error(error.message)}});return Ok(())}
                         return Err(io::Error::new(io::ErrorKind::InvalidData,error.message))
@@ -784,10 +849,14 @@ impl Connection {
                     Effect::Limits(call)=>events.push(Event::Reply{call,outcome:Outcome::Ok(messages::api::ChatLimits{windows:super::limits::answered(&value)}.encoded())}),
                     Effect::Get(call)=>{self.state(&value,now)?;events.push(Event::Bound{binding:self.binding.clone(),value:self.value.clone()});events.push(Event::Reply{call,outcome:Outcome::Ok(Vec::new())});}
                     Effect::Model(call,model,effort)=>{
-                        self.value.model=Some(model);self.value.effort=Some(effort);
+                        // The stored thread trails the main conversation's switch, as after its menu. Its next turn has the
+                        // model already, so messages need not wait (`switching`).
+                        if self.owned(){self.value.model=Some(model);self.value.effort=Some(effort);}
+                        else{self.selected(&model,Some(&effort),now.saturating_sub(2000));}
                         events.push(Event::Value{chat:self.binding.chat,value:self.value.clone()});
                         events.push(Event::Reply{call,outcome:Outcome::Ok(messages::api::ChatSent{written:true,uncertain:false,reason:None}.encoded())});
                     }
+                    Effect::Direct(call,_)=>events.push(Event::Reply{call,outcome:Outcome::Ok(messages::api::ChatSent{written:true,uncertain:false,reason:None}.encoded())}),
                     Effect::User(call,sent)=>events.push(Event::Reply{call,outcome:Outcome::Ok(if sent{messages::api::ChatSent{written:true,uncertain:false,reason:None}.encoded()}else{Vec::new()})}),
                     Effect::Catalog(mut models,previous)=>{
                         let result=native::catalog(value.write().as_bytes()).and_then(|page|{
@@ -828,7 +897,7 @@ impl Connection {
                         "thread/name/updated"=>self.value.title=native::title(params),
                         "thread/tokenUsage/updated"=>{if let Some(usage)=native::usage(params){self.value.usage=Some(usage)}},
                         "thread/goal/updated"|"thread/goal/cleared"=>{let goal=params.get("goal").and_then(native::goal);if method=="thread/goal/cleared"||goal.is_some(){self.value.goal=goal;}},
-                        "thread/settings/updated"=>{if let Some(settings)=params.get("threadSettings"){native::settings(settings,&mut self.value)}},
+                        "thread/settings/updated"=>{if let Some(settings)=params.get("threadSettings"){native::settings(settings,&mut self.value);self.speed=settings.get("serviceTier").and_then(Json::text).map(str::to_owned);}},
                         "turn/started"=>{if session.is_some()&&session==self.binding.session.as_deref(){self.value.conversation=self.binding.session.clone();}self.value.busy=true;self.value.activity=params.get("turn").and_then(|v|v.get("id")).and_then(Json::text).map(str::to_owned);},
                         // A turn's end clears what asked for the terminal (an RPC refusal this connection's predecessor ended with too).
                         // Its error is not asked: the rollout's notice says it in the transcript (records.rs, task_complete), as
@@ -854,6 +923,7 @@ impl Connection {
     }
     pub fn step(&mut self,now:u64)->io::Result<Vec<Event>>{
         let mut events=Vec::new();if self.closed{return Ok(events)}
+        if self.catalog.is_some(){for (call,direct) in std::mem::take(&mut self.untold){self.tell(call,direct,now)?;}}
         if self.until.is_some_and(|at|at<=now){return Err(io::ErrorKind::TimedOut.into())}
         if !self.prepare_owned(now)?{return Ok(events)}
         if !self.open()?{return Ok(events)}
@@ -864,9 +934,12 @@ impl Connection {
             if matches!(effect,Effect::Resume|Effect::Read|Effect::Get(_))&&session!=self.binding.session {
                 if let Effect::Get(call)=effect{events.push(Event::Reply{call,outcome:Outcome::Error("destination_changed: The agent conversation changed.".into())});}continue
             }
-            if matches!(effect,Effect::QueueList(..)|Effect::QueueChange(..)){self.queued(effect,session,Err(rpc::Failure{code:None,message:"The native queue did not respond in time.".into()}),now,&mut events)?;continue}
+            if matches!(effect,Effect::QueueList(..)|Effect::QueueChange(..)){let message=if matches!(effect,Effect::QueueList(..)|Effect::QueueChange(_,QueueAction::Steered)){"The native queue did not respond in time."}else{"uncertain: Codex did not answer in time. Check its queue and the conversation before repeating this."};
+                self.queued(effect,session,Err(rpc::Failure{code:None,message:message.into()}),now,&mut events)?;continue}
             match effect{Effect::Limits(call)=>events.push(self.limited(call,Some("The agent did not report its limits in time.".into()))),
-                Effect::Get(call)|Effect::User(call,_)|Effect::Model(call,..)=>events.push(Event::Reply{call,outcome:Outcome::Error("The side agent did not respond in time.".into())}),Effect::Catalog(..)=>{self.catalog=Some(Err("The native model catalog did not respond in time.".into()));self.catalog_pending=false;},_=>return Err(io::ErrorKind::TimedOut.into())}}}
+                Effect::Direct(call,_)=>events.push(unanswered(call)),
+                Effect::Model(call,..)=>events.push(Event::Reply{call,outcome:Outcome::Error(self.unconfirmed().into())}),
+                Effect::Get(call)|Effect::User(call,_)=>events.push(Event::Reply{call,outcome:Outcome::Error("The side agent did not respond in time.".into())}),Effect::Catalog(..)=>{self.catalog=Some(Err("The native model catalog did not respond in time.".into()));self.catalog_pending=false;},_=>return Err(io::ErrorKind::TimedOut.into())}}}
         match self.channel.as_mut().ok_or(io::ErrorKind::NotConnected)?.step()? {
             Some(Io::Written{tag,count,complete})=>{
                 if let Some((call,interaction,mut partial))=self.answers.remove(&tag){
@@ -922,11 +995,13 @@ impl Connection {
             if let Some(call)=side.close.take(){events.push(Event::Reply{call,outcome:Outcome::Ok(Vec::new())});}
         }for (call,_,partial) in std::mem::take(&mut self.answers).into_values(){events.push(Event::Reply{call,outcome:Outcome::Ok(messages::api::ChatSent{written:false,uncertain:partial,reason:Some("The native question reply was not completely written.".into())}.encoded())});}
         self.questions=Default::default();self.value.interactions.clear();
+        for (call,_) in self.untold.drain(..){events.push(Event::Reply{call,outcome:Outcome::Error("not_ready: Codex's App Server ended before the message was sent.".into())});}
         let unavailable=if matches!(self.role,Role::Borrowed){"unavailable: No verified harness is bound to this terminal"}else{"The side agent disconnected."};
         for call in self.waiting.drain(..){events.push(Event::Reply{call,outcome:Outcome::Error(unavailable.into())})}
         for pending in self.rpc.close(){if let Some((_,effect))=self.effects.remove(&pending.call){
             if let Effect::Limits(call)=effect{events.push(self.limited(call,Some(unavailable.into())));continue}
-            let (call,reason)=match effect{Effect::Get(call)=>(call,unavailable),Effect::User(call,_)|Effect::Model(call,..)=>(call,"The side agent disconnected."),Effect::QueueChange(call,QueueAction::Steered)=>(call,"removed: The native queue disconnected before sending could be confirmed."),Effect::QueueChange(call,_)=>(call,"The native queue disconnected."),_=>continue};
+            if let Effect::Direct(call,_)=effect{events.push(unanswered(call));continue}
+            let (call,reason)=match effect{Effect::Get(call)=>(call,unavailable),Effect::Model(call,..)=>(call,self.unconfirmed()),Effect::User(call,_)=>(call,"The side agent disconnected."),Effect::QueueChange(call,QueueAction::Steered)=>(call,"removed: The native queue disconnected before sending could be confirmed."),Effect::QueueChange(call,_)=>(call,"uncertain: Codex disconnected before it answered. Check its queue and the conversation before repeating this."),_=>continue};
             events.push(Event::Reply{call,outcome:Outcome::Error(reason.into())});
         }}events
     }

@@ -256,6 +256,7 @@ final class ScriptedHelper {
             return outcome(Api.Commands.ChatSend.self, reply(call, "chat.send", ["text": p.text])) {
                 Self.sent($0 as? [String: Any] ?? [:])
             }
+        case .chat(.get): return outcome(Api.Commands.ChatGet.self, reply(call, "chat.get")) { _ in () }
         case .chat(.answer):
             return outcome(Api.Commands.ChatAnswer.self, reply(call, "interactions.answer")) {
                 Self.sent($0 as? [String: Any] ?? [:])

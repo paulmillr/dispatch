@@ -678,14 +678,16 @@ extension WatchRequestServerTests {
                 return params
             } }
         }
-        try await TestSupport.openModelMenu(chat, pane: terminal, route: route)
+        // Text in the agent's own prompt needs the user. A menu over it would only make the message wait.
+        try await TestSupport.type("typed in Terminal", pane: terminal, route: route)
         let refused = "Then run the tests"
         guard case .thread = await serve(.send(key, text: refused, steer: false)).result else { return XCTFail("a thread") }
-        try await TestSupport.eventually { sends().count == 2 && !chat.sending }
+        try await TestSupport.eventually { sends().count == 1 && !chat.sending }
         try await TestSupport.eventually { chat.queueRows.count == 1 }
         let row = try XCTUnwrap(chat.queueRows.first)
         XCTAssertEqual(row.text, refused)
-        XCTAssertEqual(row.status, "Not sent: \(chat.agentName) was not ready for input. Send it again or discard it.")
+        let status = try XCTUnwrap(row.status)
+        XCTAssertTrue(status.hasPrefix("Not sent: ") && status.contains("“typed in Terminal”"), status)
         XCTAssertTrue(queued().isEmpty, "nothing sent again by itself")
         XCTAssertNil(chat.failure, "the row says why, once; no composer's \"draft is preserved\"")
         guard case .thread(let listed) = await serve(.thread(key, limit: WatchLimits.threadItems)).result else { return XCTFail("a thread") }
@@ -694,11 +696,11 @@ extension WatchRequestServerTests {
         XCTAssertEqual(listed.queue.first?.canSendNow, true, "the watch offers Send")
         XCTAssertEqual(listed.route, .queue, "what follows waits behind it")
 
-        try await TestSupport.type("\u{1B}", pane: terminal, route: route)
+        try await TestSupport.type("\u{15}", pane: terminal, route: route)
         guard case .thread = await serve(.sendQueuedNow(key, item: row.id)).result else { return XCTFail("a thread") }
         try await TestSupport.eventually { queued().count == 1 }
         XCTAssertEqual(queued().last?.text, refused)
-        XCTAssertEqual(sends().count, 2)
+        XCTAssertEqual(sends().count, 1)
     }
 }
 
@@ -730,20 +732,20 @@ extension WatchRequestServerTests {
                 return params
             } }
         }
-        try await TestSupport.openModelMenu(chat, pane: terminal, route: route)
+        try await TestSupport.type("typed in Terminal", pane: terminal, route: route)
         chat.drafts.edit(text: "typed on the phone")
         chat.send()
-        try await TestSupport.eventually { sends().count == 2 && !chat.sending && chat.failure != nil }
+        try await TestSupport.eventually { sends().count == 1 && !chat.sending && chat.failure != nil }
         XCTAssertEqual(chat.drafts.current.text, "typed on the phone")
         XCTAssertTrue(chat.queueItems.isEmpty)
 
-        try await TestSupport.type("\u{1B}", pane: terminal, route: route)
-        try await TestSupport.eventually { chat.attention == nil && chat.route(steer: false) == .prompt }
+        try await TestSupport.type("\u{15}", pane: terminal, route: route)
+        try await TestSupport.eventually { chat.route(steer: false) == .prompt }
         // Hold only this fixture's real remote helper so Disconnect can lose the send's reply.
         addTeardownBlock { try await TestSupport.ask("fixture-helper", text: "resume") }
         try await TestSupport.ask("fixture-helper", text: "pause")
         guard case .thread = await serve(.send(key, text: "Maybe sent", steer: false)).result else { return XCTFail("a thread") }
-        try await TestSupport.eventually { sends().count == 3 && chat.sending }
+        try await TestSupport.eventually { sends().count == 2 && chat.sending }
         _ = try await AppHelper.call(Api.Commands.SshClose.self, .init(route: route))
         try await TestSupport.ask("fixture-helper", text: "resume")
         try await TestSupport.eventually { !chat.queueItems.isEmpty }

@@ -626,6 +626,13 @@ impl Tmux {
             let Some(source) = self.sources.values_mut().find(|s| s.adapter.key(id).is_some()) else { continue };
             if let Err(why) = source.capture.pane(panes, id, p, true) { source.end(why); }
         }
+        // Asked for now: nothing else may wake the helper once the program has drawn itself.
+        for (&origin, source) in &mut self.sources {
+            if !source.active || source.refused.is_some() || !source.capture.resized() { continue }
+            let mut outgoing = Vec::new();
+            source.capture.start(&mut source.adapter, model, &mut outgoing);
+            if let Err(why) = Self::write(origin, source, outgoing, panes) { source.end(why); }
+        }
         self.defaults()?;
         self.rescan();
         self.finding(model,panes)?;

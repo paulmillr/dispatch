@@ -302,6 +302,21 @@ final class MobileChatSession: Identifiable {
     /// Called with every applied change the conversation list cares about (state, records, approvals).
     @ObservationIgnored var changed: ((MobileChatSession) -> Void)?
 
+    /// As the Mac's `ChatSession`: a message that may have been delivered (its draft came back, or its row waits for the
+    /// user), the last messages sent from here, the tries of rows refused for a reason that passes and of an open that
+    /// failed, and what notices a state that lasts too long.
+    @ObservationIgnored private var unsettled: ChatUnsettled?
+    @ObservationIgnored private var unsettledRows: [UUID: ChatUnsettled] = [:]
+    @ObservationIgnored private var recentlySent: [String] = [] {
+        didSet { if recentlySent.count > 10 { recentlySent.removeFirst(recentlySent.count - 10) } }
+    }
+    @ObservationIgnored private var retries: [UUID: ChatRetry] = [:]
+    @ObservationIgnored private var reopening = ChatRetry.opening
+    @ObservationIgnored private var openedAt: ContinuousClock.Instant?
+    @ObservationIgnored private let watchdog = ChatWatchdog()
+    /// This session in the chat log, for its lifetime.
+    @ObservationIgnored private let logID = UUID()
+
     init(key: ChatConversationKey, hostName: String, presence: (any ChatTerminalPresence)? = nil,
          drafts: ChatDraftRepository = .shared, outbox: ChatOutbox = .shared) {
         self.key = key
@@ -469,6 +484,7 @@ final class MobileChatSession: Identifiable {
         threadsShown = max(0, threadsShown + (shown ? 1 : -1))
         if shown { presentTranscript() }
         markBackground()
+        watch()
     }
 
     /// Tells the helper whether this chat is in the background (no thread shows it: a warm or kept session), so that
@@ -527,12 +543,76 @@ final class MobileChatSession: Identifiable {
     /// contract: "Surface native trust steps"). Never a guess: a Codex chat with nothing to approve says nothing.
     var approvalInTerminal: Bool { agentKey == "codex" && dialog == "approval" }
 
+    private func log(_ event: ChatLogEntry.Event, code: String? = nil, mode: String? = nil, since: ContinuousClock.Instant? = nil,
+                     seconds: Double? = nil, attempt: Int? = nil) {
+        ChatLog.shared.record(event, .init(chat: logID, agent: agentKey ?? "unknown", version: version, remote: true), code: code, mode: mode,
+                              seconds: seconds ?? since.map { $0.duration(to: .now) / .seconds(1) }, attempt: attempt)
+    }
+
+    /// What this chat should leave by itself, as it is now. Cheap: called with every event.
+    private func watch() {
+        guard ChatRecovery.enabled else { return }
+        if watchdog.stalled == nil {
+            watchdog.limits = ChatRecovery.limits
+            watchdog.stalled = { [weak self] stall, seconds, time in self?.recover(from: stall, seconds: seconds, attempt: time) }
+        }
+        let live = route != nil && part != nil
+        watchdog.watch(.opening, live && (phase == .opening || phase == .verified && loadingHistory))
+        watchdog.watch(.acknowledgement, live && phase == .verified && awaitingAck && !sending)
+        watchdog.watch(.working, live && phase == .verified && busy && threadsShown > 0)
+    }
+
+    /// A state lasted too long: the chat opens again, or the helper is asked for its state and the answer decides.
+    /// Nothing is sent to the agent.
+    private func recover(from stall: ChatStall, seconds: Double, attempt: Int) {
+        log(.stuck, mode: stall.rawValue, seconds: seconds, attempt: attempt)
+        guard route != nil else { return }
+        if stall == .opening { return open() }
+        let generation = generation, session = conversation, pending = optimisticPrompt?.id
+        Task {
+            guard let observed = try? await self.linked(generation).refresh(session: session), self.generation == generation,
+                  self.phase == .verified else { return }
+            self.receive(state: observed.state)
+            if stall == .working, !self.busy { self.log(.recovered, mode: stall.rawValue, attempt: attempt) }
+            // Taken, and the agent neither works nor shows it: the thread stops saying it works.
+            if stall == .acknowledgement, self.awaitingAck, !self.sending, !observed.state.busy, !self.waitingForUser,
+               self.optimisticPrompt?.id == pending {
+                self.awaitingAck = false
+                self.submittedAt = nil
+                self.updateWorkingSince()
+                self.log(.recovered, mode: stall.rawValue, attempt: attempt)
+                if pending != nil {
+                    self.failure = "\(self.agentName) has not started on your last message. If it does not appear, check Terminal."
+                }
+                await self.drainQueue()
+            }
+            self.watch()
+            self.changed?(self)
+        }
+    }
+
+    /// An open that failed for a reason that can pass is tried again, less often each time: the chat stayed paused
+    /// until its pane or link changed.
+    private func reopen(after error: any Error) {
+        guard ChatRecovery.enabled, ChatRetry.reopens(code: (error as? HelperFailure)?.code), let delay = reopening.next() else { return }
+        let paused = generation
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, self.generation == paused, self.route != nil, case .paused = self.phase else { return }
+            self.log(.stuck, code: "open_failed", mode: "opening", attempt: self.reopening.attempts)
+            self.open()
+        }
+    }
+
     private func open() {
         guard let route, let terminal, let chat else { return }
         closeObservation()
         let generation = UUID()
         self.generation = generation
         phase = .opening
+        openedAt = .now
+        log(.opening)
+        defer { watch() }
         if latest.isEmpty { loadingHistory = true }
         let part = ChatLink(route: route, pane: UInt16(exactly: terminal), chat: chat)
         self.part = part
@@ -722,6 +802,7 @@ final class MobileChatSession: Identifiable {
     }
 
     private func closeObservation() {
+        watchdog.stop()
         part?.close()
         part = nil
         if retained { presence?.release(key) }
@@ -760,16 +841,26 @@ final class MobileChatSession: Identifiable {
     private func fail(_ error: any Error) {
         loadingHistory = false
         let code = (error as? HelperFailure)?.code
+        log(code == nil && link != .connected ? .linkLost : .openFailed, code: ChatLog.reason(error), since: openedAt)
+        openedAt = nil
         if code == "agent_exited" || code == "expired" {
             busy = false; subagents = []; shells = []; showingShells = false; awaitingAck = false; starting = false; updateWorkingSince()
             suspend(reason: "\(agentName) exited. This transcript is read-only.")
         } else if link == .connected {
             suspend(reason: error.localizedDescription)
+            reopen(after: error)
         } else { suspend(reason: nil) }
     }
 
     private func receive(_ event: HelperChat.Event, generation: UUID) {
         guard self.generation == generation else { return }
+        watchdog.heard(.working)
+        watchdog.heard(.opening)
+        let wasBusy = busy
+        defer {
+            if busy != wasBusy { log(busy ? .busy : .idle) }
+            watch()
+        }
         switch event {
         case .history(let history): receive(history: history)
         case .records(let records):
@@ -779,6 +870,7 @@ final class MobileChatSession: Identifiable {
         case .queue(let items, let error): receive(queue: items); queueError = error?.localizedDescription
         case .interaction(let interaction): receive(interaction: interaction, generation: generation)
         case .exit:
+            log(.exited)
             busy = false; subagents = []; shells = []; showingShells = false; awaitingAck = false; starting = false; updateWorkingSince()
             suspend(reason: "\(agentName) exited. This transcript is read-only.")
         }
@@ -803,6 +895,7 @@ final class MobileChatSession: Identifiable {
     private func apply(page records: [HelperChat.Record], keeping sent: [String: ChatItem] = [:]) {
         let waiting = optimisticPrompt != nil
         latest.apply(records, historical: true, prepare: { [self] item, turn in
+            settle(item)
             guard let known = sent[item.source?.id ?? item.id] else { return reconcile(item, turn: turn) }
             var kept = item
             kept.rowID = known.rowID
@@ -855,6 +948,11 @@ final class MobileChatSession: Identifiable {
         }
         let wasVerified = phase == .verified
         phase = .verified
+        if let opened = openedAt {
+            openedAt = nil
+            reopening = .opening
+            log(.opened, since: opened)
+        }
         launching = nil
         if let error = history.state_error, error.code == "setup" {
             phase = .paused(error.localizedDescription)
@@ -960,6 +1058,7 @@ final class MobileChatSession: Identifiable {
     /// (ChatSession.reconcilePrompt), unless it was there before (an earlier "yes"): the row
     /// keeps its identity and the thumbnails the composer made, nothing moves.
     private func reconcile(_ item: ChatItem, turn: String) -> ChatItem {
+        settle(item)
         guard let pending = optimisticPrompt,
               AgentInput.records(item, prompt: pending.text, attachments: pending.attachments),
               promptBoundary?.precedes(item) != false else { return item }
@@ -968,6 +1067,66 @@ final class MobileChatSession: Identifiable {
         confirmed.attachments = ChatAttachment.merge(item.attachments, keeping: pending.attachments)
         optimisticPrompt = nil
         return confirmed
+    }
+
+    /// The transcript shows a message whose delivery was uncertain (the Mac's `ChatCoordinator.settle`): the draft that
+    /// came back, or the queue row that waited for the user, goes.
+    private func settle(_ item: ChatItem) {
+        if let sent = unsettled, sent.settled(by: item) {
+            unsettled = nil
+            if drafts.current.text == sent.text, ChatAttachment.same(drafts.current.attachments, sent.attachments) { drafts.discard() }
+            failure = nil
+            log(.settled, mode: "prompt")
+        } else if let id = unsettledRows.first(where: { $0.value.settled(by: item) })?.key {
+            unsettledRows[id] = nil
+            guard case .uncertain? = queueItems.first(where: { $0.id == id })?.state else { return }
+            outbox.remove(id)
+            log(.settled, mode: "queue")
+        }
+    }
+
+    private func unsettled(_ text: String, _ attachments: [ChatAttachment]) -> ChatUnsettled? {
+        ChatUnsettled(text: text, attachments: attachments, items: latest.turns.flatMap(\.items), recent: recentlySent)
+    }
+
+    /// Sends the device's queue again after `delay`: a row waits there that was refused for a reason that passes.
+    private func drain(after delay: Double) {
+        let generation = generation
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, self.generation == generation, self.phase == .verified else { return }
+            await self.drainQueue()
+        }
+    }
+
+    /// Where a device row goes after `error`: back to waiting while the reason can pass (true: it goes again), else
+    /// paused, or uncertain with `uncertain`'s words.
+    @discardableResult
+    private func refused(_ id: UUID, _ error: any Error, sent: ChatUnsettled?, mode: String, uncertain words: String) -> Bool {
+        let refusal = ChatInputNotSent.refusal(error)
+        switch refusal.meaning {
+        case .passes:
+            var retry = retries[id] ?? .message
+            let delay = retry.next(ends: !ChatDeliveryPolicy.lastingCodes.contains(refusal.code ?? ""))
+            retries[id] = retry
+            if let delay {
+                outbox.update(id) { $0.state = .waiting }
+                log(.waiting, code: ChatLog.reason(error), mode: mode, attempt: retry.attempts)
+                drain(after: delay)
+                return true
+            }
+            log(.gaveUp, code: refusal.code, mode: mode)
+            outbox.update(id) { $0.state = .paused(explain(error)) }
+        case .uncertain:
+            log(.uncertain, code: ChatLog.reason(error), mode: mode)
+            unsettledRows[id] = sent
+            outbox.update(id) { $0.state = .uncertain(words) }
+        case .needsUser:
+            log(.refused, code: ChatLog.reason(error), mode: mode)
+            outbox.update(id) { $0.state = .paused(explain(error)) }
+        }
+        retries[id] = nil
+        return false
     }
 
     /// Assigns an observed property only a value it does not hold: assigned its own value it still invalidates every
@@ -1278,13 +1437,33 @@ final class MobileChatSession: Identifiable {
             updateWorkingSince()
         }
         let ticket = beginSending()
+        let mode = steer ? "steer" : "prompt", began = ContinuousClock.now, sent = unsettled(text, attachments), typedFor = binding
+        unsettled = nil
+        recentlySent.append(text)
+        log(.send, mode: mode)
         Task {
-            defer { if self.sendTicket == ticket { self.sending = false } }
+            defer { if self.sendTicket == ticket { self.sending = false; self.watch() } }
             do {
                 try await self.deliver(input, generation: generation)
+                self.log(.sent, mode: mode, since: began)
                 self.finish(delivery, success: true)
                 completed?(steer ? .steer : .prompt, nil)
             } catch {
+                let refusal = ChatInputNotSent.refusal(error)
+                if refusal.meaning != .uncertain, let last = self.recentlySent.lastIndex(of: text) { self.recentlySent.remove(at: last) }
+                // Nothing was typed and the reason passes: it waits in the queue, as a message queued there.
+                if refusal.meaning == .passes, self.wait(text, attachments: attachments, session: input.session, for: typedFor, after: refusal.code) {
+                    self.log(.waiting, code: ChatLog.reason(error), mode: mode, since: began)
+                    self.finish(delivery, success: true)
+                    if self.optimisticPrompt?.id == pending.id { self.optimisticPrompt = nil }
+                    if !steer { self.awaitingAck = false; self.submittedAt = nil }
+                    self.updateWorkingSince()
+                    self.changed?(self)
+                    completed?(.queue, nil)
+                    return
+                }
+                self.log(refusal.meaning == .uncertain ? .uncertain : .refused, code: ChatLog.reason(error), mode: mode, since: began)
+                if refusal.meaning == .uncertain, delivery != nil { self.unsettled = sent }
                 // Not retried: the draft comes back and the failure says whether it may have been sent.
                 self.finish(delivery, success: false)
                 if self.optimisticPrompt?.id == pending.id { self.optimisticPrompt = nil }
@@ -1297,6 +1476,18 @@ final class MobileChatSession: Identifiable {
             if self.generation != generation, self.optimisticPrompt?.id == pending.id { self.optimisticPrompt = nil }
             self.changed?(self)
         }
+    }
+
+    /// Puts a refused message in the device queue, to go again shortly; false when it could not be saved.
+    private func wait(_ text: String, attachments: [ChatAttachment], session: String?, for binding: HelperChat.Binding?,
+                      after code: String?) -> Bool {
+        let item = ChatOutboxItem(key: key, conversation: session, text: text, process: .init(binding), attachments: attachments)
+        guard outbox.add(item) else { return false }
+        var retry = ChatRetry.message
+        let delay = retry.next(ends: !ChatDeliveryPolicy.lastingCodes.contains(code ?? "")) ?? 1
+        retries[item.id] = retry
+        drain(after: delay)
+        return true
     }
 
     /// A message without a draft (the watch's) that `chat.send` did not take: kept in the device queue, paused, for the
@@ -1384,7 +1575,9 @@ final class MobileChatSession: Identifiable {
             do {
                 let sent = try await self.linked().stop(session: self.conversation)
                 try sent.confirmed()
+                self.log(.stop)
             } catch {
+                self.log(.stopFailed, code: ChatLog.reason(error))
                 if self.stopToken == token { self.stopping = false; self.stopToken = nil }
                 self.failure = self.explain(error)
                 return
@@ -1503,23 +1696,17 @@ final class MobileChatSession: Identifiable {
         outbox.update(id) { $0.state = .adding }
         inFlight.insert(id)
         defer { inFlight.remove(id) }
+        let sent = unsettled(item.text, item.attachments)
         do {
             let queued = try await linked().queue(item.text, mode: .prompt, command: item.command, attachments: item.attachments.attachmentPaths,
                                                   session: session)
             outbox.update(id) { $0.state = .queued(id: queued.id, revision: queued.revision, helper: token) }
             if !queue.contains(where: { $0.id == queued.id }) { queue.append(queued) }
+            retries[id] = nil
             return true
-        } catch let error as ChatInputNotSent {
-            outbox.update(id) { $0.state = .waiting }
-            failure = error.localizedDescription
-            return false
         } catch {
-            let uncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
-            outbox.update(id) {
-                $0.state = uncertain
-                    ? .uncertain("The host may have taken this message. Check the thread, then send or discard it.")
-                    : .paused(explain(error))
-            }
+            refused(id, error, sent: sent, mode: "queue",
+                    uncertain: "The host may have taken this message. Check the thread, then send or discard it.")
             return false
         }
     }
@@ -1687,17 +1874,12 @@ final class MobileChatSession: Identifiable {
             outbox.remove(id)
             commandResult = outcome.result(agent: agentName)
             drainAgain = true
-        } catch let error as ChatInputNotSent {
-            outbox.update(id) { $0.state = .waiting }
-            failure = error.localizedDescription
         } catch {
-            let uncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
-            outbox.update(id) {
-                $0.state = uncertain
-                    ? .uncertain("The host may have run this command. Check the thread, then send or discard it.")
-                    : .paused(explain(error))
+            // A command that may have run is the user's to judge: the transcript does not show every one.
+            if !refused(id, error, sent: nil, mode: "command",
+                        uncertain: "The host may have run this command. Check the thread, then send or discard it.") {
+                failure = explain(error)
             }
-            failure = explain(error)
         }
     }
 
@@ -1794,6 +1976,7 @@ final class MobileChatSession: Identifiable {
             send = { try await $0.send(item.text, mode: mode, attachments: item.attachments.attachmentPaths, session: session).confirmed() }
         } else { return }
         queueBusy = true
+        let sent = item.flatMap { $0.command ? nil : unsettled($0.text, $0.attachments) }
         if let device { inFlight.insert(device) }
         leaving.insert(row.id)
         let generation = generation
@@ -1809,14 +1992,9 @@ final class MobileChatSession: Identifiable {
                 // Upstream's `method == "queue.start"`: ours starts the helper's row by `start`.
                 if native != nil, let helperID { self.queue.removeAll { $0.id == helperID } }
             } catch {
-                let uncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
-                if let device {
-                    // A started item has left the helper's queue either way; the device keeps it for the user.
-                    self.outbox.update(device) {
-                        $0.state = uncertain ? .uncertain("Delivery could not be confirmed. Check the thread, then send or discard it.")
-                            : .paused(self.explain(error))
-                    }
-                }
+                // A started item has left the helper's queue either way; the device keeps it, to go again or for the user.
+                if let device, self.refused(device, error, sent: sent, mode: "queue",
+                                            uncertain: "Delivery could not be confirmed. Check the thread, then send or discard it.") { return }
                 self.failure = self.explain(error)
             }
         }

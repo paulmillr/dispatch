@@ -126,6 +126,33 @@ pub struct Chat {
     projects: projects::Projects,
 }
 
+/// A command refused before anything of it ran, as the apps read it: an error of the operating system's kind alone gets
+/// a code of its own (they took "would block" for a failure and "not connected" for a message that may have gone).
+#[cfg(feature = "local")]
+pub(crate) fn refusal(error: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    if error.get_ref().is_none() {
+        match error.kind() {
+            K::WouldBlock => return "busy: Another input to this agent is still being typed.".into(),
+            K::NotConnected => return "not_ready: The agent is not connected yet.".into(),
+            K::PermissionDenied => return "permission_denied: This is not allowed for the agent's host.".into(),
+            K::InvalidInput => return "invalid_input: The agent cannot take this input.".into(),
+            _ => {}
+        }
+    }
+    error.to_string()
+}
+#[cfg(all(test, feature = "local"))]
+#[test]
+fn a_refusal_of_a_kind_alone_has_a_code() {
+    use std::io::{Error, ErrorKind};
+    for (kind, code) in [(ErrorKind::WouldBlock, "busy: "), (ErrorKind::NotConnected, "not_ready: "),
+        (ErrorKind::PermissionDenied, "permission_denied: "), (ErrorKind::InvalidInput, "invalid_input: ")] {
+        assert!(refusal(&kind.into()).starts_with(code));
+        assert_eq!(refusal(&Error::new(kind, "own: words")), "own: words", "an error's own words stay");
+    }
+}
+
 /// The largest attachment size a host may state (the apps convert it to a native integer).
 pub(crate) const SIZE: u64 = 1 << 53;
 /// The furthest time from the epoch, either way, a host may state in milliseconds: well inside what the apps convert
@@ -660,7 +687,7 @@ impl Part for Chat {
             _ => match self.backend.borrow_mut().dispatch(self.client,call,&decoded,now) {
                 Ok(true) => return,
                 Ok(false) => return out.error(0,call,"this native harness command is not connected"),
-                Err(error) => return out.error(0,call,error.to_string()),
+                Err(error) => return out.error(0,call,refusal(&error)),
             },
         }
         let watching=self.opened.values().filter_map(|opened|match &opened.key {ChatKey::Chat(key)=>Some(key.chat),_=>None}).collect();

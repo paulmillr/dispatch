@@ -149,10 +149,30 @@ const DRAIN:u64=5000;
 /// agent not reading for a while (`DRAIN` only delays a key, it never fails one). An input still moving never ends by it.
 const STALL:u64=30_000;
 const POLL:u64=10;
+/// How long (ms) a closing helper goes on with a message it has begun to type (`finishing`): its Return follows the paste by
+/// 0.3 s, and one cut off between the two left the text in the agent's prompt, where every later message was refused.
+const FINISH:u64=3000;
+/// How long (ms) an uncertain message must stay in the idle agent's prompt to be taken for unsent (`leftovers`).
+const LEFT:u64=1500;
+/// How long (ms) typing waits for another helper of this host that types into the same agent (`turn`), asked every `AGAIN`.
+/// After it, it goes on as if it had the lock: that helper froze, and what it left in the prompt is seen there.
+const TURN:u64=10_000;
+const AGAIN:u64=40;
+/// This helper's place at an agent: since when it asks for it, when next, and whether it has it. `lock` is None where the
+/// wait ended or the lock could not be asked for.
+pub(super) struct Turn {since:u64,next:u64,held:bool,#[allow(dead_code)] lock:Option<crate::native::typing::Lock>}
+/// The backend a terminal belongs to ("tmux"), or "native".
+fn kind(native:&crate::native::Native,pane:u16)->String {
+    let mut node=Some(pane);
+    for _ in 0..native.model.nodes().len(){let Some(at)=node.and_then(|id|native.model.node(id))else{break};if let mux::Body::Backend(backend)=&at.body{return backend.kind.to_owned()}node=at.parent;}
+    "native".into()
+}
 pub(super) struct Written {call:u64,chat:u32,pane:u16,token:u64,length:usize,control:Option<&'static str>,command:bool,binding:crate::chat::Binding,owner:Option<api::SshProcess>,input:VecDeque<codex::native::menu::Input>,typed:bool,settle:u64,drain:Option<u64>,settled:bool,rpc:bool,result:Option<Result<(),mux::control::Failure>>,pub(super) wait:Option<u64>,
     /// When its terminal last took bytes before or of it (`moved`), and how many were left then (`left`): it ends after `STALL`
     /// with none taken.
-    moved:u64,left:usize}
+    moved:u64,left:usize,
+    /// Whether any of it was typed yet: not while it waits for its `turn`.
+    begun:bool}
 
 /// A command waiting for its chat's walk to end: the client and call that asked it, its request id, the command.
 pub(super) struct Queued {client:u64,call:u64,id:u64,command:api::command::Chat}
@@ -187,6 +207,10 @@ pub(crate) struct Backend {
     hooked:Vec<crate::chat::Binding>,
     catalogs:BTreeMap<(u32,Option<String>),api::ChatCatalog>,
     closing:bool,
+    /// Set as the helper closes: until then it finishes what it is typing (`FINISH`).
+    finish:Option<u64>,
+    /// The uncertain queue heads the agents' prompts hold, by chat, and since when (`leftovers`).
+    leftover:BTreeMap<u32,(String,u64)>,
     /// The session the last /status reported for a chat, by its Codex 0.178 panel, which closes once read: an
     /// unidentified Codex TUI binds from it as it did from the report older versions leave on screen.
     reported:BTreeMap<u32,String>,
@@ -195,6 +219,8 @@ pub(crate) struct Backend {
     source:u64,
     sent:u64,
     pub(super) written:BTreeMap<u64,Written>,
+    /// The agents this helper types into or waits to, by chat (`turn`).
+    turns:BTreeMap<u32,Turn>,
     pub(super) native: Option<std::rc::Rc<std::cell::RefCell<crate::native::Native>>>,
     tape: crate::tape::Tape,
     policy: crate::parts::permission::Grants,
@@ -238,7 +264,7 @@ impl Live {
     fn clear_goal(&mut self){self.value.goal=None;self.cleared=Some(self.goal);}
 }
 impl Backend {
-    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,reported:BTreeMap::new(),guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), agy_limits: None, storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
+    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,finish:None,leftover:BTreeMap::new(),reported:BTreeMap::new(),guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),turns:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), agy_limits: None, storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
 
     pub(crate) fn enabled(&self,harness:&str)->bool {
         !matches!(self.installs.get(harness),Some(Installed::Off|Installed::Disabled))
@@ -639,13 +665,15 @@ impl Backend {
             api::command::Chat::Send(params)=>{
                 if self.codex.as_ref().is_some_and(|codex|codex.owned(params.chat)) {
                     self.codex.as_mut().unwrap().call(id,command,&attachments,now)?;
-                }else if let Some(message)=self.surface(params.chat){return Err(message)}
+                }else if let Some(codex)=&mut self.codex&&codex.tell(id,params.chat,Some((&params.text,&attachments,params.mode)),now)?{}
+                else if let Some(message)=self.surface(params.chat){return Err(message)}
                 else{let input=if params.attachments.is_empty(){codex::native::menu::Input::Submit(params.text.clone(),false)}else{codex::native::menu::Input::Attached(params.text.clone(),attachments.clone())};self.input(id,params.chat,input,None,now)?;}
             }
             api::command::Chat::Stop(params)=>{
                 if self.codex.as_ref().is_some_and(|codex|codex.owned(params.chat)) {
                     self.codex.as_mut().unwrap().call(id,command,&attachments,now)?;
-                }else{self.input(id,params.chat,codex::native::menu::Input::Submit(String::new(),true),None,now)?;}
+                }else if let Some(codex)=&mut self.codex&&codex.tell(id,params.chat,None,now)?{}
+                else{self.input(id,params.chat,codex::native::menu::Input::Submit(String::new(),true),None,now)?;}
             }
             api::command::Chat::Command(params)=>{
                 let native=self.live.get(&params.chat).is_some_and(|live|live.value.key=="codex");
@@ -780,8 +808,43 @@ impl Backend {
             },
             input=>VecDeque::from([input]),
         };
-        let mut pending=Written{call,chat,pane:binding.terminal,token:0,length:0,control,command,binding,owner:None,input,typed:false,settle:0,drain:None,settled:false,rpc:false,result:None,wait:None,moved:now,left:usize::MAX};
+        let mut pending=Written{call,chat,pane:binding.terminal,token:0,length:0,control,command,binding,owner:None,input,typed:false,settle:0,drain:None,settled:false,rpc:false,result:None,wait:None,moved:now,left:usize::MAX,begun:true};
+        if !self.turn(&pending.binding,now){
+            self.sent=self.sent.checked_add(1).ok_or(std::io::ErrorKind::InvalidInput)?;pending.token=self.sent;pending.begun=false;pending.wait=Some(now.saturating_add(AGAIN));
+            self.written.insert(pending.token,pending);return Ok(())
+        }
         self.write(&mut pending,now)?;self.written.insert(pending.token,pending);Ok(())
+    }
+
+    /// Whether this helper may type into the chat's agent now. A tmux agent is every device's: the helpers of its host take
+    /// turns (`native::typing`), each from before it reads the prompt until its Return is written, so that none pastes
+    /// after another's text. A native terminal is this helper's alone. `turns_over` gives it back.
+    fn turn(&mut self,binding:&crate::chat::Binding,now:u64)->bool {
+        let since=match self.turns.get(&binding.chat) {
+            Some(turn) if turn.held=>return true,
+            Some(turn) if now<turn.next=>return false,
+            turn=>turn.map_or(now,|turn|turn.since),
+        };
+        let Some(native)=&self.native else{return true};
+        let native=native.borrow();
+        if kind(&native,binding.terminal)!="tmux"{return true}
+        let mut lock=None;
+        let taken=self.tape.fact("chat/typing","take",crate::value::unsigned(binding.process.pid.into()).encoded(),||{
+            lock=crate::native::typing::take(native.startup.get()?.path.parent().ok_or(std::io::ErrorKind::NotFound)?,binding.process.pid)?;
+            Ok(crate::value::boolean(lock.is_some()).encoded())
+        },|bytes|{let value=crate::value::read(bytes)?;crate::value::view(&value).boolean().ok_or_else(||std::io::ErrorKind::InvalidData.into())});
+        let held=match taken {
+            Ok(taken)=>taken||now>=since.saturating_add(TURN),
+            // Without the lock (a home that has none) it types as if alone.
+            Err(error)=>{if !self.tape.replaying(){crate::hooks::noted(&TYPING,&format!("dispatch-helper: typing is not shared with other devices: {error}"));}true},
+        };
+        self.turns.insert(binding.chat,Turn{since,next:now.saturating_add(AGAIN),held,lock});held
+    }
+    /// Gives back the agents nothing of this helper types into any more. A walk that waits for the user keeps none.
+    fn turns_over(&mut self) {
+        let (controls,written,codex)=(&self.controls,&self.written,&self.codex);
+        self.turns.retain(|chat,_|controls.get(chat).is_some_and(|control|!control.asked)||written.values().any(|pending|pending.chat==*chat)
+            ||codex.as_ref().is_some_and(|codex|codex.walking(*chat)));
     }
 
     fn owner(&self,binding:&crate::chat::Binding,expected:Option<&api::SshProcess>)->std::io::Result<api::SshProcess>{
@@ -795,7 +858,8 @@ impl Backend {
         if expected.is_some_and(|expected|*expected!=owner.process)||agent.process!=binding.process
             ||owner.uid!=uid||agent.uid!=uid||owner.tty==0||agent.tty!=owner.tty||agent.group!=owner.foreground||agent.foreground!=owner.foreground
             ||!crate::process::descendant_with(&binding.process,&owner.process,uid,|pid|observed.sample(pid))? {return Err(io::Error::other("destination_changed: The agent no longer owns this terminal."))}
-        if observed.sample(shell)?!=owner||observed.sample(agent.process.pid)?!=agent{return Err(io::ErrorKind::NotFound.into())}
+        // Either changed between the two samples (a program coming to or leaving the foreground): not known, so not now.
+        if observed.sample(shell)?!=owner||observed.sample(agent.process.pid)?!=agent{return Err(io::Error::new(io::ErrorKind::WouldBlock,"busy: The terminal's program changed while it was checked."))}
         Ok(owner.process)
     }
 
@@ -803,7 +867,7 @@ impl Backend {
         use crate::{parts::permission,value};
         use codex::native::menu::Input;
         use std::io;
-        if self.closing{return Err(io::ErrorKind::BrokenPipe.into())}
+        if self.closing&&!self.finishes(pending.call){return Err(io::ErrorKind::BrokenPipe.into())}
         if !permission::permits(&self.policy,pending.control.unwrap_or(permission::required("chat.send"))){return Err(io::ErrorKind::PermissionDenied.into())}
         let live=self.live.get(&pending.chat).ok_or(io::ErrorKind::NotFound)?;
         if live.retired||self.ending.contains(&pending.chat)||self.permitted(live.binding.terminal)!=Some(true)||live.binding.process!=pending.binding.process||live.binding.terminal!=pending.pane
@@ -826,9 +890,7 @@ impl Backend {
         }
         let owner=self.owner(&pending.binding,pending.owner.as_ref())?;pending.owner=Some(owner);
         let mut native=self.native.as_ref().ok_or(io::ErrorKind::NotConnected)?.borrow_mut();
-        let mut kind="native";let mut node=Some(pending.pane);
-        for _ in 0..native.model.nodes().len(){let Some(at)=node.and_then(|id|native.model.node(id))else{break};if let mux::Body::Backend(backend)=&at.body{kind=&backend.kind;break}node=at.parent;}
-        let kind=kind.to_owned();
+        let kind=kind(&native,pending.pane);
         let pane=native.panes.get_mut(&pending.pane).ok_or(io::ErrorKind::NotFound)?;
         if pane.eof||pane.ended.is_some(){return Err(io::ErrorKind::BrokenPipe.into())}
         let modes=&pane.term.frame().display.modes;let keyboard=term::Keyboard::default();
@@ -920,7 +982,8 @@ impl Backend {
             }
         }
         self.queued.retain(|_,queue|!queue.is_empty());
-        let chats=self.controls.iter().filter_map(|(&chat,control)|call.is_none_or(|call|control.call==call||control.answers.contains(&call)).then_some(chat)).collect::<Vec<_>>();
+        let kept=if call.is_none()&&self.finish.is_some_and(|until|self.now<until){self.finishing()}else{BTreeSet::new()};
+        let chats=self.controls.iter().filter_map(|(&chat,control)|(!kept.contains(&control.call)&&call.is_none_or(|call|control.call==call||control.answers.contains(&call))).then_some(chat)).collect::<Vec<_>>();
         for chat in chats {
             matched=true;let control=self.controls.remove(&chat).unwrap();
             for pending in self.written.values_mut().filter(|pending|pending.call==control.call){pending.input.clear();pending.settle=0;pending.drain=None;pending.wait=None;}
@@ -1156,9 +1219,22 @@ impl Backend {
         events.extend(self.pi.as_mut().map_or(Ok(Vec::new()),|pi|pi.step(now))?);
         self.deliver(events);
         let inputs=self.codex.as_mut().map_or(Vec::new(),|codex|codex.inputs());
-        for input in inputs {if let Err(error)=self.input(input.call,input.chat,input.value,Some(crate::parts::permission::required("chat.send")),now){if let Some(codex)=&mut self.codex{codex.written(input.call,api::ChatSent{written:false,uncertain:false,reason:Some(error.to_string())});}}}
+        for input in inputs {
+            // Typed now, a message would go to the menu that is open.
+            let covered=if self.codex.as_ref().is_some_and(|codex|codex.typing(input.call))&&matches!(input.value,codex::native::menu::Input::Submit(_,false)|codex::native::menu::Input::Attached(..)){self.surface(input.chat)}else{None};
+            if let Some(error)=covered{if let Some(codex)=&mut self.codex{codex.written(input.call,api::ChatSent{written:false,uncertain:false,reason:Some(error.to_string())});}continue}
+            if let Err(error)=self.input(input.call,input.chat,input.value,Some(crate::parts::permission::required("chat.send")),now){if let Some(codex)=&mut self.codex{codex.written(input.call,api::ChatSent{written:false,uncertain:false,reason:Some(error.to_string())});}}}
         let mut events=Vec::new();let mut receipts=Vec::new();
         for (call,mut pending) in std::mem::take(&mut self.written) {
+            if !pending.begun {
+                let gone=self.ending.contains(&pending.chat)||self.live.get(&pending.chat).is_none_or(|live|live.retired);
+                if !self.closing&&!gone&&!self.turn(&pending.binding,now){pending.moved=now;pending.wait=Some(now.saturating_add(AGAIN));self.written.insert(call,pending);continue}
+                let started=if self.closing{Err(std::io::ErrorKind::BrokenPipe.into())}else{self.write(&mut pending,now)};
+                let Err(error)=started else{pending.begun=true;self.written.insert(call,pending);continue};
+                let result=api::ChatSent{written:false,uncertain:false,reason:Some(error.to_string())};
+                if pending.control.is_some(){receipts.push((pending.call,result));}else{events.push(crate::chat::Event::Reply{call:pending.call,outcome:Outcome::Ok(sent(pending.command,result))});}
+                continue
+            }
             let (complete,ended,partial)=self.native.as_ref().map_or((false,true,false),|owner|{
                 let native=owner.borrow();let pane=native.panes.get(&pending.pane);
                 (pane.is_some_and(|p|p.written.get(&self.source).is_some_and(|token|*token>=pending.token)),
@@ -1197,8 +1273,7 @@ impl Backend {
             }else if let Some(owner)=&self.native&&let Some(pane)=owner.borrow_mut().panes.get_mut(&pending.pane){pane.leases=pane.leases.saturating_sub(1)}
             let result=api::ChatSent{written:reason.is_none(),uncertain:reason.is_some()&&(pending.typed||partial),reason};
             if pending.control.is_some(){receipts.push((pending.call,result));}else{
-                let bytes=if pending.command{let mut bytes=Vec::new();api::ChatOutcome::Sent(result).write(&mut bytes);bytes}else{result.encoded()};
-                events.push(crate::chat::Event::Reply{call:pending.call,outcome:Outcome::Ok(bytes)});
+                events.push(crate::chat::Event::Reply{call:pending.call,outcome:Outcome::Ok(sent(pending.command,result))});
             }
         }
         for (call,result) in receipts {if !self.model_written(call,result.clone())&&let Some(codex)=&mut self.codex{codex.written(call,result);}}
@@ -1222,6 +1297,7 @@ impl Backend {
         self.deliver(events);
         // Completion releases the same input owner before a deferred Stop/answer is retried.
         self.release(now);
+        self.turns_over();
         let allowed=!self.closing&&self.active("codex")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
         for chat in self.live.iter().filter_map(|(&chat,live)|(live.value.key=="codex").then_some(chat)).collect::<Vec<_>>() {
             let live=&self.live[&chat];
@@ -1377,7 +1453,38 @@ impl Backend {
     }
 
     pub(super) fn queue_descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.queues.as_ref().map_or(Vec::new(),super::queue::Queues::descriptors)}
-    pub(super) fn queue_deadline(&self,now:u64)->Option<u64>{self.queues.as_ref().and_then(|q|q.deadline(now))}
+    pub(super) fn queue_deadline(&self,now:u64)->Option<u64>{self.queues.as_ref().and_then(|q|q.deadline(now)).into_iter().chain(self.leftover.values().map(|(_,since)|since.saturating_add(LEFT))).min()}
+    /// Queued messages cut off between their paste and their Return (the helper typing them was killed): uncertain in the
+    /// queue, and plainly unsent while the idle agent's prompt holds exactly that text. Seen so for `LEFT`, such a one goes
+    /// on by itself; its next send finds the text there and only submits it. Any other uncertain message is the user's.
+    fn leftovers(&mut self,now:u64)->std::io::Result<()> {
+        // `unknown`: the queue is being read or written, as with every message added: neither held nor not.
+        let (mut found,mut unknown)=(BTreeMap::new(),BTreeSet::new());
+        for (&chat,live) in &self.live {
+            if self.closing||live.retired||live.value.busy||live.value.dialog.is_some()||!matches!(live.value.key.as_str(),"claude"|"agy")||self.controls.contains_key(&chat){continue}
+            let Some(queues)=&self.queues else{continue};
+            if queues.moving(&live.binding){unknown.insert(chat);continue}
+            let Some((id,text))=queues.uncertain(&live.binding)else{continue};
+            let Some(screen)=self.native.as_ref().and_then(|native|sample(&native.borrow(),&live.binding).ok())else{continue};
+            let held=if live.value.key=="claude" {
+                claude::menu::drafted(&claude::menu::Screen{text:screen.text.clone(),cursor:screen.cursor,faint_tail:screen.faint_tail},false,live.value.title.as_deref())
+            }else{agy::screen::composer(&codex::native::menu::Screen{text:screen.text.clone()}).map(|shown|shown.text)};
+            let words=|text:&str|text.split_whitespace().collect::<String>();
+            let typed=if live.value.key=="claude"{fence(text)}else{text.to_owned()};
+            // Claude puts a message it was stopped on back into its prompt: the transcript's newest one with this text was
+            // submitted, whatever the prompt shows.
+            let said=live.merge.records().iter().rev().find(|item|item.record.kind==api::ChatKind::USER).is_some_and(|item|words(&item.record.text)==words(&typed)||words(&item.record.text)==words(text));
+            if !said&&held.is_some_and(|held|!held.is_empty()&&words(&held)==words(&typed)){found.insert(chat,id.to_owned());}
+        }
+        self.leftover.retain(|chat,(id,_)|unknown.contains(chat)||found.get(chat)==Some(id));
+        for (chat,id) in found {
+            let since=self.leftover.entry(chat).or_insert((id.clone(),now)).1;
+            if now>=since.saturating_add(LEFT){
+                self.leftover.remove(&chat);
+                let binding=self.live[&chat].binding.clone();self.queues.as_mut().unwrap().unsent(&binding,id)?;
+            }
+        }Ok(())
+    }
     pub(super) fn queue_release(&mut self,client:u64,now:u64)->std::io::Result<bool>{
         if self.queues.as_ref().is_none_or(|q|q.released(client)){return Ok(true)}
         self.queues_step(now)?;
@@ -1387,6 +1494,7 @@ impl Backend {
     fn queues_step(&mut self,now:u64)->std::io::Result<()> {
         let walking=self.controls.keys().copied().chain(self.written.values().map(|write|write.chat))
             .chain(self.queued.iter().filter_map(|(&chat,commands)|(!commands.is_empty()).then_some(chat))).collect();
+        self.leftovers(now)?;
         if let Some(queues)=&mut self.queues{queues.walking(&walking);queues.retire(|chat|self.live.contains_key(&chat));queues.step(now)?;}self.queue_events(now)
     }
     fn queue_events(&mut self,now:u64)->std::io::Result<()> {
@@ -1461,8 +1569,24 @@ impl Backend {
         Ok(())
     }
 
+    /// The calls whose message is partly typed: a paste written or on its way, its Return still to come. Only these go on
+    /// while the helper closes.
+    fn finishing(&self)->BTreeSet<u64> {
+        let typing=|call:u64|self.written.values().any(|pending|pending.call==call&&pending.begun);
+        self.controls.values().filter(|control|matches!(control.state.menu,Menu::Input(claude::menu::Goal::Send{..}))&&(control.state.typed||typing(control.call))).map(|control|control.call)
+            .chain(self.written.values().filter(|pending|pending.control.is_none()&&pending.begun&&!pending.input.is_empty()).map(|pending|pending.call)).collect()
+    }
+    /// Whether `call` still goes on in a closing helper. A direct input's last write has nothing left to take from
+    /// `finishing`: it goes too.
+    fn finishes(&self,call:u64)->bool {self.finish.is_some_and(|until|self.now<until)&&(self.finishing().contains(&call)||!self.written.values().any(|pending|pending.call==call)&&!self.controls.values().any(|control|control.call==call))}
+
+    /// A message is partly typed and still has time to be finished: its terminal must not go yet.
+    pub(crate) fn typing(&self)->bool {self.finish.is_none_or(|until|self.now<until)&&!self.finishing().is_empty()}
+
     pub(super) fn retire(&mut self)->std::io::Result<()> {
-        self.closing=true;if let Some(queues)=&mut self.queues{queues.close()?;}for pending in self.written.values_mut(){pending.settle=0;pending.drain=None;pending.wait=None;}let cancelled=self.cancel(None);let closed=self.preparation.as_mut().map_or(Ok(()),super::attachments::Preparation::close);let sealed=self.agy_limits.as_mut().map_or(Ok(()),|limits|limits.worker.close());cancelled?;closed?;sealed?;if let Some(history)=&mut self.history{history.close();}if let Some(summaries)=&mut self.summaries{summaries.close();}
+        self.closing=true;self.finish.get_or_insert(self.now.saturating_add(FINISH));
+        let kept=if self.finish.is_some_and(|until|self.now<until){self.finishing()}else{BTreeSet::new()};
+        if let Some(queues)=&mut self.queues{queues.close()?;}for pending in self.written.values_mut().filter(|pending|!kept.contains(&pending.call)){pending.settle=0;pending.drain=None;pending.wait=None;}let cancelled=self.cancel(None);let closed=self.preparation.as_mut().map_or(Ok(()),super::attachments::Preparation::close);let sealed=self.agy_limits.as_mut().map_or(Ok(()),|limits|limits.worker.close());cancelled?;closed?;sealed?;if let Some(history)=&mut self.history{history.close();}if let Some(summaries)=&mut self.summaries{summaries.close();}
         let connections=self.questions.keys().copied().collect();
         self.fallback(&connections)
     }
@@ -2032,11 +2156,12 @@ impl Backend {
                 &&live.binding.process==control.binding.process&&live.binding.terminal==control.binding.terminal{control.binding=live.binding.clone();}
             let pi=matches!(control.state.menu,Menu::Pi{..});let choice=matches!(control.state.menu,Menu::Choice{..});let reading=matches!(control.state.menu,Menu::Reading{..});
             if reading&&let Some(live)=self.live.get(&chat)&&let Menu::Reading{reading,..}=&control.state.menu&&reading.replaces()&&live.binding.process==control.binding.process&&live.binding.terminal==control.binding.terminal{control.binding=live.binding.clone();}
-            let valid=!self.closing&&self.active(if is_agy{"agy"}else if pi{"pi"}else if choice||reading{"codex"}else{"claude"})&&crate::parts::permission::permits(&self.policy,capability)
+            let finishing=self.closing&&self.finishes(control.call)||self.closing&&control.state.typed&&self.finish.is_some_and(|until|now<until)&&matches!(control.state.menu,Menu::Input(claude::menu::Goal::Send{..}));
+            let valid=(!self.closing||finishing)&&self.active(if is_agy{"agy"}else if pi{"pi"}else if choice||reading{"codex"}else{"claude"})&&crate::parts::permission::permits(&self.policy,capability)
                 &&self.live.get(&chat).is_some_and(|live|!live.retired&&live.binding==control.binding)&&(!pi||self.enabled("pi")&&self.pi.as_ref().is_some_and(|pi|pi.owned(chat)));
             let input=matches!(control.state.menu,Menu::Input(_)|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..});
             if input&&!valid&&self.written.values().any(|pending|pending.call==control.call){self.controls.insert(chat,control);continue}
-            let identified=is_agy||pi||choice||reading||self.hooked.iter().any(|binding|binding.process==control.binding.process&&binding.session==control.binding.session&&binding.terminal==control.binding.terminal)
+            let identified=finishing||is_agy||pi||choice||reading||self.hooked.iter().any(|binding|binding.process==control.binding.process&&binding.session==control.binding.session&&binding.terminal==control.binding.terminal)
                 &&self.live.get(&chat).and_then(|live|live.value.activity.as_deref()).is_some_and(|status|status!="unknown");
             if valid&&!identified&&control.steps<64 {
                 if !control.state.identifying {if let Some(claude)=&mut self.claude{claude.refresh()?;}control.state.identifying=true;}
@@ -2044,6 +2169,11 @@ impl Backend {
                 self.controls.insert(chat,control);continue
             }
             if control.state.identifying&&identified {control.state.identifying=false;control.next=now;control.at=now;}
+            // Its turn comes before it reads the prompt: what it decides on stays as it is until it has typed.
+            if valid&&!control.waiting&&!self.turn(&control.binding,now) {
+                control.at=now;control.next=now.saturating_add(AGAIN);
+                self.controls.insert(chat,control);continue
+            }
             let selection=|text:&str|if input||is_agy{vec![text.to_owned()]}else{selected(text)};
             let progress=self.native.as_ref().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|native|control.progress(&native.borrow(),valid,false,now,selection));
             let step=match progress {
@@ -2122,6 +2252,9 @@ mod exit;
 #[cfg(test)]
 #[path = "backend.queue.test.rs"]
 mod queue_tests;
+#[cfg(test)]
+#[path = "backend.turn.test.rs"]
+mod turn_tests;
 
 /// Longest quote of the prompt's text in a `terminal_draft` refusal.
 const DRAFT_QUOTE: usize = 80;
@@ -2134,6 +2267,13 @@ pub(crate) fn terminal_draft(agent: &str, text: &str) -> String {
     format!("terminal_draft: {agent}'s prompt in Terminal already has “{quote}{more}”. Clear it or send it there first.")
 }
 
+/// A typed input's answer: a command's names its kind.
+fn sent(command:bool,result:api::ChatSent)->Vec<u8> {
+    if command{let mut bytes=Vec::new();api::ChatOutcome::Sent(result).write(&mut bytes);bytes}else{result.encoded()}
+}
+
+/// The helpers' typing lock could not be asked for (said once a helper).
+static TYPING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 /// The hook registry's publish failed (said once a helper: `hooks::noted`).
 static PUBLISH:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 /// A transcript summary could not be read (said once a helper).

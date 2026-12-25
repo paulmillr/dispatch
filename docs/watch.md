@@ -253,11 +253,12 @@ notification tap's route, `-DispatchWatchNotify <host>/<node>` posts a local `ag
   all of them on screen change on the same tick. Check list performance by CPU in the simulator
   ([benchmarks](benchmarks.md#cpu-of-iphone-and-watch-views-in-the-simulator)).
 - **Refused after Stop.** Stop (`chat.stop`) leaves the interrupted prompt in Claude Code's input, and the next
-  `chat.send` is refused as "not ready for input" until it is cleared (in Terminal; the helper does not clear it). A
-  message from the watch has no draft on the phone to come back to, so `MobileChatSession.send(text:steer:)` keeps a
-  refused one in the phone's queue, paused ("Not sent: Claude was not ready for input. Send it again or discard it.";
-  one whose connection ended after the request may have been delivered and is kept as uncertain instead). It is never
-  sent again by itself: the queue card's Send or the watch's swipe puts it back in the queue. The watch learns of the
+  `chat.send` is refused, naming that text, until it is cleared (in Terminal; the helper does not clear it). A message
+  from the watch has no draft on the phone to come back to, so `MobileChatSession.send(text:steer:)` keeps a refused one
+  in the phone's queue. Refused for a reason that passes (a menu over the prompt, an agent still starting), it waits there
+  and goes by itself ([architecture](architecture.md), Delivery). One that needs the user is paused ("Not sent: Claude's
+  prompt in Terminal already has “…”. …"), and one whose connection ended after the request is kept as uncertain; neither
+  is sent again by itself: the queue card's Send or the watch's swipe puts it back in the queue. The watch learns of the
   failure from its next page, where the row shows with its reason.
 
 ## Testing

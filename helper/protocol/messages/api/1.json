@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "doc": "The helper API: complete development baseline. Future versions are complete append-only definitions.",
+  "doc": "The helper API: the complete baseline. Later versions are complete append-only definitions.",
   "part": [
     {
       "id": 6,
@@ -2719,6 +2719,13 @@
         {
           "name": "skipped",
           "type": "u64"
+        },
+        {
+          "name": "kinds",
+          "type": "[files_kind]",
+          "doc": "In request path order. Other marks selections skipped by the packer.",
+          "default": [],
+          "because": "Older peers supplied no manifest. Decode it as empty and refuse unverified extraction."
         }
       ]
     },
@@ -2836,6 +2843,11 @@
         {
           "name": "revision",
           "type": "files_revision?"
+        },
+        {
+          "name": "digest",
+          "type": "bytes?",
+          "doc": "Between helpers: SHA-256 over the full 32-byte SHA-256 of each of the file's chunks, in order (the tree's leaves before they are cut to 8 bytes): its content's 256-bit digest. A parent keeps a copy for another session only under it, and checks its copy against it."
         }
       ]
     },
@@ -3018,6 +3030,32 @@
         {
           "name": "replacements",
           "type": "[files_replacement]"
+        },
+        {
+          "name": "entries",
+          "type": "u64",
+          "default": 0,
+          "because": "Older peers supplied no manifest. Decode it as empty and refuse unverified extraction."
+        },
+        {
+          "name": "bytes",
+          "type": "u64",
+          "default": 0,
+          "because": "Older peers supplied no manifest. Decode it as empty and refuse unverified extraction."
+        },
+        {
+          "name": "kinds",
+          "type": "[files_kind]",
+          "doc": "Packed kinds in the same order as names.",
+          "default": [],
+          "because": "Older peers supplied no manifest. Decode it as empty and refuse unverified extraction."
+        },
+        {
+          "name": "strip_executable",
+          "type": "bool",
+          "doc": "Files are written without execute permission, whatever mode the archive gives them. Folders keep theirs.",
+          "default": false,
+          "because": "Older apps asked for nothing and got the archive's modes."
         }
       ]
     },
@@ -3410,7 +3448,12 @@
           "name": "tip",
           "type": "string?",
           "because": "019 Commits filter: another branch's history",
-          "bounds": {"type": {"max": 64, "because": "a commit hash"}},
+          "bounds": {
+            "type": {
+              "max": 64,
+              "because": "a commit hash"
+            }
+          },
           "doc": "The commit the history pages from instead of HEAD (a hash; another branch shown, read-only). Ignored with all."
         }
       ]
@@ -4890,6 +4933,11 @@
           "name": "busy",
           "type": "bool?",
           "doc": "Whether an idle close would need confirmation; none when inspection is unavailable. Display only: close requests check again."
+        },
+        {
+          "name": "chat_process",
+          "type": "chat_process?",
+          "doc": "The verified process bound to chat, independent of the history it publishes. None when not bound or unavailable."
         }
       ]
     },
@@ -8709,6 +8757,50 @@
       "fields": []
     },
     {
+      "name": "stats_history",
+      "kind": "message",
+      "doc": "A host's last 15 minutes, oldest first, a point every 15 s. Empty when nothing recorded yet, or the host lets nothing run on after a login.",
+      "fields": [
+        {
+          "name": "points",
+          "type": "[stats_point]"
+        }
+      ]
+    },
+    {
+      "name": "stats_history_params",
+      "kind": "message",
+      "doc": "stats.history's params: none.",
+      "fields": []
+    },
+    {
+      "name": "stats_point",
+      "kind": "message",
+      "doc": "One moment of a host's history. A number it could not read is absent.",
+      "fields": [
+        {
+          "name": "age",
+          "type": "u32",
+          "doc": "Milliseconds before this answer, time asleep included: the host's clock may differ from the reader's."
+        },
+        {
+          "name": "cpu",
+          "type": "f64?",
+          "doc": "Percent busy since the point before, the host as a whole."
+        },
+        {
+          "name": "memory",
+          "type": "f64?",
+          "doc": "Percent of physical memory used."
+        },
+        {
+          "name": "disk",
+          "type": "f64?",
+          "doc": "Percent used of the filesystem stats.disk states."
+        }
+      ]
+    },
+    {
       "name": "stats_process",
       "kind": "message",
       "doc": "One process. What the app's stats view draws (Dispatch/Views/HostStatsView.swift), nothing more.",
@@ -9305,7 +9397,7 @@
         {
           "name": "name",
           "type": "string",
-          "doc": "five_hour, seven_day, or window_<minutes> for another length."
+          "doc": "five_hour, seven_day, or window_<minutes> for another length; or the agent's own short name for a window of a length it does not state."
         },
         {
           "name": "used",
@@ -9316,6 +9408,11 @@
           "name": "resets_at",
           "type": "i64?",
           "doc": "Unix seconds."
+        },
+        {
+          "name": "group",
+          "type": "string?",
+          "doc": "The models this window counts, as the agent names them (Antigravity: Gemini, Third-party, …); absent where the agent has one set of windows (Claude, Codex)."
         }
       ]
     },
@@ -10127,6 +10224,13 @@
       "doc": "The stats tab opened: a send now, then more often the more recent the last get (under 5 min every 1 s, under 15 min 10 s, under 1 h 1 min, later 5 min; never got counts as long ago: 5 min). An app that wants the fast rate to stay sends it again once a minute. Empty result."
     },
     {
+      "id": 1,
+      "name": "stats.history",
+      "params": "stats_history_params",
+      "result": "stats_history",
+      "doc": "The host's last 15 minutes of CPU, memory and disk, from the recorder its helpers keep running there (dispatch-helper stats-record), also while no app is connected."
+    },
+    {
       "id": 9,
       "name": "system.advance",
       "doc": "A replay's signal to the helper replaying a recorded case, never recorded: the waiting test's check failed on the settled state. A second one with nothing given since frees what the check may have seen (the inputs its recorded step read while that check ran): one, then as many as freed so far.",
@@ -10253,7 +10357,7 @@
     {
       "id": 26,
       "name": "chat.limits",
-      "doc": "The usage windows the chat's agent reports (Claude: its status line's run; Codex: account/rateLimits/read); other agents unsupported. Grant agent.inspect.",
+      "doc": "The usage windows the chat's agent reports (Claude: its status line's run; Codex: account/rateLimits/read; Antigravity: agy usage --json); other agents unsupported. Grant agent.inspect.",
       "params": "chat_limits_params",
       "result": "chat_limits"
     },

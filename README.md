@@ -1,56 +1,36 @@
 # Dispatch
 
-    brew install --cask paulmillr/tap/dispatch
+Minimal & open-source Mac + iOS terminal with native tmux tabs and chat for coding agents.
 
-> A terminal app for macs, which supercharges your existing workflows.
+- 💬 Chat: for Codex, Claude, Pi & Antigravity: TUI transforms into GUI. Also via SSH!
+- 📁 Files: browse, preview and drag files to and from any host, with git commits and diffs
+- 🪟 Native tmux: sessions & windows are spaces and tabs, with real scrolling, search and copy
+- 🌐 SSH: spaces grouped by host, live stats, auto-reconnect and an optional mosh-like UDP transport
+- 🪶 Fast: GPU-accelerated 0-dependency Swift port of libghostty
+- 🔋 Efficient: 1% of CPU core for 20 terminals and five Claude agents idle
+- 🔍 Verifiable: reproducible builds, so you can [check a release](docs/releasing.md#checking-a-release) against its source
+- 🎨 Liquid Glass design, classic themes and a theme creator
 
-- 💬 Using agents? It transforms CLI/TUI into real chat with notifications.
-- 🪟 Using tmux? It maps its windows onto native app’s tabs and spaces.
-- 🗂️ Using ssh? It groups spaces per-host.
-- 🎨 Minimal Liquid Glass design & classic themes.
-- 🪶 Zero-dependency Swift port of libghostty. GPU-accelerated.
+> `brew install --cask paulmillr/tap/dispatch`
 
 ![](https://github.com/user-attachments/assets/270c821d-6db7-4cd1-8370-e6583ba41edf)
 
-## Why Dispatch
+## Under the hood
 
-To manage fleet of machines, **persistent** agents on them, with first-class UI and everything you may want from a modern terminal.
+- **Every agent works the same way.** Codex, Claude, Pi and Antigravity share one chat. Queue a message or steer the agent mid-turn, approve commands from a card, answer its questions in a form, or ask something on the side without derailing it. Attach files, switch model and effort, and read changes as proper diffs. Drafts are kept per tab.
+- **You always know which machine you're on.** Each SSH host gets its own color and live stats. If the connection drops, Dispatch reconnects on its own.
+- **You can talk to it.** Dictate prompts, move around by voice, or have replies read aloud. Choose from three speech engines (Apple, Whisper, Parakeet). They all run on your Mac, so your voice never leaves it.
+- **It's still a terminal.** There's one window to keep track of. The tmux ⌃B keys work, and native spaces can use them too. It comes with coding fonts, classic themes and an editor for making your own in OKLCH and P3 color. Kitty graphics are there, but off until you want them.
+- **A small Rust helper does the heavy lifting.** It runs on your Mac and, if you allow it, on your SSH hosts: Linux (x86-64 and ARM64) or Apple Silicon Macs. It talks over your normal SSH connection and only opens a UDP port if you turn UDP on. Say no, and plain SSH still works.
+- **You don't have to trust our builds.** They're reproducible, so you can build a release yourself and compare.
 
-Terminal multiplexers (tmux) allow running processes even when you're logged in from this session (local or remote).
-They're the answer to persistence.
+## Comparison with alternatives
 
-1. Using tmux natively means using TUI (terminal-drawn scrollbar and UI). It's simulation of a proper window, so
-it's quite bad. There is no native scrolling (with history & search). No native copy-paste. Even tab clicks are simulated.
-2. Using t3code / orca means not using terminal multiplexers, or having degraded non-native terminal experience.
-3. Using rex / tern means using proprietary (not open-source) tool which you don't control.
-
-**Dispatch has a lot of features, but it stays simple**.
-
-See [Checking access](docs/security.md#checking-access) for restricted SSH profiles and the safety overview, [Offline Mac agent runs](docs/security.md#offline-mac-agent-runs) for read-only local jobs, and [Decision history](docs/security.md#decision-history) for independent verification.
-
-## Main features
-
-- **tmux** sessions / windows displayed as native spaces / tabs
-- **Chat mode:** transform CLI into UI. Including SSH agents! Consistent experience across Codex/Claude/Pi/Antigravity. Queue and steer, approvals (permission cards), agent questions as forms, side questions, attachments, a model and effort picker, goals, drafts kept per tab, tool cards with diffs.
-- **Files mode:** a file browser with previews, uploads/downloads by drag and drop, and a git Commits view with a graph, whose first row shows the uncommitted changes like a commit
-- **Dictation and voice:** three **always-local** engines (Apple, Whisper, Parakeet), "Navigate by voice" with wake words, and "Read replies aloud"
-- **Per-host stats for SSH:** color-coded remote hosts, auto-reconnect with an overlay, and a slow-connection mode
-- Zero-dependency Swift port of libghostty. libghostty is great and fast engine, but on the Mac it requires 23 dependencies (14 C/C++, 9 Zig, plus the Zig compiler), and 10 more if we count non-Mac code. Our version has no third-party code dependencies.
-
-### Secondary features
-
-- tmux-style ⌃B prefix keys in tmux spaces; native spaces can have them too (Settings › Keyboard)
-- Single window to rule everything, for simplicity
-- Classic themes & OKLCH+P3 theme creator
-- Bundled coding fonts
-- Disabled-by-default Kitty graphics protocol
-
-### Architecture & security
-
-- Dispatch targets Apple Silicon Macs on macOS 14+; we'll consider other architectures later
-- Our Rust helper does all the heavy lifting. It runs on macOS (Apple silicon), Linux x86-64 + ARM64. It's uploaded to SSH hosts with your
-  permission. Many features still work without it. By default it uses the SSH stream. Enabling UDP transport opens a UDP port on that host.
-- Reproducible builds
+- t3code (etc) isn't terminal-first; it's chat-first. We provide more priority to terminals
+- Rex is proprietary and has no Chat Mode or Files Mode, so chats look and feel ugly
+- Tern is bloated (look at their settings) and sends a lot of data away to their servers
+- iTerm2 is old, too bloated (look at their settings), with outdated design, and slow
+- Ghostty/Apple Terminal have no productivity-focused features
 
 ## Building
 

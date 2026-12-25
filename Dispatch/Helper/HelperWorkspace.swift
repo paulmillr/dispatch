@@ -99,6 +99,10 @@
     @ObservationIgnored private(set) var trees: [Route: Tree] = [:]
     /// Backends whose client a pane started (mux_pane.client): opened as spaces, the first one shown selects it.
     @ObservationIgnored private var activating: Set<Route> = []
+    /// Routes whose first tree waits while another connection that shows the same sessions is asked whether it lives
+    /// (`yields`), and the sessions (by server key) left to that connection, once settled: no space here.
+    @ObservationIgnored private var yielding: Set<Route> = []
+    @ObservationIgnored private var yielded: [Route: Set<String>] = [:]
     /// Each pane running a backend's client, as the trees told it.
     @ObservationIgnored private var clients: [UInt64: UInt64] = [:]
     /// Hidden tabs still own their physical carrier. Only its source epoch and backend may retire it.
@@ -189,6 +193,8 @@
     @ObservationIgnored private var pendingSpaces: Set<UUID> = []
     @ObservationIgnored private var confirming: Set<UUID> = []
     @ObservationIgnored private var placing: [UUID: Task<Void, Never>] = [:]
+    /// Spaces a host move (not the user's) is still making for its window -> the space node the window leaves.
+    @ObservationIgnored private var hostMoves: [UUID: UInt64] = [:]
     /// A move this app shows is still unanswered, or its refusal not yet undone.
     var moving: Bool { moves > 0 || !placing.isEmpty }
     @ObservationIgnored private var relocating: [UInt64: Task<Void, Never>] = [:]
@@ -784,16 +790,99 @@
         guard trees[route]?.tree != value else { return }
         trees[route] = tree
         if let session = value.sessions.first { rooted(route, .success(UInt64(session.id))) }
-        do {
-          if creating[route, default: 0] == 0 { try apply(tree, route: route) }
-        } catch { fail(error) }
-        told(tree)
-        inherit(tree.backend)
-        if activating.contains(route), let space = owned.first(where: { $0.backend == tree.backend }) {
-          activating.remove(route)
-          workspace?.selectSpace(space.id)
-        }
+        if yields(tree, route: route) { return }
+        take(tree, route: route)
       }
+    }
+
+    private func take(_ tree: Tree, route: Route) {
+      do {
+        if creating[route, default: 0] == 0 { try apply(tree, route: route) }
+      } catch { fail(error) }
+      told(tree)
+      inherit(tree.backend)
+      if activating.contains(route), let space = owned.first(where: { $0.backend == tree.backend }) {
+        activating.remove(route)
+        workspace?.selectSpace(space.id)
+      }
+    }
+
+    /// The space here that shows the session `target` of `route`'s server, while its control client runs.
+    private func shown(_ target: String, on route: Route) -> UUID? {
+      guard !stopped, epoch == AppHelper.objects.epoch, let tree = trees[route], !lost.contains(tree.backend), restoring[route] == nil,
+        let session = tree.tree.sessions.first(where: { $0.target == target && !$0.detached }),
+        !closing.contains(UInt64(session.id)) else { return nil }
+      return owned.first { $0.backend == tree.backend && $0.node == UInt64(session.id) }?.id
+    }
+
+    /// The first tree of a client typed in a pane (`activating`) can name sessions another connection to this host shows
+    /// already (ssh and `tmux -CC attach` typed again in another tab): they stay that connection's, one space each. True
+    /// while that is being settled: the tree waits.
+    private func yields(_ tree: Tree, route: Route) -> Bool {
+      if yielding.contains(route) { return true }
+      // A key that is only this helper's id names no server another helper could know.
+      guard activating.contains(route), yielded[route] == nil, restoring[route] == nil, UInt16(route.key) == nil, let workspace else { return false }
+      let targets = tree.tree.sessions.filter { !$0.detached }.compactMap(\.target)
+      let others = workspace.helpers.values.filter { other in
+        other !== self && other.host == host && targets.contains { other.shown($0, on: route) != nil }
+      }
+      guard !others.isEmpty else { return false }
+      yielding.insert(route)
+      operations += 1
+      own(Task {
+        defer { operations -= 1; yielding.remove(route) }
+        // A link that died is noticed only minutes later, and is why one logs in again: only a connection that answers
+        // keeps its spaces.
+        var living: [HelperWorkspace] = []
+        for other in others where await other.answers(route) { living.append(other) }
+        guard !stopped, !Task.isCancelled, let tree = trees[route] else { return }
+        settle(tree, route: route, with: living)
+      })
+      return true
+    }
+
+    /// Whether this connection's server answers now: one read through its control client.
+    private func answers(_ route: Route) async -> Bool {
+      guard !stopped, let tree = trees[route], let session = tree.tree.sessions.first(where: { !$0.detached }) else { return false }
+      let link = self.route, epoch = self.epoch
+      let limit = endpoint.connection.map { SSHLinkTimeout.reply(for: $0) } ?? .seconds(3)
+      do {
+        _ = try await SSHTimeout.run(limit, "tmux") {
+          try await Mux.send(Api.Commands.MuxPrefix.self, .init(node: session.id), route: link, epoch: epoch)
+        }
+        return true
+      } catch { return false }
+    }
+
+    /// Leaves the sessions `others` show to them. With nothing else to show here, the space that was there is selected,
+    /// the client just typed detaches and its hidden login closes.
+    private func settle(_ tree: Tree, route: Route, with others: [HelperWorkspace]) {
+      yielding.remove(route)
+      let sessions = tree.tree.sessions.filter { !$0.detached }
+      var kept: [UInt64: UUID] = [:], targets: Set<String> = []
+      for session in sessions {
+        guard let target = session.target, let space = others.lazy.compactMap({ $0.shown(target, on: route) }).first else { continue }
+        kept[UInt64(session.id)] = space
+        targets.insert(target)
+      }
+      guard let first = sessions.first, kept.count == sessions.count else {
+        yielded[route] = targets
+        return take(tree, route: route)
+      }
+      let focused = tree.focus.flatMap { focus in kept.first { tree.under(focus, $0.key) }?.value }
+        ?? sessions.lazy.compactMap { kept[UInt64($0.id)] }.first
+      activating.remove(route)
+      let launchers = sources(tree.backend)
+      // Nothing of this backend is shown: its later trees (the ended client's) are not heard. Typed again, it opens anew.
+      subscribing.removeValue(forKey: route)?.task.cancel()
+      if let object = observations.removeValue(forKey: route) { Mux.close(object, route: self.route) }
+      trees.removeValue(forKey: route)
+      perform { link in
+        defer { for tab in launchers { self.release(carrier: tab) } }
+        // As typed at tmux: the client leaves and its terminal is a shell again.
+        try await Mux.send(Api.Commands.MuxCommand.self, .init(node: first.id, text: "detach-client"), route: link, epoch: self.epoch)
+      }
+      if let focused { workspace?.selectSpace(focused) }
     }
 
     /// What a tree's panes say beyond the layout: each pane's SSH (a typed login's route makes its tab that host's, an
@@ -841,6 +930,7 @@
       let detached = Set(detachedRoutes.filter { $0.route == started }.flatMap { $0.presentation.map(\.id) }
         + detachedWindows.filter { $0.route == started }.map(\.id))
       if !detached.isEmpty { restore(detached); return }
+      yielded[started] = nil
       activating.insert(started)
       open(started)
     }
@@ -1674,9 +1764,11 @@
         complete = true
       }
       placing[moved.id] = task
+      if optional { hostMoves[moved.id] = from }
       own(Task {
         await task.value
         self.placing.removeValue(forKey: moved.id)
+        self.hostMoves.removeValue(forKey: moved.id)
         self.confirming.remove(moved.id)
         if !self.stopped, !complete {
           for terminal in terminals where self.adoptedSpaces[terminal] == moved.id {
@@ -2008,6 +2100,18 @@
             }
           } else if !self.stopped, !Task.isCancelled { self.reveal(node) }
         }
+      }
+      // A window a host move is taking out of the space that closes goes with it, whichever the server did first: moved
+      // first, it landed in a space of its own that this close did not reach. One the user moved out stays.
+      for (moved, from) in hostMoves where from == node {
+        guard let move = placing[moved] else { continue }
+        own(Task {
+          await move.value
+          await task.value
+          guard !stopped, confirmed, let landed = owned.first(where: { $0.id == moved })?.node,
+            trees.values.contains(where: { $0.nodes[landed] != nil }) else { return }
+          close(landed, policy: policy)
+        })
       }
       if policy == .detach {
         let dismissal = Task {
@@ -2482,6 +2586,8 @@
       let priorContainers = Dictionary(previous.flatMap(\.containers).map { ($0.id, $0) }) { first, _ in first }
       for session in tree.tree.sessions where !session.detached {
         let root = UInt64(session.id), rootKey = session.target ?? "#\(session.id)"
+        // Another connection's space shows it (`yields`).
+        if yielded[route]?.contains(rootKey) == true { continue }
         // A space shown while its creation was pending keeps its id: selection and drafts stay with it.
         if let created = panes.first(where: {
           adoptedSpaces[UInt64($0.id)].map { !confirming.contains($0) } == true

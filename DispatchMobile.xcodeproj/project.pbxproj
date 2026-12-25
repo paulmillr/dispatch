@@ -159,6 +159,7 @@
 		3DAF653C1F4573410BF29417 /* Contents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C03A23DECB3A16403D02680 /* Contents.swift */; };
 		3E0B3CFF04056D212E10CF9E /* TermAppleMobile.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2279E6BA00E5E90279BABDB8 /* TermAppleMobile.framework */; };
 		3E525DA5DB9D89A26678B731 /* MobileChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = D821162BD913812AD1B4C51F /* MobileChatMarkdown.swift */; };
+		3EBB089C5044589B9865D41E /* ChatReliability.swift in Sources */ = {isa = PBXBuildFile; fileRef = F48EBD99F1319FE93E6D907C /* ChatReliability.swift */; };
 		3ED8075F59043ECB31996D61 /* Stream.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A7905CCCBD3F1EE21E895A /* Stream.swift */; };
 		3EEC629A6A3AED662C78366D /* FilesListingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75969A73AB1A86FDF3D7E311 /* FilesListingTests.swift */; };
 		3F2E3520DA927B57AEAF035A /* MobileKeyboardReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB604B32CF5EA3CF86F80494 /* MobileKeyboardReader.swift */; };
@@ -1172,6 +1173,7 @@
 		F25837327DE62226327C46E9 /* swift */ = {isa = PBXFileReference; lastKnownFileType = folder; name = swift; path = helper/protocol/swift; sourceTree = SOURCE_ROOT; };
 		F28DC8E77B105AC214CF2A06 /* HelperInputQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperInputQueue.swift; sourceTree = "<group>"; };
 		F458A029BB78654A3430678E /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModels.swift; sourceTree = "<group>"; };
+		F48EBD99F1319FE93E6D907C /* ChatReliability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatReliability.swift; sourceTree = "<group>"; };
 		F4A774840AB08E702A462A7E /* ResilienceLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResilienceLiveTests.swift; sourceTree = "<group>"; };
 		F5228911B190BDA9826FA2EB /* ChatConversationsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatConversationsTests.swift; sourceTree = "<group>"; };
 		F5BFBFE9B8935AB18CDC2644 /* codex-observed-0.153.2.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "codex-observed-0.153.2.json"; sourceTree = "<group>"; };
@@ -1513,6 +1515,7 @@
 				F458A029BB78654A3430678E /* ChatModels.swift */,
 				6B8AC2FF1CEEA332F551BF7F /* ChatOperations.swift */,
 				20D6EBC7D6A77133C245F9B0 /* ChatPatch.swift */,
+				F48EBD99F1319FE93E6D907C /* ChatReliability.swift */,
 				9B1D75588BAE32A025E0FD29 /* ChatSideConversation.swift */,
 				6FAD6A0613D68830ABEAF779 /* ChatSideQuestion.swift */,
 				56372DD4FAA207E1AA18C7EF /* ChatTranscript.swift */,
@@ -2552,10 +2555,6 @@
 				"$(SRCROOT)/Dispatch/Resources/Fonts/CommitMono-700-Italic.otf",
 				"$(SRCROOT)/Dispatch/Resources/Fonts/GeistMono-Variable.ttf",
 				"$(SRCROOT)/Dispatch/Resources/Fonts/GeistMono-Italic-Variable.ttf",
-				"$(SRCROOT)/Dispatch/Resources/Fonts/Hack-Regular.ttf",
-				"$(SRCROOT)/Dispatch/Resources/Fonts/Hack-Bold.ttf",
-				"$(SRCROOT)/Dispatch/Resources/Fonts/Hack-Italic.ttf",
-				"$(SRCROOT)/Dispatch/Resources/Fonts/Hack-BoldItalic.ttf",
 				"$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-Regular.otf",
 				"$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-Bold.otf",
 				"$(SRCROOT)/Dispatch/Resources/Fonts/Hasklig-It.otf",
@@ -2613,10 +2612,6 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/CommitMono-700-Italic.otf",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/GeistMono-Variable.ttf",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/GeistMono-Italic-Variable.ttf",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-Regular.ttf",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-Bold.ttf",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-Italic.ttf",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hack-BoldItalic.ttf",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-Regular.otf",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-Bold.otf",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TermFonts/Hasklig-It.otf",
@@ -2647,7 +2642,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\ndestination=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/TermFonts\"\nmkdir -p \"$destination\"\ncp \"$SRCROOT\"/Vendor/Term/Sources/TermApple/Resources/*.ttf \"$SRCROOT\"/Vendor/Term/Sources/TermApple/Resources/*.txt \"$destination/\"\n# Every terminal font the Mac's Settings offers (TerminalFont.all), and chat's Latin Modern Roman (ChatFontChoice).\nfor font in SourceCodePro-Regular.ttf SourceCodePro-Bold.ttf SourceCodePro-Italic.ttf SourceCodePro-BoldItalic.ttf FiraCode-Regular.ttf FiraCode-Bold.ttf 0xProto-Regular.otf 0xProto-Bold.otf 0xProto-Italic.otf DepartureMono-Regular.otf lmroman10-regular.otf lmroman10-italic.otf lmroman10-bold.otf lmroman10-bolditalic.otf CascadiaCode-Variable.ttf CascadiaCode-Italic-Variable.ttf CommitMono-400-Regular.otf CommitMono-400-Italic.otf CommitMono-700-Regular.otf CommitMono-700-Italic.otf GeistMono-Variable.ttf GeistMono-Italic-Variable.ttf Hack-Regular.ttf Hack-Bold.ttf Hack-Italic.ttf Hack-BoldItalic.ttf Hasklig-Regular.otf Hasklig-Bold.otf Hasklig-It.otf Hasklig-BoldIt.otf IBMPlexMono-Regular.ttf IBMPlexMono-Bold.ttf IBMPlexMono-Italic.ttf IBMPlexMono-BoldItalic.ttf Inconsolata-Variable.ttf IntelOneMono-Regular.ttf IntelOneMono-Bold.ttf IntelOneMono-Italic.ttf IntelOneMono-BoldItalic.ttf IoskeleyMonoTerm-Regular.ttf IoskeleyMonoTerm-Bold.ttf IoskeleyMonoTerm-Italic.ttf IoskeleyMonoTerm-BoldItalic.ttf lmmono10-regular.otf lmmono10-italic.otf MapleMono-Variable.ttf MapleMono-Italic-Variable.ttf RecMonoCasual-Regular.ttf RecMonoCasual-Bold.ttf RecMonoCasual-Italic.ttf RecMonoCasual-BoldItalic.ttf VictorMono-Variable.ttf VictorMono-Italic-Variable.ttf; do cp \"$SRCROOT/Dispatch/Resources/Fonts/$font\" \"$destination/\"; done\n";
+			shellScript = "set -euo pipefail\ndestination=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/TermFonts\"\nmkdir -p \"$destination\"\ncp \"$SRCROOT\"/Vendor/Term/Sources/TermApple/Resources/*.ttf \"$SRCROOT\"/Vendor/Term/Sources/TermApple/Resources/*.txt \"$destination/\"\n# Every terminal font the Mac's Settings offers (TerminalFont.all), and chat's Latin Modern Roman (ChatFontChoice).\nfor font in SourceCodePro-Regular.ttf SourceCodePro-Bold.ttf SourceCodePro-Italic.ttf SourceCodePro-BoldItalic.ttf FiraCode-Regular.ttf FiraCode-Bold.ttf 0xProto-Regular.otf 0xProto-Bold.otf 0xProto-Italic.otf DepartureMono-Regular.otf lmroman10-regular.otf lmroman10-italic.otf lmroman10-bold.otf lmroman10-bolditalic.otf CascadiaCode-Variable.ttf CascadiaCode-Italic-Variable.ttf CommitMono-400-Regular.otf CommitMono-400-Italic.otf CommitMono-700-Regular.otf CommitMono-700-Italic.otf GeistMono-Variable.ttf GeistMono-Italic-Variable.ttf Hasklig-Regular.otf Hasklig-Bold.otf Hasklig-It.otf Hasklig-BoldIt.otf IBMPlexMono-Regular.ttf IBMPlexMono-Bold.ttf IBMPlexMono-Italic.ttf IBMPlexMono-BoldItalic.ttf Inconsolata-Variable.ttf IntelOneMono-Regular.ttf IntelOneMono-Bold.ttf IntelOneMono-Italic.ttf IntelOneMono-BoldItalic.ttf IoskeleyMonoTerm-Regular.ttf IoskeleyMonoTerm-Bold.ttf IoskeleyMonoTerm-Italic.ttf IoskeleyMonoTerm-BoldItalic.ttf lmmono10-regular.otf lmmono10-italic.otf MapleMono-Variable.ttf MapleMono-Italic-Variable.ttf RecMonoCasual-Regular.ttf RecMonoCasual-Bold.ttf RecMonoCasual-Italic.ttf RecMonoCasual-BoldItalic.ttf VictorMono-Variable.ttf VictorMono-Italic-Variable.ttf; do cp \"$SRCROOT/Dispatch/Resources/Fonts/$font\" \"$destination/\"; done\n";
 		};
 		E1F5B7C146E79DD4DDFA38AE /* Build portable SSH helpers */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2734,6 +2729,7 @@
 				9FEDFB082AE8859784AE00B5 /* ChatPalette.swift in Sources */,
 				58D19A39C948A0AF2C0E0F4A /* ChatPatch.swift in Sources */,
 				8EE5637B6B05048EEB9368F8 /* ChatQueueCard.swift in Sources */,
+				3EBB089C5044589B9865D41E /* ChatReliability.swift in Sources */,
 				A656EE7140EB96237436CE2F /* ChatReplyQuote.swift in Sources */,
 				90B25B9788D829588074D0DB /* ChatSearch.swift in Sources */,
 				B556BED0B05DB776E415C156 /* ChatSideConversation.swift in Sources */,

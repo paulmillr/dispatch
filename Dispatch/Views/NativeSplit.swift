@@ -100,6 +100,8 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     var onSidebarResize: ((CGFloat) -> Void)?
     private var controlledFraction: CGFloat?
     private var draggingDivider = false
+    /// A fraction the server gave during a drag: a cancelled drag goes to it, not back to where the drag began.
+    private var givenWhileDragging: CGFloat?
     var firstMinimumSize = PaneLayout.minimumPaneSize
     var secondMinimumSize = PaneLayout.minimumPaneSize
     var fractionChanged: ((Double) -> Void)?
@@ -181,7 +183,9 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     }
 
     func applyControlledFraction(_ fraction: CGFloat?) {
-        guard !draggingDivider, let fraction, fraction != controlledFraction else { return }
+        guard let fraction else { return }
+        if draggingDivider { givenWhileDragging = fraction; return }
+        guard fraction != controlledFraction else { return }
         controlledFraction = fraction
         initialFraction = fraction
         share = fraction
@@ -203,6 +207,7 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
             if length > 0, (origin - boundary) * direction >= 0,
                 (origin - boundary) * direction <= dividerThickness {
                 draggingDivider = true
+                givenWhileDragging = nil
                 defer { draggingDivider = false }
                 if event.clickCount == 2 {
                     setPosition(clamped(length / 2, length: length), ofDividerAt: 0)
@@ -215,6 +220,8 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
                     if next.type == .keyDown {
                         if next.keyCode == 53 {
                             setPosition(start, ofDividerAt: 0)
+                            draggingDivider = false
+                            applyControlledFraction(givenWhileDragging)
                             return
                         }
                         continue

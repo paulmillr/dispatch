@@ -206,6 +206,52 @@ final class ChatQueueTests: RecordedCase {
         XCTAssertNil(session.queuePaused)
     }
 
+    /// A message sent while the connection is gone left nothing with the agent: it waits in the queue, where the
+    /// reconnected chat sends it, instead of coming back as an error.
+    func testAMessageThatNeverLeftWaitsInTheQueue() async throws {
+        let (chat, session) = try queuedFixture()
+        session.queuedMessages = []; session.busy = false
+        session.binding = .init(session: "original", transcript: nil, pid: 42, start: [1, 0], executable: "/bin/agent")
+        session.draft = "hello"
+        chat.sendFromComposer(session)
+        try await TestSupport.eventually { session.submissionID == nil }
+        XCTAssertEqual(session.queuedMessages.map(\.text), ["hello"])
+        XCTAssertNil(session.queuedMessages.first?.pause)
+        XCTAssertEqual(session.draft, "")
+        XCTAssertNil(session.submissionFailure)
+        XCTAssertNil(session.optimisticPrompt)
+        XCTAssertFalse(session.busy)
+        XCTAssertNotNil(session.queueWaiting)
+        chat.stop()
+    }
+
+    /// A send of unknown outcome is settled by the transcript, never by an earlier message of the same words.
+    func testTheTranscriptSettlesAnUncertainMessage() throws {
+        func record(_ id: String, _ text: String, _ time: Int64) -> HelperChat.Record {
+            .init(id: id, turn: id, kind: "user", text: text, title: "", output: "", blocks: [], completed: true, exit_code: nil,
+                  patch: nil, time_ms: time, documents: [], tool: nil, inline_reasoning: false)
+        }
+        let (chat, session) = try queuedFixture()
+        chat.receiveHelper(.records([record("a", "continue", 100_000)]), session: session)
+        let items = { session.turns.flatMap(\.items) }
+        XCTAssertNil(ChatUnsettled(text: "continue", attachments: [], items: items(), recent: []), "shown already: the user decides")
+        XCTAssertNil(ChatUnsettled(text: "go on", attachments: [], items: items(), recent: ["go on"]), "one may still come")
+        let first = session.queuedMessages[0].id
+        session.pauseQueued(first, reason: .uncertain)
+        session.queuedMessages[0].unsettled = ChatUnsettled(text: "first", attachments: [], items: items(), recent: [])
+        chat.receiveHelper(.records([record("old", "first", 90_000)]), session: session)
+        XCTAssertEqual(session.queuedMessages.first?.id, first, "an older row is another message")
+        chat.receiveHelper(.records([record("b", "first", 110_000)]), session: session)
+        XCTAssertEqual(session.queuedMessages.map(\.text), ["second"])
+        session.draft = "deploy it"
+        session.submissionFailure = "It may have been sent."
+        session.unsettled = ChatUnsettled(text: "deploy it", attachments: [], items: items(), recent: [])
+        chat.receiveHelper(.records([record("c", "deploy it", 120_000)]), session: session)
+        XCTAssertEqual(session.draft, "")
+        XCTAssertNil(session.submissionFailure)
+        session.queuedMessages = []
+    }
+
     func testUncertainHeadSurvivesUnrelatedEditAndRetryButDiscardReleasesQueue() throws {
         let (chat, session) = try queuedFixture()
         let first = session.queuedMessages[0].id, second = session.queuedMessages[1].id

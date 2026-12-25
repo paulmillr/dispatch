@@ -22,7 +22,6 @@ public enum TerminalFontCatalog {
         Entry(family: "Departure Mono"),
         Entry(family: "Fira Code"),
         Entry(family: "Geist Mono", listedExplicitly: true),
-        Entry(family: "Hack", listedExplicitly: true),
         Entry(family: "Hasklig", listedExplicitly: true),
         Entry(family: "IBM Plex Mono", listedExplicitly: true),
         Entry(family: "Inconsolata", listedExplicitly: true),

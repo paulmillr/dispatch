@@ -94,7 +94,6 @@ with its license text in `ThirdPartyLicenses/`:
 | Cascadia Code | 2407.24 | OFL 1.1 (`CascadiaCode-OFL.txt`) | variable upright and italic | https://github.com/google/fonts/tree/main/ofl/cascadiacode |
 | Commit Mono | 1.143 | OFL 1.1 (`CommitMono-LICENSE.txt`) | 400 and 700, upright and italic | https://github.com/eigilnikolajsen/commit-mono/releases/tag/v1.143 |
 | Geist Mono | 1.701 | OFL 1.1 (`GeistMono-OFL.txt`) | variable upright and italic | https://github.com/google/fonts/tree/main/ofl/geistmono |
-| Hack | 3.003 | MIT and Bitstream Vera (`Hack-LICENSE.md`) | regular, bold, italic, bold italic | https://github.com/source-foundry/Hack/releases/tag/v3.003 |
 | Hasklig | 1.2 | OFL 1.1 (`Hasklig-OFL.md`) | regular, bold, italic, bold italic | https://github.com/i-tu/Hasklig/releases/tag/v1.2 |
 | IBM Plex Mono | 2.3 | OFL 1.1 (`IBMPlexMono-OFL.txt`) | regular, bold, italic, bold italic | https://github.com/google/fonts/tree/main/ofl/ibmplexmono |
 | Inconsolata | 3.000 | OFL 1.1 (`Inconsolata-OFL.txt`) | variable | https://github.com/googlefonts/Inconsolata/releases/tag/v3.000 |

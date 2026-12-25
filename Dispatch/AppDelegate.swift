@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings.onSave = { [weak self] preferences in
             self?.updater.setAutomaticUpdates(preferences.automaticUpdates == true)
             ChatViewportTrace.shared.setEnabled(preferences.enableDiagnostics)
+            if !System.testing { ChatLog.shared.isEnabled = preferences.chatLog }
             let timeout = preferences.moshServerNetworkTimeout
             self?.runtime.helper.updateSettings { $0.moshServerNetworkTimeout = timeout }
             self?.applyKeyGroups(preferences.keyGroups)

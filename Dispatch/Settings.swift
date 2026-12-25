@@ -255,6 +255,8 @@ struct Preferences: Codable, Equatable {
     /// The modifiers for choosing spaces, tabs and layouts with the digit keys.
     var keyGroups: KeyGroups = KeyGroups()
     var enableDiagnostics: Bool = false
+    /// The chat log (`ChatLog`): what happened to each send and each chat opened, without any of its text.
+    var chatLog: Bool = true
     var hideSingleSpace: Bool = true
     /// Vertical tabs: no tab strips. The sidebar goes into the shown space and lists its tabs (a tmux space's
     /// windows, their panes a line each), with Back to the spaces; each pane keeps a title row for its tab.
@@ -294,8 +296,6 @@ struct Preferences: Codable, Equatable {
     var attentionNotifications: Bool = true
     var attentionDockBadge: Bool = true
     var attentionSound: Bool = true
-    /// Banners carry the agent's text and where the tab is (its space and host); off, only the tab and what happened.
-    var attentionTextContent: Bool = false
     /// Nautical only: a ship's double bell, instead of the attention sound, when an agent finishes in the background.
     var shipsBell: Bool = false
     var startingDirectory: String = System.home.path
@@ -357,14 +357,14 @@ struct Preferences: Codable, Equatable {
     // Explicit user choices remain unchanged.
     private enum CodingKeys: String, CodingKey {
         case automaticUpdates, setupShown
-        case enableHostDetection, autoGrantNewHosts, autoReconnectSSH, secureKeyboardEntry, autoApproveUnsafePastes, attentionNotifications, attentionDockBadge, attentionSound, attentionTextContent, shipsBell
+        case enableHostDetection, autoGrantNewHosts, autoReconnectSSH, secureKeyboardEntry, autoApproveUnsafePastes, attentionNotifications, attentionDockBadge, attentionSound, shipsBell
         case moshServerNetworkTimeout
         case spaceOrder, automaticTabNames, fontFamily, fontLigatures, chatFont, fontSize, appTheme, theme, lightTheme, cursor, cursorBlink, lineSpacing, scrollback
         case keyGroups
         // Stored under the key of the mode it replaced (tabs only, "Vertical tabs, no spaces"): a choice made there carries over.
         case verticalTabs = "tabsOnly"
         case hideSingleSpace, startingDirectory, shell, startupCommand, rememberHosts, restoreTerminalOutput
-        case enableDiagnostics
+        case enableDiagnostics, chatLog
         case liquidGlass, hostColors, showHostColors, animations
         case textContrast, colorVision, typicalTheme, typicalLightTheme, terminalOpacity
         case spaces, enableKittyGraphics
@@ -393,12 +393,13 @@ struct Preferences: Codable, Equatable {
         attentionNotifications = try fields.decodeIfPresent(Bool.self, forKey: .attentionNotifications) ?? attentionNotifications
         attentionDockBadge = try fields.decodeIfPresent(Bool.self, forKey: .attentionDockBadge) ?? attentionDockBadge
         attentionSound = try fields.decodeIfPresent(Bool.self, forKey: .attentionSound) ?? attentionSound
-        attentionTextContent = try fields.decodeIfPresent(Bool.self, forKey: .attentionTextContent) ?? attentionTextContent
         shipsBell = try fields.decodeIfPresent(Bool.self, forKey: .shipsBell) ?? shipsBell
         spaceOrder = try fields.decodeIfPresent(SpaceOrder.self, forKey: .spaceOrder) ?? spaceOrder
         // Replaces `tabNaming`, whose stored "terminal" was usually the old default rather than a choice.
         automaticTabNames = try fields.decodeIfPresent(Bool.self, forKey: .automaticTabNames) ?? automaticTabNames
         fontFamily = try fields.decodeIfPresent(String.self, forKey: .fontFamily) ?? fontFamily
+        // Dispatch no longer bundles Hack: without a copy on this Mac, Menlo, the system's font of the same design.
+        if fontFamily == "Hack", TerminalFontScale.lowercaseHeight(fontFamily) == nil { fontFamily = "Menlo" }
         fontLigatures = try fields.decodeIfPresent(Bool.self, forKey: .fontLigatures) ?? fontLigatures
         // Removed font choices fall back without discarding the other settings.
         chatFont = try fields.decodeIfPresent(String.self, forKey: .chatFont).flatMap(ChatFontChoice.init(rawValue:)) ?? chatFont
@@ -435,6 +436,7 @@ struct Preferences: Codable, Equatable {
         rememberHosts = try fields.decodeIfPresent(Bool.self, forKey: .rememberHosts) ?? rememberHosts
         restoreTerminalOutput = try fields.decodeIfPresent(Bool.self, forKey: .restoreTerminalOutput) ?? restoreTerminalOutput
         enableDiagnostics = try fields.decodeIfPresent(Bool.self, forKey: .enableDiagnostics) ?? false
+        chatLog = try fields.decodeIfPresent(Bool.self, forKey: .chatLog) ?? chatLog
         hideSingleSpace = try fields.decodeIfPresent(Bool.self, forKey: .hideSingleSpace) ?? hideSingleSpace
         verticalTabs = try fields.decodeIfPresent(Bool.self, forKey: .verticalTabs) ?? verticalTabs
         // Settings saved while Dispatch supported herdr can still name it.
@@ -564,7 +566,6 @@ final class SettingsStore {
         history.changed(.automaticGrants, from: values.autoGrantNewHosts, to: preferences.autoGrantNewHosts)
         history.changed(.reconnect, from: values.autoReconnectSSH, to: preferences.autoReconnectSSH)
         history.changed(.keyboard, from: values.secureKeyboardEntry, to: preferences.secureKeyboardEntry)
-        history.changed(.previews, from: values.attentionTextContent, to: preferences.attentionTextContent)
         history.changed(.terminalHistory, from: values.restoreTerminalOutput, to: preferences.restoreTerminalOutput)
         values = preferences
         unreadable = false

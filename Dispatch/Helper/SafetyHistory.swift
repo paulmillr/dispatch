@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// Only fixed event names, registry names, decisions and SHA-256 fingerprints go on disk.
 struct SafetyRecord: Sendable {
     enum Event: String {
+        // `previews` is no longer written (its setting is gone); a log that holds one must still read.
         case approval, side, host, trust, hook, localHook, clipboard, unsafePaste, paste, previews
         case automaticGrants, reconnect, refresh, terminalHistory, chatHistory, keyboard, helper, chat, integration
     }

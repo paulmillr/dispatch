@@ -22,6 +22,8 @@ moved to another space keeps them.
   - busy, or not known, such as a host out of reach: it asks "Close “name”?" with Terminate, Detach and Cancel, naming
     the agent and its state (`AppDelegate.closeServerTab`).
   - A programmatic close never asks: busy work detaches. Close space, Detach, and quit always detach.
+  - A window still on its way to its SSH host's space goes with the space it leaves when that closes or detaches. One
+    the user moved out stays.
   - A native tab's close asks instead of detaching (`AppDelegate.confirmClose`), and so do closing a native space, the
     window's close button and Quit. It is busy when its program is not at a prompt or its tty holds any process
     besides the shell, a job stopped with ⌃Z or in the background included.
@@ -39,6 +41,10 @@ moved to another space keeps them.
   need it. A failed attach leaves the
   terminal usable. A typed `tmux -CC attach` opens just the attached session, even when only the interactive shell can
   find tmux on `PATH`; reconnecting uses the verified server's own tmux executable when available.
+- **A new size.** tmux tells a pane's size apart from its output, so a full-screen program's redraw can arrive before the
+  size it was drawn for. The helper captures the alternate screen again after each new size
+  (`helper/bin/src/native/capture.rs` `resized`): otherwise rows stay out of place and Chat no longer finds the agent's
+  prompt. A program on the primary screen is not captured again, since that would lose the shell's prompt marks.
 - **Starting a server.** Only making a space does (`mux.create`): with no tmux server running it starts one with one
   detached session. Opening and every reconnect only connect to a server that runs.
 - **Sessions and space names.** A tmux session shows as a space (a group of its windows, `@dispatch-window`). A space
@@ -51,6 +57,10 @@ moved to another space keeps them.
     (`helper/bin/src/native/tmux/find.rs` `rescan`), so a session the app detached stays detached. With every session
     detached no notification comes, and a session started meanwhile shows at the next open.
   - A typed `tmux -CC` hands over its own session only.
+  - A session another connection to that host already shows stays one space. `ssh` and `tmux -CC attach` typed again in
+    another tab select it, the new client detaches, and its login closes like any handoff's
+    (`HelperWorkspace.yields`). The connection that shows it must answer first (`SSHLinkTimeout`): one whose link died
+    keeps nothing back, and the session opens over the new login.
 - **Detached** sidebar items reattach to the original client or session, never a replacement. The list lasts only for
   the current run. Tabs move only between spaces on the same backend connection.
 - **Installing.** Dispatch never installs tmux: it comes from the system's packages. Dispatch for iPhone shows the commands
@@ -261,14 +271,22 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   tried again with the next list.
 - **Discovery cadence:** an agent's discovery looks at once when a pane's foreground programs change, and at most once
   a second while such a pane prints (`helper/bin/src/process/discovery/worker.rs` `PAUSE`), so a session that only
-  shows in an agent's output binds up to a second later. Claude's reads every pane's foreground programs, since a
+  shows in an agent's output binds up to a second later. A running Pi or Claude whose registration does not read (being
+  written, not there yet) is looked at again shortly, since one that waits quietly prints nothing. Claude's reads every pane's foreground programs, since a
   native install runs as `…/claude/versions/<version>`, whose name alone does not say it is Claude.
 - **Which programs a terminal runs** is sampled every 350 ms: another foreground job is read at once, output alone at
   most once a second (`native.rs` `PACE`), since each read lists every process of the machine.
+- **A tmux pane whose check fails** (its program replaced itself while it was read: a launcher becoming its agent) is
+  checked again after 0.25, 1 and 5 s (`parts/mux.rs` `AGAIN`), then only when something changes. An agent that waits for
+  its user changes nothing, and its chat stayed missing until it printed again.
 - **Ownership:** discovery must verify both the process and the conversation. A matching directory, inherited tmux
   environment, or coincidental PID proves nothing. Ambiguity (e.g. multiple main Codex rollouts) pauses input but
   keeps the transcript and draft. Codex guardian reviews and subagents are excluded. A direct registered SSH
   connection outranks its enclosing pane.
+  - An agent started by a helper that was deleted since (**Remove helper…** on a host whose tmux keeps running, then a
+    new connection) is still verified: its launcher counts under the path it was started by with ` (deleted)`, as Linux
+    names it (`process.rs` `deleted`). That name passes no check of a program's name or file, so an agent whose own
+    executable was deleted or replaced while it runs is not found until it restarts.
 - **Transcript:** a re-read of the same transcript file adds only records the chat lacks. History is replaced only
   when its file was replaced or shortened, or for another branch (Pi's tree). A replacement that shares records with
   the shown turns is merged, removing only what the page proves gone, so remaining rows, expanded groups and the
@@ -280,6 +298,19 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   once when Terminal shows.
 - **Input:** destinations are revalidated before paste and Return, and uncertain delivery pauses for review instead of
   retrying. Only an explicit user action switches to Terminal.
+  - A paste and its Return are two writes, 0.3 s apart in tmux, and a link can end between them; the text left in the
+    agent's prompt refused every later message. A helper that closes first finishes the message it is typing (at most
+    3 s, `FINISH`), and its terminals wait for it. After one that was killed, a send whose exact text the settled prompt
+    already holds only presses Return, and an uncertain queued message found there goes on by itself (`leftovers`).
+  - **Two devices at one agent take turns.** In tmux each device's helper types into the same prompt, and two that sent
+    within about 20 ms both found it empty and joined their texts. A helper now has the agent to itself from before it
+    reads the prompt until its Return is written (`turn`; the lock is `~/.dispatch/run/typing.lock`,
+    [security](security.md#terminal-content-clipboard-and-links)). A walk that waits for the user gives it up. The system
+    frees it when a helper ends, and after 10 s (`TURN`) the other types anyway: that helper froze. Without the lock (a
+    home that has none) each types as if alone. What a person types in the terminal takes no turn, nor does what goes over
+    an agent's own connection (Codex's App Server, Pi's bridge).
+  - Text on the screen refuses a send only once it has stayed for a second: right after a message the prompt still shows
+    that one.
   - An agent exit does not confirm command delivery: a refused or uncertain `/exit` or `/quit` keeps its draft, even
     when the exit event arrives first. Multiline text starting with `/` or `!` stays literal.
   - In a helper's own terminal, Return after a paste waits until the agent has read the paste and one poll more (every
@@ -297,7 +328,7 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   - Codex's single-choice settings menus (footer `enter select · esc back` or `enter open · esc back`: `/permissions`,
     `/usage`) become Chat questions, except the model picker's, which `/model` walks. Any other Codex screen covering
     its composer (`/hooks`, `/config`, `/experimental`, `/resume`, the `/diff` pager) asks for attention while it is
-    open: Chat types nothing, since Return would pick the menu's selected choice, and switches to Terminal when a
+    open: Chat types nothing, since Return would pick the menu's selected choice (a message still goes over the App Server), and switches to Terminal when a
     command it typed in the last 5 s opened it.
   - Claude Code's `/usage` opens a panel and writes nothing to the conversation: Chat types it, reads the panel once
     it has settled, types Escape (the only key it types there: the panel's letters act) and shows the report as the
@@ -312,7 +343,9 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   screen (`ChatAnnouncement`). Keys: [mac_ui](mac_ui.md#composer-keys).
 - **Queue:** messages keep their send order and their conversation/process binding. Delivery waits for Terminal view,
   menus, questions, approvals, history loading, and open side sheets. Stop pauses the queue until Resume. A send Chat
-  refuses says why in the status row and the draft stays. After the agent exits, the queue says its messages were not
+  refuses for a reason that passes waits in the queue ([architecture](architecture.md), Delivery); any other says why in
+  the status row and the draft stays. A queued message the agent keeps refusing stays queued and says why from the third
+  refusal on (`ChatQueued.error`). One the agent never shows it took holds back the next for at most 30 s. After the agent exits, the queue says its messages were not
   sent and offers Copy All and Discard All.
   - Steer adds the message to the running turn: Codex takes it as `turn/steer` and Claude Code as text typed mid-turn,
     both without stopping the turn; Pi takes it after the current tool, as part of the same turn. While the agent is idle the same key sends an
@@ -366,6 +399,19 @@ Observed CLI behaviour names the version it was seen in; the pinned versions are
 - **Private App Server.** Local launches through shell integration use one with the native TUI. Chat follows the main
   thread across `/new` and `/resume` and ignores ephemeral threads. Explicit `--remote` endpoints keep their own
   server. Older CLIs and unsupported flags stay Terminal-only. Dispatch never enables experimental flags.
+- **Input goes over the private App Server** (`Connection::tell`): a message as `turn/start`, a steered one as
+  `turn/steer` naming its turn, Stop as `turn/interrupt`. Codex answers whether it took it, and the TUI's own prompt and
+  menus do not matter. What it refuses is typed instead; what it never answers is uncertain, and not typed.
+  - The turn names the service tier as the TUI does (the conversation's, else the model's default). Left out, Codex
+    0.179 kept none, and a later switch to a model whose default is its fast tier ran there.
+  - Stop does nothing while no turn runs: typed, it was Ctrl-C, which quits an idle Codex.
+  - A model or effort goes as `thread/settings/update`, for this conversation only: Codex's menu also saves it as the
+    default of every new chat. The TUI shows the change, and closes a menu it had open. In Plan mode the helper walks
+    the menu all the same, since Codex asks there whether an effort is for that mode only; and to and from
+    Ultra, which the menu applies to Plan mode too (any other effort leaves Plan mode its own, either way).
+  - Commands still go through the TUI.
+  - On the shared daemon, with `--profile`, or with `DISPATCH_CODEX_INPUT=terminal` in the helper's environment, input
+    is typed. Codex's prompt is not read then, so a message joins text left there.
 - **Codex's own daemon.** A TUI that bypasses shell integration (run by its path, or in a tmux pane outside
   Dispatch's) runs on Codex's managed daemon, which holds the conversation's rollout and outlives the TUI. Chat
   follows it there (`helper/bin/src/parts/chat/codex/connection.rs` `shared`), and of the daemon's threads takes only
@@ -385,10 +431,11 @@ Observed CLI behaviour names the version it was seen in; the pinned versions are
   than the page, goes before the next record both have, else last.
 - **A failed turn** (a refusal, a model or connection error) shows its error as a notice before the turn's end, live
   and after a reload. It never marks the agent waiting nor blocks Chat, since the terminal has nothing to answer.
-- **Model and effort.** The picker walks the TUI's `/model` menu and closes it again if the choice is not there.
-  Codex's "Model changed to" line confirms a switch; its stored thread trails that by up to 20 seconds, so for 30
-  seconds a read naming another model does not replace the confirmed one. Codex saves each switch as the default for
-  new chats, in the one `config.toml` every chat shares.
+- **Model and effort.** The picker's choice goes over the private App Server. Where input is typed, or when Codex refuses
+  the change, the helper walks the TUI's `/model` menu and closes it again if the choice is not there; Codex's "Model
+  changed to" line confirms it, and saves it as the default for new chats in the one `config.toml` every chat shares.
+  Either way the stored thread trails a switch by up to 20 seconds, so for 30 seconds a read naming another model does
+  not replace the confirmed one.
 - **Daybreak** (0.167) is a setting of its own, not the model. A model whose only access program is Daybreak
   (`gpt-daybreak-blue-latest`) needs it on, set by `/daybreak`, a plain toggle that also saves the default for new
   chats and answers only on the terminal's screen. A chat can start with it on, so Dispatch never types it: turn it on in

@@ -68,6 +68,11 @@ impl Helper {
     }
 
     pub fn home(&self) -> std::path::PathBuf { self.home.clone() }
+    /// Whether input for Codex is always typed into its terminal, never sent over its App Server
+    /// (`DISPATCH_CODEX_INPUT=terminal`; a replay has no environment of its own).
+    pub fn codex_terminal(&self) -> bool {
+        !self.tape.replaying() && std::env::var_os("DISPATCH_CODEX_INPUT").is_some_and(|value| value == "terminal")
+    }
     pub fn storage(&self) -> std::path::PathBuf { self.storage.clone() }
     pub fn access(&self) -> std::sync::Arc<std::sync::RwLock<()>> { self.access.clone() }
     pub(crate) fn packs(&self) -> super::files::packs::Shared { self.packs.clone() }

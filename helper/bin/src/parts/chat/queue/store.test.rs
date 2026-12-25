@@ -871,3 +871,25 @@ fn an_item_with_attachments_previews_them_and_is_not_editable() {
     record.apply(&remove).unwrap();
     assert_eq!(record.items.len(), 2);
 }
+
+#[test]
+fn only_an_uncertain_head_goes_on_as_unsent() {
+    let mut record = Record::new("claude", "s", "tmux", "%1");
+    let bound = Bound { session: "s".into(), pid: 1, start: [1, 0] };
+    for id in ["q-1", "q-2"] {
+        record.apply(&Op::Add { id: id.into(), text: id.into(), mode: Mode::PROMPT, command: false, binding: bound.clone(), attachments: Vec::new() }).unwrap();
+    }
+    for (pause, after) in [(Some(Pause::UNCERTAIN), None), (Some(Pause::STOPPED), Some(Pause::STOPPED)), (Some(Pause::NEEDS_EDIT), Some(Pause::NEEDS_EDIT))] {
+        record.items[0].pause = pause;
+        record.apply(&Op::Unsent { id: "q-1".into() }).unwrap();
+        assert_eq!(record.items[0].pause, after);
+    }
+    record.items[0].pause = None;
+    record.items[1].pause = Some(Pause::UNCERTAIN);
+    record.apply(&Op::Unsent { id: "q-2".into() }).unwrap();
+    assert_eq!(record.items[1].pause, Some(Pause::UNCERTAIN), "only the head can be in the prompt");
+    record.items[0].pause = Some(Pause::UNCERTAIN);
+    record.items[0].claim = Some(Owner { pid: 1, start: [1, 0], token: 1 });
+    record.apply(&Op::Unsent { id: "q-1".into() }).unwrap();
+    assert_eq!(record.items[0].pause, Some(Pause::UNCERTAIN), "one being typed is not left over");
+}

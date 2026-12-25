@@ -138,6 +138,8 @@ public enum ChatDeliveryPolicy {
     /// Helper failure codes that prove `queue.add` refused and stored nothing, so local delivery can take over safely.
     public static let queueUploadRefusalCodes: Set<String> = [
         "invalid_input", "shell_command", "unavailable", "permission_denied", "expired",
+        // Refused before the queue was touched (backend.rs `dispatch` checks the binding first).
+        "destination_changed", "setup", "busy",
     ]
 
     public static func isUncertainHelperCode(_ code: String) -> Bool {

@@ -542,7 +542,7 @@ impl Walk {
     ) -> Step {
         let Some(typed) = &self.typed else {
             if literal.trim().is_empty() {
-                return Step::Fail(error("input", "There is nothing to send."));
+                return Step::Fail(error("invalid_input", "There is nothing to send."));
             }
             if literal
                 .chars()
@@ -550,11 +550,20 @@ impl Walk {
                 || command && literal.contains('\n')
             {
                 return Step::Fail(error(
-                    "input",
+                    "invalid_input",
                     "The message has characters Antigravity cannot take as typed input.",
                 ));
             }
             return match composer(screen) {
+                // The screen can still show the message just sent: text there is believed once it has stayed.
+                Some(shown) if !shown.text.is_empty() && !settled => Step::Wait,
+                // It is this very message, pasted and never submitted (its helper ended before the Return): only the
+                // Return is missing, and pasting it again would send it twice over.
+                Some(shown) if !command && !shown.busy && !shown.text.is_empty()
+                    && (compact(&shown.text) == compact(&literal) || pasted(&shown.text, &literal)) => {
+                    self.typed = Some(literal);
+                    Step::Submit(vec![Input::Key(Key::Enter)])
+                }
                 Some(shown) if !shown.text.is_empty() => {
                     Step::Fail(terminal_draft(AGENT, &shown.text))
                 }

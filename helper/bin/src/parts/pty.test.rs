@@ -1720,6 +1720,67 @@ fn over_udp_an_unacknowledged_state_holds_its_pane() {
     assert!(!holding(&pty, 1));
 }
 
+/// tmux tells a pane's new size apart from its output, so a program's redraw for that size can come first. It was fed at
+/// the old size, and an agent that then drew only its changes stayed rows out of place: Chat no longer knew its prompt.
+#[test]
+fn a_tmux_pane_resized_while_its_program_redraws_shows_what_tmux_shows() {
+    if isolation::isolated() { return; }
+    let mut live = Live::new("window-resize");
+    let socket = live.root.join("tmux.sock");
+    let tmux = |args: &[&str]| std::process::Command::new("tmux").arg("-S").arg(&socket).args(args).output().unwrap();
+    // A full-screen program that draws only its bottom rows when its size changes, as an agent draws what it knows changed.
+    let program = format!("exec python3 -c '{}'", r#"
+import os, signal, sys
+def draw(*_):
+    rows = os.get_terminal_size().lines
+    sys.stdout.write("".join("\033[%d;1H\033[2K%s" % (rows - at, text) for at, text in enumerate(["FOOTER %d" % rows, "RULE", "PROMPT", "RULE"])))
+    sys.stdout.flush()
+sys.stdout.write("\033[?1049h" + "".join("\033[%d;1Hrow %d" % (row, row) for row in range(1, 20)) + "\033[1;1HWINDOW_CHILD_READY")
+draw()
+signal.signal(signal.SIGWINCH, draw)
+while True: signal.pause()
+"#);
+    let started = tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "window", &program]);
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    struct Server<F: Fn(&[&str]) -> std::process::Output>(F);
+    impl<F: Fn(&[&str]) -> std::process::Output> Drop for Server<F> { fn drop(&mut self) { let _ = (self.0)(&["kill-server"]); } }
+    let _server = Server(&tmux);
+    let notified = |live: &Live| -> Vec<api::Notify> { live.muxed.envelopes.iter().filter_map(|e| match e { Envelope::Notify(n) => api::Notify::read(n.part, n.notify, &n.data), _ => None }).collect() };
+    let tree = |live: &Live, object: u32| notified(live).into_iter().rev().find_map(|n| match n { api::Notify::Mux(notify::Mux::Tree(v)) if v.object == object => Some(v.tree), _ => None });
+    let wait = |live: &mut Live, done: &dyn Fn(&Live) -> bool, what: &str| {
+        let start = std::time::Instant::now();
+        while !done(live) { assert!(start.elapsed().as_secs() < 30, "{what}"); live.pass(); }
+    };
+    assert_eq!(live.mux(commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 1, key: api::MuxKey::Backends }.encoded()), Outcome::Ok(Vec::new()));
+    wait(&mut live, &|live| notified(live).iter().any(|n| matches!(n, api::Notify::Mux(notify::Mux::Backends(_)))), "the backend catalog");
+    let native = notified(&live).into_iter().rev().find_map(|n| match n { api::Notify::Mux(notify::Mux::Backends(v)) => v.backends.backends.into_iter().find(|b| b.kind == api::MuxKind::NATIVE).map(|b| b.id), _ => None }).expect("the native backend");
+    assert_eq!(live.mux(commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 2, key: api::MuxKey::Backend(api::MuxKeyBackend { id: native }) }.encoded()), Outcome::Ok(Vec::new()));
+    let id = live.create(Some("/bin/sh"));
+    let source = |live: &Live| tree(live, 2).and_then(|t| t.sessions.into_iter().flat_map(|s| s.windows).flat_map(|w| w.panes).find(|p| p.id == id));
+    live.pty(1, commands::PtyOpen::ID, api::PtyOpenParams { object: 3, pane: id, grid: None, above: None }.encoded());
+    wait(&mut live, &|live| value(&live.out, 3).is_some(), "the shell pane's state");
+    let command = format!("tmux -S '{}' -CC attach -t window\r", socket.display());
+    live.pty(2, commands::PtySend::ID, api::PtySendParams { object: 3, bytes: command.into_bytes() }.encoded());
+    wait(&mut live, &|live| source(live).is_some_and(|p| p.client.is_some()), "the pane's client");
+    let client = source(&live).unwrap().client.unwrap().backend;
+    assert_eq!(live.mux(commands::MuxOpen::ID, api::MuxOpenParams { features: None, object: 4, key: api::MuxKey::Backend(api::MuxKeyBackend { id: client }) }.encoded()), Outcome::Ok(Vec::new()));
+    wait(&mut live, &|live| tree(live, 4).is_some_and(|t| t.sessions.iter().flat_map(|s| &s.windows).any(|w| !w.panes.is_empty())), "the client's tree");
+    let child = tree(&live, 4).unwrap().sessions[0].windows[0].panes[0].id;
+    live.pty(3, commands::PtyOpen::ID, api::PtyOpenParams { object: 5, pane: child, grid: None, above: None }.encoded());
+    assert!(live.until(5, "WINDOW_CHILD_READY").contains("WINDOW_CHILD_READY"));
+    let screen = |live: &Live| lines(&view_of(&live.pty, child)).iter().map(|l| l.cells.iter().map(|c| l.text(*c)).collect::<String>()).collect::<Vec<_>>().join("\n");
+    let shown = || String::from_utf8_lossy(&tmux(&["capture-pane", "-p", "-t", "window"]).stdout).lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_end().to_owned();
+    for (at, rows) in [21, 24, 18, 30, 27, 20, 23, 40, 37, 24].into_iter().enumerate() {
+        assert!(tmux(&["resize-window", "-t", "window", "-x", "80", "-y", &rows.to_string()]).status.success());
+        let ours = |live: &Live| screen(live).lines().map(|l| l.trim_end_matches(['\0', ' '])).collect::<Vec<_>>().join("\n").trim_end().to_owned();
+        let footer = format!("FOOTER {rows}");
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 5 && !(ours(&live).ends_with(&footer) && ours(&live) == shown()) { live.pass(); }
+        assert_eq!(ours(&live), shown(), "resize {at} to {rows} rows");
+        assert!(shown().ends_with(&footer), "the program drew itself for {rows} rows");
+    }
+}
+
 /// Slow connection mode on a pane of a tmux control client: while its view's state waits, tmux pauses the pane for that
 /// client (`refresh-client -A '%N:pause'`), so what it prints meanwhile does not come; once the state is taken the pane
 /// continues and is repainted from tmux's capture, so its screen shows what it printed while paused. Needs tmux 3.2.

@@ -100,6 +100,24 @@ fn an_unlisted_model_closes_the_menu_before_failing() {
     assert!(matches!(step(&mut walk, &goal, &composer, true), Step::Fail(error) if error.to_string().starts_with("changed:")));
 }
 
+/// The very message, pasted and never submitted (its helper was killed before the Return): only the Return is missing.
+/// Words of the user's own, a command, or the same words beside others are left alone.
+#[test]
+fn a_message_left_in_the_prompt_is_submitted_and_not_pasted_again() {
+    let goal = |text: &str, command| Goal::Send { text: text.into(), mode: messages::api::ChatMode::PROMPT, command };
+    let mut walk = Walk::default();
+    let shown = composer("run the tests and tell me");
+    let message = goal("run the tests\nand tell me", false);
+    assert!(matches!(step(&mut walk, &message, &shown, false), Step::Wait));
+    let Step::Submit(keys) = step(&mut walk, &message, &shown, true) else { panic!("not submitted") };
+    assert!(matches!(keys[..], [Input::Key(Key::Enter)]));
+    assert!(matches!(step(&mut walk, &message, &composer(""), true), Step::Done(_)));
+    for (goal, shown) in [(goal("run the tests", false), "run the tests and tell me"), (goal("/clear", true), "/clear")] {
+        let refused = step(&mut Walk::default(), &goal, &composer(shown), true);
+        assert!(matches!(&refused, Step::Fail(error) if error.to_string().starts_with("terminal_draft: ")));
+    }
+}
+
 fn composer(content: &str) -> Screen {
     let rule = "─".repeat(60);
     let footer = "⏵⏵ auto mode on (shift+tab to cycle) · gh auth login for";
@@ -115,7 +133,10 @@ fn composer(content: &str) -> Screen {
 #[test]
 fn a_draft_already_in_claudes_prompt_refuses_the_send_as_a_terminal_draft() {
     let goal = Goal::Send { text: "hello".into(), mode: messages::api::ChatMode::PROMPT, command: false };
-    let refused = step(&mut Walk::default(), &goal, &composer("draft"), false);
+    let mut walk = Walk::default();
+    // Right after a message the prompt still shows that one: text is believed once it has stayed.
+    assert!(matches!(step(&mut walk, &goal, &composer("draft"), false), Step::Wait));
+    let refused = step(&mut walk, &goal, &composer("draft"), true);
     let Step::Fail(error) = &refused else { panic!("not refused") };
     assert!(error.to_string().starts_with("terminal_draft: ") && error.to_string().contains("“draft”"), "{error}");
     let busy = Walk::default().next("s", "busy", None, &goal, &composer("draft"));

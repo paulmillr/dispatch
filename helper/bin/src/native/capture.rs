@@ -47,6 +47,8 @@ pub(super) struct Capture {grids:Grids,pending:Vec<Pending>,filters:BTreeMap<u16
     paused:BTreeSet<u16>,asked:BTreeMap<u64,(u16,bool)>,refused:bool,
     /// Panes continued whose capture replaces their history too: what they printed while paused never came.
     repaint:BTreeSet<u16>,
+    /// Panes on the alternate screen whose terminal took a new size, captured again (`resized`).
+    resized:BTreeSet<u16>,
 }
 impl Capture {
     /// A reattached client keeps the terminals of its previous connection.
@@ -65,6 +67,10 @@ impl Capture {
             let d = pane.term.display();
             if (d.cols, d.rows) != (cols, rows) {
                 pane.queue.extend(pane.reflow.resize(&mut pane.term, cols, rows));
+                // tmux tells a new size apart from the output drawn for it, so a full-screen program's redraw can be fed
+                // at the size before, and tmux drops other rows than a terminal does. The program then draws only what it
+                // changes, over rows out of place, for good: tmux's own screen replaces them.
+                if pane.term.display().alt && self.ready.remove(&id) { self.resized.insert(id); }
             }
         }
         Ok(pane)
@@ -95,10 +101,12 @@ impl Capture {
         }
         true
     }
+    /// A pane waits to be captured after a new size.
+    pub fn resized(&self)->bool{!self.resized.is_empty()}
     pub fn start(&mut self,adapter:&mut mux::tmux::Tmux,model:&Model,out:&mut Vec<Out>){
         if !adapter.ready(){return}
         self.filters.retain(|id,_|model.node(*id).is_some());
-        self.ready.retain(|id|model.node(*id).is_some());
+        self.ready.retain(|id|model.node(*id).is_some());self.resized.retain(|id|model.node(*id).is_some());
         for (&id,node) in model.nodes(){
             if !matches!(node.body,Body::Pane(_))||self.ready.contains(&id)||self.pending.iter().any(|p|p.pane==id){continue}
             let Some(key)=adapter.key(id)else{continue};let key=key.to_owned();let first=adapter.sequence()+1;
@@ -127,7 +135,13 @@ impl Capture {
                 // A subsequent model snapshot will retry with the actual dimensions; never publish a stale screen.
                 return Ok(())
             }
-            let mut restore=terminal::Snapshot{screen:rows(&parts[0])?,saved:rows(&parts[1])?,cursor:rows(&parts[2])?.into_iter().next().unwrap_or_default(),state,preserve:false}.bytes(LIMIT)?;
+            // Only its size changed: its terminal keeps all but the alternate screen. One that left it meanwhile shows its
+            // primary screen, which went on by its output.
+            let preserve=self.resized.remove(&pane)&&!self.repaint.contains(&pane);
+            if preserve&&(state.get("alternate_on").map(String::as_str)!=Some("1")||!panes.get(&pane).is_some_and(|p|p.term.display().alt)){
+                self.ready.insert(pane);return Ok(())
+            }
+            let mut restore=terminal::Snapshot{screen:rows(&parts[0])?,saved:rows(&parts[1])?,cursor:rows(&parts[2])?.into_iter().next().unwrap_or_default(),state,preserve}.bytes(LIMIT)?;
             // A pane continued after a pause: its whole history comes again, so the one it had goes first (ED 3).
             if self.repaint.remove(&pane){restore.splice(0..0,*b"\x1b[3J");}
             let mut filter=terminal::Filter::new(LIMIT);
@@ -138,7 +152,7 @@ impl Capture {
             let _=entry.term.feed(&restore);
             self.filters.insert(pane,filter);self.ready.insert(pane);Ok(())
         })();
-        if let Err(error)=restored{note!("dispatch-helper: tmux pane {key} screen capture: {error}");self.ready.insert(pane);}
+        if let Err(error)=restored{note!("dispatch-helper: tmux pane {key} screen capture: {error}");self.resized.remove(&pane);self.ready.insert(pane);}
         Ok(())
     }
     /// Each pane's output into its terminal. Output a pane's filter refuses (an escape sequence past its limit) is that

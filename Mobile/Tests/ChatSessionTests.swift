@@ -134,6 +134,73 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(helper.requests("chat.send").count, 1)
     }
 
+    /// The agent refused a message for a reason that passes, with nothing typed: it waits in the queue and goes, and the
+    /// user has nothing to do. It came back to the composer with an error.
+    func testAMessageRefusedForNowWaitsInTheQueueAndGoes() async throws {
+        let helper = ScriptedHelper()
+        script(helper) { request in
+            switch request.method {
+            case "chat.send": .error(code: "not_ready", message: "Antigravity's prompt is not showing.")
+            case "queue.add": .result(ChatFixture.queued("h-1", "hello"))
+            default: nil
+            }
+        }
+        let chat = try await opened(helper, records: [])
+        chat.drafts.edit(text: "hello")
+        chat.send()
+        try await TestSupport.eventually { chat.queueItems.count == 1 }
+        XCTAssertNil(chat.failure)
+        XCTAssertEqual(chat.drafts.current.text, "")
+        XCTAssertNil(chat.optimisticPrompt)
+        XCTAssertFalse(chat.working)
+        try await TestSupport.eventually { chat.queueItems.first?.helperID == "h-1" }
+        XCTAssertEqual(helper.requests("chat.send").count, 1)
+        XCTAssertEqual(helper.requests("queue.add").count, 1)
+    }
+
+    /// A draft that came back from a send of unknown outcome goes once the transcript shows the message, and stays when
+    /// only an earlier message says the same.
+    func testAnUncertainMessageTheTranscriptShowsLeavesTheComposer() async throws {
+        let time: Int64 = 946_700_000_000
+        for repeated in [false, true] {
+            let helper = ScriptedHelper()
+            script(helper) { $0.method == "chat.send" ? .result(ChatFixture.sent(written: false, mayHaveSent: true, reason: "lost")) : nil }
+            let earlier = ChatFixture.record("user-a", "user", turn: "a", text: repeated ? "deploy it" : "hello", time: time)
+            let chat = try await opened(helper, records: [earlier])
+            chat.drafts.edit(text: "deploy it")
+            chat.send()
+            try await TestSupport.eventually { chat.failure != nil && !chat.sending }
+            XCTAssertEqual(chat.drafts.current.text, "deploy it")
+            let late = ChatFixture.record("user-b", "user", turn: "b", text: "deploy it", time: time + 60_000)
+            chat.receive(live: try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(withJSONObject: [late])))
+            XCTAssertEqual(chat.drafts.current.text, repeated ? "deploy it" : "", "repeated=\(repeated)")
+            XCTAssertEqual(chat.failure == nil, !repeated)
+        }
+    }
+
+    /// An open nothing answers is asked again, and a message the agent took and never showed stops holding the thread.
+    func testAChatThatStaysStuckRecoversByItself() async throws {
+        (ChatRecovery.enabled, ChatRecovery.limits) = (true, .init(opening: 0.3, acknowledgement: 0.3, working: 60))
+        defer { (ChatRecovery.enabled, ChatRecovery.limits) = (false, .init()) }
+        let helper = ScriptedHelper()
+        script(helper) { $0.method == "chat.send" ? .result(ChatFixture.sent()) : nil }
+        let chat = MobileChatSession.scripted(helper)
+        try await TestSupport.eventually { helper.requests("chat.open").count >= 2 }
+        XCTAssertEqual(chat.phase, .opening)
+        try await TestSupport.eventually {
+            if let id = helper.subscription("chat.open") {
+                helper.notify(id, "chat.history", ChatFixture.history(session: self.conversation, key: "claude", records: []))
+            }
+            return chat.phase == .verified && !chat.loadingHistory
+        }
+        chat.drafts.edit(text: "hello")
+        chat.send()
+        XCTAssertTrue(chat.working)
+        try await TestSupport.eventually { !chat.working && !helper.requests("chat.get").isEmpty }
+        XCTAssertEqual(chat.failure, "Claude Code has not started on your last message. If it does not appear, check Terminal.")
+        XCTAssertEqual(helper.requests("chat.send").count, 1, "It is never sent again")
+    }
+
     /// A long conversation's page comes again as a prompt starts a turn, and is the first to hold that prompt: it takes
     /// its bubble's place (once shown twice, the copy last for good) and the agent stops working with its turn. An
     /// earlier message of the same words does not.

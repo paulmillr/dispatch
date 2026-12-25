@@ -59,6 +59,7 @@ final class MobileSettings {
     /// (`@AppStorage`).
     nonisolated static let chatSendWhileWorkingKey = "chat.sendWhileWorking"
     nonisolated static let chatKeepHistoryKey = "chat.keepHistory"
+    nonisolated static let chatLogKey = "chat.log"
     /// What an agent tab opens on (`TabSegment.initial`), as the Mac's Settings › Chat mode.
     nonisolated static let chatAgentStartKey = "chat.agentStart"
     /// The composer's code keys row ("+" › Show code keys), off by default; the composer reads it (`@AppStorage`).
@@ -209,6 +210,15 @@ final class MobileSettings {
         }
     }
 
+    /// The chat log (`ChatLog`), as the Mac's Settings › General › Troubleshooting.
+    var chatLog: Bool {
+        didSet {
+            guard chatLog != oldValue else { return }
+            defaults.set(chatLog, forKey: Self.chatLogKey)
+            ChatLog.shared.isEnabled = chatLog && !ChatRecovery.testing
+            if !chatLog { ChatLog.shared.clear() }
+        }
+    }
     /// What chats showed is saved on this iPhone, so a chat reads while its host is offline (`ChatHistoryArchive`).
     var chatKeepHistory: Bool {
         didSet {
@@ -310,6 +320,9 @@ final class MobileSettings {
         chatSendWhileWorking = defaults.string(forKey: Self.chatSendWhileWorkingKey).flatMap(ChatSendWhileWorking.init(rawValue:)) ?? .queue
         chatAgentStart = defaults.string(forKey: Self.chatAgentStartKey).flatMap(ChatAgentStart.init(rawValue:)) ?? .chat
         chatKeepHistory = defaults.object(forKey: Self.chatKeepHistoryKey) as? Bool ?? true
+        let keepsLog = defaults.object(forKey: Self.chatLogKey) as? Bool ?? true
+        chatLog = keepsLog
+        ChatLog.shared.isEnabled = keepsLog && !ChatRecovery.testing
         notifyNeedsYou = defaults.object(forKey: Self.notifyNeedsYouKey) as? Bool ?? true
         notifyFinished = defaults.object(forKey: Self.notifyFinishedKey) as? Bool ?? true
         notifyFailed = defaults.object(forKey: Self.notifyFailedKey) as? Bool ?? true
@@ -371,6 +384,7 @@ final class MobileSettings {
         take(\.chatSendWhileWorking)
         take(\.chatAgentStart)
         take(\.chatKeepHistory)
+        take(\.chatLog)
         take(\.notifyNeedsYou)
         take(\.notifyFinished)
         take(\.notifyFailed)

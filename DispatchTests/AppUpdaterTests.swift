@@ -114,7 +114,7 @@ final class AppUpdaterTests: RecordedCase {
         }
         let targets = await DispatchRemoval.resetTargets(support: support, home: home)
         XCTAssertEqual(targets.map(\.path), ["Local", "drafts.json", "host-session.json"].map { support.appendingPathComponent($0).path }
-            + [home.appendingPathComponent("Library/Logs/Dispatch/Diagnostics").path])
+            + ["Diagnostics", "Chat"].map { home.appendingPathComponent("Library/Logs/Dispatch/" + $0).path })
         XCTAssertFalse(targets.contains(CustomThemes.directory), "Your color schemes are kept")
         let suite = "ResetTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let otherSuite = suite + "-other", other = try XCTUnwrap(UserDefaults(suiteName: otherSuite))

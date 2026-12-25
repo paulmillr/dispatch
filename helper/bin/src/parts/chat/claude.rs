@@ -1231,6 +1231,15 @@ impl Walk {
                     drafted(screen,*mode==Mode::STEER,name).filter(|text|!text.is_empty()),
                 _=>None,
             };
+            if let (Some(shown),Goal::Send{text,command,..})=(&held,goal) {
+                // The screen can still show the message just sent: text there is believed once it has stayed.
+                if !repeated {return Step::Wait}
+                // It is this very message, pasted and never submitted (its helper ended before the Return): only the
+                // Return is missing, and pasting it again would send it twice over.
+                if !command&&!shown.is_empty()&&*shown==text.split_whitespace().collect::<Vec<_>>().join(" ") {
+                    self.stage=Stage::Exit;return Step::Submit(self.keys(4));
+                }
+            }
             return match goal {
                 Goal::Stop if interrupt(status,name,screen)=>{self.stage=Stage::Exit;Step::Submit(self.keys(5))},
                 // The turn ended before this Stop, or an earlier one ended it: nothing to stop. A footer that still

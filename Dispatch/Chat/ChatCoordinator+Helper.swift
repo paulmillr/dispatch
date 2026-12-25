@@ -92,6 +92,9 @@ extension ChatCoordinator {
         session.helper = helper
         helper.operations = operations
         session.loadingHistory = session.turns.isEmpty
+        session.openedAt = .now
+        if helper.transcript == nil { session.log(.opening) }
+        watch(session)
         helper.receive = { [weak self, weak session, weak helper] event in
             guard let self, let session, let helper, session.helper === helper,
                 self.sessions[session.id] === session else { return }
@@ -99,7 +102,13 @@ extension ChatCoordinator {
         }
         helper.failed = { [weak self, weak session, weak helper] error in
             guard let self, let session, let helper, session.helper === helper else { return }
+            let code = ChatLog.reason(error)
+            // An ordinary terminal has no agent: not a chat that failed.
+            if helper.transcript == nil, code != "unavailable" || session.binding != nil {
+                session.log(code == "lost" ? .linkLost : .openFailed, code: code, since: session.openedAt)
+            }
             session.loadingHistory = false
+            defer { self.watch(session) }
             // The conversation ended while its terminal lives (core f2befec1): as an agent exit.
             // A reopen after that exit finds the terminal retired ("expired").
             if ["agent_exited", "expired"].contains((error as? HelperFailure)?.code) {
@@ -113,7 +122,10 @@ extension ChatCoordinator {
             // No harness bound is an ordinary terminal. Anything else (connection lost, a refused open) blocks
             // the chat: draft kept and flushed, approvals released, no input.
             if (error as? HelperFailure)?.code == "unavailable" { session.status = error.localizedDescription }
-            else { self.suspendDiscovery(session, status: error.localizedDescription) }
+            else {
+                self.suspendDiscovery(session, status: error.localizedDescription)
+                self.reopen(session, helper, after: error)
+            }
         }
         operations.run(for: session.id, owner: helper) { [weak session, weak helper] in
             guard let helper, session?.helper === helper, !Task.isCancelled else { return }
@@ -121,10 +133,83 @@ extension ChatCoordinator {
         }
     }
 
+    /// A chat whose opening failed for a reason that can pass opens again by itself, less often each time
+    /// (`ChatRetry.opening`): it stayed closed until something else changed its tab.
+    private func reopen(_ session: ChatSession, _ helper: HelperChat, after error: any Error) {
+        guard ChatRecovery.enabled, helper.transcript == nil,
+              ChatRetry.reopens(code: (error as? HelperFailure)?.code), let delay = session.reopening.next() else { return }
+        Task { @MainActor [weak self, weak session, weak helper] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, let session, let helper, self.sessions[session.id] === session, session.helper === helper,
+                  session.discoveryBlocked else { return }
+            session.log(.stuck, code: "open_failed", mode: "opening", attempt: session.reopening.attempts)
+            self.attach(HelperChat(terminal: helper.route.terminal, endpoint: helper.endpoint), to: session)
+        }
+    }
+
+    /// What this chat should leave by itself, as it is now. Cheap: called with every event.
+    func watch(_ session: ChatSession) {
+        guard ChatRecovery.enabled else { return }
+        if session.watchdog.stalled == nil {
+            session.watchdog.limits = ChatRecovery.limits
+            session.watchdog.stalled = { [weak self, weak session] stall, seconds, time in
+                guard let self, let session, self.sessions[session.id] === session else { return }
+                self.recover(session, from: stall, seconds: seconds, attempt: time)
+            }
+        }
+        let live = session.helper != nil && session.helper?.transcript == nil && !session.agentExited
+        session.watchdog.watch(.opening, live && session.loadingHistory && !session.discoveryBlocked)
+        session.watchdog.watch(.acknowledgement, live && session.active && session.awaitingPromptAck && session.submissionID == nil)
+        // Only while someone looks: a hidden chat asks once it shows (its state still comes meanwhile).
+        session.watchdog.watch(.working, live && session.active && session.busy && session.showChat && session.isPresented)
+    }
+
+    /// A state lasted too long. The helper is asked again and its answer decides; nothing is sent to the agent.
+    private func recover(_ session: ChatSession, from stall: ChatStall, seconds: Double, attempt: Int) {
+        guard let helper = session.helper else { return }
+        session.log(.stuck, mode: stall.rawValue, seconds: seconds, attempt: attempt)
+        // The connection is its owner's to bring back.
+        guard ChatLink.route(helper.endpoint) != nil else { return }
+        if stall == .opening {
+            attach(HelperChat(terminal: helper.route.terminal, endpoint: helper.endpoint), to: session)
+            return
+        }
+        let revision = session.revision
+        operations.run(for: session.id, owner: helper) { [weak self, weak session] in
+            guard let self, let session else { return }
+            guard let observed = try? await helper.linked().refresh(session: helper.route.session), session.helper === helper,
+                  session.active, observed.binding.session == (session.sessionID ?? "") else { return }
+            self.receiveHelper(.state(observed.state), session: session)
+            if stall == .working, !session.busy { session.log(.recovered, mode: stall.rawValue, attempt: attempt) }
+            // Written, and the agent neither works nor shows it: Chat takes input again. A message still in the agent's
+            // prompt is named by the next send, which never types after it.
+            guard stall == .acknowledgement, session.awaitingPromptAck, session.submissionID == nil, !observed.state.busy,
+                  !session.waitingForAnswer, session.revision == revision else { return }
+            session.awaitingPromptAck = false
+            session.promptBoundary = nil
+            session.observedCommand = nil
+            session.log(.recovered, mode: stall.rawValue, attempt: attempt)
+            if session.optimisticPrompt != nil {
+                session.submissionFailure = "\(session.agentTitle) has not started on your last message. If it does not appear, check Terminal."
+            }
+            self.watch(session)
+            self.drainQueue(session)
+        }
+    }
+
     /// Internal (not private): unit tests feed helper events through the same path.
     func receiveHelper(_ event: HelperChat.Event, session: ChatSession) {
+        session.watchdog.heard(.working)
+        session.watchdog.heard(.opening)
+        defer { watch(session) }
         switch event {
         case .history(let page):
+            if let opened = session.openedAt, session.helper?.transcript == nil {
+                session.openedAt = nil
+                session.reopening = .opening
+                session.agentID = page.key
+                session.log(.opened, since: opened)
+            }
             session.discoveryBlocked = false
             // A provisional binding ("") names no conversation yet; its first conversation is not a change.
             let conversation = page.session.isEmpty ? nil : page.session
@@ -250,6 +335,7 @@ extension ChatCoordinator {
                     if !session.latestOutputIsVisible { session.finishedUnseen = true }
                 }
                 session.busy = busy
+                session.log(busy ? .busy : .idle)
             }
             if session.starting { session.starting = false }
             if session.nativeActivity != state.activity { session.nativeActivity = state.activity }
@@ -296,6 +382,7 @@ extension ChatCoordinator {
         case .interaction(let interaction):
             receiveHelper(interaction, session: session)
         case .exit:
+            session.log(.exited)
             if let helper = session.helper { helperExited(helper.endpoint, terminal: helper.route.terminal) }
         }
     }
@@ -708,6 +795,9 @@ extension ChatCoordinator {
             return
         }
         let id = System.uuid()
+        // What the transcript has now: only a later row can show that a send of uncertain outcome arrived.
+        let unsettled = command ? nil : ChatUnsettled(text: text, attachments: attachments, items: session.turns.flatMap(\.items),
+                                                      recent: session.recentlySent)
         let delivery = queued?.delivery ?? session.drafts.prepareDelivery(consume: !command)
         guard delivery != nil || queued != nil else { return }
         session.submissionID = id
@@ -739,6 +829,11 @@ extension ChatCoordinator {
         let wasBusy = session.busy
         let turn = session.activeTurnID
         let mode: Api.ChatMode = immediately && wasBusy ? .steer : .prompt
+        let how = command ? "command" : queued != nil && mode == .prompt ? "queue" : mode == .steer ? "steer" : "prompt"
+        let began = ContinuousClock.now
+        session.log(.send, mode: how, attempt: queued.map { $0.retry.attempts + 1 })
+        session.settling = unsettled
+        if !command { session.unsettled = nil; session.recentlySent.append(text) }
         // A prompt shows the agent working at once, as the old app did; the harness's State confirms it.
         if !command { session.busy = true }
         // A command is running until the harness replies.
@@ -753,14 +848,15 @@ extension ChatCoordinator {
                 // Composer commands get the harness's native result (chat.command); prompts are sent.
                 let result: ChatCommandResult?
                 if command {
-                    let outcome = try await helper.linked().command(text, session: conversation)
+                    let outcome = try await helper.delivering().command(text, session: conversation)
                     try outcome.confirmed()
                     result = outcome.result(agent: session.agentTitle)
                 } else {
-                    let sent = try await helper.linked().send(text, mode: mode, attachments: paths, session: conversation)
+                    let sent = try await helper.delivering().send(text, mode: mode, attachments: paths, session: conversation)
                     try sent.confirmed()
                     result = nil
                 }
+                session.log(.sent, mode: how, since: began)
                 guard session.helper === helper, session.submissionID == id else { return }
                 session.terminalPromptNotice = nil
                 if let delivery { session.drafts.finish(delivery, success: true) }
@@ -827,21 +923,45 @@ extension ChatCoordinator {
                 // checked delivery result above can acknowledge the command and consume its draft.
                 if exits { session.exitRequested = false }
                 let attention = command && (error as? HelperFailure)?.code == "attention"
-                if let delivery { session.drafts.finish(delivery, success: attention) }
+                let refusal = ChatInputNotSent.refusal(error)
+                // Nothing was typed and the reason passes: a composer message waits in the queue as if queued there.
+                let waits = refusal.meaning == .passes && !command && queued == nil && session.supportsQueue
+                session.log(refusal.meaning == .uncertain ? .uncertain : waits ? .waiting : .refused, code: ChatLog.reason(error),
+                            mode: how, since: began)
+                if refusal.meaning != .uncertain, !command { session.recentlySent.removeLast() }
+                if let delivery, !waits { session.drafts.finish(delivery, success: attention) }
                 // The harness refused the command's arguments before running anything (old app's text).
                 let arguments = (error as? HelperFailure)?.code == "command_arguments"
                 let uncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
                 // Definitely not sent: a "Send now" stays queued, unpaused, for the end of the turn. So does a queued row
-                // the agent refused as not ready (Antigravity's prompt not showing while it starts a turn by itself):
-                // it goes again once the prompt is back, a second later at the soonest, never paused for an edit.
-                let notReady = queued != nil && (error as? HelperFailure)?.code == "not_ready"
+                // the agent refused for a reason that passes (Antigravity's prompt not showing while it starts a turn by
+                // itself): it goes again a second later at the soonest, then less often. What the agent shows is waited
+                // out; any other reason ends the tries after about a minute, and the row says it.
+                var delay: Double?
+                if refusal.meaning == .passes, waits || queued != nil && !attention && !arguments {
+                    let ends = !ChatDeliveryPolicy.lastingCodes.contains(refusal.code ?? "")
+                    if let queued, let index = session.queuedMessages.firstIndex(where: { $0.id == queued.id }) {
+                        delay = session.queuedMessages[index].retry.next(ends: ends)
+                    } else if waits {
+                        var row = ChatQueuedMessage(text: text, process: session.process, binding: session.binding, host: session.host,
+                                                    delivery: delivery, conversation: session.sessionID,
+                                                    generation: session.queueGeneration, attachments: attachments)
+                        delay = row.retry.next(ends: ends)
+                        session.queuedMessages.append(row)
+                    }
+                    if delay == nil { session.log(.gaveUp, code: refusal.code, mode: how) }
+                }
+                let notReady = delay != nil
                 let keep = (sendingNow || notReady) && !attention && !arguments && !uncertain
                 if let queued, !attention, !keep {
-                    let refusal = error.localizedDescription.isEmpty
+                    let words = error.localizedDescription.isEmpty
                         ? "Queue paused: \(session.agentTitle) did not take this message. Edit or discard it." : error.localizedDescription
                     session.pauseQueued(queued.id, reason: arguments ? .needsEdit("Queue paused: edit this command's arguments.")
-                        : uncertain ? .uncertain : .needsEdit(refusal))
-                }
+                        : uncertain ? .uncertain : .needsEdit(words))
+                    if uncertain, let index = session.queuedMessages.firstIndex(where: { $0.id == queued.id }) {
+                        session.queuedMessages[index].unsettled = unsettled
+                    }
+                } else if uncertain, !command { session.unsettled = unsettled }
                 if !attention { session.failOptimisticPrompt(restoreDraft: false) }
                 session.awaitingPromptAck = false
                 session.promptBoundary = nil
@@ -858,8 +978,8 @@ extension ChatCoordinator {
                     session.terminalPromptNotice = error.localizedDescription
                     self.adoptTerminalTypeahead(session, afterRefusal: true)
                 } else if notReady && keep {
-                    session.queueWaiting = "Waiting for \(session.agentTitle)'s prompt…"
-                    let retry = ContinuousClock.now.advanced(by: .seconds(1))
+                    session.queueWaiting = refusal.code == "attention" ? error.localizedDescription : "Waiting for \(session.agentTitle)'s prompt…"
+                    let retry = ContinuousClock.now.advanced(by: .seconds(delay ?? 1))
                     session.queueRetryAt = retry
                     Task { @MainActor [weak self, weak session] in
                         try? await Task.sleep(until: retry)
@@ -892,7 +1012,11 @@ extension ChatCoordinator {
             do {
                 let sent = try await helper.linked().stop(session: helper.route.session)
                 try sent.confirmed()
-            } catch { session.submissionFailure = error.localizedDescription }
+                session.log(.stop)
+            } catch {
+                session.log(.stopFailed, code: ChatLog.reason(error))
+                session.submissionFailure = error.localizedDescription
+            }
         }
         return true
     }
@@ -996,6 +1120,7 @@ extension ChatCoordinator {
                 let sent = try await helper.linked().answer(interaction.id, answers: answers, session: helper.route.session)
                 try sent.confirmed()
             } catch {
+                session.log(.answerFailed, code: ChatLog.reason(error))
                 guard session.helper === helper else { return }
                 session.submissionFailure = error.localizedDescription
             }
@@ -1028,6 +1153,7 @@ extension ChatCoordinator {
                 guard session.helper === helper else { return }
                 question.clearAnswers()
             } catch {
+                session.log(.answerFailed, code: ChatLog.reason(error))
                 guard session.helper === helper else { return }
                 question.submitted = false
                 question.submissionUncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
@@ -1391,7 +1517,7 @@ extension ChatCoordinator {
 
     /// chat.queue.add for a held row: its text, command flag and attachments.
     static func queue(_ row: ChatQueuedMessage, on helper: HelperChat) async throws -> HelperChat.Queued {
-        try await helper.linked().queue(row.text, mode: .prompt, command: row.isCommand, attachments: row.attachments.attachmentPaths,
+        try await helper.delivering().queue(row.text, mode: .prompt, command: row.isCommand, attachments: row.attachments.attachmentPaths,
                                         session: helper.route.session)
     }
 
@@ -1481,9 +1607,13 @@ extension ChatCoordinator {
                 // A refusal stored nothing: this Mac sends the row itself. Anything else (a reply lost
                 // with the connection, a storage error after the write) may hide an add the host kept
                 // and will send: never twice.
-                let uncertain = ChatDeliveryPolicy.isQueueUploadUncertain(helperCode: (error as? HelperFailure)?.code)
+                // The request never left: the row stays held and goes with the next connection.
+                let unsent = error is ChatInputNotSent
+                let uncertain = !unsent && ChatDeliveryPolicy.isQueueUploadUncertain(helperCode: (error as? HelperFailure)?.code)
+                session.log(.uploadFailed, code: ChatLog.reason(error))
                 update { row in
                     row.pending = false
+                    if unsent { return }
                     if uncertain { row.pause = .uncertain } else { row.local = true }
                 }
                 throw error

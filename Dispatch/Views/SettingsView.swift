@@ -362,7 +362,7 @@ struct SettingsView: View {
     /// back to a plain shell, the app's anonymous diagnostics, and Reset, last. Folded; its title opens it too. The
     /// detail names what is on, or what is inside while nothing is, and SSH fallbacks once there are some.
     @ViewBuilder private var experimentsOptions: some View {
-        let fold = Fold(title: "Troubleshooting", changed: changed { [$0.enableDiagnostics] },
+        let fold = Fold(title: "Troubleshooting", changed: changed { [$0.enableDiagnostics, $0.chatLog] },
                         isExpanded: $experimentsExpanded)
         let setup = SSHSetupLog.shared
         let fallbacks = setup.fallbacks.values.reduce(0, +)
@@ -405,6 +405,17 @@ struct SettingsView: View {
                             Text(error).font(typography, .body).foregroundStyle(.red)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                }
+                cardOption("Chat log", detail: "when a message was sent, refused or retried, and why", detailBelow: true,
+                           privacy: "Stays on this Mac; nothing is sent anywhere.") {
+                    HStack(spacing: 8) {
+                        Button("Show in Finder") {
+                            if ChatLog.shared.files.isEmpty { NSSound.beep() } else { NSWorkspace.shared.activateFileViewerSelecting(ChatLog.shared.files) }
+                        }.accessibilityIdentifier("chat-log-show")
+                        settingToggle("Keep a chat log", isOn: $draft.chatLog)
+                            .accessibilityIdentifier("chat-log")
+                            .help("Times, agents and reason codes only: no messages, titles, paths or hosts. At most 2 MB.")
+                    }
                 }
                 // Last: the one destructive action here.
                 cardOption("Reset Dispatch", detail: "deletes Dispatch’s data on this Mac and starts again from the setup sheet", detailBelow: true,
@@ -692,11 +703,7 @@ struct SettingsView: View {
             }
             // Always offered: the switch also decides for the hosts' sessions, whatever this Mac has installed.
             integrationCard("Tmux", detail: "open sessions as native spaces with tmux -CC or tmux -CC attach",
-                            enabled: $draft.spaces[on: "tmux"]) {
-                Text("The tab that started a session closes once it opens as a space.")
-                    .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
-            }
+                            enabled: $draft.spaces[on: "tmux"], hasOptions: false) {}
             // Git (the commit log with the uncommitted changes) is one of Files' options.
             integrationCard("Files", detail: "list, preview, drag · git commits",
                             enabled: $draft.filesEnabled,
@@ -728,18 +735,14 @@ struct SettingsView: View {
                             detailLink: denied ? DetailLink(title: "Open Settings", identifier: "settings-notifications-open-system") {
                                 if let url = AttentionCoordinator.systemSettingsURL { NSWorkspace.shared.open(url) }
                             } : nil,
+                            privacy: "Banners show the tab, its space and host, and the start of the agent's reply, and can appear on the lock screen.",
                             enabled: Binding(get: { draft.attentionNotifications || draft.attentionDockBadge },
                                              set: { draft.attentionNotifications = $0; draft.attentionDockBadge = $0 }),
                             fold: Fold(title: "Options",
-                                       changed: changed { [$0.attentionSound, $0.attentionTextContent] + (draft.appTheme == .nautical ? [$0.shipsBell] : []) },
+                                       changed: changed { [$0.attentionSound] + (draft.appTheme == .nautical ? [$0.shipsBell] : []) },
                                        isExpanded: $notificationsExpanded)) {
                 cardOption("Sound", detail: "play a sound for new background attention", detailBelow: true) {
                     settingToggle("Attention sound", isOn: $draft.attentionSound)
-                }
-                cardOption("Display text content", detail: "show the tab, space, host and message preview", detailBelow: true,
-                           privacy: "Banners show the tab, its space and host, and the start of the agent's reply, and can appear on the lock screen.") {
-                    settingToggle("Display text content", isOn: $draft.attentionTextContent)
-                        .accessibilityIdentifier("settings-notification-text")
                 }
                 if draft.appTheme == .nautical {
                     cardOption("Ship's bell", detail: "two bells when an agent finishes in the background", detailBelow: true) {
@@ -1407,6 +1410,8 @@ struct SettingsView: View {
             Searchable(title: "Export settings", tab: .general, place: "Dispatch › Import & export", open: transfer, anchor: .importExport),
             Searchable(title: "Diagnostics", tab: .general, place: "Dispatch › Troubleshooting", words: "logs",
                        open: experiments, anchor: .experiments),
+            Searchable(title: "Chat log", tab: .general, place: "Dispatch › Troubleshooting", words: "logs messages refused not sent",
+                       open: experiments, anchor: .experiments),
             Searchable(title: "Reset Dispatch", tab: .general, place: "Dispatch › Troubleshooting", open: experiments,
                        anchor: .experiments),
             Searchable(title: "Follow system", tab: .theme, place: "Colors", words: "light dark appearance mode"),
@@ -1429,7 +1434,6 @@ struct SettingsView: View {
             Searchable(title: "Disable file previews", tab: .features, place: "Files", open: files),
             Searchable(title: "Notifications", tab: .features, place: "Features", words: "dock badge banner attention"),
             Searchable(title: "Sound", tab: .features, place: "Notifications", words: "attention", open: notifications),
-            Searchable(title: "Display text content", tab: .features, place: "Notifications", open: notifications),
             Searchable(title: "Remote helper", tab: .features, place: "Features", words: "ssh upload"),
             Searchable(title: "Auto-confirm uploads", tab: .features, place: "Remote helper", words: "ssh new hosts", open: helper),
             Searchable(title: "Reconnect automatically", tab: .features, place: "Remote helper", words: "ssh", open: helper),
@@ -1713,7 +1717,6 @@ struct SafetyOverviewCard: View {
                             item("Secure keyboard entry", preferences.secureKeyboardEntry ? "always" : "at password prompts")
                             item("Programs can copy", preferences.allowClipboardWrites ? "on" : "off")
                             item("Unsafe pastes", preferences.autoApproveUnsafePastes ? "approved automatically" : "ask first")
-                            item("Notification previews", preferences.attentionTextContent ? "on" : "off")
                             item("Terminal output saved", preferences.restoreTerminalOutput ? "for the next launch" : "off")
                         }
                         section("On this Mac") {

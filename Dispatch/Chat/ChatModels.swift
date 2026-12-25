@@ -569,6 +569,10 @@ struct ChatQueuedMessage: Identifiable {
     /// Files it carries (`ChatDraft.attachments`); a native row's attachment previews as placeholders. Such a
     /// message is not edited here: the helper keeps attachment rows read-only, and an edit would drop them.
     var attachments: [ChatAttachment] = []
+    /// Its tries while the agent refuses it for a reason that passes (`ChatRetry`).
+    var retry = ChatRetry.message
+    /// Set when its delivery is uncertain: the transcript may still show it arrived.
+    var unsettled: ChatUnsettled? = nil
     /// Not yet accepted by a native queue; the app delivers or uploads it.
     var held: Bool { native == nil }
     var editable: Bool { native?.editable ?? true }
@@ -616,7 +620,8 @@ enum ChatEscapeStop {
 /// Only transport failures proven to precede any input may retry automatically.
 struct ChatInputNotSent: LocalizedError {
     let errorDescription: String?
-    init(_ error: Error) { errorDescription = error.localizedDescription }
+    let cause: any Error
+    init(_ error: Error) { errorDescription = error.localizedDescription; cause = error }
 
     static func deliveryUncertain(_ error: Error, started: Bool) -> Bool {
         guard started, !(error is ChatInputNotSent) else { return false }
@@ -1440,6 +1445,30 @@ final class ChatSession: Identifiable {
     /// Mac sends it again no sooner than then (`ChatCoordinator.drainQueue`).
     var queueRetryAt: ContinuousClock.Instant?
     var queuePaused: String? { queuedMessages.first?.pause?.description }
+    /// Why the host keeps trying its first message, once it has been refused a few times (`ChatQueued.error`).
+    var queueRefusal: String? {
+        guard let first = queuedMessages.first, first.pause == nil else { return nil }
+        return first.native?.error?.message
+    }
+    /// A composer message that may have been delivered: its draft came back, and goes once the transcript shows it.
+    @ObservationIgnored var unsettled: ChatUnsettled?
+    /// The message being sent now, should its outcome stay unknown.
+    @ObservationIgnored var settling: ChatUnsettled?
+    /// The last messages sent from here, newest last (`ChatUnsettled.init`).
+    @ObservationIgnored var recentlySent: [String] = [] { didSet { if recentlySent.count > 10 { recentlySent.removeFirst(recentlySent.count - 10) } } }
+    /// Notices a state this chat stays in too long (`ChatCoordinator.watch`).
+    @ObservationIgnored let watchdog = ChatWatchdog()
+    /// Tries to open again after a failure that can pass; and when the open now under way began.
+    @ObservationIgnored var reopening = ChatRetry.opening
+    @ObservationIgnored var openedAt: ContinuousClock.Instant?
+
+    /// One line of the chat log (`ChatLog`).
+    func log(_ event: ChatLogEntry.Event, code: String? = nil, mode: String? = nil, since: ContinuousClock.Instant? = nil,
+             seconds: Double? = nil, attempt: Int? = nil) {
+        let elapsed = since.map { $0.duration(to: .now) / .seconds(1) }
+        ChatLog.shared.record(event, .init(chat: id, agent: agentID, version: version, remote: host != nil), code: code, mode: mode,
+                              seconds: seconds ?? elapsed, attempt: attempt)
+    }
     func pauseQueued(_ id: UUID, reason: ChatQueuePauseReason) {
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         queuedMessages[index].pause = reason
@@ -1648,6 +1677,7 @@ final class ChatSession: Identifiable {
         command = nil; commandResult = nil
         clearQuestions()
         nativeInputs.removeAll()
+        unsettled = nil; settling = nil; recentlySent = []
         terminalPromptNotice = nil
         serviceTier = nil; collaborationMode = nil; threadName = nil; goal = nil
         settingsRevision = 0; goalRevision = 0; usage = nil

@@ -1,9 +1,10 @@
 //! Physical Codex ownership shared by Chat clients; dropping a subscription does not stop accepted agent work.
-use super::{connection::Connection,native::menu};
+use super::{connection::{Connection,Direct},native::menu};
 fn encoded(value:api::ChatOutcome)->Vec<u8>{let mut bytes=Vec::new();value.write(&mut bytes);bytes}
 pub(in crate::parts::chat) struct Input {pub call:u64,pub chat:u32,pub value:menu::Input}
 enum Operation {Model(api::ChatModelParams),Command(menu::Reading)}
-struct State {operation:Operation,walk:menu::Walk}
+/// `menu`: a model Codex refused over its App Server, chosen in its own menu instead.
+struct State {operation:Operation,walk:menu::Walk,menu:bool}
 type Control=super::super::backend::Control<State>;
 
 fn selected(text:&str)->Vec<String>{text.lines().map(str::trim).filter(|line|line.starts_with('›')).map(str::to_owned).collect()}
@@ -27,6 +28,10 @@ pub struct Codex {
     reported:BTreeMap<u32,String>,
     inputs:Vec<Input>,
     answers:BTreeMap<u64,(Binding,String)>,
+    /// Main-conversation messages and Stops Codex refused over its App Server, typed instead.
+    typed:std::collections::BTreeSet<u64>,
+    /// `DISPATCH_CODEX_INPUT=terminal` in the helper's environment: input is always typed.
+    terminal:bool,
     storage:std::path::PathBuf,
 }
 impl Codex {
@@ -34,12 +39,26 @@ impl Codex {
     fn context_mut(&mut self,chat:u32)->Option<&mut Connection>{self.connections.get_mut(&chat).or_else(||self.catalogs.get_mut(&chat))}
     pub fn new(helper:Helper)->Self {
         let native=helper.native();
-        Self {tape:helper.tape(),native,policy:helper.policy(),access:helper.access(),connections:BTreeMap::new(),catalogs:BTreeMap::new(),events:Vec::new(),discovery:super::discovery::Discovery::new(helper.tape()),ending:false,controls:BTreeMap::new(),reported:BTreeMap::new(),inputs:Vec::new(),answers:BTreeMap::new(),storage:helper.storage().join("agents")}
+        Self {tape:helper.tape(),native,policy:helper.policy(),access:helper.access(),connections:BTreeMap::new(),catalogs:BTreeMap::new(),events:Vec::new(),discovery:super::discovery::Discovery::new(helper.tape()),ending:false,controls:BTreeMap::new(),reported:BTreeMap::new(),inputs:Vec::new(),answers:BTreeMap::new(),typed:Default::default(),terminal:helper.codex_terminal(),storage:helper.storage().join("agents")}
     }
     pub(in crate::parts::chat) fn grants(&self)->Vec<crate::hooks::Grant>{
         self.connections.values().filter(|connection|!connection.closed&&connection.ready&&!connection.owned()&&connection.binding.session.is_some()).map(|connection|crate::hooks::Grant{harness:"codex".into(),binding:connection.binding.clone(),sources:std::iter::once(connection.binding.process.clone()).chain(connection.peer.clone()).collect()}).collect()
     }
     pub(in crate::parts::chat) fn owned(&self,chat:u32)->bool{self.connections.get(&chat).is_some_and(Connection::owned)}
+    /// Sends the main conversation's message (`text`) or Stop (None) over its App Server; false when it has to be typed.
+    pub(in crate::parts::chat) fn tell(&mut self,call:u64,chat:u32,text:Option<(&str,&[api::ChatAttachment],api::ChatMode)>,now:u64)->io::Result<bool> {
+        if self.terminal||self.controls.contains_key(&chat){return Ok(false)}
+        let Some(connection)=self.connections.get_mut(&chat).filter(|connection|connection.direct())else{return Ok(false)};
+        // Codex printed another model in its own menu only just now; its conversation has it a moment later (within 0.4 s in
+        // 0.179, although `thread/read` says the old one for up to 20 s). Typed, the TUI names the model itself.
+        if text.is_some()&&connection.switching(now){return Ok(false)}
+        let direct=match text{Some((text,attachments,mode))=>Direct::Message{text:text.into(),attachments:attachments.to_vec(),steer:mode==api::ChatMode::STEER},None=>Direct::Stop};
+        if matches!(direct,Direct::Stop)&&!connection.value.busy {
+            // Nothing runs: nothing to stop. Typed, Ctrl-C would be the first half of quitting Codex.
+            self.events.push(Event::Reply{call,outcome:api::Outcome::Ok(api::ChatSent{written:true,uncertain:false,reason:None}.encoded())});return Ok(true)
+        }
+        match connection.tell(call,direct,now){Ok(())=>Ok(true),Err(error) if matches!(error.kind(),io::ErrorKind::NotFound|io::ErrorKind::NotConnected)=>Ok(false),Err(error)=>Err(error)}
+    }
     pub(in crate::parts::chat) fn side(&mut self,call:u64,parent:Binding,chat:u32,value:api::ChatValue,question:String,read_only:bool,standalone:bool,now:u64)->io::Result<()> {
         if self.ending||!permission::permits(&self.policy,permission::required("chat.send"))||!permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE){return Err(io::ErrorKind::PermissionDenied.into())}
         let parent=if standalone {self.verify(&parent)?;parent}else{
@@ -93,6 +112,8 @@ impl Codex {
         super::discovery::identity(&bytes,&binding.process,self.discovery.selected(&binding.process)).map(|(session,path,_)|(session,path))
     }
     /// A command or model change of this backend drives the chat's TUI (the menus it opens are its own).
+    /// A walk of the chat's terminal runs and does not wait for the user.
+    pub(in crate::parts::chat) fn walking(&self,chat:u32)->bool{self.controls.get(&chat).is_some_and(|control|!control.asked)}
     pub(in crate::parts::chat) fn controlling(&self,chat:u32)->bool{self.controls.contains_key(&chat)}
     pub(in crate::parts::chat) fn take_reported(&mut self,chat:u32)->Option<String>{self.reported.remove(&chat)}
     pub(in crate::parts::chat) fn unidentified(&self)->Vec<Binding>{self.connections.values().filter(|connection|connection.unidentified()).map(|connection|connection.binding.clone()).collect()}
@@ -117,7 +138,8 @@ impl Codex {
         self.context(chat)?.catalog(model)
     }
     pub fn deadline(&self)->Option<u64>{self.connections.values().chain(self.catalogs.values()).filter_map(Connection::deadline).chain(self.controls.values().filter(|c|!c.waiting).map(|c|c.next)).chain(self.discovery.deadline()).min()}
-    /// Controls preserve the TUI's scope decisions; only owned sides use structured setters.
+    /// Commands preserve the TUI's scope decisions. A model goes over the App Server where a message does (`controls`), for
+    /// this conversation only: the TUI's menu, the fallback, also saves it as every new chat's default.
     pub fn call(&mut self,call:u64,command:&Chat,attachments:&[api::ChatAttachment],now:u64)->io::Result<bool>{
         if !permission::permits(&self.policy,permission::required("chat.send"))&&!matches!(command,Chat::Get(_)|Chat::Limits(_)){return Err(io::ErrorKind::PermissionDenied.into())}
         let queue=match command {Chat::QueueAdd(p)=>Some(p.chat),Chat::QueueEdit(p)=>Some(p.chat),Chat::QueueOrder(p)=>Some(p.chat),Chat::QueueSend(p)=>Some(p.chat),Chat::QueueHold(p)=>Some(p.chat),Chat::QueueEditing(p)=>Some(p.chat),Chat::QueueResume(p)=>Some(p.chat),_=>None};
@@ -199,8 +221,10 @@ impl Codex {
         let connection=self.context_mut(chat).filter(|c|!c.closed).ok_or(io::ErrorKind::NotFound)?;
         if !connection.ready{return Err(io::ErrorKind::WouldBlock.into())}
         if matches!(operation,Operation::Model(_)){connection.catalog_open(now)?;}
-        let binding=connection.binding.clone();self.controls.insert(chat,Control::new(call,binding,State{operation,walk:Default::default()},now));Ok(true)
+        let binding=connection.binding.clone();self.controls.insert(chat,Control::new(call,binding,State{operation,walk:Default::default(),menu:false},now));Ok(true)
     }
+    /// Whether `call` is a message its App Server refused (`refused`).
+    pub(in crate::parts::chat) fn typing(&self,call:u64)->bool{self.typed.contains(&call)}
     pub(in crate::parts::chat) fn inputs(&mut self)->Vec<Input>{std::mem::take(&mut self.inputs)}
     pub(in crate::parts::chat) fn written(&mut self,call:u64,result:api::ChatSent)->bool {
         if let Some((binding,id))=self.answers.remove(&call) {
@@ -209,6 +233,7 @@ impl Codex {
             }
             self.events.push(Event::Reply{call,outcome:api::Outcome::Ok(result.encoded())});return true
         }
+        if self.typed.remove(&call){self.events.push(Event::Reply{call,outcome:api::Outcome::Ok(result.encoded())});return true}
         let Some((&chat,control))=self.controls.iter_mut().find(|(_,control)|control.call==call)else{return false};
         control.waiting=false;
         if !result.written {
@@ -242,10 +267,16 @@ impl Codex {
             if !permission::permits(&self.policy,permission::required("chat.send")) {
                 self.rejected(chat,control,"permission_denied: This SSH feature is disabled".into());continue
             }
-            if self.owned(chat)&&matches!(control.state.operation,Operation::Model(_)) {
+            // In Plan mode Codex's menu asks whether an effort is for that mode only: the user's to say, so the menu it is.
+            // To and from Ultra as well: chosen there it holds in Plan mode too, which otherwise has an effort of its own, and
+            // left over the App Server it would stay on there.
+            let ultra=|effort:Option<&str>|effort==Some("ultra");
+            let direct=!self.terminal&&!control.state.menu&&!matches!(&control.state.operation,Operation::Model(params) if ultra(params.effort.as_deref()))
+                &&self.connections.get(&chat).is_some_and(|connection|connection.direct()&&connection.value.mode.as_deref()!=Some("plan")&&!ultra(connection.value.effort.as_deref()));
+            if (self.owned(chat)||direct)&&matches!(control.state.operation,Operation::Model(_)) {
                 control.next=now.saturating_add(40);
                 let result=(||->io::Result<bool>{
-                    let connection=self.context_mut(chat).filter(|c|!c.closed&&c.ready&&c.binding==control.binding).ok_or_else(||io::Error::other("destination_changed: The side conversation changed."))?;
+                    let connection=self.context_mut(chat).filter(|c|!c.closed&&c.ready&&c.binding==control.binding).ok_or_else(||io::Error::other("destination_changed: The agent conversation changed."))?;
                     let Operation::Model(params)=&control.state.operation else{unreachable!()};
                     let Some((model,effort,_))=connection.selection(&params.model,params.effort.as_deref())? else{return Ok(false)};
                     connection.model(control.call,model,effort,now)?;Ok(true)
@@ -364,6 +395,22 @@ impl Codex {
                     Ok(())
                 })();
                 if let Err(error)=lifecycle{events.push(Event::Failed{chat,reason:error.to_string()});}
+            }
+        }
+        for (&chat,connection) in &mut self.connections {
+            for (call,direct) in std::mem::take(&mut connection.refused) {
+                self.typed.insert(call);
+                self.inputs.push(Input{call,chat,value:match direct{
+                    Direct::Stop=>menu::Input::Submit(String::new(),true),
+                    Direct::Message{text,attachments,..}=>if attachments.is_empty(){menu::Input::Submit(text,false)}else{menu::Input::Attached(text,attachments)},
+                }});
+            }
+        }
+        for (&chat,connection) in &mut self.connections {
+            for (call,model,effort) in std::mem::take(&mut connection.unset) {
+                if self.controls.contains_key(&chat){self.events.push(Event::Reply{call,outcome:api::Outcome::Error("busy: Another choice is being made in Codex.".into())});continue}
+                let operation=Operation::Model(api::ChatModelParams{chat,model,effort:Some(effort)});
+                self.controls.insert(chat,Control::new(call,connection.binding.clone(),State{operation,walk:Default::default(),menu:true},now));
             }
         }
         for chat in ended{self.connections.remove(&chat);}

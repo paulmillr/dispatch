@@ -210,8 +210,8 @@ struct ChatQueueView: View {
             }
             .font(theme.typography.detail).foregroundStyle(theme.yellow)
             .padding(.horizontal, 6).padding(.top, 2)
-        } else if session.inputBlocked || session.queueWaiting != nil {
-            Text(session.queueWaiting ?? "Waiting for the terminal to be ready…")
+        } else if session.inputBlocked || session.queueWaiting != nil || session.queueRefusal != nil {
+            Text(session.queueWaiting ?? session.queueRefusal.map { "Still trying: \($0)" } ?? "Waiting for the terminal to be ready…")
                 .font(theme.typography.detail).foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 6).padding(.top, 2)

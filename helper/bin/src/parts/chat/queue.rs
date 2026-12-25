@@ -58,22 +58,51 @@ struct Line {
     sending: bool,
     checking: bool,
     waiting: bool,
+    /// When the send it waits on was written: `ACKNOWLEDGED` later it waits no more.
+    written: Option<u64>,
     revoked: bool,
     walking: bool,
     dirty: bool,
     acknowledged: Option<Awaiting>,
     retry: Option<u64>,
+    /// The item last refused, why, and how many times in a row: told with the queue, which tries on in silence else.
+    refused: Option<(String, String, u32)>,
     probed: Option<u64>,
     edits: BTreeMap<String, u64>,
     holder: Option<u64>,
 }
 impl Line {
     fn snapshot(&self) -> Vec<api::ChatQueued> {
-        self.record
+        let mut items = self
+            .record
             .as_ref()
             .map(Record::snapshot)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some((id, why, times)) = &self.refused
+            && let Some(item) = items.iter_mut().find(|item| item.id == *id)
+            && (item.paused == Some(api::ChatPause::NEEDS_EDIT)
+                || item.paused.is_none() && *times >= TOLD)
+        {
+            item.error = Some(why.clone());
+        }
+        items
     }
+}
+/// How long (ms) an agent may take to show that it took a message typed into it (busy, or new records). A command that
+/// starts no turn shows nothing, and the rest of the queue waited behind it for good. The next item still goes only to
+/// an idle agent whose prompt is empty, so a message whose Return was lost is named then, never typed onto.
+const ACKNOWLEDGED: u64 = 30_000;
+/// Refusals in a row after which a waiting item says why: one that passes within a second or two is no news.
+const TOLD: u32 = 3;
+/// How long (ms) an item refused `times` in a row waits: a second at first, then up to eight.
+fn pause(times: u32) -> u64 {
+    1000 << (times.saturating_sub(1) / 5).min(3)
+}
+/// Refusals the same item would get for ever: it waits for an edit instead.
+fn final_refusal(error: &str) -> bool {
+    ["attention:", "invalid_input:", "command_arguments:", "shell_command:"]
+        .iter()
+        .any(|code| error.starts_with(code))
 }
 pub(super) enum Event {
     Queue(u32, Vec<api::ChatQueued>),
@@ -173,11 +202,13 @@ impl Queues {
                 sending: false,
                 checking: false,
                 waiting: false,
+                written: None,
                 revoked: false,
                 walking: false,
                 dirty: false,
                 acknowledged: None,
                 retry: None,
+                refused: None,
                 probed: None,
                 edits: BTreeMap::new(),
                 holder: None,
@@ -200,6 +231,7 @@ impl Queues {
         if let Some(line) = self.lines.get_mut(&Self::key(binding)) {
             if busy != Some(false) {
                 line.waiting = false;
+                line.written = None;
                 if let Some(waiting) = line.record.as_ref().and_then(|r| r.awaiting.clone()) {
                     line.acknowledged = Some(waiting)
                 }
@@ -587,6 +619,12 @@ impl Queues {
                 line.retry = None;
                 line.dirty = true;
             }
+            if !line.sending && line.written.is_some_and(|at| now >= at + ACKNOWLEDGED) {
+                line.written = None;
+                line.waiting = false;
+                line.dirty = true;
+                line.acknowledged = line.record.as_ref().and_then(|r| r.awaiting.clone()).filter(|a| a.owner == me);
+            }
             if line.probed.is_some_and(|at| now >= at + 30_000) {
                 line.probed = None;
                 line.dirty = true;
@@ -688,6 +726,28 @@ impl Queues {
     pub fn send(&mut self, id: u64, key: Key, client: Option<(u64, u64)>, claimed: Option<String>) {
         self.flights.insert(id, Flight::Send(key, client, claimed));
     }
+    /// Something of this queue is under way: what it holds is about to change.
+    pub fn moving(&self, binding: &crate::chat::Binding) -> bool {
+        self.lines.get(&Self::key(binding)).is_some_and(|line| {
+            line.running || line.sending || line.checking || line.walking || !line.pending.is_empty()
+        })
+    }
+    /// The head whose delivery is uncertain, bound to this agent (ask `moving` first): its id and text. None for
+    /// one with attachments (their paths follow the text).
+    pub fn uncertain(&self, binding: &crate::chat::Binding) -> Option<(&str, &str)> {
+        let line = self.lines.get(&Self::key(binding)).filter(|line| !line.revoked)?;
+        let item = line.record.as_ref()?.items.first()?;
+        (item.pause == Some(api::ChatPause::UNCERTAIN)
+            && item.claim.is_none()
+            && item.attachments.is_empty()
+            && !item.command
+            && item.binding.matches(binding))
+        .then_some((&item.id, &item.text))
+    }
+    /// The agent's prompt holds that head, unsent (`Op::Unsent`).
+    pub fn unsent(&mut self, binding: &crate::chat::Binding, id: String) -> io::Result<()> {
+        self.change(&Self::key(binding), Op::Unsent { id }, None)
+    }
     pub fn snapshot(&self, binding: &crate::chat::Binding) -> Vec<api::ChatQueued> {
         self.lines
             .get(&Self::key(binding))
@@ -748,7 +808,9 @@ impl Queues {
                     api::Outcome::Ok(bytes) => api::ChatSent::decode(bytes),
                     _ => None,
                 };
-                if !sent.is_some_and(|s| s.written || s.uncertain) {
+                if sent.is_some_and(|s| s.written || s.uncertain) {
+                    line.written = line.waiting.then_some(now);
+                } else {
                     line.waiting = false;
                 }
                 return Ok(false);
@@ -787,7 +849,7 @@ impl Queues {
                     store::Outcome::Written
                 } else if sent.as_ref().is_some_and(|s| s.uncertain) {
                     store::Outcome::Uncertain
-                } else if matches!(outcome,api::Outcome::Error(error) if error.starts_with("attention:"))
+                } else if matches!(outcome,api::Outcome::Error(error) if final_refusal(error))
                 {
                     store::Outcome::NeedsEdit
                 } else {
@@ -795,11 +857,34 @@ impl Queues {
                 };
                 let line = self.lines.get_mut(&key).unwrap();
                 line.dirty = true;
+                let before = line.snapshot();
+                let why = match outcome {
+                    api::Outcome::Error(error) => Some(error.clone()),
+                    _ => sent.as_ref().and_then(|sent| sent.reason.clone()),
+                };
+                line.refused = match (&claimed, result) {
+                    (Some(item), store::Outcome::Retry | store::Outcome::NeedsEdit) => {
+                        let times = line
+                            .refused
+                            .take()
+                            .filter(|(id, ..)| id == item)
+                            .map_or(0, |(.., times)| times);
+                        let why = why.unwrap_or_else(|| "The agent did not take it.".into());
+                        Some((item.clone(), why, times.saturating_add(1)))
+                    }
+                    _ => None,
+                };
+                line.written = (result == store::Outcome::Written && line.waiting).then_some(now);
                 if result != store::Outcome::Written {
                     line.waiting = false;
                 }
                 if result == store::Outcome::Retry {
-                    line.retry = Some(now.saturating_add(1000));
+                    let times = line.refused.as_ref().map_or(1, |(.., times)| *times);
+                    line.retry = Some(now.saturating_add(pause(times)));
+                }
+                if before != line.snapshot() {
+                    self.events
+                        .push_back(Event::Queue(line.binding.chat, line.snapshot()));
                 }
                 if let Some(item) = claimed {
                     let owner = self.me(&key);
@@ -882,6 +967,7 @@ impl Queues {
             .flat_map(|l| {
                 [
                     l.retry,
+                    l.written.filter(|_| !self.closing).map(|at| at + ACKNOWLEDGED),
                     l.probed.map(|at| at + 30_000),
                     (!self.closing
                         && l.dirty
