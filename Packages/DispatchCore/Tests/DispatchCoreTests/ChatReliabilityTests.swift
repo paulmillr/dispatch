@@ -112,4 +112,21 @@ final class ChatReliabilityTests: XCTestCase {
         dog.stop()
         XCTAssertFalse(dog.isWatching(.working))
     }
+
+    /// Past its longest wait the watchdog was due at once, for ever: it opened a silent chat again without a pause.
+    @MainActor func testTheWatchdogKeepsItsPaceInAStateThatNeverEnds() async throws {
+        let dog = ChatWatchdog(limits: .init(opening: 0.02))
+        var told = 0
+        dog.stalled = { _, _, time in told = time }
+        dog.watch(.opening, true)
+        let end = ContinuousClock.now.advanced(by: .seconds(30))
+        while told < 6, .now < end { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThanOrEqual(told, 6)
+        let (before, began) = (told, ContinuousClock.now)
+        try await Task.sleep(for: .seconds(1))
+        // One each 16 times the limit, however late this test woke.
+        let waits = Int(began.duration(to: .now) / .seconds(0.32))
+        XCTAssertLessThanOrEqual(told - before, waits + 1)
+        dog.stop()
+    }
 }

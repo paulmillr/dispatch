@@ -100,6 +100,10 @@ extension ChatCoordinator {
                 self.sessions[session.id] === session else { return }
             self.receiveHelper(event, session: session)
         }
+        helper.listingChanged = { [weak self, weak session, weak helper] in
+            guard let self, let session, let helper, session.helper === helper else { return }
+            self.watch(session)
+        }
         helper.failed = { [weak self, weak session, weak helper] error in
             guard let self, let session, let helper, session.helper === helper else { return }
             let code = ChatLog.reason(error)
@@ -158,7 +162,9 @@ extension ChatCoordinator {
             }
         }
         let live = session.helper != nil && session.helper?.transcript == nil && !session.agentExited
-        session.watchdog.watch(.opening, live && session.loadingHistory && !session.discoveryBlocked)
+        // A terminal without an agent has no chat to open: it waits for one, however long that takes.
+        session.watchdog.watch(.opening, live && session.loadingHistory && !session.discoveryBlocked
+            && session.helper?.unlisted != true)
         session.watchdog.watch(.acknowledgement, live && session.active && session.awaitingPromptAck && session.submissionID == nil)
         // Only while someone looks: a hidden chat asks once it shows (its state still comes meanwhile).
         session.watchdog.watch(.working, live && session.active && session.busy && session.showChat && session.isPresented)
