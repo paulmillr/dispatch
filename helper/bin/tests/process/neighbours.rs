@@ -180,7 +180,8 @@ impl Link {
 
 fn checkout() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap() }
 
-/// A tmux server below the test's root, the helper's default one (`mux.find`), killed with the test.
+/// A tmux server below the test's root, the helper's default one (`mux.find`), killed with the test. Its socket is in that
+/// root, which the link's `App` deletes: it goes before the link, or nothing can reach the server and it runs on.
 struct Tmux(PathBuf, PathBuf);
 impl Tmux {
     fn new(root: &std::path::Path, window: &[&std::ffi::OsStr]) -> Self {
@@ -194,7 +195,12 @@ impl Tmux {
         Self(tmux, socket)
     }
 }
-impl Drop for Tmux { fn drop(&mut self) { let _ = Command::new(&self.0).arg("-S").arg(&self.1).arg("kill-server").stderr(Stdio::null()).status(); } }
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        let ended = Command::new(&self.0).arg("-S").arg(&self.1).arg("kill-server").status().is_ok_and(|status| status.success());
+        assert!(ended || std::thread::panicking(), "the test's tmux server was not stopped: {}", self.1.display());
+    }
+}
 
 fn open_tmux(link: &mut Link) {
     let found = link.call(commands::MuxFind::PART, commands::MuxFind::ID, api::MuxFindParams { kind: api::MuxKind::TMUX, key: String::new() }.encoded());
@@ -260,7 +266,6 @@ fn a_fast_agent_reply_leaves_the_shell_responsive_on_a_slow_link() {
     let (p90, max) = link.report("pi_reply_slow", latencies);
     assert!(ended < 25.0, "the turn's end came {ended:.1} s after it started (the stream takes about 14 s)");
     assert!(p90 < REPLY_ECHO_P90 && max < REPLY_ECHO_MAX, "echo p90 {p90:.0} ms, max {max:.0} ms behind the reply");
-    drop(link);
 }
 
 /// The same reply read at full speed stays within its budget: about 4 MB of chat notifications for 150 KB of reply
@@ -272,7 +277,6 @@ fn a_fast_agent_reply_stays_within_its_traffic_budget() {
     link.report("pi_reply_fast", latencies);
     let chat = link.megabytes("chat.");
     assert!(chat < 20.0, "{chat:.1} MB of chat notifications for a reply of 150 KB");
-    drop(link);
 }
 
 /// The other features that change as fast as something on the host does, each on the slow link for `FLOOD`: the shell

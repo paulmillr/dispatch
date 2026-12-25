@@ -554,6 +554,9 @@ final class HelperChat {
   let endpoint: HelperWorkspace.Endpoint
   var receive: ((Event) -> Void)?
   var failed: ((any Error) -> Void)?
+  /// Whether the host lists no agent for the terminal (`unlisted`) changed.
+  var listingChanged: (() -> Void)?
+  var unlisted: Bool { link?.unlisted == true }
   /// The chat on its helper's chat part (Dispatch/Helper/Chat.swift); nil while its host's route is not open.
   private let link: ChatLink?
   var operations: ChatOperations?
@@ -595,6 +598,7 @@ final class HelperChat {
     let link = try linked()
     link.receive = { [weak self] event in self?.receive?(event) }
     link.failed = { [weak self] error in self?.failed?(error) }
+    link.listingChanged = { [weak self] in self?.listingChanged?() }
     try await link.open(refresh: refresh)
   }
 
@@ -604,6 +608,7 @@ final class HelperChat {
     let link = try linked()
     link.receive = { [weak self] event in self?.receive?(event) }
     link.failed = { [weak self] error in self?.failed?(error) }
+    link.listingChanged = { [weak self] in self?.listingChanged?() }
     try await link.reopen()
   }
 
@@ -615,6 +620,7 @@ final class HelperChat {
     pending += link?.close() ?? []
     receive = nil
     failed = nil
+    listingChanged = nil
     return pending
   }
 

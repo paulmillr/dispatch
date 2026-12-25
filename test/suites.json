@@ -1561,6 +1561,7 @@
     "DispatchTests/ChatDiscoveryTests/testRemoteInteractionRetirementSurvivesEitherDisconnectCallbackOrder": "full",
     "DispatchTests/ChatDiscoveryTests/testRemotePresentationSurvivesNewProcessAndSurfaceWithoutTransferringAuthority": "fast",
     "DispatchTests/ChatDiscoveryTests/testShownTerminalsShareOneChatList": "full",
+    "DispatchTests/ChatDiscoveryTests/testATerminalWithNoAgentIsNotAStuckOpen": "full",
     "DispatchTests/ChatDiscoveryTests/testTheChatListLivesWithTheHostsLastTab": "full",
     "DispatchTests/ChatDiscoveryTests/testTheChatListOpensAgainOnAReconnectedHostsNewRoute": "full",
     "DispatchTests/ChatDiscoveryTests/testTheChatListOpensAgainOnTheNextLocalHelper": "full",
