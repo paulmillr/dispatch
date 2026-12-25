@@ -92,8 +92,9 @@ public enum ChatStall: String, CaseIterable, Sendable {
     case working
 }
 
-/// Notices a chat that stays in a state it should leave, and says so to `stalled`, again after twice the time while it
-/// lasts. It acts on nothing itself: what the helper says when asked again decides (docs/architecture.md, Chat).
+/// Notices a chat that stays in a state it should leave, and says so to `stalled`, again each time it has lasted twice
+/// as long, then each 16 times the limit. It acts on nothing itself: what the helper says when asked again decides
+/// (docs/architecture.md, Chat).
 @MainActor public final class ChatWatchdog {
     public struct Limits: Sendable {
         public var opening: Double, acknowledgement: Double, working: Double
@@ -105,7 +106,13 @@ public enum ChatStall: String, CaseIterable, Sendable {
         }
     }
 
-    private struct Watch { var began: ContinuousClock.Instant; var heard: ContinuousClock.Instant; var told = 0 }
+    private struct Watch {
+        var began: ContinuousClock.Instant
+        var heard: ContinuousClock.Instant
+        /// How often it was said since something was heard, and when last.
+        var told = 0
+        var last: ContinuousClock.Instant?
+    }
 
     public var limits: Limits
     /// The state, how long it has lasted in seconds, and which time this is, from 1.
@@ -134,6 +141,7 @@ public enum ChatStall: String, CaseIterable, Sendable {
         guard watches[stall] != nil else { return }
         watches[stall]?.heard = .now
         watches[stall]?.told = 0
+        watches[stall]?.last = nil
     }
 
     public func stop() {
@@ -142,7 +150,9 @@ public enum ChatStall: String, CaseIterable, Sendable {
     }
 
     private func due(_ stall: ChatStall, _ watch: Watch) -> ContinuousClock.Instant {
-        watch.heard.advanced(by: .seconds(limits[stall] * Double(1 << min(watch.told, 4))))
+        // From the last time it was said, not from `heard`: past the longest wait (or a sleep of the machine) a time
+        // counted from there is always over, and the timer fired without a pause.
+        (watch.last ?? watch.heard).advanced(by: .seconds(limits[stall] * Double(1 << min(max(watch.told - 1, 0), 4))))
     }
 
     private func arm() {
@@ -168,6 +178,7 @@ public enum ChatStall: String, CaseIterable, Sendable {
         for stall in ChatStall.allCases {
             guard let watch = watches[stall], due(stall, watch) <= now else { continue }
             watches[stall]?.told += 1
+            watches[stall]?.last = now
             let lasted = watch.began.duration(to: now)
             stalled?(stall, Double(lasted.components.seconds), watch.told + 1)
         }

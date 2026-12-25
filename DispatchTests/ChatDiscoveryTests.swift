@@ -462,6 +462,38 @@ final class ChatDiscoveryTests: RecordedCase {
         XCTAssertEqual(opened.count, 1, "\(opened)")
     }
 
+    /// A terminal with no agent has no chat to open: it is not a stuck open, which is opened again and again.
+    func testATerminalWithNoAgentIsNotAStuckOpen() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        // Longer than the case: only whether it is watched counts.
+        (ChatRecovery.enabled, ChatRecovery.limits) = (true, .init(opening: 600, acknowledgement: 600, working: 600))
+        defer { (ChatRecovery.enabled, ChatRecovery.limits) = (false, .init()) }
+        let runtime = TerminalRuntime.shared, controller = AppDelegate()
+        let previousChat = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true); runtime.workspace = controller.workspace
+        runtime.start(preferences: Preferences())
+        let workspace = controller.workspace
+        workspace.onCloseTabs = { runtime.close($0) }; workspace.newSpace()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { AppReplay.retire { window.close(); window.contentView = nil; runtime.stop(); runtime.chat = previousChat } }
+        workspace.newTab()
+        let tabs = workspace.spaces.flatMap { $0.tabs }.map(\.id)
+        XCTAssertEqual(tabs.count, 2)
+        for id in tabs {
+            workspace.selectTab(id)
+            let session = runtime.chat.session(for: id)
+            try await eventually { session.helper != nil && session.watchdog.stalled != nil }
+            try await eventually { session.helper?.unlisted == true }
+            XCTAssertFalse(session.watchdog.isWatching(.opening))
+            XCTAssertTrue(session.loadingHistory, "Still waiting for a chat: only the list tells it from a stuck open")
+            XCTAssertFalse(session.discoveryBlocked, session.status ?? "")
+        }
+    }
+
     /// A host's chat list lives as long as one of its tabs does, whichever tab made it open: closing the first tab
     /// leaves it open for the second (that tab goes on finding its chat there), closing the last ends it.
     func testTheChatListLivesWithTheHostsLastTab() async throws {

@@ -56,6 +56,10 @@ final class ChatLink {
   final class Weak { weak var link: ChatLink?; init(_ link: ChatLink) { self.link = link } }
   /// Its follow of the listed chat failed because the host's discovery had not completed: the next list tries again.
   private var undiscovered = false
+  /// The host's list came and names no chat for the pane: a terminal without an agent, which has nothing to open.
+  private(set) var unlisted = false
+  /// `unlisted` changed.
+  var listingChanged: (() -> Void)?
   private final class Watch {
     let epoch: UInt64
     let temporary: Bool
@@ -423,7 +427,14 @@ final class ChatLink {
 
   /// Follows the chat the list names for its pane, unless it does already or is opening it.
   private func named() {
-    guard !closed, tracked, let chat = paneChat else { return }
+    guard !closed, tracked else { return }
+    let named = paneChat
+    let unlisted = named == nil && hub.registry.cachedList(route: route, epoch: AppHelper.objects.epoch) != nil
+    if unlisted != self.unlisted {
+      self.unlisted = unlisted
+      listingChanged?()
+    }
+    guard let chat = named else { return }
     if chat == self.chat, !undiscovered {
       // Named again before another chat's open finished: that open is no longer wanted.
       if let pending = following, opening === pending.watch, pending.source != .chat(chat) {
@@ -1018,7 +1029,7 @@ final class ChatLink {
     opening = nil
     var pending = operations.cancel(owner: self)
     for object in objects { if let task = end(object) { pending.append(task) } }
-    (receive, failed) = (nil, nil)
+    (receive, failed, listingChanged) = (nil, nil, nil)
     pending += shared
     return pending
   }

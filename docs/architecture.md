@@ -64,10 +64,12 @@ with each app.
   - *Uncertain*: kept for the user, unless a row that is new since the send shows it in the transcript
     (`ChatUnsettled`). Words sent or shown shortly before never count: they may be the earlier message's.
 - **A chat leaves a stuck state by itself.** `ChatWatchdog` notices an open nothing answers (15 s), a message the agent
-  took and never showed (30 s) and a working agent nothing is heard of (90 s, only while shown), again after twice the
-  time. It opens the chat again, or asks the helper for its state, whose answer decides; it never types or resends. An
-  open that failed for a reason that can pass is tried again for about five minutes (`ChatRetry.opening`). Tests run
-  without it unless they set `ChatRecovery.enabled`.
+  took and never showed (30 s) and a working agent nothing is heard of (90 s, only while shown), again each time that
+  lasted twice as long, then each 16 times the limit. A terminal the host's list names no agent for is not an open
+  (`ChatLink.unlisted`): every plain shell would be opened again and again. It opens the chat again, or asks the
+  helper for its state, whose answer decides; it never types or resends. An open that failed for a reason that can pass
+  is tried again for about five minutes (`ChatRetry.opening`). Tests run without it unless they set
+  `ChatRecovery.enabled`.
 - **The chat log** (`ChatLog`) has each open, send, refusal, retry and recovery of both apps with its reason code. An
   entry's fields are fixed words, numbers and codes: never pass it text (`ChatLog.word` drops it).
 - **Terminal input order.** Each attached pane sends its calls in typing order, each as soon as the one before it is on
