@@ -199,7 +199,9 @@ final class WatchThreadBuilderTests: RecordedCase {
                                    summary: ChatConversationSummary(busy: true), urgency: PaneUrgency(waiting: false, working: true, unread: false),
                                    muted: false, unread: false)
         let status = try XCTUnwrap(MobileComposition.status(row, session: working))
-        XCTAssertEqual(status.text, working.currentStep ?? working.activity ?? "working", "the words: no time in them")
+        // The agent's activity word starts the line, so it is capitalized; it may arrive after the turn's start.
+        let word = working.activity.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        XCTAssertEqual(status.text, working.currentStep ?? word ?? "working", "the words: no time in them")
         XCTAssertFalse(status.text.contains(" · "))
         XCTAssertEqual(status.since, working.submittedAt ?? working.openTurnStarted ?? working.workingSince,
                        "counted from the turn's start, as the watch's workingSince")

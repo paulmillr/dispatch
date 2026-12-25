@@ -2,8 +2,8 @@ import DispatchCore
 import SwiftUI
 
 /// The agent's activity as the Mac shows it: the words every surface shares (`ChatActivity`: "thinking" while a turn
-/// runs, "working" while only subagents do, else what it waits for) and the clock beside them. Historical reasoning never
-/// becomes live merely because a new request is waiting for the agent to acknowledge it.
+/// runs, "working" while only subagents or shells do, else what it waits for) and the clock beside them. Historical
+/// reasoning never becomes live merely because a new request is waiting for the agent to acknowledge it.
 @MainActor
 struct AgentWorkingState: Equatable {
     let activity: ChatActivity
@@ -20,7 +20,7 @@ struct AgentWorkingState: Equatable {
         // Discovering the first rollout can start a history read after Submit.
         // Keep that submitted turn visible while its acknowledgement is loading.
         ChatActivity(connected: session.active, turnRunning: session.busy, subagents: session.subagents.count,
-                     loading: session.loadingHistory && !session.awaitingPromptAck,
+                     shells: session.shells.count, loading: session.loadingHistory && !session.awaitingPromptAck,
                      question: session.waitingForAnswer || session.approvals.contains { $0.pending && $0.questions != nil },
                      approval: session.approvals.contains(where: \.pending), stopping: session.interruptionID != nil)
     }
@@ -47,7 +47,8 @@ struct AgentWorkingState: Equatable {
         let turn: ChatTurn?
         if let id = session.activeTurnID { turn = session.turns.last { $0.id == id } }
         else { turn = session.turns.last }
-        let current = turn != nil && turn?.ended == nil && !session.awaitingPromptAck
+        // With only shells left, a turn whose end was never written (interrupted) is not what runs.
+        let current = session.agentWorks && turn != nil && turn?.ended == nil && !session.awaitingPromptAck
         // A turn that has ended while its subagents still run counts from when the session started working.
         let reported = turn.flatMap { current && $0.started.timeIntervalSince1970 > 0 ? $0.started : nil }
         started = loading ? nil : ChatActivity.started(submitted: session.submittedThinkingAt, turnStarted: reported,

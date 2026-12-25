@@ -236,8 +236,9 @@ extension ChatThreadUpdatesTests {
     }
 
     /// Antigravity's background tasks reach the phone as any agent's shells (docs/integrations.md, Antigravity,
-    /// Background tasks): agy gives no description, so the task's command is its title, over the composer until the
-    /// helper says it ended; then the sheet closes. A task is no work of the agent's.
+    /// Background tasks): agy gives no description, so the task's command is its title, on the working row until the
+    /// helper says it ended; then the sheet closes. Meanwhile the row says "working", since the task started, with no
+    /// turn to stop, queue behind or steer into.
     func testAntigravityTasksShowAsShellsByTheirCommand() throws {
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
@@ -246,12 +247,15 @@ extension ChatThreadUpdatesTests {
         XCTAssertEqual(chat.shells.map(\.title), ["sleep 8; echo fixture-slow-tool-ran"])
         XCTAssertEqual(chat.shells.map(\.detail), [nil], "The command is the title, not repeated under it")
         XCTAssertEqual(chat.shells.first?.started, Date(timeIntervalSince1970: 1_796_347_128))
-        XCTAssertEqual(ChatShellsLine.label(chat.shells), "sleep 8; echo fixture-slow-tool-ran")
-        XCTAssertFalse(chat.working)
+        XCTAssertEqual(ChatShellsBadge.title(chat.shells), "1 shell running: sleep 8; echo fixture-slow-tool-ran")
+        XCTAssertEqual(chat.indicator.label, "working")
+        XCTAssertEqual(chat.workingSince, chat.shells.first?.started)
+        XCTAssertFalse(chat.turnRunning || chat.agentWorks)
         chat.showingShells = true
         chat.receive(state: HelperChat.State(busy: false, activity: "idle", compacting: false))
         XCTAssertTrue(chat.shells.isEmpty)
-        XCTAssertFalse(chat.showingShells)
+        XCTAssertFalse(chat.showingShells || chat.working)
+        XCTAssertNil(chat.workingSince)
     }
 
     /// The same state again, then a subagent's tokens growing (`chat.state` about once a second while one runs): nothing

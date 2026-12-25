@@ -207,7 +207,7 @@ struct ChatThreadView: View {
         .onChange(of: session.canLoadEarlier) { _, can in
             if can, follower.nearTop { reachedTop() }
         }
-        .onChange(of: session.working) { _, _ in voice.check() }
+        .onChange(of: session.turnRunning) { _, _ in voice.check() }
         .onChange(of: showsWorkingRow) { _, shown in if !shown { workingExpanded = false } }
         .task(id: [session.stoppedWorking, session.turnEnded]) {
             // Draws once more when the moment after a stop or a turn's end is over (`settling`).
@@ -460,7 +460,8 @@ struct ChatThreadView: View {
     /// (another device's prompt) shows it at once.
     private var showsWorkingRow: Bool {
         guard session.working || session.transcript.openTurn != nil && settling(session.stoppedWorking) else { return false }
-        if workingExpanded { return true }
+        // A shell outlives the turn's end: the row stays, from "thinking" to "working", its badge with it.
+        if workingExpanded || !session.shells.isEmpty { return true }
         let stale = settling(session.turnEnded) && session.submittedAt == nil
             && session.workingSince.map { since in session.turnEnded.map { since <= $0 } ?? false } == true
         return !stale
@@ -533,9 +534,6 @@ struct ChatThreadView: View {
                 }
                 if let side = session.side, !session.showingSide {
                     ChatSideReturn(side: side) { session.showingSide = true }
-                }
-                if !session.shells.isEmpty {
-                    ChatShellsLine(shells: session.shells) { session.showingShells = true }
                 }
                 if session.goal != nil, !session.goalStatus.isEmpty {
                     ChatGoalStatusLine(parts: session.goalStatus)

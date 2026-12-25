@@ -619,7 +619,7 @@ final class MobileComposition {
     static func status(_ row: ChatConversation, session: MobileChatSession?, detail: Bool = true) -> TabsStatus? {
         if let session, session.phase == .verified {
             if session.waitingForUser { return TabsStatus(text: WatchSnapshotBuilder.waiting(session) ?? "needs you") }
-            if session.working {
+            if session.agentWorks {
                 let step = !detail ? session.currentStepGist ?? "working" : session.currentStep
                     ?? session.activity.flatMap { $0.isEmpty ? nil : $0.prefix(1).uppercased() + $0.dropFirst() } ?? "working"
                 return TabsStatus(text: step, since: session.submittedAt ?? session.openTurnStarted ?? session.workingSince,

@@ -1549,7 +1549,8 @@ struct HarbourVessel: Equatable, Identifiable {
                                 selected: Bool, pending: Bool, ready: Bool, shortcut: String) -> HarbourVessel {
         let runtime = TerminalRuntime.shared
         let sessions = surfaceIDs.compactMap { runtime.chat.sessions[$0] }
-        let working = sessions.filter { AgentWorkingState.isWorking($0) }
+        // Shells an agent left running (a server, for hours) keep no vessel under way.
+        let working = sessions.filter { $0.agentWorks && AgentWorkingState.isWorking($0) }
         return HarbourVessel(id: id, name: name, host: host.id == .local ? "Local" : host.name, hostID: host.id,
                              inRange: host.id == .local || state != .disconnected,
                              status: pending ? .calling : ready ? .inbound : working.isEmpty ? .anchor : .underWay,

@@ -1385,15 +1385,18 @@ final class ChatSession: Identifiable {
     var submittedThinkingAt: Date?
     /// Subagents the agent reports running (`State.agents`); background agents keep running while it is idle.
     var subagents: [ChatSubagent] = [] { didSet { updateWorkingSince() } }
-    /// Background shells the agent reports running (`State.shells`). They keep no working clock: a server can run
-    /// for hours while the agent waits for input.
+    /// Background shells the agent reports running (`State.shells`); they outlive their turn, a server by hours.
     var shells: [ChatShell] = []
+    /// A turn or subagents run: the agent's own work, without shells it left running.
+    var agentWorks: Bool { busy || !subagents.isEmpty }
     /// When the agent last became busy or started running subagents: the activity clock when no live turn has a
     /// start (e.g. a turn that ended while its agents run). Lives here, not in a view, so rebuilding a view
     /// (switching tabs) doesn't restart it.
-    private(set) var workingSince: Date?
+    private var agentWorkingSince: Date?
+    /// That; with only shells left, when the oldest of them started.
+    var workingSince: Date? { agentWorkingSince ?? shells.map(\.started).min() }
     private func updateWorkingSince() {
-        if !busy && subagents.isEmpty { workingSince = nil } else if workingSince == nil { workingSince = .now }
+        if !agentWorks { agentWorkingSince = nil } else if agentWorkingSince == nil { agentWorkingSince = .now }
     }
     var nativeActivity: String?
     var submissionID: UUID?

@@ -773,38 +773,6 @@ struct ChatSideReturn: View {
     }
 }
 
-/// The agent's background shells, over the composer while any runs (they outlive their turn): one names what it does,
-/// more say how many; a tap lists them (`ChatShellsSheet`).
-struct ChatShellsLine: View {
-    let shells: [ChatShell]
-    let open: () -> Void
-
-    /// "Serve the docs" for one shell, "2 shells running" for more.
-    static func label(_ shells: [ChatShell]) -> String {
-        shells.count == 1 ? shells[0].title : ChatTurnSummary.count(shells.count, "shell") + " running"
-    }
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 6) {
-                Image(systemName: "apple.terminal").font(.caption.weight(.semibold))
-                Text(Self.label(shells)).font(.footnote).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .accessibilityLabel(shells.count == 1 ? "1 shell running: \(shells[0].title)" : Self.label(shells))
-        .accessibilityHint("Lists the running shells")
-        .accessibilityIdentifier("chat-shells")
-        .padding(.top, 4)
-    }
-}
-
 /// The running shells, a medium sheet: one row per shell, oldest first, with what it does, its command and how long
 /// it has run. It closes with the last shell (`MobileChatSession.showingShells`).
 struct ChatShellsSheet: View {

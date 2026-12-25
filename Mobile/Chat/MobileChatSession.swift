@@ -159,7 +159,7 @@ final class MobileChatSession: Identifiable {
     /// How many run: what `working` and the goal's status read, so a subagent's token count (about once a second)
     /// changes only the views that show it, not the whole thread.
     private(set) var runningSubagents = 0
-    /// Background shells the agent reports running (`State.shells`); they outlive their turn and are no work of its.
+    /// Background shells the agent reports running (`State.shells`); they outlive their turn, a server by hours.
     private(set) var shells: [ChatShell] = []
     private(set) var activity: String?
     private(set) var model: String?
@@ -197,8 +197,11 @@ final class MobileChatSession: Identifiable {
     private(set) var awaitingAck = false
     /// The acknowledged turn started; the agent counts as working until its next state (ChatSession.starting).
     private(set) var starting = false
-    /// When the agent last began working: the clock when no live turn has a start time.
+    /// When the agent last began working, or with only shells left when the oldest of them started: the clock when no
+    /// live turn has a start time.
     private(set) var workingSince: Date?
+    /// `workingSince` counts the agent's own work (`agentWorks`), not its shells'.
+    @ObservationIgnored private var agentClock = false
     /// When this phone sent the prompt the agent is working on.
     private(set) var submittedAt: Date?
     /// When the agent last stopped working, and when the live turn last ended: the thread rides out the moment until
@@ -505,17 +508,23 @@ final class MobileChatSession: Identifiable {
     /// A presentation waits for its time (checks).
     var presentationPending: Bool { presentationScheduled && unpresented }
 
-    /// The agent is working: the thinking bubble (M5a) shows.
-    var working: Bool { (turnRunning || runningSubagents > 0) && attention == nil }
-    /// A turn runs or is about to (the Mac's optimistic `busy`); what the conversation list counts as working.
+    /// The agent is working, or shells it started still run: the working row (M5a) shows. Never how a message goes:
+    /// that is `turnRunning`.
+    var working: Bool { agentWorks || !shells.isEmpty && attention == nil }
+    /// A turn or subagents run (the Mac's `agentWorks`): the agent's own work, without shells it left running. What the
+    /// rows of Agents and Spaces and the watch show as working.
+    var agentWorks: Bool { (turnRunning || runningSubagents > 0) && attention == nil }
+    /// A turn runs or is about to (the Mac's optimistic `busy`); what the conversation list counts as working, and what
+    /// a message queues behind or steers into.
     var turnRunning: Bool { (busy || awaitingAck || starting) && attention == nil }
     var waitingForUser: Bool {
         approvals.contains { $0.pending.pending } || questions.contains { $0.blocking && !$0.submitted }
     }
     /// What the working row says, by the rule the Mac's activity follows (`ChatActivity`): "thinking" while a turn runs,
-    /// "working" while only subagents do, else what it waits for, or "stopping".
+    /// "working" while only subagents or shells do, else what it waits for, or "stopping".
     var indicator: ChatActivity {
-        ChatActivity(connected: attention == nil, turnRunning: turnRunning, subagents: runningSubagents, loading: false,
+        ChatActivity(connected: attention == nil, turnRunning: turnRunning, subagents: runningSubagents,
+                     shells: shells.count, loading: false,
                      question: questions.contains { $0.blocking && !$0.submitted }
                         || approvals.contains { $0.pending.pending && $0.pending.questions != nil },
                      approval: approvals.contains { $0.pending.pending }, stopping: stopping)
@@ -813,7 +822,7 @@ final class MobileChatSession: Identifiable {
     private func suspend(reason: String?) {
         // What came before the link went shows with the pause.
         present()
-        dropTurn = working ? latest.openTurn?.id : nil
+        dropTurn = agentWorks ? latest.openTurn?.id : nil
         // A side conversation belongs to the connection that started it.
         // A side conversation belongs to the connection that started it: it ends here without a close request over
         // the dead link; its fork is closed through the next connection.
@@ -906,7 +915,7 @@ final class MobileChatSession: Identifiable {
         awaitingAck = false
         // The turn it opened may be over already; else the agent counts as working until its next state, as after a
         // live turn start.
-        if latest.openTurn != nil { starting = !busy } else if !working { submittedAt = nil }
+        if latest.openTurn != nil { starting = !busy } else if !agentWorks { submittedAt = nil }
         updateWorkingSince()
     }
 
@@ -1163,20 +1172,27 @@ final class MobileChatSession: Identifiable {
         let goal = state.goal.map(ChatGoal.init)
         if goal != self.goal { self.goal = goal; goalUpdatedAt = Date() }
         if goal == nil { update(\.managingGoal, false) }
-        if !working { update(\.submittedAt, nil) }
+        if !agentWorks { update(\.submittedAt, nil) }
         updateWorkingSince()
         applyPendingSettings()
         drainWhenIdle()
     }
 
     private func updateWorkingSince() {
-        if !working, stopping { stopping = false; stopToken = nil }
+        if !turnRunning, stopping { stopping = false; stopToken = nil }
         if !working {
             if workingSince != nil { stoppedWorking = Date() }
             update(\.workingSince, nil)
-        } else if workingSince == nil {
+            agentClock = false
+        } else if !agentWorks {
+            // Only shells are left: the clock is the oldest one's.
+            update(\.workingSince, shells.map(\.started).min())
+            update(\.stoppedWorking, nil)
+            agentClock = false
+        } else if !agentClock {
             workingSince = Date()
             update(\.stoppedWorking, nil)
+            agentClock = true
         }
     }
 
@@ -1564,7 +1580,7 @@ final class MobileChatSession: Identifiable {
     /// Stop: the row says "stopping" at once and keeps saying it until the agent is idle (`updateWorkingSince`); a
     /// refused stop, or an agent still working `stopGrace` after the helper took it, gives the row back.
     func stop() {
-        guard phase == .verified, working, !stopping else { return }
+        guard phase == .verified, turnRunning, !stopping else { return }
         stopping = true
         let token = System.uuid()
         stopToken = token
@@ -1728,7 +1744,7 @@ final class MobileChatSession: Identifiable {
         let items = queueItems
         let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let snapshotByID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let undrained = dropTurn != nil && dropTurn == latest.openTurn?.id && working
+        let undrained = dropTurn != nil && dropTurn == latest.openTurn?.id && agentWorks
         let steps = ChatQueueReconciler.reconcile(
             items: items.map { .init(id: $0.id, conversation: $0.conversation, process: $0.process, state: $0.state) },
             snapshot: snapshot.map { .init(id: $0.id, revision: $0.revision) },
@@ -1941,7 +1957,7 @@ final class MobileChatSession: Identifiable {
     /// Whether "send now" may deliver this row (ChatQueueView.steerDisabled): not a paused or uncertain one (it may
     /// already have gone out), not one being added, and not a row the agent cannot change while it works.
     func canSendNow(_ row: QueueRow) -> Bool {
-        guard phase == .verified, !queueBusy, row.status == nil, row.steerable || !working else { return false }
+        guard phase == .verified, !queueBusy, row.status == nil, row.steerable || !turnRunning else { return false }
         if case .device(let id) = row.source {
             guard let item = queueItems.first(where: { $0.id == id }), item.state != .adding else { return false }
             // A command does not steer: it waits for an idle agent like any typed command.
@@ -1950,12 +1966,12 @@ final class MobileChatSession: Identifiable {
         return true
     }
 
-    /// A queue row's Send now (interrupts the turn: steer while working). A device-only message goes by `chat.send`, a
+    /// A queue row's Send now (interrupts the turn: steer while one runs). A device-only message goes by `chat.send`, a
     /// device-only command by `chat.command`. The row leaves the queue at once; a failure brings it back (a device row
     /// paused or uncertain, saying why).
     func sendQueuedNow(_ row: QueueRow) {
         guard canSendNow(row) else { return }
-        let mode: Api.ChatMode = working ? .steer : .prompt
+        let mode: Api.ChatMode = turnRunning ? .steer : .prompt
         failure = nil
         let device: UUID? = if case .device(let id) = row.source { id } else { nil }
         let item = device.flatMap { id in queueItems.first { $0.id == id } }

@@ -182,12 +182,15 @@ with each app.
 ### Chat
 
 - **Agent activity.** One rule for the Mac and the iPhone (`ChatActivity` in DispatchCore): "thinking" while a turn
-  runs, whatever it runs; "working" while only subagents run, which outlive their turn; "waiting for your answer" or
-  "waiting for your approval" while the work waits for the user; "stopping" from Stop until the turn ends; and on the
-  Mac "loading conversation…" during a history read. Only "thinking" and "working" move and carry the clock, which
-  starts at this device's send, else the turn's reported start, else when the agent was first seen working
-  (`ChatActivity.started`). Subagents running alone are no turn: a message goes to the agent at once, nothing steers,
-  and Stop is not offered, since stopping them would mean driving each agent's own panel.
+  runs, whatever it runs; "working" while only subagents or background shells run, which outlive their turn; "waiting
+  for your answer" or "waiting for your approval" while the work waits for the user; "stopping" from Stop until the turn
+  ends; and on the Mac "loading conversation…" during a history read. Only "thinking" and "working" move and carry the
+  clock, which starts at this device's send, else the turn's reported start, else when the agent was first seen working
+  (`ChatActivity.started`); with only shells left it is the oldest shell's start. Subagents and shells running alone are
+  no turn: a message goes to the agent at once, nothing steers, and Stop is not offered, since stopping them would mean
+  driving each agent's own panel. So what decides how a message goes reads the turn (`busy`, `turnRunning`), never the
+  indicator. Shells show as working only in the chat itself: a server can run for hours, so the radar, the iPhone's rows
+  and the watch count the agent's own work (`agentWorks`).
 - **Chat text.** `DispatchCore` parses it for both apps into blocks (`ChatMarkdownBlock`, `IncrementalMarkdownDocument`
   while it streams) and inline Markdown with only web links active (`ChatMarkdownPolicy.inline`). Inline math
   (`ChatInlineMath`) is approximate: `$…$` and `\(…\)` by pandoc's rule, so prices and shell variables stay text, never

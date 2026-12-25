@@ -475,7 +475,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   - *Side conversations* (`/btw`, `/side`) are forks the helper lists. A lost link ends one on the phone, and the next
     verified connection of that conversation closes the orphaned fork (`closeOrphanedSides`). The list is in memory: a
     fork left when the app quits or the session goes is not closed by the phone.
-  - *Background shells* (Claude Code's `State.shells`) show as a line over the composer while any runs.
+  - *Background shells* (Claude Code's `State.shells`) show as a badge on the working row, beside the subagents', while
+    any runs; a tap lists them. With no turn beside them the row says "working" and a message goes at once.
   - *Send.* The tap sends as the draft goes now; the long press only presents what the tap can do
     (`CodeComposer.sendOptions`): Send; Send now and Queue while the agent can take the draft into its turn; Queue alone
     while it cannot, since "Send" would promise what the tap does not do. Settings › Chat › While the agent works can
@@ -494,7 +495,8 @@ The policies below are the ones a change must keep; the screens themselves are d
     for that agent, and at most every 10 minutes per host and agent.
   - *Busy and records arrive apart.* For 3 s after the agent stops the row stays until the turn's end comes, and after
     the turn ends a busy state that ran through it keeps the row away. Busy work that starts after the end (another
-    device's prompt) shows the row at once, and a turn left open by an idle agent shows neither.
+    device's prompt) shows the row at once, a running background shell keeps it throughout, and a turn left open by an
+    idle agent shows neither.
   - *Thinking* leaves the thread once its turn ends on a reply (`ChatThinkingFold`, shared with the Mac and the watch);
     message details list each thought. A turn stopped or failed before a reply keeps it, and so does a side
     conversation, which has no details. A turn seen ending live holds its thoughts for 1.2 s; a reader scrolled up holds

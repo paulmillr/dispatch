@@ -67,6 +67,31 @@ final class HelperChat {
       return parts.joined(separator: "\n")
     }
 
+    /// What a background task's report says (`Background command "make" completed (exit code 0)`, `Agent "Review"
+    /// finished`, `Monitor event: "Build failed"`), as the step both apps show it as; nil for any other notice. An
+    /// agent still "waiting on its own background work" reports that over and over: it stays a notice, which folds
+    /// (`ChatNoticeFold`).
+    static func taskReport(_ text: String) -> (tool: Tool, exitCode: Int?)? {
+      let kinds = [("Background command \"", "Background", "apple.terminal"), ("Agent \"", "Agent", "person.2"),
+                   ("Monitor event: \"", "Monitor", "waveform.path.ecg"), ("Monitor \"", "Monitor", "waveform.path.ecg")]
+      guard let (prefix, title, symbol) = kinds.first(where: { text.hasPrefix($0.0) }),
+        let quote = text.lastIndex(of: "\""), quote >= text.index(text.startIndex, offsetBy: prefix.count)
+      else { return nil }
+      let name = text[text.index(text.startIndex, offsetBy: prefix.count)..<quote]
+      var outcome = text[text.index(after: quote)...].trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !outcome.hasPrefix("is ") else { return nil }
+      var exitCode: Int?
+      // "completed (exit code 0)", "failed with exit code 1": the step shows a failure's code itself.
+      if let code = outcome.range(of: "exit code ") {
+        exitCode = Int(outcome[code.upperBound...].prefix { $0.isNumber || $0 == "-" })
+        if exitCode != nil, let word = outcome.split(separator: " ").first { outcome = String(word) }
+      }
+      let summary = [String(name), outcome].filter { !$0.isEmpty }.joined(separator: " · ")
+      return (Tool(kind: "tool", title: title, symbol: symbol, summary: summary, input: "", language: "text", directory: nil,
+                   failed: outcome.hasPrefix("failed"), read: nil, search: nil, shell: nil, children: [], orchestration: false,
+                   patch: false, confirmed_result: nil, additions: 0, deletions: 0), exitCode)
+    }
+
     /// A tool's call and its result can be separate records under one id, and
     /// only the call carries the presentation. Keep it whichever lands last.
     func filled(from other: Record) -> Record {
@@ -85,6 +110,15 @@ final class HelperChat {
       case "output": action = .commandOutput(text)
       // Claude's shell mode records what a `!` command printed as a user message in markup: the same result.
       case "user" where Self.shellOutput(text) != nil: action = .commandOutput(Self.shellOutput(text) ?? "")
+      // A background task's report is a step of the turn it started; opened, it shows the whole report.
+      case "notice" where Self.taskReport(text) != nil:
+        let report = Self.taskReport(text)
+        var item = ChatItem(id: id, kind: .tool, text: "", title: report?.tool.title ?? "", output: text, completed: true,
+                            exitCode: report?.exitCode)
+        var source = self
+        source.tool = report?.tool
+        item.source = source
+        action = .item(item)
       default:
         guard let kind = ChatItem.Kind(rawValue: kind) else { return nil }
         var item = ChatItem(

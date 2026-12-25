@@ -3,23 +3,25 @@ import Foundation
 import XCTest
 
 final class ChatActivityTests: XCTestCase {
-    private func activity(connected: Bool = true, turn: Bool = false, agents: Int = 0, loading: Bool = false,
-                          question: Bool = false, approval: Bool = false, stopping: Bool = false) -> ChatActivity {
-        ChatActivity(connected: connected, turnRunning: turn, subagents: agents, loading: loading, question: question,
-                     approval: approval, stopping: stopping)
+    private func activity(connected: Bool = true, turn: Bool = false, agents: Int = 0, shells: Int = 0,
+                          loading: Bool = false, question: Bool = false, approval: Bool = false, stopping: Bool = false) -> ChatActivity {
+        ChatActivity(connected: connected, turnRunning: turn, subagents: agents, shells: shells, loading: loading,
+                     question: question, approval: approval, stopping: stopping)
     }
 
-    /// One word while the agent works on its own: "thinking" for a turn, "working" for subagents alone.
-    func testTheLabelIsThinkingForATurnAndWorkingForSubagents() {
+    /// One word while the agent works on its own: "thinking" for a turn, "working" for subagents or shells alone.
+    func testTheLabelIsThinkingForATurnAndWorkingForWhatOutlivesIt() {
         XCTAssertEqual(activity(turn: true).label, "thinking")
         XCTAssertEqual(activity(turn: true, agents: 2).label, "thinking", "A turn waiting on its subagents is still the turn")
         XCTAssertEqual(activity(agents: 1).label, "working")
-        for running in [activity(turn: true), activity(agents: 1)] {
+        XCTAssertEqual(activity(turn: true, shells: 1).label, "thinking", "A turn beside a shell is still the turn")
+        XCTAssertEqual(activity(shells: 1).label, "working")
+        for running in [activity(turn: true), activity(agents: 1), activity(shells: 1)] {
             XCTAssertTrue(running.visible && running.running && !running.waiting)
         }
         XCTAssertEqual(activity().state, .idle)
         XCTAssertFalse(activity().visible)
-        XCTAssertEqual(activity(connected: false, turn: true, agents: 1).state, .idle, "An ended chat shows nothing")
+        XCTAssertEqual(activity(connected: false, turn: true, agents: 1, shells: 1).state, .idle, "An ended chat shows nothing")
     }
 
     /// What blocks on the user, or a stop under way, says so instead, without motion or a clock.
@@ -46,15 +48,16 @@ final class ChatActivityTests: XCTestCase {
         XCTAssertEqual(ChatActivity.started(submitted: nil, turnStarted: nil, workingSince: nil), nil)
     }
 
-    /// Subagents alone take no turn: a message goes now, as on the Mac.
-    func testAMessageGoesNowWhileOnlySubagentsRun() {
+    /// Subagents and shells alone take no turn: a message goes now, as on the Mac.
+    func testAMessageGoesNowWhileOnlySubagentsOrShellsRun() {
         let idle = ChatSendContext(phase: .verified, hasRoute: true, hasTerminal: true, working: false, sending: false,
                                    hasQueuedRows: false, waitingForUser: false, terminalAttached: true, loadingHistory: false)
-        let subagents = activity(agents: 1)
         var context = idle
-        context.working = subagents.state == .thinking
-        XCTAssertEqual(context.route(steer: false), .prompt)
-        XCTAssertEqual(context.route(steer: true), .prompt, "No turn to steer into")
+        for alone in [activity(agents: 1), activity(shells: 1)] {
+            context.working = alone.state == .thinking
+            XCTAssertEqual(context.route(steer: false), .prompt)
+            XCTAssertEqual(context.route(steer: true), .prompt, "No turn to steer into")
+        }
         context.working = activity(turn: true, agents: 1).state == .thinking
         XCTAssertEqual(context.route(steer: false), .queue)
     }

@@ -1,9 +1,9 @@
 import Foundation
 
 /// What the agent is doing, in the words every surface shows (the Mac's composer footer, reply placeholder and side
-/// indicator, the iPhone's working row): "thinking" while a turn runs, "working" while only its subagents do (they
-/// outlive their turn, and input goes to the agent at once then), else what it waits for. One rule for both apps
-/// (docs/architecture.md, Agent activity); each draws it its own way.
+/// indicator, the iPhone's working row): "thinking" while a turn runs, "working" while only its subagents or background
+/// shells do (they outlive their turn, and input goes to the agent at once then), else what it waits for. One rule for
+/// both apps (docs/architecture.md, Agent activity); each draws it its own way.
 public struct ChatActivity: Equatable, Sendable {
     public enum State: Equatable, Sendable {
         /// Nothing runs: no indicator.
@@ -12,7 +12,7 @@ public struct ChatActivity: Equatable, Sendable {
         case loading
         /// A turn runs.
         case thinking
-        /// Only subagents run: no turn to stop or steer, and a message goes to the agent now.
+        /// Only subagents or background shells run: no turn to stop or steer, and a message goes to the agent now.
         case working
         /// The running work waits for the user: an answer to a question, or an approval.
         case waitingForAnswer
@@ -29,15 +29,16 @@ public struct ChatActivity: Equatable, Sendable {
     ///   - connected: the chat is live (an ended or detached one shows nothing but a history read).
     ///   - turnRunning: a turn runs or is about to (sent and not yet acknowledged, starting).
     ///   - subagents: how many subagents run, past their turn too.
+    ///   - shells: how many background shells run, past their turn too.
     ///   - loading: the conversation is being read and no sent prompt waits on it.
     ///   - question: a question waits for the user's answer.
     ///   - approval: an approval waits for the user.
     ///   - stopping: Stop went and the turn still runs.
-    public init(connected: Bool, turnRunning: Bool, subagents: Int, loading: Bool, question: Bool, approval: Bool,
-                stopping: Bool) {
+    public init(connected: Bool, turnRunning: Bool, subagents: Int, shells: Int, loading: Bool, question: Bool,
+                approval: Bool, stopping: Bool) {
         if loading {
             state = .loading
-        } else if !connected || !(turnRunning || subagents > 0) {
+        } else if !connected || !(turnRunning || subagents > 0 || shells > 0) {
             state = .idle
         } else if stopping && turnRunning {
             state = .stopping
@@ -69,8 +70,8 @@ public struct ChatActivity: Equatable, Sendable {
     }
 
     /// Where the clock starts: the prompt this device sent, else the running turn's reported start (a record without a
-    /// time starts at the epoch: unknown), else when this device saw the agent start working (a turn that ended while
-    /// its subagents run keeps that one clock).
+    /// time starts at the epoch: unknown), else `workingSince`: when this device saw the agent start working (a turn that
+    /// ended while its subagents run keeps that one clock), or with only shells left, when the oldest of them started.
     public static func started(submitted: Date?, turnStarted: Date?, workingSince: Date?) -> Date? {
         submitted ?? turnStarted.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil } ?? workingSince
     }

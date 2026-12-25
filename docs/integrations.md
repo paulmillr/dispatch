@@ -290,9 +290,11 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
 - **Transcript:** a re-read of the same transcript file adds only records the chat lacks. History is replaced only
   when its file was replaced or shortened, or for another branch (Pi's tree). A replacement that shares records with
   the shown turns is merged, removing only what the page proves gone, so remaining rows, expanded groups and the
-  reading position stay. A conversation continued under a new id keeps its rows. Claude Code writes each interim
-  report of a background agent as a turn of its own, so a run of adjacent notices shows a repeated text once, with a
-  count (`ChatNoticeFold`).
+  reading position stay. A conversation continued under a new id keeps its rows.
+- **Background task reports (Claude Code):** each starts a turn of its own. A finished command or agent and a monitor's
+  event show as that turn's step, with the outcome (`HelperChat.Record.taskReport`): in the Mac's step group, and on the
+  iPhone in the working row and message details, not in the thread. An agent's interim "is waiting on its own background
+  work" stays a notice, and a run of adjacent notices shows a repeated text once, with a count (`ChatNoticeFold`).
 - **Hidden terminal:** a chat tab that shows its transcript has a hidden terminal like any other
   ([architecture](architecture.md#what-crosses-the-link)): its screens come at a falling rate, and the current one at
   once when Terminal shows.
@@ -361,11 +363,11 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   - agy has no subagent hooks: those its transcript launched with `invoke_subagent` count until a system message says
     they went idle or were canceled. The panel agy draws under its prompt wins while it lists them, since a cancel in
     `/agents` reaches the transcript only with the next turn. A conversation resumed in a new process runs none.
-- **Background shells (Claude Code):** the count beside the subagents' opens one row per shell: what Claude said it
-  does (else its command), its command, and how long it has run. They read from the transcript only (the Bash result
-  names the task; its notification or `TaskStop` ends it) and do not keep the working line or its clock: a server can
-  run for hours while Claude waits for input. A conversation resumed in a new Claude process drops the shells of the
-  old one. The iPhone shows them as a line over its composer.
+- **Background shells (Claude Code):** the count beside the subagents' opens one row per shell: what Claude said it does
+  (else its command), its command, and how long it has run. They read from the transcript only (the Bash result names
+  the task; its notification or `TaskStop` ends it). While only they run the chat says "working" and messages go at
+  once: Claude's own status is then `shell`, which the helper reads as idle. A conversation resumed in a new Claude
+  process drops the shells of the old one. The iPhone shows their count on its working row.
 - **Agent limits (Claude Code, Codex, Antigravity):** the activity popover (a click on "thinking"; on the phone, the
   unfolded working row) shows the plan's usage windows, only those the agent reports, read with `chat.limits`.
   Consent, how often and what each read touches: [security](security.md#agent-chat). Antigravity reports a 5-hour and

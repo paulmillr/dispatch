@@ -554,7 +554,7 @@ final class ThinkingAnimationTests: RecordedCase {
 }
 
 extension ThinkingAnimationTests {
-    func testRunningShellsListWithoutKeepingTheAgentWorking() {
+    func testRunningShellsListAndShowAsWorkingWithNoTurn() {
         let session = ChatSession(id: System.uuid())
         session.active = true
         let now = Date(timeIntervalSince1970: 1_800_000_090)
@@ -572,9 +572,23 @@ extension ThinkingAnimationTests {
         XCTAssertNil(session.shells[1].detail)
         XCTAssertEqual(ChatShell(id: "b3", started: now).title, "Background shell")
         XCTAssertEqual(ChatShellList.elapsed(session.shells[0], now: now), "1m 30s")
-        // A dev server can run for hours while the agent waits for input: no working row, no clock.
+        // Shells alone: "working" since the oldest started, but not the agent's own work, so no turn to queue behind.
+        let state = AgentWorkingState(session)
+        XCTAssertEqual(state.label, "working")
+        XCTAssertEqual(state.started, session.shells[0].started)
+        XCTAssertTrue(AgentWorkingState.isWorking(session))
+        XCTAssertFalse(session.busy || session.agentWorks)
+        // A turn left open (interrupted, its end never written) does not lend the shells its start.
+        session.turns = [.init(id: "open", started: now.addingTimeInterval(-86_400))]
+        XCTAssertEqual(AgentWorkingState(session).started, session.shells[0].started)
+        // A turn beside them has its own clock; the shells' comes back after it.
+        session.busy = true
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
+        XCTAssertNotEqual(session.workingSince, session.shells[0].started)
+        session.busy = false
+        XCTAssertEqual(session.workingSince, session.shells[0].started)
+        session.shells = []
         XCTAssertFalse(AgentWorkingState(session).visible)
-        XCTAssertFalse(AgentWorkingState.isWorking(session))
         XCTAssertNil(session.workingSince)
     }
 }

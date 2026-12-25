@@ -511,7 +511,7 @@ struct ChatView: View {
         composerStop
     }
 
-    /// While a turn runs: subagents running alone have no turn to stop (the activity says "working" then).
+    /// While a turn runs: subagents or shells running alone have no turn to stop (the activity says "working" then).
     @ViewBuilder private var composerStop: some View {
         if session.busy {
             Button { coordinator.interrupt(session) } label: {

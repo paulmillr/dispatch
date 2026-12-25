@@ -1053,7 +1053,7 @@ extension ChatRedesignTests {
         XCTAssertEqual(Self.transcriptDate(1_762_873_189_122), Date(timeIntervalSince1970: 1_762_873_189.122))
     }
 
-    func testRunningShellsShowOverTheComposerUntilTheyEnd() async throws {
+    func testRunningShellsShowOnTheWorkingRowUntilTheyEnd() async throws {
         let (chat, window) = try await openTurnThread(answered: true, busy: false)
         defer { window.isHidden = true }
         try await Self.nativeThread(chat, "shells")
@@ -1064,9 +1064,17 @@ extension ChatRedesignTests {
         XCTAssertEqual(chat.shells.map(\.title), ["Serve the docs", "make test"])
         XCTAssertEqual(chat.shells.map(\.detail), ["python3 -m http.server 8000", nil])
         XCTAssertEqual(chat.shells[0].started, Self.transcriptDate(started))
-        XCTAssertEqual(ChatShellsLine.label(chat.shells), "2 shells running")
-        XCTAssertEqual(ChatShellsLine.label(Array(chat.shells.prefix(1))), "Serve the docs")
-        XCTAssertFalse(chat.working, "A running shell is not the agent's work")
+        XCTAssertEqual(ChatShellsBadge.title(chat.shells), "2 shells running")
+        XCTAssertEqual(ChatShellsBadge.title(Array(chat.shells.prefix(1))), "1 shell running: Serve the docs")
+        // On the working row, which stays for them with no turn.
+        func labels() -> [String] { AccessibilityLabelTests.elements(in: window).compactMap(\.accessibilityLabel) }
+        try await TestSupport.eventually(diagnostic: "\(labels())") {
+            labels().contains { $0.contains(" is working") } && labels().contains("2 shells running")
+        }
+        // The turn left open in 2000 does not lend them its start.
+        XCTAssertFalse(labels().contains { $0.contains(" is working") && $0.contains("hour") }, "\(labels())")
+        XCTAssertEqual(chat.indicator.label, "working")
+        XCTAssertFalse(chat.agentWorks, "A running shell takes no turn: a message goes at once")
         chat.showingShells = true
         // The native queued task notifications end both shells without another tool line.
         try await Self.nativeThread(chat, "shells-ended")
