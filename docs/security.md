@@ -157,8 +157,8 @@ hotkeys. With the setting off, it engages only while the focused terminal's tty 
 ordinary terminal, has no such local state and is not protected.
 
 **Paste.** A paste is unsafe when it has carriage returns or newlines outside bracketed paste, or an embedded
-end-of-paste sequence. **Automatically approve unsafe pastes** is off by default (Mac Settings › General › Security,
-phone Settings › Hosts): such a paste asks, and cancelling sends nothing. Ordinary bracketed multiline pastes need no
+end-of-paste sequence. **Automatically approve unsafe pastes** is off by default (Mac Settings › General › Security;
+on the phone **Ask before unsafe pastes**, Settings › Privacy & data, is on): such a paste asks, and cancelling sends nothing. Ordinary bracketed multiline pastes need no
 confirmation. On the phone, a pending confirmation belongs to its terminal and is discarded if that terminal detached or
 was replaced. Text typed by an app action, such as a quoted file drop, follows that action's own checks.
 
@@ -971,7 +971,7 @@ The app's folder, `~/Library/Application Support/Dispatch/`, is owner-only (0700
 | Dictation models | `…/Dispatch/Whisper/`, `…/Dispatch/Parakeet/` | The model files you downloaded | When you download one in Settings; deleted there | Default file mode |
 | Diagnostics | `~/Library/Logs/Dispatch/Diagnostics/` | Chat scroll and viewport events and geometry. Row IDs are replaced with keyed hashes; no conversation text, hosts or paths | Only while **Diagnostics** is on (off). Turning it off doesn't delete existing files | 0600, rotated at 4 MiB |
 | Chat log | `~/Library/Logs/Dispatch/Chat/` | When a chat opened and a message was sent, refused, retried or stopped: the time, the agent and its version, whether it is remote, a reason code, how long it took. Chats are random tokens that change with each launch; no messages, titles, paths, hosts or accounts | While **Chat log** is on (on). Turning it off doesn't delete existing files | 0600, two files of at most 1 MiB, excluded from backups |
-| UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`), window frame, the sidebar's width and state | On change | Default |
+| UserDefaults (`yachts.dispatch.pilot.app`) | `~/Library/Preferences` | Chat and hook switches, SSH grants (`SSHIntegrationPermissions.v2`), host records (`HostRegistry.v1`), muted tmux sessions by their server's key (`MutedSessions.v1`), window frame, the sidebar's width and state | On change | Default |
 
 Full approval cards, statistics and model lists stay in memory. Agent histories and tmux sessions belong to
 those tools. The system log gets little and no terminal or chat content; why a host's integration fell back to a plain
@@ -1031,7 +1031,7 @@ trustworthy or protect against resource exhaustion.
 
 ## Decision history
 
-**Settings › Hosts › Safety overview** on Mac and iPhone shows the retained count, sequence number and latest SHA-256
+**Safety overview** (Settings › Hosts on the Mac, Settings › Privacy & data on the iPhone) shows the retained count, sequence number and latest SHA-256
 fingerprint of the decisions Dispatch recorded. Use **Export decision history** (**Export…** on the Mac) to save a text
 copy. Keep the fingerprint in a separate trusted location. From a checkout, check the exported file using Python 3.
 
@@ -1072,7 +1072,7 @@ choose **Restricted · SSH only** when adding or editing a host on iPhone, then 
 including UDP. It preserves the ability to run commands as the SSH user. Previous installations, hooks, remote
 processes and data remain on the host.
 
-**Settings › Hosts › Safety overview** separates saved choices from live helper permissions, since a saved change can
+**Safety overview** (Settings › Hosts on the Mac, Settings › Privacy & data on the iPhone) separates saved choices from live helper permissions, since a saved change can
 require a new connection. The phone shows the login grant and updates it when a live permission change is acknowledged.
 These views include what can remain after a disconnect. They cannot enumerate other programs running on a host.
 
@@ -1242,11 +1242,11 @@ can use them. The saved chat history is class B.
 | Activity | `cache.sqlite` | When each pane last changed (seen live), at most 400 panes per host and 60 days |
 | Chat history | `chat-history/<host>/<sha256 of the pane>.chat` | With Keep history on this iPhone: what each chat showed, compressed; class B, at most 32 MiB per chat and 512 MiB in all |
 | Decision history | `Safety/decisions.tsv` | [Decision history](#decision-history) |
-| Chat log | `chat-log/` | As the Mac's [chat log](#data-stored-on-your-mac), while Settings › Keep a chat log is on (on); turning it off deletes it. It leaves the phone only when you share it from there |
+| Chat log | `chat-log/` | As the Mac's [chat log](#data-stored-on-your-mac), while Settings › Privacy & data › Keep a chat log is on (on); turning it off deletes it. It leaves the phone only when you share it from there |
 | Spaces | `spaces.json` | Per host: the space New tab goes to, collapsed sections, the phone's order of its spaces (keys hold tmux session names) |
 | Settings | UserDefaults | Appearance, fonts, filters, notification and dictation choices, Background refresh; nothing that names a host |
 | Notification sound | `Library/Sounds/ships-bell-<fingerprint>.wav` | Synthesized by the app, nothing personal |
-| Dictation models | `Whisper/`, `Parakeet/` | The model files you downloaded; deleted in Settings › Dictation |
+| Dictation models | `Whisper/`, `Parakeet/` | The model files you downloaded; deleted in Settings › Chat › Dictation |
 
 Transcripts, terminal output and stats are otherwise kept in memory only. Debug builds read test switches from the
 environment (`DISPATCH_MOBILE_*`); Release builds compile them out.
@@ -1276,7 +1276,7 @@ before you tap one**.
 - The six are let go 10 s after their row leaves the first six or the list leaves the screen, and at once when the app
   goes to the background or the host's connection changes. A thread let go keeps what it read in memory for its next
   opening, at most 8 MiB across threads. That goes with its host, on Remove all data, on low memory and with the app.
-- With **Keep history on this iPhone** (Settings › Chat, on by default) what each thread showed is also written to
+- With **Keep history on this iPhone** (Settings › Privacy & data, on by default) what each thread showed is also written to
   `chat-history`, so a chat reads while its host is offline: only what the phone was sent, never fetched for the save.
   Those files are readable only while the phone is unlocked. They go with their host, on Remove all data and when the
   setting is turned off.

@@ -55,25 +55,87 @@ final class SpacesUITests: XCTestCase {
                    withVelocity: .slow, thenHoldForDuration: 0.1)
     }
 
-    /// P1b: Needs you keeps the hosts and spaces with an agent waiting (app on mba2, docs on studio) and hides the
-    /// rest and the OFFLINE group; Agents keeps the spaces running one; All brings everything back.
-    func testFilterChips() {
-        let app = launch(Self.sample)
-        let chips = app.descendants(matching: .any)["spaces-filter"]
-        wait(Self.row(app, "space-row", "e2e"))
-        XCTAssertEqual(chips.buttons["Needs you"].value as? String, "2", "two conversations wait")
-        chips.buttons["Needs you"].tap()
-        wait(Self.row(app, "space-row", "docs"))
-        XCTAssertTrue(Self.row(app, "space-row", "app").exists)
-        XCTAssertFalse(Self.row(app, "space-row", "e2e").exists, "nothing waits in e2e")
-        XCTAssertFalse(Self.row(app, "space-row", "billing").exists)
-        XCTAssertFalse(app.descendants(matching: .any)["spaces-offline"].exists, "no OFFLINE group while filtering")
-        chips.buttons["Agents"].tap()
-        wait(Self.row(app, "space-row", "billing"))
-        XCTAssertFalse(Self.row(app, "space-row", "e2e").exists, "no agent in e2e")
-        chips.buttons["All"].tap()
-        wait(Self.row(app, "space-row", "e2e"))
-        wait(app.descendants(matching: .any)["spaces-offline"])
+    /// P5: the chips under the title show the other section in place: the title and the chips stay where they are, no tab
+    /// bar, and a section keeps its scroll position. Agents' filter is in its Group menu.
+    func testSectionChips() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["DISPATCH_MOBILE_DEMO": "1"]
+        app.launchArguments = ["-appearance", "dark"]
+        app.launch()
+        let chips = app.descendants(matching: .any)["sections"]
+        let spaces = chips.buttons["Spaces"], agents = chips.buttons["Agents"]
+        XCTAssertTrue(spaces.waitForExistence(timeout: 15), "the chips")
+        XCTAssertTrue(app.staticTexts["Dispatch"].exists, "the title")
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable, "no tab bar")
+        XCTAssertTrue(spaces.isSelected)
+        XCTAssertFalse(agents.isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["agents-group"].exists, "Agents' menu only in Agents")
+        let frame = agents.frame
+        shot("sections-spaces")
+        agents.tap()
+        let row = app.buttons.matching(identifier: "agents-row").firstMatch
+        wait(row, "Agents' rows")
+        XCTAssertTrue(agents.isSelected)
+        XCTAssertEqual(agents.frame, frame, "the chips stay")
+        XCTAssertTrue(app.staticTexts["Dispatch"].exists, "the same title")
+        shot("sections-agents")
+        let rows = app.buttons.matching(identifier: "agents-row").count
+        let menu = app.descendants(matching: .any)["agents-group"].firstMatch
+        menu.tap()
+        wait(app.buttons["Needs you"], "the filter in the menu")
+        XCTAssertTrue(app.buttons["Unread"].exists)
+        shot("sections-agents-menu")
+        app.buttons["Needs you"].tap()
+        XCTAssertTrue(eventually { app.buttons.matching(identifier: "agents-row").count < rows }, "only what waits")
+        XCTAssertEqual(menu.value as? String, "Needs you, Status")
+        shot("sections-agents-filtered")
+        // Back to the default: the filter is kept for the next launch.
+        menu.tap()
+        wait(app.buttons["All"])
+        app.buttons["All"].tap()
+        XCTAssertTrue(eventually { app.buttons.matching(identifier: "agents-row").count == rows }, "every row again")
+        // Pinned: the list scrolls under the chips.
+        app.swipeUp()
+        XCTAssertTrue(agents.isHittable, "the chips stay while the list scrolls")
+        shot("sections-agents-scrolled")
+        spaces.tap()
+        XCTAssertTrue(eventually { spaces.isSelected })
+        XCTAssertTrue(row.waitForNonExistence(timeout: 3), "Spaces again")
+    }
+
+    /// The chips stay pinned while a list longer than the screen scrolls, at a large text size, which they fit at; back
+    /// from the other section, the list is where it was.
+    func testSectionChipsStayPinnedAtALargeTextSize() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["DISPATCH_MOBILE_DEMO": "1"]
+        app.launchArguments = ["-appearance", "dark", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        let agents = app.descendants(matching: .any)["sections"].buttons["Agents"]
+        XCTAssertTrue(agents.waitForExistence(timeout: 15), "the chips")
+        XCTAssertLessThanOrEqual(agents.frame.maxX, app.windows.firstMatch.frame.maxX, "they fit")
+        agents.tap()
+        let row = app.buttons.matching(identifier: "agents-row").firstMatch
+        wait(row, "Agents' rows")
+        shot("sections-large")
+        app.swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        shot("sections-large-scrolled")
+        // Tapped where they are drawn: over a scrolled row `isHittable` answers for the row under the bar.
+        func tap(_ chip: XCUIElement) {
+            let frame = chip.frame
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        }
+        XCTAssertLessThan(row.frame.minY, agents.frame.maxY, "the first row went under them")
+        XCTAssertGreaterThan(agents.frame.minY, 0)
+        let spaces = app.descendants(matching: .any)["sections"].buttons["Spaces"]
+        tap(spaces)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 3), "Spaces")
+        XCTAssertTrue(spaces.isSelected)
+        shot("sections-large-spaces")
+        tap(agents)
+        wait(row, "Agents again")
+        XCTAssertLessThan(row.frame.minY, agents.frame.maxY, "where it was scrolled to")
+        shot("sections-large-back")
     }
 
     /// W0, W0b: tapping the OFFLINE header folds the group to its header and unfolds it; held, it offers "Show
@@ -141,37 +203,26 @@ final class SpacesUITests: XCTestCase {
         return condition()
     }
 
-    /// Agents' filter chips as Spaces': All with one bubble, as tall and about as wide as Spaces' All.
-    func testAgentsChipsMatchSpaces() {
-        // The demo hosts: Spaces and Agents both filled.
-        let app = XCUIApplication()
-        app.launchEnvironment = ["DISPATCH_MOBILE_DEMO": "1"]
-        app.launchArguments = ["-appearance", "dark"]
-        app.launch()
-        let spaces = app.descendants(matching: .any)["spaces-filter"].buttons["All"]
-        XCTAssertTrue(spaces.waitForExistence(timeout: 15), "Spaces' chips")
-        let size = spaces.frame.size
-        shot("spaces-chips")
-        app.tabBars.buttons["Agents"].tap()
-        let agents = app.descendants(matching: .any)["agents-filter"].buttons["All"]
-        XCTAssertTrue(agents.waitForExistence(timeout: 15), "Agents' chips")
-        Thread.sleep(forTimeInterval: 0.5)
-        shot("agents-chips")
-        XCTAssertEqual(agents.frame.height, size.height, accuracy: 0.5, "as tall")
-        XCTAssertEqual(agents.frame.width, size.width, accuracy: 3, "as wide")
-    }
-
-    /// An Agents row's trailing swipe offers Close and Mute, and a full swipe closes (never mutes).
+    /// An Agents row's trailing swipe offers Close and Mute, and a full swipe closes (never mutes); held, its
+    /// menu starts with Open.
     func testAgentsRowsSwipeToClose() {
         let app = XCUIApplication()
         app.launchEnvironment = ["DISPATCH_MOBILE_DEMO": "1"]
         app.launch()
-        let tab = app.tabBars.buttons["Agents"]
+        let tab = app.buttons["Agents"]
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()
         let row = app.buttons.matching(identifier: "agents-row").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15), "an agent's row")
         let label = row.label
+        XCTAssertEqual(app.buttons["new"].label, "New chat")
+        shot("agents-root")
+        row.press(forDuration: 1.2)
+        wait(app.buttons["Open"], "the held menu's Open")
+        XCTAssertFalse(app.buttons["Open Terminal"].exists)
+        shot("agents-row-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        Thread.sleep(forTimeInterval: 0.5)
         Self.revealSwipe(row)
         wait(app.buttons["Close"], "the swipe's Close")
         XCTAssertTrue(app.buttons["Mute"].exists || app.buttons["Unmute"].exists)
@@ -189,8 +240,8 @@ final class SpacesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Unmute"].exists && !asked, "not muted")
     }
 
-    /// M1e: a host's header folds from anywhere but its disc; a space row's long press offers Edit (no Rename…), whose
-    /// spaces' names are fields, each with a delete that asks first, and a drag's order stays after Done.
+    /// M1e: a host's header folds from anywhere but its disc; a space row's long press offers Rename… (its dialog);
+    /// the title's Edit makes the spaces' names fields, each with a delete that asks first, and a drag's order stays after Done.
     func testSpacesEdit() {
         let app = launch(Self.sample)
         let first = Self.row(app, "space-row", "app"), second = Self.row(app, "space-row", "e2e")
@@ -202,15 +253,30 @@ final class SpacesUITests: XCTestCase {
         XCTAssertTrue(first.waitForNonExistence(timeout: 3), "folded")
         header.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         wait(first, "unfolded")
+        // The bar's trailing end: Edit's pencil, then "+" (New space).
+        let new = app.buttons["new"]
+        wait(new, "New at the top right")
+        XCTAssertEqual(new.label, "New space")
+        XCTAssertLessThan(app.buttons["Edit"].firstMatch.frame.midX, new.frame.midX, "after Edit")
+        XCTAssertLessThan(new.frame.maxY, first.frame.minY, "in the bar")
+        shot("spaces-root")
         first.press(forDuration: 1.2)
-        wait(app.buttons["Edit"], "the row's Edit")
-        XCTAssertFalse(app.buttons["Rename…"].exists, "renaming is Edit's")
-        XCTAssertFalse(app.buttons["Edit Spaces"].exists)
+        wait(app.buttons["Rename…"], "the row's Rename…")
         shot("spaces-row-menu")
-        // The menu's Edit, below the row (the title's Edit is above it).
-        let edits = app.buttons.matching(NSPredicate(format: "label == 'Edit'")).allElementsBoundByIndex
-        edits.max { $0.frame.minY < $1.frame.minY }?.tap()
+        app.buttons["Rename…"].tap()
+        let rename = app.alerts["Rename space"]
+        wait(rename, "the rename dialog")
+        XCTAssertEqual(rename.textFields.firstMatch.value as? String, "app", "starts from the space's name")
+        shot("spaces-rename")
+        rename.buttons["Cancel"].tap()
+        XCTAssertTrue(rename.waitForNonExistence(timeout: 3))
+        app.buttons["Edit"].firstMatch.tap()
         wait(app.textFields["Rename app"], "the space's name field")
+        XCTAssertFalse(new.exists, "no New in Edit")
+        // Settings in the bar before Done, Add host over the hosts.
+        XCTAssertLessThan(app.buttons["Settings"].frame.maxX, app.buttons["Done"].frame.midX, "Settings before Done")
+        XCTAssertLessThan(app.buttons["Settings"].frame.maxY, app.buttons["Add host"].frame.minY, "in the bar")
+        XCTAssertLessThan(app.buttons["Add host"].frame.maxY, app.textFields["Rename app"].frame.minY, "over the spaces")
         shot("spaces-edit")
         // The delete control (the red minus before the name) asks as Terminate… does; Cancel leaves every row.
         app.buttons["Delete app"].tap()
@@ -261,7 +327,15 @@ final class SpacesUITests: XCTestCase {
         let app = launch(Self.sample + ["-DispatchTabsShow", "space:tmux:app"])
         let zsh = Self.row(app, "space-tab", "zsh")
         wait(zsh)
-        XCTAssertTrue(app.buttons["space-new-chat"].exists, "New chat beside New tab")
+        // New chat's tap lists the agents, and starts none.
+        app.buttons["space-new-chat"].tap()
+        for agent in ["Claude", "Codex", "Pi"] {
+            wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", agent)).firstMatch, "New chat's \(agent)")
+        }
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no agent started")
+        shot("space-new-chat-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        Thread.sleep(forTimeInterval: 0.5)
         app.buttons["space-sort"].tap()
         wait(app.buttons["Manual"], "the sort menu")
         XCTAssertTrue(app.buttons["By time"].exists)
@@ -273,9 +347,9 @@ final class SpacesUITests: XCTestCase {
         app.buttons["By time"].tap()
         zsh.press(forDuration: 1.2)
         wait(app.buttons["Move to"], "the row's Move to")
-        // Edit in Rename…'s place, Move to under it, then Detach and Close Tab.
-        XCTAssertFalse(app.buttons["Rename…"].exists, "renaming is Edit's")
-        XCTAssertLessThan(app.buttons["Edit"].frame.minY, app.buttons["Move to"].frame.minY)
+        // Rename…, Move to under it, then Detach and Close Tab.
+        XCTAssertFalse(app.buttons["Edit"].exists, "Edit is the sort menu's")
+        XCTAssertLessThan(app.buttons["Rename…"].frame.minY, app.buttons["Move to"].frame.minY)
         XCTAssertLessThan(app.buttons["Move to"].frame.minY, app.buttons["Detach"].frame.minY)
         XCTAssertLessThan(app.buttons["Detach"].frame.minY, app.buttons["Close Tab"].frame.minY)
         shot("space-row-menu")
@@ -283,16 +357,33 @@ final class SpacesUITests: XCTestCase {
         wait(app.buttons["e2e"], "the host's other spaces")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
         Thread.sleep(forTimeInterval: 0.5)
+        zsh.press(forDuration: 1.2)
+        wait(app.buttons["Rename…"], "the row's Rename…")
+        app.buttons["Rename…"].tap()
+        let rename = app.alerts["Rename tab"]
+        wait(rename, "the rename dialog")
+        XCTAssertEqual(rename.textFields.firstMatch.value as? String, "zsh", "starts from the tab's title")
+        shot("space-tab-rename")
+        rename.buttons["Cancel"].tap()
+        XCTAssertTrue(rename.waitForNonExistence(timeout: 3))
         app.descendants(matching: .any)["space-menu"].firstMatch.tap()
-        wait(app.buttons["Edit"])
-        // Headed by the space and its host; Stats (the host's) under Edit.
+        wait(app.buttons["Rename…"])
+        // Headed by the space and its host; Stats (the host's) under Rename….
         XCTAssertTrue(app.staticTexts["app · mba2"].exists, "the menu's first line")
-        XCTAssertLessThan(app.buttons["Edit"].frame.minY, app.buttons["Stats"].frame.minY, "Stats under Edit")
+        XCTAssertLessThan(app.buttons["Rename…"].frame.minY, app.buttons["Stats"].frame.minY, "Stats under Rename…")
         shot("space-header-menu")
-        XCTAssertFalse(app.buttons["Rename…"].exists, "renaming is Edit's")
+        XCTAssertFalse(app.buttons["Edit"].exists, "Edit is the sort menu's")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Detach'")).firstMatch.exists)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Terminate…'")).firstMatch.exists)
-        app.buttons["Edit"].tap()
+        app.buttons["Rename…"].tap()
+        wait(app.alerts["Rename space"], "the space's rename dialog")
+        shot("space-header-rename")
+        app.alerts["Rename space"].buttons["Cancel"].tap()
+        XCTAssertTrue(app.alerts["Rename space"].waitForNonExistence(timeout: 3))
+        app.buttons["space-sort"].tap()
+        wait(app.buttons["Edit tabs"], "Edit in the sort menu")
+        shot("space-sort-menu")
+        app.buttons["Edit tabs"].tap()
         wait(app.buttons["Done"], "edit mode")
         XCTAssertTrue(app.textFields["space-name-field"].exists, "the space's name field")
         XCTAssertTrue(app.textFields["Rename zsh"].exists, "each tab's name field")
@@ -305,8 +396,10 @@ final class SpacesUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
         Thread.sleep(forTimeInterval: 0.5)
         app.buttons["space-new-tab"].press(forDuration: 1.2)
-        wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shell'")).firstMatch, "the held menu")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude'")).firstMatch.exists)
+        wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'shell'")).firstMatch, "the held menu")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude'")).firstMatch.exists,
+                       "the agents are New chat's")
+        shot("space-new-tab-menu")
         XCTAssertTrue(app.buttons["In another space…"].exists)
     }
 
@@ -319,12 +412,12 @@ final class SpacesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["space-switcher"].exists, "no switcher on a phone's tab")
         disc.tap()
         wait(app.buttons["Search"], "the conversation's items")
-        XCTAssertTrue(app.buttons["Side Conversation"].exists)
-        XCTAssertFalse(app.buttons["Side Conversation with Changes"].exists, "a side conversation with changes is /side's")
+        XCTAssertTrue(app.buttons["Side conversation"].exists)
+        XCTAssertFalse(app.buttons["Side conversation with changes"].exists, "a side conversation with changes is /side's")
         shot("tab-header-menu")
-        // Search, then Stats, then the side conversation; Rename…, Move to, then Close Tab; Detach is the rows'.
+        // The side conversation, Search, then Stats; Rename…, Move to, then Close Tab; Detach is the rows'.
         XCTAssertLessThan(app.buttons["Search"].frame.minY, app.buttons["Stats"].frame.minY)
-        XCTAssertLessThan(app.buttons["Stats"].frame.minY, app.buttons["Side Conversation"].frame.minY)
+        XCTAssertLessThan(app.buttons["Side conversation"].frame.minY, app.buttons["Search"].frame.minY)
         XCTAssertLessThan(app.buttons["Rename…"].frame.minY, app.buttons["Move to"].frame.minY)
         XCTAssertLessThan(app.buttons["Move to"].frame.minY, app.buttons["Close Tab"].frame.minY)
         XCTAssertFalse(app.buttons["Conversation Mode"].exists, "conversation mode is the composer's")
@@ -347,7 +440,6 @@ final class SpacesUITests: XCTestCase {
 
     static let screens: [Screen] = [
         Screen(id: "P1", arguments: sample),
-        Screen(id: "P1b", arguments: sample + ["-DispatchTabsFilter", "needsYou"]),
         Screen(id: "W0", arguments: ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "W0", "-DispatchTabsCollapse", "studio"]),
         Screen(id: "W0b", arguments: ["-DispatchTabsSample", "YES", "-DispatchSpacesMockup", "W0", "-DispatchTabsCollapse", "studio",
                                       "-DispatchTabsOfflineFolded", "YES"]),

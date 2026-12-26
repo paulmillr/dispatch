@@ -4,10 +4,10 @@ import SwiftUI
 /// P2: a space's tabs, as the Mac strip shows them: named for what runs in them, the agent's mark or a terminal, what
 /// each is doing, by time or in server order (the header's sort menu). The header is a tab's (B7): Back's circle, then
 /// one glass capsule with the host's disc, the space with its branch and its host and folder, which opens the space's
-/// menu (Edit, Detach, Terminate…), and the sort menu trailing. A row swipes to Close and holds the tab's menu with Move
+/// menu (Rename…, Detach, Terminate…), and the sort menu trailing, which has Edit too. A row swipes to Close and holds the tab's menu with Move
 /// to (another of the host's spaces); Edit (P2d) renames the space and its tabs in place, reorders the tabs on the
-/// server and closes them; the New tab capsule opens a shell here, held the agents the host can start (P2e), and New
-/// chat beside it starts the agent used last. A plain host's Shell space has its shells only: Close, no Rename, Detach
+/// server and closes them; the New tab capsule opens a shell here, held it offers another space (P2e), and New
+/// chat beside it lists the host's agents. A plain host's Shell space has its shells only: Close, no Rename, Detach
 /// or reorder.
 struct SpaceTabsScreen: View {
     let navigator: SpacesNavigator
@@ -37,9 +37,10 @@ struct SpaceTabsScreen: View {
         .overlay(alignment: .bottomTrailing) {
             if let space, !editing, workspace?.canAddTab(to: space) == true {
                 HStack(spacing: 10) {
-                    let chat = SpaceNewChatButton.offered(navigator: navigator, space: space)
-                    if chat { SpaceNewChatButton(navigator: navigator, space: space) }
-                    SpaceNewTabButton(navigator: navigator, space: space, showsStarting: !chat)
+                    if SpaceNewChatButton.offered(navigator: navigator, space: space) {
+                        SpaceNewChatButton(navigator: navigator, space: space)
+                    }
+                    SpaceNewTabButton(navigator: navigator, space: space)
                 }
                 .padding(.trailing, 16)
                 .padding(.bottom, 8)
@@ -63,7 +64,7 @@ struct SpaceTabsScreen: View {
                     }
                     .accessibilityLabel("Done")
                 } else if space != nil, !shells {
-                    SpaceSortMenu(model: model)
+                    SpaceSortMenu(model: model, edit: workspace?.route != nil ? { editing = true } : nil)
                 }
             }
         }
@@ -89,7 +90,7 @@ struct SpaceTabsScreen: View {
     /// opens the space's menu, without New tab (the capsule at the bottom is New tab).
     private func capsule(_ space: MobileSpace?, host: TabsHost?) -> TabsTitleCapsule? {
         guard let space, let host else { return nil }
-        let menu = SpaceMenuItems(navigator: navigator, space: space, newTab: false, edit: ("Edit", { editing = true }),
+        let menu = SpaceMenuItems(navigator: navigator, space: space, newTab: false,
                                   header: true)
         return TabsTitleCapsule(glyph: AnyView(TabHostDisc(host: host)), menu: AnyView(menu), branch: branch,
                                 hint: "Opens the space's menu", identifier: "space-menu")
@@ -138,8 +139,7 @@ struct SpaceTabsScreen: View {
                         }
                         .accessibilityIdentifier("space-tab")
                         .contextMenu {
-                            // Edit in Rename…'s place: it renames the space's tabs in place, beside reorder and close.
-                            TabsTabMenu(actions: actions, tab: entry.id, edit: shells ? nil : { editing = true })
+                            TabsTabMenu(actions: actions, tab: entry.id)
                         }
                         // Close alone, also by a full swipe: the row goes at once and the tab ends, after asking (the row
                         // back) while work runs (Detach, which only hides it on this connection, is in the tab's menu).
@@ -229,6 +229,8 @@ struct SpaceTabsScreen: View {
 /// (the server's order, which Edit's drags change), for every space on this device (`MobileTabs.tabSort`).
 struct SpaceSortMenu: View {
     @Bindable var model: MobileTabs
+    /// Edit's list (P2d): reorder, rename and close the tabs in place; nil while the host is not connected.
+    var edit: (() -> Void)? = nil
 
     var body: some View {
         Menu {
@@ -238,8 +240,9 @@ struct SpaceSortMenu: View {
                 }
             }
             .pickerStyle(.inline)
+            if let edit { Button("Edit tabs", systemImage: "pencil", action: edit) }
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Image(systemName: "line.3.horizontal.decrease")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
@@ -279,19 +282,14 @@ struct SpaceMoveMenu: View {
 }
 
 /// A space's menu items, the header's capsule and a space row's long press alike: New tab (the row's only: the space's
-/// screen has its capsule), then the way to change it (the header's Edit, for the space and its tabs; the list's Edit,
-/// which renames, reorders and deletes its spaces), then Detach and Terminate… (a Shell space: Close all shells). As a
+/// screen has its capsule), then the way to change it (Rename…, the dialog a tab's opens), then Detach and Terminate… (a Shell space: Close all shells). As a
 /// tab's menu: what it is called, then how it ends.
 struct SpaceMenuItems: View {
     let navigator: SpacesNavigator
     let space: MobileSpace
     /// New tab first (a space row's long press).
     var newTab = true
-    /// The header's Edit: a title and what it does.
-    var edit: (title: String, action: () -> Void)? = nil
-    /// The list's Edit (`SpacesNavigator.editing`).
-    var list = false
-    /// The space's header: headed by its name and host in full (the capsule cuts a long name), Stats under Edit.
+    /// The space's header: headed by its name and host in full (the capsule cuts a long name), Stats under Rename….
     var header = false
 
     var body: some View {
@@ -316,11 +314,8 @@ struct SpaceMenuItems: View {
         if newTab, workspace?.canAddTab(to: space) == true {
             Button("New tab", systemImage: "plus") { navigator.newTab(in: space) }
         }
-        if space.kind != .plainShell, let edit {
-            Button(edit.title, systemImage: "pencil", action: edit.action).disabled(!connected)
-        }
-        if list {
-            Button("Edit", systemImage: "pencil") { navigator.editing = true }
+        if space.kind != .plainShell {
+            Button("Rename…", systemImage: "pencil") { navigator.actions.rename(.space(space.ref)) }.disabled(!connected)
         }
         if header {
             Button("Stats", systemImage: "gauge.with.dots.needle.33percent") { navigator.statsHost = space.ref.host }
@@ -358,28 +353,19 @@ enum SpaceCloseCopy {
     static let message = "Detach keeps the space and its work running on the host; Terminate ends its windows and the processes in them."
 }
 
-/// P2e: the New tab capsule. A tap opens a shell in this space (a new shell on a plain host); held, the menu: Shell (the
-/// shell and folder it opens in), the agents the host can start (each on its own default model), and "In another
-/// space…" (New tab's picker). While an agent picked there starts, the capsule says so with a spinner ("Starting
-/// Claude…", the Mac's launch cover) until its tab opens in Chat, unless New chat beside it does (`showsStarting`).
+/// P2e: the New tab capsule. A tap opens a shell in this space (a new shell on a plain host); held, the menu: shell (with
+/// the folder it opens in) and "In another space…" (New tab's picker). The host's agents are New chat's, beside it.
 struct SpaceNewTabButton: View {
     let navigator: SpacesNavigator
     let space: MobileSpace
-    var showsStarting = true
 
     var body: some View {
-        let starting = showsStarting ? navigator.startingAgents[space.ref] : nil
         Menu {
-            SpaceNewTabMenu(navigator: navigator, space: space)
+            SpaceNewTabMenu(navigator: navigator, space: space, agents: false)
         } label: {
             HStack(spacing: 8) {
-                if let starting {
-                    ProgressView()
-                    Text("Starting \(starting)…").font(.headline).lineLimit(1)
-                } else {
-                    Image(systemName: "plus").font(.title3.weight(.medium))
-                    Text("New tab").font(.headline)
-                }
+                Image(systemName: "plus").font(.title3.weight(.medium))
+                Text("New tab").font(.headline)
             }
             .foregroundStyle(.primary)
             .padding(.leading, 18)
@@ -397,21 +383,20 @@ struct SpaceNewTabButton: View {
         .contentShape(.hoverEffect, Capsule())
         .hoverEffect(.highlight)
         .accessibilityLabel("New tab")
-        .accessibilityValue(starting.map { "Starting \($0)" } ?? "")
-        .accessibilityHint("Hold for an agent or another space")
+        .accessibilityHint("Hold for another space")
         .accessibilityIdentifier("space-new-tab")
     }
 }
 
-/// P2's New chat capsule, before New tab: a tap starts the agent New chat used last (`SpacesNavigator.preferredAgent`,
-/// else the host's first) in a new tab here and opens it in Chat; held, the host's agents. Offered in a multiplexer's
-/// space once the host's agents are known (Chat on for the host). While one starts it says so ("Starting Claude…").
+/// P2's New chat capsule, before New tab: a tap (or a hold) lists the host's agents; the one picked starts in a new tab
+/// here and opens in Chat. No agent is the default, unlike New tab's shell. Offered in a multiplexer's space once the
+/// host's agents are known (Chat on for the host). While one starts it says so ("Starting Claude…").
 struct SpaceNewChatButton: View {
     let navigator: SpacesNavigator
     let space: MobileSpace
 
     @MainActor static func offered(navigator: SpacesNavigator, space: MobileSpace) -> Bool {
-        space.kind == .multiplexer && navigator.preferredAgent(host: space.ref.host) != nil
+        space.kind == .multiplexer && navigator.agentChoices[space.ref.host]?.isEmpty == false
     }
 
     var body: some View {
@@ -442,9 +427,6 @@ struct SpaceNewChatButton: View {
             .padding(.vertical, 8)
             .frame(minHeight: 56)
             .contentShape(Capsule())
-        } primaryAction: {
-            guard starting == nil, let choice = navigator.preferredAgent(host: space.ref.host) else { return }
-            navigator.startAgent(choice, in: space)
         }
         .menuOrder(.fixed)
         .buttonStyle(.plain)
@@ -452,16 +434,18 @@ struct SpaceNewChatButton: View {
         .contentShape(.hoverEffect, Capsule())
         .hoverEffect(.highlight)
         .accessibilityLabel("New chat")
-        .accessibilityValue(starting.map { "Starting \($0)" } ?? navigator.preferredAgent(host: space.ref.host)?.label ?? "")
-        .accessibilityHint("Hold for another agent")
+        .accessibilityValue(starting.map { "Starting \($0)" } ?? "")
+        .accessibilityHint("Lists the host's agents")
         .accessibilityIdentifier("space-new-chat")
     }
 }
 
-/// New tab's held menu (P2e, and P3's New tab row): Shell, the host's agents, and "In another space…".
+/// New tab's held menu (P2e, P3's New tab row, the iPad strip's "+"): shell, the host's agents where no New chat stands
+/// beside it (`agents`), and "In another space…".
 struct SpaceNewTabMenu: View {
     let navigator: SpacesNavigator
     let space: MobileSpace
+    var agents = true
 
     var body: some View {
         let model = navigator.model
@@ -469,10 +453,12 @@ struct SpaceNewTabMenu: View {
         Section {
             Button { act { navigator.newTab(in: space) } } label: {
                 // Title, subtitle and image: a menu item's three parts (a Label's second text was dropped).
-                Text("Shell"); Text(Self.shellNote(space, host: host)); Image(systemName: "apple.terminal")
+                Text("shell")
+                if let folder = host?.abbreviate(space.cwd) { Text(folder) }
+                Image(systemName: "apple.terminal")
             }
         }
-        if space.kind == .multiplexer {
+        if agents, space.kind == .multiplexer {
             let choices = navigator.agentChoices[space.ref.host] ?? []
             if !choices.isEmpty {
                 Section {
@@ -496,14 +482,6 @@ struct SpaceNewTabMenu: View {
     private func act(_ action: @escaping () -> Void) {
         if navigator.switcher != nil { navigator.afterClosingSwitcher(action) } else { action() }
     }
-
-    /// "zsh in ~/src/app": the shell its tabs run (the first tab, or a renamed tab's pane, at a shell prompt), in the
-    /// space's folder.
-    @MainActor static func shellNote(_ space: MobileSpace, host: TabsHost?) -> String {
-        let shell = space.tabs.compactMap { $0.program ?? $0.activePane?.name }.first(where: MobileTab.isShell) ?? "shell"
-        guard let folder = host?.abbreviate(space.cwd) else { return shell }
-        return "\(shell) in \(folder)"
-    }
 }
 
 /// An agent New tab's menu can start (P2e): the helper's launch key and label, and a note under it.
@@ -520,8 +498,6 @@ struct SpacesAgentChoice: Identifiable, Hashable, Sendable {
 struct SpacesAgentLauncher {
     var choices: @MainActor (UUID) async -> [SpacesAgentChoice]
     var start: @MainActor (SpacesAgentChoice, MobileSpace) async throws -> Void
-    /// The agent New chat started last (its launch key; `ChatModelMemory.lastAgent`): P2's New chat starts it.
-    var preferred: @MainActor () -> String? = { nil }
 }
 
 /// P2's tab row: the state dot (blue needs you or unseen, amber working), the agent's mark or a terminal, the title as

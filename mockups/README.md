@@ -102,6 +102,7 @@ and of plan limits. What ships is specified in [mac_ui](../docs/mac_ui.md), not 
 | iPhone | W0–W7 | W1a–c the small stats sheet, W1–W3 the large one, W5–W7 disconnected, plain SSH, Low Power Mode. |
 | iPhone | N4a–e | Plan limits in the unfolded working row; c and e an account with a 5-hour window, d and e under 80%. |
 | iPhone | Z0–Z3 | Night themes darker than true black, on one chat screen: today, outline, dim fills, red. |
+| iPhone | P4, P5 | Exploration: Spaces and Agents switched by the tab bar (P4), or by chips under the app's name (P5). |
 | iPhone | L12–L15, L19 | On its side (`Sources/FullHeight.swift`, `Landscape.swift`, `HostStatsLandscape.swift`): `shoot.py rotate landscape`, then `shoot.py all landscape`. |
 | iPad | I1–I9 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack. |
 | iPad | I10a–e | The sidebar folded to a rail of icons, as the Mac's: c shipped (`PadRail`), the others are explorations. a–c name the spaces three ways, d is touch and hold, e the rail with names beside four panes. |

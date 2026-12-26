@@ -105,6 +105,18 @@ final class ChatRenderingTests: RecordedCase {
         }
     }
 
+    /// A dictation nobody speaks to ends after `DictationQuiet.limit`; anything as loud as speech starts the wait again.
+    func testAQuietDictationEnds() {
+        let start = Date(timeIntervalSince1970: 1_000), limit = DictationQuiet.limit
+        var quiet = DictationQuiet(since: start)
+        XCTAssertFalse(quiet.ends(level: 0, now: start.addingTimeInterval(limit - 0.1)))
+        XCTAssertTrue(quiet.ends(level: 0.1, now: start.addingTimeInterval(limit)), "a room's noise is not speech")
+        quiet = DictationQuiet(since: start)
+        XCTAssertFalse(quiet.ends(level: 0.4, now: start.addingTimeInterval(limit)), "someone speaks")
+        XCTAssertFalse(quiet.ends(level: 0, now: start.addingTimeInterval(2 * limit - 0.1)))
+        XCTAssertTrue(quiet.ends(level: 0, now: start.addingTimeInterval(2 * limit)))
+    }
+
     func testTheComposerSlotFollowsTheDraftAndTheAgent() {
         XCTAssertEqual(CodeComposer.slot(text: ""), .mic)
         XCTAssertEqual(CodeComposer.slot(text: "  "), .mic, "Stop is on the working row, not in the send slot")

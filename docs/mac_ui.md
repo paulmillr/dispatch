@@ -75,6 +75,16 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   - Beside the rail the content lays out as with the sidebar hidden, with the title row across both. In full screen the
     rail leads with the sidebar toggle, and full screen's edge-reveal button stays hidden, or a second toggle would
     draw over it.
+- **Mark as Read and Mute** are in a space's menus: its row's or disc's, and its name's with Vertical tabs
+  (`SpaceReadItems`), as on the phone's Agents rows.
+  - *Mark as Read* shows while the space has something unread and clears that mark: results, programs' done and failed
+    reports, bells (`TerminalRuntime.markRead`). Approvals and questions stay.
+  - *Mute* leaves the space's row, disc or vessel only the marks of its host and of what waits for the user, beside a
+    struck bell. Its results have no banner, sound or place in ⌘J; an approval or question has all of them and the
+    Dock badge. Its tabs keep their own marks. Unmuting alerts for nothing that finished meanwhile.
+  - The space carries its mute (`Space.muted`) across reconnects and in the saved session. The sessions of a tmux server
+    on this Mac are not saved with the spaces and get new ids each launch, so theirs are kept by the server's keys
+    (`MutedSessions`).
 - **Hover.** Under the pointer a control shows a faint fill in its own shape (`HoverFill`), nothing while disabled. The
   cursor stays the arrow on every control: only links, text and resize handles change it. An action is a button, never
   link-coloured text.

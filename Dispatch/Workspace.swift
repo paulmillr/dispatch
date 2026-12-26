@@ -23,6 +23,7 @@ final class Workspace {
     let hostMoveMotion = HostMoveMotion()
     let footerLayout = WorkspaceFooterLayout()
     let prefixKeys = PrefixKeys()
+    @ObservationIgnored var mutedSessions = MutedSessions()
     var selectedSpace: UUID? {
         get { layout.selectedSpace }
         set { commitLayout(WorkspaceLayout(spaces: spaces, selectedSpace: newValue)) }
@@ -802,6 +803,14 @@ final class Workspace {
         updateLayout { $0.spaces[s].name = name }
     }
 
+    /// The space menu's Mute and Unmute. The space carries it (`Space.muted`): across reconnects, and saved with it. A
+    /// session of a multiplexer on this Mac is not saved with the spaces, so it is remembered by its server's own key.
+    func setMuted(_ muted: Bool, space id: UUID) {
+        guard let s = spaces.firstIndex(where: { $0.id == id }), spaces[s].muted != muted else { return }
+        if spaces[s].remote == nil, let key = helper(spaces[s])?.sessionKey(spaces[s]) { mutedSessions.set(muted, key) }
+        updateLayout { $0.spaces[s].muted = muted }
+    }
+
     func updateTab(_ id: UUID, title: String? = nil, directory: String? = nil, customTitle: String? = nil) {
         if let helper = self.helper(containing: id), let customTitle {
             helper.rename(id, name: customTitle)
@@ -912,6 +921,30 @@ final class Workspace {
     /// Repairs ownership and selection; only the caller decides whether to close the shell.
     func detachTab(_ id: UUID) -> TerminalTab? {
         updateLayout { $0.detachTab(id) }
+    }
+}
+
+/// The muted sessions of this Mac's multiplexers, by their servers' keys (`HelperWorkspace.sessionKey`): their spaces
+/// come back from the server with new ids at each launch.
+@MainActor
+final class MutedSessions {
+    /// Ended servers' keys stay until newer ones push them out.
+    static let limit = 200
+    private static let name = "MutedSessions.v1"
+    private let defaults: UserDefaults?
+    private var keys: [String]
+
+    init(defaults: UserDefaults? = .app) {
+        self.defaults = defaults
+        keys = defaults?.stringArray(forKey: Self.name) ?? []
+    }
+
+    func contains(_ key: String) -> Bool { keys.contains(key) }
+
+    func set(_ muted: Bool, _ key: String) {
+        keys.removeAll { $0 == key }
+        if muted { keys = (keys + [key]).suffix(Self.limit) }
+        defaults?.set(keys, forKey: Self.name)
     }
 }
 

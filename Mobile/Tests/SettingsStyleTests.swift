@@ -457,15 +457,26 @@ final class SettingsStyleTests: RecordedCase {
         return labels
     }
 
-    /// G1: the rows the mockup draws, with the values they show.
-    func testSettingsShowsTheNewRows() async throws {
+    /// G1 and its screens: the rows, with the values they show.
+    func testSettingsAndItsScreensShowTheirRows() async throws {
         let composition = ResilienceFixture.composition(try await TestSupport.fixtureSessions([ResilienceFixture.host("studio")], active: true))
         composition.settings.terminalFont = "Fira Code"
         composition.settings.chatFont = .comicSans
-        let expected = ["Line spacing, Normal", "Font, Fira Code", "Color scheme, Dispatch", "Improve text contrast, Light themes",
-                        "Font, Comic Sans", "Dictation, Apple", "Notifications, Sound", "Background refresh", "Color-code hosts",
-                        "Remove all data"]
-        _ = try await labels(SettingsView(composition: composition).environment(composition.hosts), height: 2400, expected: expected)
+        let settings = composition.settings
+        func rows<V: View>(_ screen: V, _ expected: [String]) async throws -> [String] {
+            try await labels(NavigationStack { screen }.environment(composition.hosts), height: 1800, expected: expected)
+        }
+        _ = try await labels(SettingsView(composition: composition).environment(composition.hosts),
+                             expected: ["Appearance, Dispatch", "Text", "Chat", "Notifications, Sound", "Privacy & data"])
+        _ = try await rows(LooksSettingsView(settings: settings),
+                           ["Color scheme, Dispatch", "Color blindness, Off", "Color-code hosts", "Show git branches", "Agent rows, 2 lines"])
+        _ = try await rows(TextSettingsView(settings: settings),
+                           ["Font, Fira Code", "Improve text contrast, Light themes", "Font, Comic Sans", "Line spacing, Normal"])
+        _ = try await rows(ChatSettingsView(settings: settings), ["Show code keys in chat", "Dictation, Apple"])
+        let privacy = try await rows(PrivacySettingsView(composition: composition, settings: settings, removed: {}),
+                                     ["Ask before unsafe pastes", "Plain SSH programs can copy", "Keep a chat log", "Safety overview",
+                                      "Remove all data…"])
+        XCTAssertFalse(privacy.contains("Remove all data except SSH keys"), "one button, which asks")
     }
 
     /// G2: every font by name, the selected one marked; a tap chooses.
@@ -486,7 +497,7 @@ final class SettingsStyleTests: RecordedCase {
     func testNotificationsScreen() async throws {
         let composition = ResilienceFixture.composition(ResilienceFixture.sessions([]))
         _ = try await labels(NavigationStack { NotificationSettingsView(composition: composition) },
-                             expected: ["Needs you", "Finished", "Failed or disconnected", "Sound, Default", "Show message text"])
+                             expected: ["Needs you", "Finished", "Failed or disconnected", "Sound, Default", "Show message text", "Background refresh"])
     }
 }
 

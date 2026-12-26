@@ -33,6 +33,7 @@ GROUPS = {
                    'P2e-space-new-tab', 'P3-space-switcher'],
         'agents': ['A1-agents', 'A1b-agents-needs-you', 'A1c-agents-menu', 'A1d-agents-scrolled', 'A1e-agents-by-host',
                    'A2-agents-no-host', 'A2b-agents-no-agents'],
+        'sections': ['P4-tabs-spaces', 'P5-chips-spaces', 'P4b-tabs-agents', 'P5b-chips-agents'],
         'host': ['W0-spaces-tree', 'W0b-offline-collapsed', 'W0c-offline-menu', 'W1a-host-small', 'W1b-host-dragging',
                  'W1c-host-small-offline', 'W1-host-cpu', 'W2-host-mem', 'W3-host-scrub', 'W5-host-stale',
                  'W6-host-plain', 'W7-host-lowpower'],

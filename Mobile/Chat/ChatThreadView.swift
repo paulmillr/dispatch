@@ -566,7 +566,7 @@ struct ChatThreadView: View {
                              saving: editing,
                              attachments: attachments,
                              dictationOwner: ObjectIdentifier(session), multiline: multiline,
-                             converse: session.phase == .verified ? { voice.start(session) } : nil)
+                             converse: session.phase == .verified ? { voice.start(session, spoken: $0) } : nil)
                 }
             }
         }

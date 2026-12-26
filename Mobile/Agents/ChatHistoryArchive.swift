@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Chat history on this iPhone (Settings › Chat › Keep history on this iPhone, on by default): what a thread showed,
+/// Chat history on this iPhone (Settings › Privacy & data › Keep history on this iPhone, on by default): what a thread showed,
 /// saved so the chat opens on it while its host is offline, also after a relaunch. The same shape as the Mac's saved
 /// chats (`SavedChat`): the transcript's turns and merge state, so the host's history merges into them when it is back
 /// (`MobileChatSession.seed`). Only what the phone read (the pages it was sent, the earlier ones scrolled to, the full

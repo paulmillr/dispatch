@@ -50,6 +50,11 @@ enum Screens {
         case "A1e-agents-by-host": AgentsTabBar { AgentsListScreen(byHost: true) }
         case "A2-agents-no-host": AgentsEmptyScreen(kind: .offline)
         case "A2b-agents-no-agents": AgentsEmptyScreen(kind: .noAgents)
+        // Spaces and Agents: the tab bar, or chips under the app's name.
+        case "P4-tabs-spaces": SectionTabBar(selected: 0) { SpacesRootScreen(root: .tabs) }
+        case "P4b-tabs-agents": SectionTabBar(selected: 1) { AgentsListScreen(root: .tabs) }
+        case "P5-chips-spaces": SpacesRootScreen(root: .chips)
+        case "P5b-chips-agents": AgentsListScreen(root: .chips)
         // Settings.
         case "G1-settings": SettingsScreen()
         case "G2-terminal-font": SettingsPush(title: "Terminal font") { TerminalFontScreen() }

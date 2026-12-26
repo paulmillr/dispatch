@@ -25,7 +25,7 @@ final class ChatIPadUITests: XCTestCase {
                         codeKeys: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = arguments + ["-DispatchHardwareKeyboard", keyboard ? "YES" : "NO"]
-        // The code keys show only once picked under "+"; the cases about them launch with the choice made.
+        // The code keys show only once switched on in Settings; the cases about them launch with the choice made.
         if codeKeys { app.launchArguments += ["-composer.codeKeys", "YES"] }
         app.launchEnvironment = environment.merging(["DISPATCH_MOBILE_STORE": "memory"]) { new, _ in new }
         app.launch()
@@ -121,7 +121,7 @@ final class ChatIPadUITests: XCTestCase {
     }
 
     /// On a touch iPad the docked software keyboard raises the composer above it, in both orientations, with the
-    /// code keys (picked under "+") riding on it.
+    /// code keys (on in Settings) riding on it.
     func testTheSoftwareKeyboardNeverCoversTheComposer() {
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             XCUIDevice.shared.orientation = orientation
@@ -171,7 +171,7 @@ final class ChatIPadUITests: XCTestCase {
         addTeardownBlock { @MainActor [self] in if app.state == .runningForeground { setFloating(false, app) } }
         Thread.sleep(forTimeInterval: 1)
         shot("floating-keyboard")
-        // The code keys show above the field while it edits (picked under "+"): the field stays where the composer
+        // The code keys show above the field while it edits (on in Settings): the field stays where the composer
         // rests, the row over it.
         let keys = app.buttons["Backtick"].frame
         XCTAssertEqual(field.frame.maxY, resting.maxY, accuracy: 2, "the field at the bottom under a floating keyboard")

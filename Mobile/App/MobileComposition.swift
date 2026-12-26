@@ -501,7 +501,7 @@ final class MobileComposition {
     /// the tap (`ChatConversations.opening`): an Agents row, a space's tab, a notification, New chat's Start. A tab
     /// that left the path before its thread showed lets its conversation go (`abandoned`).
     private func routed(_ path: [TabsRoute], from previous: [TabsRoute]) {
-        // On a phone's stack a push covers the tab bar, Agents' list with it (an iPad's split shows it beside).
+        // On a phone's stack a push covers the root, Agents' list with it (an iPad's split shows it beside).
         conversations.agentsListCovered = !navigator.split && !path.isEmpty
         // The iPad's other panes show their tabs too (`PadPanes`): a chat opening there is not abandoned.
         let onPath = Set(path.compactMap(\.tab) + navigator.panes.otherTabs)
@@ -528,12 +528,6 @@ final class MobileComposition {
     func pushed(_ ref: TabRef, _ key: ChatConversationKey) {
         if let opened = pushing.removeValue(forKey: ref), opened != key { conversations.abandoned(opened) }
         for (other, opened) in pushing where opened == key { pushing[other] = nil }
-    }
-
-    /// Agents' Open Terminal: the conversation's tab on its Terminal segment, its pane chosen.
-    func openTerminal(_ key: ChatConversationKey) {
-        guard let ref = pick(key), let tab = tabs.tab(ref) else { return }
-        navigator.open(tab, terminal: true)
     }
 
     /// The conversation's tab with the conversation's pane chosen: a tab with two agents in a split shows the one asked
@@ -652,7 +646,7 @@ final class MobileComposition {
             let key = try await conversations.start(launch, in: target, settings: nil)
             memory.remember(agent: launch.key)
             self?.openChat(key, keyboard: true)
-        }, preferred: { memory.lastAgent })
+        })
     }
 
     /// The agents' integrations on every connection, as the Mac's `installHelperIntegrations` does for a newly connected

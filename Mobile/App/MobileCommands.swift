@@ -127,7 +127,7 @@ enum MobileCommand: String, CaseIterable, Identifiable {
 
     /// The chord: the Mac's (⌘T, ⌘N, ⌘W, ⇧⌘W, ⌘F ⌘G ⇧⌘G, ⌘K, ⌃⌘S, ⇧⌘C ⇧⌘F ⇧⌘U ⇧⌘L, ⌘D ⇧⌘D, ⌘+ ⌘- ⌘0, ⌘[ ⌘], ⌥⌘[ ⌥⌘],
     /// ⌘J ⇧⌘J, ⌘, and ⌘/). New Chat takes ⌥⌘N, which the Mac leaves free (its ⇧⌘N is New Local Space); ⌘1 and ⌘2
-    /// select the tab bar's sections, as iPad apps number their sidebar's; Attach Files… takes Mail's ⇧⌘A. Renames,
+    /// select the root's sections, as iPad apps number their sidebar's; Attach Files… takes Mail's ⇧⌘A. Renames,
     /// Detach, New Host and Merge Panes have none, as on the Mac.
     var shortcut: KeyboardShortcut? {
         switch self {
@@ -374,7 +374,7 @@ private struct MobileCommandHost: ViewModifier {
         case .find, .findNext, .findPrevious, .clearScreen, .increaseFontSize, .decreaseFontSize, .resetFontSize:
             if let action = command.terminalAction { UIApplication.shared.sendAction(action, to: nil, from: nil, for: nil) }
         case .spaces, .agents:
-            // The tab bar's section, or on an iPad the sidebar's (`PadSectionSwitch`).
+            // The root's section, or on an iPad the sidebar's (`PadSectionSwitch`).
             section = command == .spaces ? .spaces : .agents
             navigator.showRoot(whole: command == .agents)
         case .previousTab: navigator.stepTab(-1)

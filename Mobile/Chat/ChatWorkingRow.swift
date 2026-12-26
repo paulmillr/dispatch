@@ -502,7 +502,7 @@ struct ChatStopHold: View {
     }
 }
 
-/// What a hold does, over the control being held (Stop's, the mic's): a glass capsule with its symbol and "Hold to …",
+/// What a hold does, over the control being held (Stop's): a glass capsule with its symbol and "Hold to …",
 /// "Keep holding…" while held, filling as the hold goes (`progress`, 0 to 1) and emptying if let go early. It only
 /// says; the control itself is held, so the thumb never moves.
 struct ChatHoldCapsule: View {

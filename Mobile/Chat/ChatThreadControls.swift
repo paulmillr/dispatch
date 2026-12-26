@@ -37,9 +37,9 @@ extension TabsContent {
     }
 }
 
-/// A conversation's menu items: Model (the model and effort it runs, opening their sheet), Search, the side
-/// conversations (read-only; the open one instead while it lasts), Manage goal. Conversation mode is the composer's
-/// ("+", and a long press on the mic).
+/// A conversation's menu items: Model (the model and effort it runs, opening their sheet), the side
+/// conversation (read-only; the open one instead while it lasts), Search, Manage goal. Conversation mode is the
+/// composer's (Dialog, while the mic dictates).
 struct ChatThreadMenuItems: View {
     let session: MobileChatSession
     /// What the tab's menu puts right under Search (the host's Stats, `TabMenuItems`).
@@ -53,15 +53,15 @@ struct ChatThreadMenuItems: View {
         }
         .disabled(session.phase != .verified)
         Divider()
-        Button("Search", systemImage: "magnifyingglass") { session.search.open() }
-        if let afterSearch { afterSearch }
         if session.side != nil {
-            Button("Side Conversation", systemImage: "bubble.left.and.text.bubble.right") { session.showingSide = true }
+            Button("Side conversation", systemImage: "bubble.left.and.text.bubble.right") { session.showingSide = true }
         } else if session.offersSide(.btw) {
             // The read-only side conversation only: one with changes is the composer's `/side`.
-            Button("Side Conversation", systemImage: "bubble.left.and.text.bubble.right") { session.openSide(.btw) }
+            Button("Side conversation", systemImage: "bubble.left.and.text.bubble.right") { session.openSide(.btw) }
                 .disabled(session.phase != .verified)
         }
+        Button("Search", systemImage: "magnifyingglass") { session.search.open() }
+        if let afterSearch { afterSearch }
         if session.goal != nil {
             Button("Manage Goal", systemImage: "flag") { session.managingGoal = true }
         }

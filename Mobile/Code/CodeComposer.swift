@@ -6,15 +6,16 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The composer with code (M5e), with a small interface (the draft, a placeholder, the trailing slot's state and its
-/// actions): "+" for attachments, conversation mode and the code keys, the field, and the slot (mic while the draft is empty,
+/// actions): "+" for attachments, the field, and the slot (mic while the draft is empty,
 /// else the pink send; a tap sends as the draft goes now, a long press only offers the ways it can go, `sendOptions`:
-/// Send, or Send now and Queue while the agent works). Stop is on the working row (`ChatWorkingRow`). The mic dictates with
-/// Settings' engine (`Dictation`) once held for a second, as Stop asks for its hold (a touch shows "Hold to dictate" over
-/// it, filling while held), so a stray tap beside the field starts nothing: what it hears fills the draft as it comes,
-/// and a tap stops it; while it listens a capsule above the field says so, and after a failure, why. The field is a
+/// Send, or Send now and Queue while the agent works). Stop is on the working row (`ChatWorkingRow`). A tap on the mic dictates with
+/// Settings' engine (`Dictation`): what it hears fills the draft as it comes, and a tap stops it; while it listens a
+/// capsule above the field says so, beside Dialog, which goes on as conversation mode (`converse`), and after a failure,
+/// why. A stray tap costs nothing: the mic takes none just after it took Send's place (`micGrace`), a dictation that
+/// hears nobody stops by itself (`DictationQuiet`), and none sends. The field is a
 /// `UITextView` that grows with the draft up to a bound and renders its Markdown as you type (`CodeTextView`). With a
-/// fenced block in the draft the slot moves under the text, so the panel spans the field. With "Show code keys" picked
-/// under "+" (off by default, kept app-wide: `MobileSettings.composerCodeKeysKey`), while the field is focused a glass key row above the field
+/// fenced block in the draft the slot moves under the text, so the panel spans the field. With Settings › Chat ›
+/// Show code keys in chat (off by default, `MobileSettings.composerCodeKeysKey`), while the field is focused a glass key row above the field
 /// offers the backtick, the fence and code pairs. With a hardware
 /// keyboard the keys follow the Mac's composer (`ComposerHardwareKeys`): Return sends; Option/Shift-Return starts a new line;
 /// in editor mode (⌘E, a multi-line paste, Settings' default) Return inserts newlines and ⌘Return sends; ⌥⌘Return steers, ⌘E toggles
@@ -90,8 +91,9 @@ struct CodeComposer: View {
     var dictationOwner: AnyHashable = "composer"
     /// The draft's editor mode (`ChatDraft.multiline`): Return inserts a newline from a hardware keyboard.
     var multiline: Binding<Bool> = .constant(false)
-    /// Conversation mode (C5), the mic's VoiceOver action ("+" offers it too); nil: the mic only dictates.
-    var converse: (() -> Void)? = nil
+    /// Dialog: conversation mode (C5) with what was said so far, offered while the mic dictates and as its VoiceOver
+    /// action; nil: the mic only dictates.
+    var converse: ((String) -> Void)? = nil
 
     @State private var editor = CodeEditorModel()
     @State private var keyboard = HardwareKeyboard.shared
@@ -107,17 +109,11 @@ struct CodeComposer: View {
     /// The first Esc only arms the stop; another within a second stops the turn.
     @State private var stopArmed: Date?
     @ReduceMotion private var reduceMotion
-    /// The mic's hold to dictate (`dictationHold`): the hint is up, the mic is held, how far, whether it started.
-    @State private var micHint = false
-    @State private var micPressing = false
-    @State private var micProgress: Double = 0
-    @State private var micStarted = false
-    /// Changes as a press on the mic starts or ends: the hint's idle wait starts again.
-    @State private var micTouches = 0
-    @State private var micHintHeight: CGFloat = 44
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    /// How long the mic is held before dictation starts.
-    static let dictationHold: TimeInterval = 1
+    /// When the mic came into the slot, and the dictations started (their haptic).
+    @State private var micShown = Date.distantPast
+    @State private var micStarts = 0
+    /// How long the mic takes no tap after it came into the slot, where Send was.
+    static let micGrace: TimeInterval = 0.6
 
     /// The trailing slot: send for text or attachments, else the mic.
     static func slot(text: String, dictating: Bool = false, attached: Bool = false) -> Slot {
@@ -134,7 +130,7 @@ struct CodeComposer: View {
 
     private var dictation: Dictation { .shared }
 
-    /// The key row above the field shows once the user asked for it ("+" › Show code keys), while the field edits,
+    /// The key row above the field shows once the user asked for it (Settings › Chat), while the field edits,
     /// unless a hardware keyboard is attached: then there is no software keyboard to ride on and the keys it offers are
     /// on the keyboard.
     static func showsKeyRow(enabled: Bool, editing: Bool, hardwareKeyboard: Bool) -> Bool {
@@ -191,28 +187,8 @@ struct CodeComposer: View {
                 }
                 HStack(alignment: .bottom, spacing: 10) {
                     Menu {
-                        Button("Photo or screenshot", systemImage: "photo") { choosingPhotos = true }.disabled(!attaching)
+                        Button("Photo", systemImage: "photo") { choosingPhotos = true }.disabled(!attaching)
                         Button("File", systemImage: "doc") { choosingFiles = true }.disabled(!attaching)
-                        // What the composer switches, one group under its title: the code keys, then Dialog
-                        // (conversation mode).
-                        if !keyboard.attached || converse != nil {
-                            Section("Toggle") {
-                                if !keyboard.attached {
-                                    // A hardware keyboard has the keys, and the row never shows with it.
-                                    Toggle(isOn: Binding(get: { codeKeys }, set: { on in
-                                        codeKeys = on
-                                        // The row rides on the keyboard: picked from an unfocused field, the field
-                                        // takes focus.
-                                        if on, !editor.editing { editor.focus() }
-                                    })) {
-                                        Label("Code keys", systemImage: "curlybraces")
-                                    }
-                                }
-                                if let converse {
-                                    Button("Dialog", systemImage: "waveform", action: converse)
-                                }
-                            }
-                        }
                     } label: {
                         // The mockups' glass disc beside the glass field (S6, C2).
                         Image(systemName: "plus")
@@ -223,11 +199,12 @@ struct CodeComposer: View {
                             .contentShape(.hoverEffect, Circle())
                             .hoverEffect(.highlight)
                     }
+                    // Photo over File: a menu opening upwards would list the first item last.
+                    .menuOrder(.fixed)
                     .buttonStyle(.plain)
                     .chatSurface(Circle())
                     .accessibilityLabel("Attach")
-                    .accessibilityHint("Photos, files, the code keys"
-                                       + (converse == nil ? "" : " and conversation mode"))
+                    .accessibilityHint("Photos and files")
                     VStack(alignment: .trailing, spacing: 6) {
                         HStack(alignment: .bottom, spacing: 6) {
                             CodeEditorField(text: $text, placeholder: placeholder, focus: focus, editor: editor, send: send,
@@ -289,21 +266,43 @@ struct CodeComposer: View {
         }
         .overlay(alignment: .topLeading) {
             if let status = dictationStatus {
-                Button { if !dictation.active(dictationOwner) { dictation.dismissError() } } label: {
-                    Label(status.text, systemImage: status.failed ? "exclamationmark.triangle.fill" : "waveform")
-                        .scaledFont(14, weight: .medium, relativeTo: .subheadline)
-                        .foregroundStyle(status.failed ? Color.red : Color.primary)
-                        .lineLimit(2)
-                        .truncationMode(.head)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 34)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                HStack(spacing: 8) {
+                    Button { if !dictation.active(dictationOwner) { dictation.dismissError() } } label: {
+                        Label(status.text, systemImage: status.failed ? "exclamationmark.triangle.fill" : "mic.fill")
+                            .scaledFont(14, weight: .medium, relativeTo: .subheadline)
+                            .foregroundStyle(status.failed ? Color.red : Color.primary)
+                            .lineLimit(2)
+                            .truncationMode(.head)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 34)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("composer-dictation-status")
+                    if let converse, dictation.active(dictationOwner), dictation.phase == .listening {
+                        Button { openDialog(converse) } label: {
+                            Label("Dialog", systemImage: "waveform")
+                                .scaledFont(14, weight: .semibold, relativeTo: .subheadline)
+                                .foregroundStyle(Color.onChatAccent)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .frame(minHeight: 34)
+                                .background(Color.chatAccent, in: Capsule())
+                                // A 44 point target around the 34 point capsule.
+                                .contentShape(Rectangle().inset(by: -5))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Goes on hands-free: sends when you pause and reads the replies aloud")
+                        .accessibilityIdentifier("composer-dialog")
+                        .transition(.opacity)
+                    }
                 }
-                .buttonStyle(.plain)
                 .padding(.horizontal, 12)
-                .alignmentGuide(.top) { $0[.bottom] + 4 }
-                .accessibilityIdentifier("composer-dictation-status")
+                .fixedSize(horizontal: false, vertical: true)
+                // Its foot just above the composer: a guide of its own on the row was not followed.
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -4)
                 .transition(.opacity)
             }
         }
@@ -333,6 +332,7 @@ struct CodeComposer: View {
         .onReceive(NotificationCenter.default.publisher(for: Self.attachRequested)) { _ in
             if visible, attaching { choosingFiles = true }
         }
+        .task(id: dictation.active(dictationOwner) && dictation.phase == .listening) { await stopWhenQuiet() }
         .onAppear { visible = true }
         // A conversation left behind stops listening (the microphone indicator would stay on with nothing to show it).
         .onDisappear {
@@ -374,7 +374,7 @@ struct CodeComposer: View {
         }
     }
 
-    /// The mic: a tap dictates (again: stops); with `converse`, a long press starts conversation mode instead.
+    /// The mic: a tap dictates, another stops.
     @ViewBuilder private func micSlot(dictating: Bool) -> some View {
         if dictating {
             // Stopping is a tap: it ends nothing the user wanted.
@@ -383,57 +383,40 @@ struct CodeComposer: View {
                 .padding(-8)
                 .accessibilityLabel(dictation.phase == .listening ? "Stop dictation" : "Cancel dictation")
         } else {
-            // Starting takes a second's hold on the mic itself, as Stop's three: a touch shows what the hold does.
-            micGlyph(dictating: false)
-                .onLongPressGesture(minimumDuration: Self.dictationHold, maximumDistance: 40) {
-                    micStarted = true
-                    micHint = false
-                    micPressing = false
-                    micProgress = 0
-                    dictate()
-                } onPressingChanged: { press in
-                    micPressing = press
-                    micTouches += 1
-                    if press {
-                        micStarted = false
-                        micHint = true
-                        withAnimation(.linear(duration: Self.dictationHold)) { micProgress = 1 }
-                    } else if !micStarted {
-                        withAnimation(.easeOut(duration: 0.2)) { micProgress = 0 }
-                    }
-                }
-                .sensoryFeedback(.impact(weight: .light), trigger: micPressing) { old, new in !old && new }
-                .sensoryFeedback(.impact(weight: .medium), trigger: micStarted) { old, new in !old && new }
-                .overlay(alignment: .topTrailing) {
-                    if micHint {
-                        ChatHoldCapsule(title: "Hold to dictate", symbol: "mic.fill", tint: .chatAccent,
-                                        pressing: micPressing, progress: micProgress, identifier: "composer-dictation-hold")
-                            .fixedSize()
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { micHintHeight = $0 }
-                            // Its foot just above the field.
-                            .offset(y: -micHintHeight - 6)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .bottomTrailing)))
-                    }
-                }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: micHint)
-                .task(id: micTouches) {
-                    // Untouched a while, the hint goes.
-                    guard micHint, !micPressing else { return }
-                    do { try await Task.sleep(for: ChatStopHold.idle) } catch { return }
-                    if !micPressing { micHint = false }
-                }
-                // VoiceOver: a double tap dictates (activating is already the second step); conversation mode as an
-                // action, as "+" offers it.
-                .accessibilityElement()
+            Button {
+                // Where Send just was, a second tap meant for it would start listening.
+                guard Date().timeIntervalSince(micShown) >= Self.micGrace else { return }
+                micStarts += 1
+                dictate()
+            } label: { micGlyph(dictating: false) }
+                .buttonStyle(.plain)
+                .onAppear { micShown = Date() }
+                .sensoryFeedback(.impact(weight: .medium), trigger: micStarts)
                 .accessibilityLabel("Dictate")
-                .accessibilityHint("Touch and hold for a second")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(.default, dictate)
                 .accessibilityActions {
-                    if let converse { Button("Conversation mode", action: converse) }
+                    if let converse { Button("Dialog") { converse("") } }
                 }
                 .accessibilityIdentifier("composer-dictate")
                 .padding(-8)
+        }
+    }
+
+    /// Dialog, from a dictation under way: what it heard so far goes along, as the message's first words, and the
+    /// draft is empty again.
+    private func openDialog(_ converse: (String) -> Void) {
+        let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        dictation.cancel()
+        converse(spoken)
+    }
+
+    /// A dictation nobody speaks to, a stray tap on the mic, stops by itself and leaves the draft as it was: no words
+    /// and nothing as loud as speech for `DictationQuiet.limit`.
+    private func stopWhenQuiet() async {
+        guard dictation.active(dictationOwner), dictation.phase == .listening else { return }
+        var quiet = DictationQuiet(since: Date())
+        while !Task.isCancelled, dictation.active(dictationOwner), dictation.phase == .listening, dictation.partial.isEmpty {
+            if quiet.ends(level: dictation.level, now: Date()) { return dictation.cancel() }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
         }
     }
 
@@ -501,6 +484,23 @@ struct CodeComposer: View {
         case .queue: (queue ?? send)()
         case .sendNow: (steer ?? send)()
         }
+    }
+}
+
+/// Whether a dictation hears anyone: it ends once nothing was as loud as speech for `limit` (the recognizer's words end
+/// the wait altogether). In a loud place it goes on until stopped, never cutting off someone who speaks.
+struct DictationQuiet {
+    static let limit: TimeInterval = 8
+    /// `Dictation.level` of quiet speech close to the phone (about -37 dB).
+    static let speech: Float = 0.25
+    /// When it last heard something that loud (or began).
+    private(set) var since: Date
+
+    init(since: Date) { self.since = since }
+
+    mutating func ends(level: Float, now: Date) -> Bool {
+        if level >= Self.speech { since = now }
+        return now.timeIntervalSince(since) >= Self.limit
     }
 }
 

@@ -616,7 +616,7 @@ struct PadTabPill: View {
 }
 
 /// The strip's "+": a tap opens a shell in the space (New Tab, ⌘T), held the space screen's menu (P2e,
-/// `SpaceNewTabMenu`): Shell, the host's agents (started in a new tab of this space, as New chat starts them), and
+/// `SpaceNewTabMenu`): shell, the host's agents (started in a new tab of this space, as New chat starts them), and
 /// another space (New tab's picker). A spinner takes the "+" while an agent picked there starts.
 struct PadNewTabButton: View {
     let navigator: SpacesNavigator

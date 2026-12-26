@@ -62,7 +62,7 @@ final class MobileSettings {
     nonisolated static let chatLogKey = "chat.log"
     /// What an agent tab opens on (`TabSegment.initial`), as the Mac's Settings › Chat mode.
     nonisolated static let chatAgentStartKey = "chat.agentStart"
-    /// The composer's code keys row ("+" › Show code keys), off by default; the composer reads it (`@AppStorage`).
+    /// The composer's code keys row (Chat › Show code keys in chat), off by default; the composer reads it (`@AppStorage`).
     nonisolated static let composerCodeKeysKey = "composer.codeKeys"
     nonisolated static let notifyNeedsYouKey = "notify.needsYou"
     nonisolated static let notifyFinishedKey = "notify.finished"
@@ -71,7 +71,7 @@ final class MobileSettings {
     nonisolated static let notificationTextKey = "notify.text"
     nonisolated static let colorVisionKey = "colorVision"
     nonisolated static let hostColorsKey = "hosts.colors"
-    /// Settings › Hosts › Show git branches (the Mac's): each space's branch beside its name in Spaces, off by default;
+    /// Settings › Appearance › Show git branches (the Mac's): each space's branch beside its name in Spaces, off by default;
     /// the list and Settings read it (`@AppStorage`).
     nonisolated static let gitBranchesKey = "spaces.gitBranches"
     /// Agents' rows: 2 lines (the name, then one line of what it is doing) or 3 (two lines of it). Read where shown

@@ -688,6 +688,25 @@ extension ChatRedesignTests {
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
+    /// Dialog from a dictation: what it heard is the message's start, more words join it, and ending keeps them in the
+    /// draft; alone, they are sent after their longer pause (`spokenDelay`), not the short one.
+    func testDialogTakesTheDictatedWordsAlong() async throws {
+        let chat = try await opened()
+        let listener = ScriptedListener(), speaker = ScriptedSpeaker()
+        let voice = MobileVoiceConversation(listener: listener, speaker: speaker)
+        voice.sendDelay = .milliseconds(20)
+        voice.spokenDelay = .seconds(60)
+        voice.start(chat, spoken: "Add a test")
+        XCTAssertTrue(listener.listening)
+        XCTAssertEqual(voice.message, "Add a test")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(voice.message, "Add a test", "not sent after the short pause")
+        listener.update?(.heard("for the retry path"))
+        voice.stop()
+        XCTAssertEqual(chat.drafts.current.text, "Add a test for the retry path")
+        chat.drafts.edit(text: "")
+    }
+
     func testConversationModeCollectsWordsSendsOnAPauseAndReadsTheReply() async throws {
         let chat = try await opened()
         try await TestSupport.ask("claude-reply", text: #"{"prompt":"Add a test for the retry path","text":"Added **one** test.\n\n```ts\nit()\n```"}"#)

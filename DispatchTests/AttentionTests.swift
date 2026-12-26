@@ -2,6 +2,7 @@ import AppKit
 import DispatchCore
 import DispatchWire
 import SwiftUI
+@_spi(Test) import Term
 import XCTest
 @testable import DispatchApp
 
@@ -125,6 +126,59 @@ final class AttentionTests: RecordedCase {
         XCTAssertEqual(attention.waitingCount, 0)
         XCTAssertTrue(attention.readyResponses.isEmpty)
         XCTAssertNil(attention.banner)
+    }
+
+    /// Mute quiets a space's results and work, never an approval; Mark as Read clears its unread marks alone.
+    func testAMutedSpaceKeepsOnlyWhatWaitsForTheUserAndMarkAsReadClearsResults() throws {
+        let controller = AppDelegate(), runtime = TerminalRuntime.shared, workspace = controller.workspace
+        workspace.newLocalSpace()
+        let id = try XCTUnwrap(workspace.activeSurfaceID), space = try XCTUnwrap(workspace.selectedSpace)
+        let session = runtime.chat.session(for: id), attention = controller.attention
+        defer { AppReplay.retire { runtime.chat.close(id); runtime.programs.close(id) } }
+        func finish(_ turn: String) throws {
+            session.insert(ChatItem(id: "response-" + turn, kind: .assistant, text: "Done."), turnID: turn)
+            session.turns[try XCTUnwrap(session.turns.firstIndex { $0.id == turn })].ended = .now
+            session.hasNewMessages = true
+        }
+        session.active = true
+        workspace.setMuted(true, space: space)
+        XCTAssertEqual(workspace.current?.muted, true)
+
+        // Working, then done: no mark on the space, no alert.
+        session.busy = true
+        XCTAssertTrue(AgentActivity(tabIDs: [id]).working)
+        XCTAssertFalse(AgentActivity(tabIDs: [id], muted: true).working)
+        session.busy = false
+        try finish("first")
+        XCTAssertNil(AgentActivity(tabIDs: [id], muted: true).label)
+        XCTAssertTrue(attention.entries.isEmpty)
+        XCTAssertFalse(attention.navigable)
+        XCTAssertTrue(attention.transitions(attention.rows).isEmpty)
+
+        // An approval still shows and alerts.
+        session.approvals = [PendingApproval(key: "approval", operation: "Run tests?") { _ in }]
+        XCTAssertTrue(AgentActivity(tabIDs: [id], muted: true).blocked)
+        XCTAssertEqual(attention.waitingCount, 1)
+        XCTAssertEqual(attention.transitions(attention.rows).map(\.id), [id])
+
+        // Read: the result, the program's report and the bell; the approval stays.
+        runtime.programs.update(id, [ProgramStatus(state: .error, app: "make", serial: 1)])
+        runtime.programs.ring(id)
+        XCTAssertTrue(runtime.unread([id]))
+        runtime.markRead([id])
+        XCTAssertFalse(runtime.unread([id]))
+        XCTAssertFalse(session.hasNewMessages)
+        XCTAssertTrue(session.approvals[0].pending)
+        session.approvals = []
+
+        // Unmuted, what finished meanwhile is marked again, without an alert; the next result has one.
+        try finish("second")
+        XCTAssertTrue(attention.transitions(attention.rows).isEmpty)
+        workspace.setMuted(false, space: space)
+        XCTAssertEqual(attention.unreadCount, 1)
+        XCTAssertTrue(attention.transitions(attention.rows).isEmpty, "Unmuting is no event")
+        try finish("third")
+        XCTAssertEqual(attention.transitions(attention.rows).map(\.id), [id])
     }
 
     func testCompletionAlertsRequireAnEndedResponseAndDoNotRepeatAfterActivityChanges() {

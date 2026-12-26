@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The two sections of the tab bar (M2a, M3a). Hosts are managed inside Spaces (M1d, M1e, the host sheet).
+/// The root's two sections (P5): its chips on a phone, the sidebar's title menu on an iPad. Hosts are managed inside Spaces (M1d, M1e, the host sheet).
 enum MobileSection: Hashable, CaseIterable, Identifiable {
     case spaces, agents
     var id: Self { self }
@@ -12,16 +12,13 @@ enum MobileSection: Hashable, CaseIterable, Identifiable {
     var symbol: String {
         switch self { case .spaces: "square.on.square"; case .agents: "bubble.left.and.bubble.right" }
     }
+    /// Its chip's glyph (`MobileSectionChips`): one bubble, legible at a caption's size.
+    var chipSymbol: String {
+        switch self { case .spaces: symbol; case .agents: "text.bubble" }
+    }
     /// What New makes here: a space (its New space form, as the Mac's New space), a chat (M9a).
     var newTitle: String {
         switch self { case .spaces: "New space"; case .agents: MobileSheet.newChat.title }
-    }
-    /// The New button's glyph follows the selected section: a space with a plus, a compose glyph (M3a).
-    var newImage: Image {
-        switch self {
-        case .spaces: Image(systemName: "plus.square.on.square")
-        case .agents: Image(systemName: "square.and.pencil")
-        }
     }
 }
 
@@ -34,16 +31,12 @@ enum MobileSheet: Hashable, Identifiable {
     }
 }
 
-/// The app's root: the Liquid Glass tab bar with Spaces and Agents, and New as the separate trailing glass circle
-/// (M2a). New is a tab with the role the system draws apart from the others (`newRole`); it is never selected:
-/// choosing it acts for the current section and the selection stays where it was. In Spaces, New opens New space
-/// (always a new space with one shell tab, never a tab in an existing one; New Tab is ⌘T and each space's capsule);
-/// with no host yet, its glyph is a display with a plus and it opens New host (M1d). In Agents it opens New chat (M9a).
+/// The app's root: titled Dispatch, Spaces and Agents as chips under the title (`MobileSectionChips`), and New as the
+/// "+" at the top right of both (`NewToolbar`). In Spaces it opens New space (always a new space with one shell tab, never a tab in an existing one;
+/// New Tab is ⌘T and each space's capsule), with no host yet New host (M1d). In Agents it opens New chat (M9a).
 ///
-/// One navigation stack holds the tab bar: pushed screens (a tab, a space, space details, message details) cover the
-/// whole screen and the tab bar leaves with the root as UIKit pushes it, frame for frame, as the mockup shows them
-/// without a tab bar (M2c, M4d, M5b, the tab screen). The sections' titles and toolbars are the stack's, chosen by the
-/// selected section.
+/// One navigation stack holds both sections: pushed screens (a tab, a space, space details, message details) cover the
+/// whole screen, chips and all. The title and the toolbars are the stack's, the toolbar chosen by the selected section.
 struct MobileRoot: View {
     @State private var section = MobileRoot.initialSection
     @State private var sheet: MobileSheet?
@@ -74,11 +67,6 @@ struct MobileRoot: View {
     private var tabs: MobileTabs { composition.tabs }
     private var conversations: ChatConversations { composition.conversations }
 
-    private enum Slot: Hashable {
-        case section(MobileSection)
-        case new
-    }
-
     /// The section the user left (`section.selected`), so a relaunch comes back to Agents if they were there. Debug
     /// builds start where their launch arguments say (the UI tests and screenshots expect Spaces unless told).
     private static var initialSection: MobileSection {
@@ -91,12 +79,8 @@ struct MobileRoot: View {
     }
 
     static let sectionKey = "section.selected"
-
-    /// The role that draws a tab as the bar's separate trailing circle: iOS 27's prominent tab, else iOS 26's search
-    /// tab (the slot iOS 26 sets apart from the others).
-    private static var newRole: TabRole {
-        if #available(iOS 27, *) { .prominent } else { .search }
-    }
+    /// The root's title over either section; Back names the section instead (`tabsRootTitle`).
+    static let title = "Dispatch"
 
     private var noHosts: Bool { tabs.workspaces.isEmpty }
 
@@ -109,19 +93,11 @@ struct MobileRoot: View {
         }
     }
 
-    private var selection: Binding<Slot> {
-        Binding(get: { .section(section) }, set: { slot in
-            switch slot {
-            case .section(let next):
-                section = next
-                UserDefaults.standard.set(next == .agents ? "agents" : "spaces", forKey: Self.sectionKey)
-            case .new: new()
-            }
+    private var selection: Binding<MobileSection> {
+        Binding(get: { section }, set: { next in
+            section = next
+            UserDefaults.standard.set(next == .agents ? "agents" : "spaces", forKey: Self.sectionKey)
         })
-    }
-
-    private var newImage: Image {
-        section == .spaces && noHosts ? Image("NewHost") : section.newImage
     }
 
     private var newTitle: String {
@@ -132,7 +108,7 @@ struct MobileRoot: View {
         #if DEBUG
         if ChatDemo.screen != nil {
             // The chat demo's screens carry their own stacks (Debug only).
-            tabView
+            sections
         } else {
             root
         }
@@ -192,7 +168,7 @@ struct MobileRoot: View {
         .modifier(HostStatsDebugLaunch(composition: composition))
         .onAppear {
             navigator.selectSection = { name in section = name == "agents" ? .agents : .spaces }
-            // Screenshot launches: `-DispatchSettingsShow G1…G5` opens Settings at that screen (`SettingsView.Route`).
+            // Screenshot launches: `-DispatchSettingsShow G1` (or a screen's name) opens Settings at that screen (`SettingsView.Route`).
             if UserDefaults.standard.string(forKey: "DispatchSettingsShow") != nil { sheet = .settings }
         }
         #endif
@@ -206,7 +182,7 @@ struct MobileRoot: View {
         return MobileSplit.columns(width: space.width, height: space.height, fold: fold, device: device)
     }
 
-    /// The phone's stack, tab bar and all, in the sidebar; the tab its rows open beside it, past the fold. On an iPad
+    /// The phone's stack, chips and all, in the sidebar; the tab its rows open beside it, past the fold. On an iPad
     /// the sidebar gives way to the tab (`PadSidebarForm`): folded, the rail of spaces takes its place
     /// (`SpacesNavigator.foldSidebar`); hidden, it slides off the leading edge (`toggleSidebar`). Either way the column
     /// stays alive at its own width (its stack and scroll position stay), under the tab. As the Mac's split slides its
@@ -257,7 +233,7 @@ struct MobileRoot: View {
                 self.fold = fold
             }
         }
-        // The iPad's split has no tab bar to hold the shell's sheets.
+        // The iPad's split has no `sections` to hold the shell's sheets.
         .modifier(ShellSheets(apply: device == .pad, sheet: $sheet, afterSheet: $afterSheet, composition: composition))
     }
 
@@ -268,7 +244,7 @@ struct MobileRoot: View {
         let rail = form == .rail || (form == .hidden && navigator.sidebarRail)
         let width = columns.leading(rail ? .rail : .full)
         return ZStack(alignment: .topLeading) {
-            // Spaces' tree or Agents, its bar row and New space or New chat (I1–I5); no tab bar.
+            // Spaces' tree or Agents, its bar row and New space or New chat (I1–I5); no chips.
             PadSidebar(navigator: navigator, section: $section, agents: AnyView(agents),
                        newChat: { sheet = .newChat }, needsYou: conversations.needsYouCount,
                        hostActions: composition.hosts, hostViews: composition.hostViews,
@@ -327,28 +303,29 @@ struct MobileRoot: View {
         }
     }
 
-    /// `titleInBar`: the Duo's sidebar names its section in the bar's row, beside its controls, instead of the
-    /// phone's large title on a second line (M2a, M3a): the sidebar sits beside a tab whose header is one row. An
+    /// `titleInBar`: the Duo's sidebar has the title in the bar's row, beside its controls, instead of the phone's
+    /// large title on a second line (P5): the sidebar sits beside a tab whose header is one row. An
     /// iPad's keeps the large title: its tab's header keeps the switch under it (`TabScreen.segmentInHeader`), and
     /// name, capsule and Edit in one row overflowed its 280-point sidebar.
     private func stack(path: Binding<[TabsRoute]>, titleInBar: Bool) -> some View {
         let narrow = titleInBar && MobileSplit.narrow(sidebar: columns.sidebar, device: device)
-        // No subtitle under the large titles: Agents says each host's last update in its list, under its chips (a
+        // No subtitle under the large titles: Agents says when a host last answered only where it is offline (a
         // subtitle there shifted and clipped the large title when the section changed). The modifier stays, empty,
         // so the stack keeps its identity.
         let composition = composition
+        @Bindable var conversations = conversations
         let subtitle: (@MainActor () -> [HostFreshness])? = nil
         return NavigationStack(path: path) {
-            tabView
-                .navigationTitle(section.title)
+            sections
+                .navigationTitle(Self.title)
                 .toolbarTitleDisplayMode(titleInBar ? .inline : .large)
                 .modifier(HostsSubtitle(hosts: subtitle))
-                // The section's name is the leading item instead (the title stays the screen's name for VoiceOver).
+                // The title is the leading item instead (it stays the screen's name for VoiceOver).
                 .toolbar(removing: titleInBar ? .title : nil)
                 .toolbar {
                     if titleInBar {
                         ToolbarItem(placement: .topBarLeading) {
-                            Text(section.title)
+                            Text(Self.title)
                                 .font(narrow ? .headline : .title2.weight(.bold))
                                 .lineLimit(1)
                                 .accessibilityAddTraits(.isHeader)
@@ -357,9 +334,13 @@ struct MobileRoot: View {
                         .sharedBackgroundVisibility(.hidden)
                     }
                     if section == .spaces {
-                        SpacesToolbar(model: tabs, editing: $navigator.editing, capsuleTrailing: titleInBar, glyphEdit: narrow)
+                        SpacesToolbar(model: tabs, editing: $navigator.editing, settings: { sheet = .settings }, narrow: narrow)
                     } else if !conversations.conversations.isEmpty {
-                        AgentsToolbar(glyph: narrow)
+                        AgentsToolbar(filter: $conversations.filter, glyph: narrow)
+                    }
+                    // Edit has Settings and Done there (and its own Add host).
+                    if section == .agents || !navigator.editing {
+                        NewToolbar(title: newTitle, narrow: narrow, action: new)
                     }
                 }
                 .navigationDestination(for: TabsRoute.self) { route in
@@ -372,53 +353,45 @@ struct MobileRoot: View {
         .environment(\.tabsRootTitle, section.title)
     }
 
-    private var tabView: some View {
+    /// Both sections, each kept with its list and scroll position while the other shows: a `TabView` whose bar is
+    /// hidden, the chips choosing.
+    private var sections: some View {
         let split = MobileSplit.applies(to: windowSize, device: device)
         let sidebar = columns.sidebar
         let narrow = split && MobileSplit.narrow(sidebar: sidebar, device: device)
         return TabView(selection: selection) {
             ForEach(MobileSection.allCases) { item in
-                Tab(value: Slot.section(item)) {
+                Tab(value: item) {
                     Group {
                         switch item {
                         case .spaces:
-                            SpacesRoot(navigator: navigator, hostActions: composition.hosts, addHost: { composition.hosts.keys.prepare { sheet = .newHost } },
-                                       settings: { sheet = .settings })
+                            SpacesRoot(navigator: navigator, hostActions: composition.hosts, addHost: { composition.hosts.keys.prepare { sheet = .newHost } })
                         case .agents:
                             agents
                         }
                     }
+                    .modifier(SectionChipsBar(on: chips, section: selection, needsYou: conversations.needsYouCount))
                     .tint(.dispatchPink)
                     .background(Color.canvas)
+                    .toolbarVisibility(.hidden, for: .tabBar)
                     // Set inside each tab: the tab bar controller's tabs do not see what is set around the TabView.
                     .environment(\.tabsShownTab, split ? navigator.splitPath.tab : nil)
                     .environment(\.tabsColumnWidth, split ? sidebar : nil)
                     .environment(\.tabsNarrowSidebar, narrow)
                     .environment(\.tabsSelectTab, split ? { navigator.select($0) } : nil)
-                } label: {
-                    // Outlines, as in the mockup: the bar would draw the filled variants.
-                    if narrow {
-                        Image(systemName: item.symbol).environment(\.symbolVariants, .none).accessibilityLabel(item.title)
-                    } else {
-                        Label { Text(item.title) } icon: { Image(systemName: item.symbol).environment(\.symbolVariants, .none) }
-                    }
                 }
-                // Agents counts the conversations that need the user, as the app icon's badge.
-                .badge(item == .agents ? conversations.needsYouCount : 0)
-            }
-            Tab(value: Slot.new, role: Self.newRole) {
-                // Never shown: New acts instead of opening.
-                Color.clear
-            } label: {
-                Label { Text(newTitle) } icon: { newImage.environment(\.symbolVariants, .none) }
             }
         }
-        // The selected tab's glyph and label are drawn in the primary colour (M2a), not the app tint.
-        .tint(.primary)
-        // New never becomes the selected tab, not even for a frame: refused before UIKit switches tabs (a recording
-        // showed the empty tab for 16 frames when only the binding refused it). The binding stays as the fallback.
-        .background { NewTabGuard { new() }.allowsHitTesting(false).accessibilityHidden(true) }
         .modifier(ShellSheets(apply: true, sheet: $sheet, afterSheet: $afterSheet, composition: composition))
+    }
+
+    /// The chat demo's screens have headers of their own (Debug only).
+    private var chips: Bool {
+        #if DEBUG
+        ChatDemo.screen == nil
+        #else
+        true
+        #endif
     }
 
     /// The Agents section (Mobile/Agents), or a demo screen in Debug builds (ChatDemo).
@@ -434,7 +407,6 @@ struct MobileRoot: View {
         let composition = composition, navigator = navigator, conversations = conversations
         let context = AgentsContext(
             open: { composition.openChat($0.key, keyboard: false) },
-            openTerminal: { composition.openTerminal($0.key) },
             close: { conversation in
                 if let ref = composition.tab(for: conversation.key) {
                     navigator.actions.close(.tab(ref), .close)
@@ -460,8 +432,59 @@ struct MobileRoot: View {
     }
 }
 
-/// The shell's sheets (New host, New chat, Settings) and the host key questions: on the tab bar, and on the iPad's split,
-/// which has none.
+/// The chips over a section's list, pinned with the bar: the list scrolls under both.
+private struct SectionChipsBar: ViewModifier {
+    let on: Bool
+    @Binding var section: MobileSection
+    let needsYou: Int
+    /// The user's text size: a bar caps what it holds.
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        if on {
+            content.safeAreaBar(edge: .top, spacing: 0) {
+                MobileSectionChips(section: $section, needsYou: needsYou).dynamicTypeSize(typeSize)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// New: the "+" ending the bar's trailing items in Spaces and Agents, named for what it makes (`MobileRoot.newTitle`).
+struct NewToolbar: ToolbarContent {
+    let title: String
+    /// The Duo's narrow sidebar: a bare glyph, as Edit and Group beside it.
+    var narrow = false
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        if narrow {
+            ToolbarItem(placement: .topBarTrailing) { button.buttonStyle(.plain) }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { button }
+        }
+    }
+
+    private var button: some View {
+        Button(action: action) {
+            if narrow {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                Image(systemName: "plus").foregroundStyle(.primary)
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("new")
+    }
+}
+
+/// The shell's sheets (New host, New chat, Settings) and the host key questions: on the sections, and on the iPad's split,
+/// which has its own.
 private struct ShellSheets: ViewModifier {
     let apply: Bool
     @Binding var sheet: MobileSheet?
@@ -507,9 +530,8 @@ private struct ShellSheets: ViewModifier {
 
 extension View {
     /// The iPad's stack and sidebar column at a compact width, as `UISplitViewController` gives its own columns (its
-    /// primary reports compact in a regular window): SwiftUI's `TabView` then draws the phone's bottom bar with New as
-    /// its own glass circle. In a regular width it drew iPadOS's floating top bar, under the stack's large title, with
-    /// New folded into a chevron. The phone's sizes are compact already and get nothing.
+    /// primary reports compact in a regular window), so what follows the size class (the `TabView`, menus, lists) is
+    /// the phone's. The phone's sizes are compact already and get nothing.
     @ViewBuilder func mobileCompactWidth(_ apply: Bool) -> some View {
         if apply { environment(\.horizontalSizeClass, .compact) } else { self }
     }
@@ -542,7 +564,7 @@ extension View {
         .environment(hosts)
 }
 
-/// The shared stack's bar follows the shown section's list. The stack holds the tab bar, so its bar never found the
+/// The shared stack's bar follows the shown section's list. The stack holds a `TabView`, so its bar never found the
 /// tabs' lists: the large title stayed where it was and the rows scrolled under it, without the bar's edge effect.
 /// Behind a section's list, this hands the nearest scroll view to the stack's root (`setContentScrollView`) whenever
 /// the list comes on screen (its tab chosen, a tab screen popped).

@@ -40,6 +40,8 @@ final class MobileVoiceConversation {
     private(set) var failure: String?
     /// A pause this long after an utterance sends the message.
     @ObservationIgnored var sendDelay: Duration = .milliseconds(1600)
+    /// The same for the words a dictation brought along: longer, since the microphone starts again meanwhile.
+    @ObservationIgnored var spokenDelay: Duration = .seconds(4)
     /// How long after reading the microphone stays muted (the room's echo of the last words).
     @ObservationIgnored var echoDelay: Duration = .milliseconds(300)
     /// A partial with no newer one for this long is stale: well past the recognizer's pause (`Dictation.utterancePause`)
@@ -67,8 +69,9 @@ final class MobileVoiceConversation {
 
     func active(for session: MobileChatSession) -> Bool { phase != .off && self.session === session }
 
-    /// Conversation mode on for `session` (off for any other first).
-    func start(_ session: MobileChatSession) {
+    /// Conversation mode on for `session` (off for any other first). `spoken`: what a dictation heard before it became
+    /// this (the composer's Dialog), the message's first words; said on, the pause that sends them starts over.
+    func start(_ session: MobileChatSession, spoken: String = "") {
         if phase != .off { stop() }
         run += 1
         let token = run
@@ -78,6 +81,10 @@ final class MobileVoiceConversation {
         heard = ""; message = ""; note = nil; failure = nil; reading = nil; added = []; queue = []
         // What is already there was seen; only what comes next is read.
         announced = Set(Self.events(session).map(\.key))
+        if !spoken.isEmpty {
+            append(spoken)
+            scheduleSend(after: spokenDelay)
+        }
         listener.start { [weak self] update in
             guard let self, self.run == token else { return }
             self.receive(update)
@@ -190,10 +197,10 @@ final class MobileVoiceConversation {
         note = nil
     }
 
-    private func scheduleSend() {
+    private func scheduleSend(after pause: Duration? = nil) {
         pendingSend?.cancel()
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let delay = sendDelay
+        let delay = pause ?? sendDelay
         pendingSend = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, self.heard.isEmpty else { return }

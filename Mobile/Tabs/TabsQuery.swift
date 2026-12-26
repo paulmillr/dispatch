@@ -2,9 +2,9 @@ import DispatchCore
 import Foundation
 import SwiftUI
 
-/// The Spaces tree's filter row (P1): All, Needs you (the hosts and spaces with an agent waiting for the user) and
-/// Agents (the spaces running one). The Agents section of the tab bar is the same set by conversation; the chip is the
-/// tree's view of it. No sort: hosts keep their order and spaces the phone's (`MobileTabs.orderedSpaces`).
+/// The Spaces tree's filter in an iPad's sidebar (`PadFilterMenu`): All, Needs you (the hosts and spaces with an agent
+/// waiting for the user) and Agents (the spaces running one). The Agents section is the same set by conversation; the
+/// filter is the tree's view of it. No sort: hosts keep their order and spaces the phone's (`MobileTabs.orderedSpaces`).
 struct TabsQuery: Equatable, Codable {
     enum Filter: String, CaseIterable, Codable, Identifiable {
         case all, needsYou, agents

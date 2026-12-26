@@ -28,7 +28,7 @@ final class FidelityUITests: XCTestCase {
             demo("M5a"), demo("M5f"), demo("M5b"), demo("M5c"),
             // The mockup's patch (CodeDemo); AppearanceUITests reaches the viewer through M5b's fixture instead.
             Screen(id: "M5d", environment: ["DISPATCH_MOBILE_CHAT_DEMO": "M5d"]),
-            // The mockup draws the code keys, which show once picked under "+" (the app's default is off).
+            // The mockup draws the code keys, which show once switched on in Settings (the app's default is off).
             Screen(id: "M5e", environment: ["DISPATCH_MOBILE_CHAT_DEMO": "M5e"], arguments: ["-composer.codeKeys", "YES"]),
             // The sample's dev tab on its Terminal segment, showing the M6a fixture; a tap raises the keyboard and the
             // key capsule.

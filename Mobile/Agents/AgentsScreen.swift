@@ -26,8 +26,6 @@ struct AgentsHost: Identifiable, Equatable {
 struct AgentsContext {
     /// Opens the conversation's tab in Chat (the shell pushes Tabs' `TabScreen`).
     var open: @MainActor (ChatConversation) -> Void = { _ in }
-    /// Opens the conversation's tab on its Terminal segment.
-    var openTerminal: (@MainActor (ChatConversation) -> Void)? = nil
     /// Closes the conversation's tab; Tabs owns the close policy (`close.request` with check).
     var close: (@MainActor (ChatConversation) -> Void)? = nil
     /// Its tab (or space) is closing: out of the list at once, as out of Spaces', back if it stays.
@@ -50,8 +48,8 @@ struct AgentsContext {
 /// The Agents tab: one row per agent conversation across hosts. Needs you first, then the agents working, then the
 /// rest by their newest message, and the rows of hosts not reached now in an Offline section at the end, folded on a
 /// tap. Each row says where the agent runs (host · folder) and what it is doing in words, the question in full when
-/// it waits on the user. Chips filter (All, Needs you with its count, Unread); a row's menu and swipes mute it, mark it
-/// read, open its terminal, rename, detach or close its tab. docs/ios.md, Agents.
+/// it waits on the user. Its filter (All, Needs you, Unread) is in the Group menu, in an iPad's sidebar a row of chips;
+/// a row's menu and swipes mute it, mark it read, rename, detach or close its tab. docs/ios.md, Agents.
 struct AgentsScreen: View {
     @Bindable var conversations: ChatConversations
     var look = ChatHostLook()
@@ -61,6 +59,8 @@ struct AgentsScreen: View {
     /// Pull to refresh: the links answer and every host's rows are read again; none in the Debug demo.
     var refresh: (@MainActor () async -> Void)?
     @Environment(\.tabsShownTab) private var shownTab
+    /// The iPad's sidebar: the filter is a row of chips here, elsewhere the Group menu's (`AgentsGroupMenu`).
+    @Environment(\.spacesSidebar) private var sidebar
     @AppStorage("agents.offlineFolded") private var offlineFolded = false
     @AppStorage(MobileSettings.agentRowLinesKey) private var rowLines = 2
     @AppStorage(AgentsGrouping.key) private var grouping = AgentsGrouping.status
@@ -80,16 +80,11 @@ struct AgentsScreen: View {
         TimelineView(.everyMinute) { timeline in
             List {
                 Group {
-                    if !all.isEmpty {
+                    if sidebar, !all.isEmpty {
                         Section {
                             AgentsFilterRow(filter: $conversations.filter, needsYou: conversations.needsYouCount)
                                 .listRowBackground(Color.clear)
                                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                        } footer: {
-                            // Every host's last update, where the rows mix hosts (once the large title's subtitle).
-                            if let line = HostFreshness.summary(hosts.map(\.freshness), now: timeline.date) {
-                                Text(line).accessibilityIdentifier("agents-freshness")
-                            }
                         }
                         .listSectionSpacing(4)
                     }
@@ -123,7 +118,7 @@ struct AgentsScreen: View {
         .overlay {
             if all.isEmpty { AgentsEmptyState(hosts: hosts, context: context, refresh: refresh) }
         }
-        .modifier(AgentsChrome(on: chrome))
+        .modifier(AgentsChrome(on: chrome, filter: $conversations.filter))
         // The first rows as shown open ahead of a tap while the list is on screen
         // (`ChatConversations.agentsListShown`).
         .onChange(of: firstRows(hosts: hosts)) { _, rows in
@@ -270,10 +265,7 @@ struct AgentsScreen: View {
     }
 
     @ViewBuilder private func menu(_ row: ChatConversation, tab: TabRef?) -> some View {
-        Button("Open Chat", systemImage: "bubble.left.and.bubble.right") { context.open(row) }
-        if let openTerminal = context.openTerminal {
-            Button("Open Terminal", systemImage: "apple.terminal") { openTerminal(row) }
-        }
+        Button("Open", systemImage: "bubble.left.and.bubble.right") { context.open(row) }
         if row.unread {
             Button("Mark as Read", systemImage: "envelope.open") { conversations.markRead(row.key) }
         }
@@ -400,7 +392,7 @@ struct AgentsGroup: Identifiable {
     }
 }
 
-/// One conversation, always two lines (A1; three with Settings › Chat › Agent rows, `lines`): the gutter mark, its name
+/// One conversation, always two lines (A1; three with Settings › Appearance › Agent rows, `lines`): the gutter mark, its name
 /// and the time; then one line of what it is doing,
 /// with its host beside it, in grey (none when the list groups by host: the section names it). Working, the mark is the
 /// chat's thinking glyph (in Low Power Mode the still amber dot, `mark`), the time column counts the turn (amber) and
@@ -417,7 +409,7 @@ struct AgentRow: View {
     var host: String?
     var now = Date()
     var selected = false
-    /// The row's lines, the name's included: 2 or 3 (Settings › Chat › Agent rows).
+    /// The row's lines, the name's included: 2 or 3 (Settings › Appearance › Agent rows).
     var rowLines = 2
     /// Low Power Mode now (`MotionRate.changed`).
     @State private var lowPower = MotionRate.lowPower
@@ -581,7 +573,7 @@ struct AgentRow: View {
     }
 }
 
-/// Agents' filter chips, as Spaces' (`SpacesFilterRow`): All, Needs you with its count, Unread.
+/// Agents' filter chips in an iPad's sidebar: All, Needs you with its count, Unread.
 struct AgentsFilterRow: View {
     @Binding var filter: AgentsFilter
     let needsYou: Int
@@ -727,42 +719,50 @@ struct AgentsEmptyState: View {
     }
 }
 
-extension AgentsHost {
-    var freshness: HostFreshness { HostFreshness(id: id, name: name, tint: .clear, state: state, updated: updated) }
-}
-
 private struct AgentsChrome: ViewModifier {
     let on: Bool
+    @Binding var filter: AgentsFilter
     func body(content: Content) -> some View {
         if on {
             content
                 .navigationTitle("Agents")
                 .toolbarTitleDisplayMode(.large)
-                .toolbar { AgentsToolbar() }
+                .toolbar { AgentsToolbar(filter: $filter) }
         } else {
             content
         }
     }
 }
 
-/// Agents' item by the title, where Spaces has Edit: the Group menu (Status, Host, Host and Space). An icon in the bar;
+/// Agents' item by the title, where Spaces has Edit: the filter (All, Needs you, Unread) and Group By (Status, Host, Host and Space) as
+/// one menu, pink while either is not the default. An icon in the bar;
 /// a glyph in the Duo's narrow sidebar; a glass disc in the iPad's sidebar (`circle`), as its filter and Edit.
 struct AgentsToolbar: ToolbarContent {
+    @Binding var filter: AgentsFilter
     var glyph = false
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { AgentsGroupMenu(glyph: glyph) }
+        ToolbarItem(placement: .topBarTrailing) { AgentsGroupMenu(filter: $filter, glyph: glyph) }
     }
 }
 
 struct AgentsGroupMenu: View {
+    /// Nil in an iPad's sidebar, whose list has the filter's chips.
+    var filter: Binding<AgentsFilter>? = nil
     var glyph = false
     var circle = false
     @AppStorage(AgentsGrouping.key) private var grouping = AgentsGrouping.status
 
     var body: some View {
-        let on = grouping != .status
+        let filtering = filter.map { $0.wrappedValue != .all } ?? false
+        let on = grouping != .status || filtering
         Menu {
+            if let filter {
+                Picker("Show", selection: filter) {
+                    ForEach(AgentsFilter.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                .pickerStyle(.inline)
+            }
             Picker("Group By", selection: $grouping) {
                 ForEach(AgentsGrouping.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
@@ -786,8 +786,8 @@ struct AgentsGroupMenu: View {
             }
         }
         .modifier(AgentsGroupCircle(on: circle, tinted: on))
-        .accessibilityLabel("Group")
-        .accessibilityValue(grouping.title)
+        .accessibilityLabel(filter == nil ? "Group" : "Filter and group")
+        .accessibilityValue([filter?.wrappedValue.title, grouping.title].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("agents-group")
     }
 }

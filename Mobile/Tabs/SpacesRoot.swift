@@ -34,8 +34,8 @@ struct TabsContent {
     var gitFacts: SpaceGitFacts? = nil
 }
 
-/// The app's one navigation stack (`MobileRoot` wraps the tab bar in it, so pushed screens cover the whole screen
-/// and the tab bar leaves with the root, as UIKit pushes do): the path, and what Spaces presents over it (New tab's
+/// The app's one navigation stack (`MobileRoot` wraps both sections in it, so pushed screens cover the whole screen
+/// and the chips leave with the root, as UIKit pushes do): the path, and what Spaces presents over it (New tab's
 /// space picker, New space, the Tabs dialogs). Spaces and Agents push onto the same path.
 @MainActor @Observable
 final class SpacesNavigator {
@@ -201,7 +201,7 @@ final class SpacesNavigator {
     /// The space whose tab the split's detail column shows (the sidebar marks it).
     var shownSplitSpace: SpaceRef? { splitPath.tab.flatMap { model.tab($0)?.space } }
 
-    /// The tab bar's New in Spaces: New space, on the host of the most recent space (the form picks the host and the
+    /// New in Spaces (the bar's "+"): New space, on the host of the most recent space (the form picks the host and the
     /// multiplexer; Create makes a new space with one shell tab and opens it).
     func newSpaceFromBar() {
         newSpace = NewSpaceRequest(host: model.recentSpace?.ref.host)
@@ -374,14 +374,6 @@ final class SpacesNavigator {
         guard let agentLauncher else { return }
         let choices = await agentLauncher.choices(host)
         if agentChoices[host] != choices { agentChoices[host] = choices }
-    }
-
-    /// P2's New chat: the agent started last when the host has it, else the host's first; nil before the host's agents
-    /// are known or without any.
-    func preferredAgent(host: UUID) -> SpacesAgentChoice? {
-        let choices = agentChoices[host] ?? []
-        let last = agentLauncher?.preferred()
-        return choices.first { $0.key == last } ?? choices.first
     }
 
     /// P2e's agent entries: the agent starts in a new tab of `space` and opens in Chat, as New chat's Start does.
@@ -626,19 +618,17 @@ private struct EditHostItem: Identifiable {
     let id: UUID
 }
 
-/// The Spaces tab (P1, W0): the hosts as sections of spaces under a filter row, the OFFLINE group at the end, and the
-/// host editing of M1e. Its title and Edit (the large title, Edit or Done trailing) are the shared stack's
+/// The Spaces section (P1, W0): the hosts as sections of spaces, the OFFLINE group at the end, and the
+/// host editing of M1e. Its Edit (the pencil or Done's checkmark trailing) is the shared stack's
 /// (`SpacesToolbar`).
 struct SpacesRoot: View {
     @Bindable var navigator: SpacesNavigator
     let hostActions: SpacesHostActions
     /// Opens New host (M8a): the empty state and edit mode's Add host.
     let addHost: () -> Void
-    /// Opens Settings: edit mode's Settings, beside Add host.
-    var settings: (() -> Void)? = nil
 
     var body: some View {
-        SpacesHome(navigator: navigator, hostActions: hostActions, addHost: addHost, settings: settings)
+        SpacesHome(navigator: navigator, hostActions: hostActions, addHost: addHost)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) { ForEach(Array(SpacesNotice.notices(hostActions).enumerated()), id: \.offset) { $1 } }
             }
@@ -660,7 +650,6 @@ private struct SpacesHome: View {
     @Bindable var navigator: SpacesNavigator
     let hostActions: SpacesHostActions
     let addHost: () -> Void
-    let settings: (() -> Void)?
     /// The iPad's sidebar holds the tree alone (`PadSidebar`).
     @Environment(\.spacesSidebar) private var sidebar
 
@@ -670,25 +659,38 @@ private struct SpacesHome: View {
             if model.workspaces.isEmpty {
                 MobileEmptyState(section: .spaces, add: addHost)
             } else {
-                SpacesTree(navigator: navigator, hostActions: hostActions, editing: navigator.editing, addHost: addHost,
-                           settings: settings)
+                SpacesTree(navigator: navigator, hostActions: hostActions, editing: navigator.editing, addHost: addHost)
             }
         }
         .onChange(of: model.workspaces.isEmpty) { _, empty in if empty { navigator.editing = false } }
     }
 }
 
-/// The Spaces header's trailing item, in the shared stack's navigation bar: Edit, or Done in edit mode (P1).
+/// The Spaces header's Edit, in the shared stack's navigation bar before New (`NewToolbar`): a pencil, or Done's
+/// checkmark in edit mode (P1), and before that the app's Settings.
 struct SpacesToolbar: ToolbarContent {
     @Bindable var model: MobileTabs
     @Binding var editing: Bool
-    /// The split's sidebar: the section's name leads the row (kept for the split's callers; Edit stays trailing).
-    var capsuleTrailing = false
-    /// The narrow sidebar: Edit as a glyph, beside the name in 263 points.
-    var glyphEdit = false
+    let settings: () -> Void
+    /// The Duo's narrow sidebar: a bare glyph, beside the name in 263 points.
+    var narrow = false
 
     var body: some ToolbarContent {
-        if !model.workspaces.isEmpty, glyphEdit {
+        if !model.workspaces.isEmpty, narrow {
+            if editing {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: settings) {
+                        Image(systemName: "gearshape")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Settings")
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { editing.toggle() } label: {
                     Image(systemName: editing ? "checkmark" : "pencil")
@@ -702,72 +704,20 @@ struct SpacesToolbar: ToolbarContent {
             }
             .sharedBackgroundVisibility(.hidden)
         } else if !model.workspaces.isEmpty {
+            if editing {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: settings) { Image(systemName: "gearshape").foregroundStyle(.primary) }
+                        .accessibilityLabel("Settings")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { editing.toggle() } label: {
-                    Text(editing ? "Done" : "Edit")
-                        .font(.body.weight(editing ? .semibold : .regular))
+                    Image(systemName: editing ? "checkmark" : "pencil")
                         .foregroundStyle(editing ? Color.dispatchPink : .primary)
                 }
+                .accessibilityLabel(editing ? "Done" : "Edit")
             }
         }
-    }
-}
-
-/// P1's filter row under the title: All · Needs you (with the count of conversations waiting) · Agents as glass chips,
-/// the chosen one on the app tint. One line; it scrolls sideways when a narrow column or a large text size needs it.
-struct SpacesFilterRow: View {
-    @Binding var filter: TabsQuery.Filter
-    let needsYou: Int
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(TabsQuery.Filter.allCases) { item in
-                    chip(item)
-                }
-            }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 4)
-        }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Show")
-        .accessibilityIdentifier("spaces-filter")
-    }
-
-    private func chip(_ item: TabsQuery.Filter) -> some View {
-        let on = item == filter
-        return Button { filter = item } label: {
-            HStack(spacing: 5) {
-                Image(systemName: item.symbol).font(.caption.weight(.semibold))
-                Text(item.title).font(.subheadline.weight(.semibold))
-                if item == .needsYou, needsYou > 0 {
-                    Text("\(needsYou)")
-                        .font(.caption2.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(Color.stateUnread, in: Capsule())
-                }
-            }
-            .lineLimit(1)
-            .foregroundStyle(on ? Color.onAccent : .primary)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 34)
-            // The tint is a fill in the chip's content, not the glass's: the glass's tint followed a choice only once
-            // its own animation ended, so the label was already dark on untinted glass for a moment.
-            .background { if on { Capsule().fill(Color.dispatchPink) } }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .contentShape(.hoverEffect, Capsule())
-        .hoverEffect(.highlight)
-        .accessibilityLabel(item.title)
-        .accessibilityValue(item == .needsYou && needsYou > 0 ? "\(needsYou)" : "")
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -775,36 +725,29 @@ struct SpacesFilterRow: View {
 /// inset grouped card with their branch, the amber dot while something works and the unread count, then a Detached row
 /// when some of its work is detached; the OFFLINE group's hosts as header rows at the end, folding as one.
 /// Editing: every host, a red remove control and Info on each, drag handles on hosts and spaces (spaces stay in their
-/// host), and Add host at the end. A connected host without spaces offers New space in their place (holding it, the
+/// host), and Add host at the top. A connected host without spaces offers New space in their place (holding it, the
 /// quick menu of its multiplexers).
 private struct SpacesTree: View {
     let navigator: SpacesNavigator
     let hostActions: SpacesHostActions
     let editing: Bool
     let addHost: () -> Void
-    var settings: (() -> Void)? = nil
     @State private var removing: (host: UUID, question: HostRemovalConfirmation)?
     @Environment(\.spacesSidebar) private var sidebar
 
     private var model: MobileTabs { navigator.model }
+    /// The iPad's sidebar has the filter (`PadFilterMenu`); the phone's stack shows every space, also in an iPad window
+    /// too narrow for the sidebar, where nothing could turn a filter off.
+    private var filter: TabsQuery.Filter { sidebar ? model.query.filter : .all }
 
     var body: some View {
-        let groups = model.groups
+        let groups = model.groups(filter)
         let sections = editing ? model.sections(filter: .all) : groups.online
         TimelineView(.everyMinute) { context in
             List {
                 Group {
-                    // The iPad's sidebar has its filter as a menu in its bar (`PadFilterMenu`).
-                    if !editing, !sidebar {
-                        Section {
-                            SpacesFilterRow(filter: Binding(get: { model.query.filter }, set: { model.query.filter = $0 }),
-                                            needsYou: model.needsYou())
-                                .listRowBackground(Color.clear)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                        }
-                        .listSectionSpacing(4)
-                    }
                     if editing {
+                        addHostRow
                         editSection(sections, now: context.date)
                     } else {
                         ForEach(sections) { section in
@@ -815,7 +758,6 @@ private struct SpacesTree: View {
                         SpacesOfflineGroup(model: model, hosts: groups.offline, now: context.date,
                                            stats: { navigator.statsHost = $0 })
                     }
-                    if editing { editFooter }
                 }
                 .schemeRows()
             }
@@ -835,7 +777,7 @@ private struct SpacesTree: View {
             } message: { removing in
                 Text(removing.question.message)
             }
-            .overlay { if !editing, model.query.filtering, groups.online.isEmpty { TabsNothing(query: model.query) } }
+            .overlay { if !editing, filter != .all, groups.online.isEmpty { TabsNothing(query: TabsQuery(filter: filter)) } }
         }
     }
 
@@ -848,10 +790,10 @@ private struct SpacesTree: View {
                     spaceLine(row, live: false)
                         // As a tab row's long press: the space's menu (`SpaceMenuItems`); dragged out of it, the space
                         // moves among its host's (`SpaceDrag`). Edit has its own handles.
-                        .contextMenu { SpaceMenuItems(navigator: navigator, space: row.space, list: true) }
+                        .contextMenu { SpaceMenuItems(navigator: navigator, space: row.space) }
                         .modifier(SpaceDrag(row: row.space, visible: section.spaces.map(\.id.key), model: model, on: true))
                 }
-                if section.detached > 0, !model.query.filtering {
+                if section.detached > 0, filter == .all {
                     SpacesDetachedLine(host: section.host, count: section.detached)
                 }
             }
@@ -859,7 +801,7 @@ private struct SpacesTree: View {
                 Text("Same machine as \(other): its spaces show there.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            if section.offersNewSpace(editing: false, filter: model.query.filter) {
+            if section.offersNewSpace(editing: false, filter: filter) {
                 SpacesNewSpaceLine(host: section.host,
                                    destinations: NewSpaceDestination.all(model.workspaces, host: section.host.id),
                                    creating: navigator.creatingSpace.contains(section.host.id),
@@ -935,37 +877,28 @@ private struct SpacesTree: View {
         }
     }
 
-    private var editFooter: some View {
+    /// Edit's first row, over the hosts it adds to.
+    private var addHostRow: some View {
         Section {
-            HStack(spacing: 12) {
-                Button(action: addHost) {
-                    // Not a Label: a list row restyles labels (their title did not follow Dynamic Type there).
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus").accessibilityHidden(true)
-                        Text("Add host").fittingLine()
-                    }
-                        .font(.headline)
-                        .padding(.leading, 20)
-                        .padding(.trailing, 24)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 50)
+            Button(action: addHost) {
+                // Not a Label: a list row restyles labels (their title did not follow Dynamic Type there).
+                HStack(spacing: 8) {
+                    Image(systemName: "plus").accessibilityHidden(true)
+                    Text("Add host").fittingLine()
                 }
-                .buttonStyle(MobileCallToAction())
-                if let settings {
-                    // Not in the mockup: the app's settings, beside Add host where hosts are managed (docs/ios.md).
-                    Button(action: settings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel("Settings")
-                }
+                .font(.headline)
+                .padding(.leading, 20)
+                .padding(.trailing, 24)
+                .padding(.vertical, 8)
+                .frame(minHeight: 50)
             }
+            .buttonStyle(MobileCallToAction())
             .frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
+            // Room for the button's glow, which the row cuts off.
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 20, trailing: 16))
         }
+        .listSectionSpacing(0)
     }
 }
 
@@ -1323,7 +1256,7 @@ struct SpacesRemoveButton: View {
     }
 }
 
-/// A space in the tree (P1): its name, its branch (Settings › Hosts › Show git branches, off by default), the amber dot
+/// A space in the tree (P1): its name, its branch (Settings › Appearance › Show git branches, off by default), the amber dot
 /// while something works, the unread count (blue, as Mail's), a chevron. The branch is the space's folder's
 /// (`SpaceGitFacts`, read once per folder and connection, and not at all while branches are off).
 struct SpacesSpaceLine: View {

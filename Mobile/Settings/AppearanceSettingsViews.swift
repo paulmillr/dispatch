@@ -1,7 +1,7 @@
 import DispatchCore
 import SwiftUI
 
-/// Settings › Terminal › Font (G2): the Mac's terminal fonts in the Mac's order (the default and the system's, then
+/// Settings › Text › Terminal's Font (G2): the Mac's terminal fonts in the Mac's order (the default and the system's, then
 /// Dispatch's own after its separator), each with a sample line in it, then Ligatures, bold colours and the cursor.
 /// Every choice reaches the open terminals at once (`TerminalStyle.changed`).
 struct TerminalFontSettingsView: View {
@@ -203,7 +203,7 @@ struct TerminalSchemeSwatch: View {
     private func color(_ rgb: TerminalSchemes.RGB) -> Color { Color(red: rgb.red, green: rgb.green, blue: rgb.blue) }
 }
 
-/// Settings › Chat › Font (G3): the Mac's three fonts, each with a sample bubble in it, and the text size relative to
+/// Settings › Text › Chat's Font (G3): the Mac's three fonts, each with a sample bubble in it, and the text size relative to
 /// Dynamic Type. Code blocks and paths keep the terminal's font.
 struct ChatFontSettingsView: View {
     @Bindable var settings: MobileSettings

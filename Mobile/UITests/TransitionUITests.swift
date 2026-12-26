@@ -45,7 +45,7 @@ final class TransitionUITests: XCTestCase {
 
         let app = launch(environment: ["DISPATCH_MOBILE_SCRIPTED": "1"])
         rest()
-        tap(app.tabBars.buttons["Agents"])
+        tap(app.buttons["Agents"])
         tap(app.buttons["New chat"])
         XCTAssertTrue(app.staticTexts["New chat"].exists)
         tap(app.buttons["Close"])
@@ -117,7 +117,7 @@ final class TransitionUITests: XCTestCase {
     func testNewChatNewSpace() {
         let app = launch(arguments: Self.sample)
         rest()
-        tap(app.tabBars.buttons["Agents"])
+        tap(app.buttons["Agents"])
         tap(app.buttons["New chat"])
         tap(app.buttons["Space"])
         tap(app.buttons["New space on"])
@@ -212,23 +212,15 @@ final class TransitionUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["thinking"].exists)
     }
 
-    /// The mic dictates only once held a second: a tap shows "Hold to dictate" and starts nothing, left alone it goes,
-    /// held a second dictation starts (or the system asks for the microphone first).
-    func testDictationNeedsAHold() {
+    /// A tap on the mic dictates (or the system asks for the microphone first).
+    func testATapDictates() {
         let app = launch(environment: ["DISPATCH_MOBILE_CHAT_DEMO": "M4a"])
         rest()
-        let mic = app.descendants(matching: .any)["composer-dictate"]
-        let hint = app.descendants(matching: .any)["composer-dictation-hold"]
-        tap(mic)
-        XCTAssertTrue(hint.waitForExistence(timeout: 2), "a tap shows the hold")
-        XCTAssertTrue(mic.exists, "and starts nothing")
-        XCTAssertFalse(app.buttons["Stop dictation"].exists || app.buttons["Cancel dictation"].exists)
-        XCTAssertTrue(hint.waitForNonExistence(timeout: 7), "left alone, it goes")
-        mic.press(forDuration: 1.6)
+        app.descendants(matching: .any)["composer-dictate"].tap()
         let started = app.buttons["Stop dictation"].waitForExistence(timeout: 3) || app.buttons["Cancel dictation"].exists
             || app.alerts.firstMatch.exists || XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists
             || app.descendants(matching: .any)["composer-dictation-status"].exists
-        XCTAssertTrue(started, "held a second, dictation starts")
+        XCTAssertTrue(started, "a tap starts it")
     }
 
     /// M5c's queue card collapses with Done and opens again from its caption.
@@ -249,20 +241,16 @@ final class TransitionUITests: XCTestCase {
         rest()
     }
 
-    /// The Agents filter pill (M3a) and Spaces' filter chips (P1) on and off.
-    func testFilters() {
-        let agents = launch(environment: ["DISPATCH_MOBILE_CHAT_DEMO": "M3a"])
-        rest()
-        for _ in 0..<2 { tap(agents.buttons["Unread only"]) }
-        agents.terminate()
-
+    /// The root's sections, there and back (P5's chips).
+    func testSections() {
         let app = launch(arguments: Self.sample)
         rest()
-        let chips = app.descendants(matching: .any)["spaces-filter"]
-        tap(chips.buttons["Needs you"])
-        XCTAssertTrue(chips.buttons["Needs you"].isSelected)
-        tap(chips.buttons["Agents"])
-        tap(chips.buttons["All"])
-        XCTAssertTrue(chips.buttons["All"].isSelected)
+        let chips = app.descendants(matching: .any)["sections"]
+        for _ in 0..<2 {
+            tap(chips.buttons["Agents"])
+            XCTAssertTrue(chips.buttons["Agents"].isSelected)
+            tap(chips.buttons["Spaces"])
+            XCTAssertTrue(chips.buttons["Spaces"].isSelected)
+        }
     }
 }

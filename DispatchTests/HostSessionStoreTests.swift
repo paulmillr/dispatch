@@ -384,6 +384,23 @@ final class HostSessionStoreTests: RecordedCase {
         XCTAssertEqual(restored[1].activeWindow?.name, "Window")
     }
 
+    func testAMutedPlainSpaceComesBackMuted() throws {
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
+        let first = Workspace(), second = Workspace()
+        defer { AppReplay.retire { runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
+        runtime.workspace = first
+        first.newLocalSpace(); first.newLocalSpace()
+        let muted = try XCTUnwrap(first.spaces.first?.id)
+        first.setMuted(true, space: muted)
+        try store.save(runtime: runtime)
+        runtime.workspace = second
+        XCTAssertTrue(store.restore(runtime: runtime))
+        XCTAssertEqual(second.spaces.map(\.muted), [true, false])
+        XCTAssertEqual(second.spaces.first?.id, muted)
+    }
+
     func testQuitSavesBeforeRuntimeCleanupAndDoesNotOverwriteOnTerminationNotification() async throws {
         let runtime = TerminalRuntime.shared, previous = runtime.workspace
         let root = System.temporary.appendingPathComponent(System.uuid().uuidString)

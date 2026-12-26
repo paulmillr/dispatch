@@ -32,6 +32,32 @@ final class TmuxEdgeCaseTests: RecordedCase {
         }
     }
 
+    /// A launch gives a server's sessions new ids: a mute is found again by the server's own keys.
+    func testAMutedSessionIsMutedWhenItsServerShowsItAgain() async throws {
+        let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
+        try await app.attach(); try await app.ready()
+        let space = try XCTUnwrap(app.workspace.current)
+        let key = try XCTUnwrap(app.workspace.helper(space)?.sessionKey(space))
+        XCTAssertTrue(key.contains(" tmux/"), key)
+        app.workspace.setMuted(true, space: space.id)
+        XCTAssertTrue(app.workspace.mutedSessions.contains(key))
+        // The next launch: a new helper, and none of this one's spaces.
+        app.window.contentView = nil
+        await app.runtime.stop().value
+        app.workspace.spaces = []
+        app.runtime.start(preferences: app.controller.settings.values)
+        app.workspace.newLocalSpace()
+        app.window.contentView = NSHostingView(rootView: MainView(workspace: app.workspace, settings: app.controller.settings,
+                                                                  controller: app.controller))
+        try await app.attach(); try await app.ready()
+        let again = try XCTUnwrap(app.workspace.current)
+        XCTAssertNotEqual(again.id, space.id)
+        XCTAssertTrue(again.muted)
+        app.workspace.setMuted(false, space: again.id)
+        XCTAssertFalse(app.workspace.mutedSessions.contains(key))
+        XCTAssertNil(app.error)
+    }
+
     func testNewTabAfterReattachingDetachedWindowAddsNoSpace() async throws {
         try await newTabAfterReattach { app in
             _ = try await app.detach(try XCTUnwrap(app.workspace.current?.activeWindow))

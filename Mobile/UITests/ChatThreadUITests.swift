@@ -174,57 +174,25 @@ final class ChatThreadUITests: XCTestCase {
 
     private func keyRow(_ app: XCUIApplication) -> XCUIElement { app.buttons["Code block"] }
 
-    /// The code keys stay away by default, focused or not; "+" › Toggle › Code keys brings them above the field, and
-    /// again takes them away.
-    func testTheCodeKeysShowOnlyAfterPickingThemUnderPlus() {
-        let app = launch(echo: 1.5)
-        type("Typed", in: app)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        if keyRow(app).exists {
-            // An earlier run left them on: start from off.
-            app.buttons["Attach"].tap()
-            app.buttons["Code keys"].tap()
-            XCTAssertTrue(eventually { !keyRow(app).exists })
-        }
-        XCTAssertFalse(keyRow(app).exists, "no key row when not picked")
-        shot("keys-default")
-        app.buttons["Attach"].tap()
-        let show = app.buttons["Code keys"]
-        XCTAssertTrue(show.waitForExistence(timeout: 5))
-        show.tap()
-        XCTAssertTrue(keyRow(app).waitForExistence(timeout: 5), "picked: the row shows")
-        let field = app.textViews.firstMatch
-        XCTAssertLessThanOrEqual(keyRow(app).frame.maxY, field.frame.minY, "above the field")
-        shot("keys-shown")
-        app.buttons["Attach"].tap()
-        let hide = app.buttons["Code keys"]
-        XCTAssertTrue(hide.waitForExistence(timeout: 5))
-        hide.tap()
-        XCTAssertTrue(eventually { !keyRow(app).exists }, "hidden again")
-    }
-
-    /// Kept: picked in one launch, the keys show in the next one at once; hidden again, they stay away after a relaunch.
-    func testTheCodeKeysChoiceIsKept() {
+    /// The code keys stay away by default; with Settings' Show code keys in chat they show above the field while it
+    /// edits. "+" has Photo over File and nothing else.
+    func testTheCodeKeysFollowSettings() {
         var app = launch(echo: 1.5)
         type("Typed", in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        if !keyRow(app).exists {
-            app.buttons["Attach"].tap()
-            app.buttons["Code keys"].tap()
-            XCTAssertTrue(keyRow(app).waitForExistence(timeout: 5))
-        }
-        app.terminate()
-        app = launch(echo: 1.5)
-        type("Typed", in: app)
-        XCTAssertTrue(keyRow(app).waitForExistence(timeout: 5), "kept across launches")
+        XCTAssertFalse(keyRow(app).exists, "no key row by default")
         app.buttons["Attach"].tap()
-        app.buttons["Code keys"].tap()
-        XCTAssertTrue(eventually { !keyRow(app).exists })
+        XCTAssertTrue(app.buttons["Photo"].waitForExistence(timeout: 5))
+        XCTAssertLessThan(app.buttons["Photo"].frame.minY, app.buttons["File"].frame.minY, "Photo over File")
+        XCTAssertFalse(app.buttons["Code keys"].exists)
+        XCTAssertFalse(app.buttons["Dialog"].exists)
+        shot("attach-menu")
         app.terminate()
-        app = launch(echo: 1.5)
+        app = launch(echo: 1.5, codeKeys: true)
         type("Typed", in: app)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(keyRow(app).exists, "hidden, also after a relaunch")
+        XCTAssertTrue(keyRow(app).waitForExistence(timeout: 5), "switched on: the row shows")
+        XCTAssertLessThanOrEqual(keyRow(app).frame.maxY, app.textViews.firstMatch.frame.minY, "above the field")
+        shot("keys-shown")
     }
 
     /// The menu's items (menus draw their items as buttons in a collection).

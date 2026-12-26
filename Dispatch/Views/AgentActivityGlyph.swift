@@ -23,7 +23,8 @@ struct AgentActivity: Equatable {
     /// Some agent is attached but reports nothing.
     var idle = false
 
-    init(tabIDs: [UUID], connecting: Bool = false) {
+    /// `muted`: the marks of a muted space, which keep the host's state and what waits for the user.
+    init(tabIDs: [UUID], connecting: Bool = false, muted: Bool = false) {
         let sessions = tabIDs.compactMap { TerminalRuntime.shared.chat.sessions[$0] }
         let programs = TerminalRuntime.shared.programs.visible(tabIDs)
         approval = sessions.contains { $0.approvals.contains { $0.pending } }
@@ -44,6 +45,7 @@ struct AgentActivity: Equatable {
         offline = tabIDs.contains { controller.state(for: $0) != nil }
         reconnecting = connecting || tabIDs.contains { controller.state(for: $0)?.reconnecting == true }
         idle = sessions.contains { $0.active }
+        if muted { (finished, failed, bell, bellOnly, working) = (false, false, false, false, false) }
     }
 
     /// The status in a word, for the Large sidebar's pill; nil while there's nothing to report.
@@ -114,10 +116,11 @@ struct AgentActivityGlyph: View {
     var tile = false
     /// Draw the "·" when nothing is reported; without it the slot stays, empty, so rows keep their alignment.
     var showsQuiet = true
+    var muted = false
     @MotionReduced private var reduceMotion
     @Environment(\.appTypography) private var typography
     var body: some View {
-        let activity = AgentActivity(tabIDs: tabIDs, connecting: connecting)
+        let activity = AgentActivity(tabIDs: tabIDs, connecting: connecting, muted: muted)
         let (blocked, working, finished, failed) = (activity.blocked, activity.working, activity.finished, activity.failed)
         let (offline, reconnecting) = (activity.offline, activity.reconnecting)
         let state: ActivityMark = offline ? .offline : blocked ? .blocked : failed ? .failed : activity.bellOnly ? .bell
@@ -140,6 +143,14 @@ struct AgentActivityGlyph: View {
             .foregroundStyle(tint)
             .frame(width: tile ? size + 8 : size, height: tile ? size + 8 : nil)
             .accessibilityLabel(activity.accessibilityLabel)
+    }
+}
+
+/// A muted space's bell, struck through, in the quiet tone.
+struct MutedMark: View {
+    let size: CGFloat
+    var body: some View {
+        Image(systemName: "bell.slash.fill").font(.system(size: size)).foregroundStyle(Chrome.muted).accessibilityLabel("Muted")
     }
 }
 

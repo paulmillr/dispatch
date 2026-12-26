@@ -137,9 +137,15 @@ Rules the shared code keeps for both apps:
   (`Mux.Tree`), on a plain SSH connection a `ShellOpener` instead, and never see SSH: only
   `Mobile/Transport/Integration` opens a host. Every connection-state mapping is in `HostLinkMapping.swift`.
 - `MobileComposition` is the root: on every `HostSessions.changed` (same main-actor turn) it feeds `MobileTabs.sync`
-  and `ChatConversations.update`; Chat's urgency flows back into Spaces' dots. One `NavigationStack` holds the tab bar.
-  Its bar cannot find the tabs' lists through the tab bar controller, so each section's list hands its scroll view to
-  the stack's root when it comes on screen (`SectionScrollLink`); without it the large title stayed put over the rows.
+  and `ChatConversations.update`; Chat's urgency flows back into Spaces' dots.
+- **The root** (`MobileRoot`) is one `NavigationStack` titled "Dispatch" over both sections: a `TabView` with its bar
+  hidden, so each section keeps its list and scroll position, switched by the chips under the title
+  (`MobileSectionChips`, pinned, Agents with the needs-you count). The stack's bar cannot find the lists through the tab
+  bar controller, so each section's list hands its scroll view to the stack's root when it comes on screen
+  (`SectionScrollLink`); without it the large title stayed put over the rows. The bar ends with "+" (`NewToolbar`): New
+  space in Spaces (New host while there is none; in Edit, Settings and Done instead), New chat in Agents. The iPad's
+  sidebar keeps its New at the foot, since its bar has no room for another control; in Edit, Settings takes its
+  filter's place.
 - **Identity.** Node, tab, space and backend ids change with every helper connection. Everything kept on the phone
   (activity times, seen markers, split memory, the launch cache) is keyed by host plus topology `key`. A cached or
   previous-helper snapshot is listed but not live (`topologyIsLive`) until the connection's first own topology. A new
@@ -361,9 +367,12 @@ The policies below are the ones a change must keep; the screens themselves are d
   - *Detach* hides a tab on this connection only; it is back after a reconnect. So the swipe offers Close alone and
     Detach is in the row's menu, not in the header of the tab that would leave.
   - *Renames* show at once everywhere until a snapshot after the answer names the tab, the server's name winning; a
-    refusal or a lost connection puts the server's back (`MobileWorkspace.renaming`).
+    refusal or a lost connection puts the server's back (`MobileWorkspace.renaming`). A tab's or space's menu
+    (held, or its header's) renames in a dialog (`TabsActions.rename`); Edit, from Spaces' title or a space's sort menu,
+    renames in the rows.
   - *New tab* sends no folder, so the multiplexer opens it in its focused pane's directory. *New chat* at the foot of a
-    space starts the agent New chat started last (`ChatModelMemory.lastAgent`).
+    space opens a menu of the host's agents and starts none by itself; *New tab* beside it opens a shell on a tap; its
+    held menu lists the agents only where no New chat stands beside it (the iPad strip's "+", the switcher).
   - *New space* always makes a space of its own. Its tab counts only once it shows in a space that was not there
     before: a tmux window placed into a new space is waited for, one left in an existing space is closed again. So a
     space with the same folder or name is never reused.
@@ -375,7 +384,7 @@ The policies below are the ones a change must keep; the screens themselves are d
     across sessions, which shows as other failures do.
   - *Edit* asks before it ends a space through a button of its own: a list's delete takes the row away before the
     question is answered. Edit is one `ForEach` (`SpacesEditRow`), since a list moves rows only within one.
-  - Branches show beside space names only with Settings › Hosts › Show git branches (`spaces.gitBranches`, off); off,
+  - Branches show beside space names only with Settings › Appearance › Show git branches (`spaces.gitBranches`, off); off,
     the rows read no branch.
   - Paths shorten to `~` by the home and login-home paths `ssh.host` reports, never by guessing `/Users/<name>`.
 - **A tab's header.** A capsule with the host's disc, the title and `host · folder` opens the tab's one menu
@@ -421,7 +430,10 @@ The policies below are the ones a change must keep; the screens themselves are d
   two host entries is listed once, under the connected one (`sameMachine`, also while the other entry reconnects).
   - *Sections*: Needs you, Working, Recent (by newest record, else when the row first appeared), Offline (last-known
     rows). Working keeps the order in which the turns began (`ChatConversation.workingStarted`), so a write never moves
-    a row. The list can group by host or by host and space instead (`agents.grouping`).
+    a row. The list can group by host or by host and space instead (`agents.grouping`), and show only what needs you or
+    is unread; both are in the bar's one menu (`AgentsGroupMenu`), pink while either is on. An iPad's sidebar has the
+    filter as chips over the list instead. Spaces has a filter only there (`PadFilterMenu`): the phone's stack shows
+    every space, whatever an iPad's sidebar was left at.
   - *A working row's line* is what the agent last said in the turn (`TabsStatus.note`); its reasoning instead, in
     italics, when that is newer (an open thread's only); else the step. With no thread open, the list's preview counts
     as said in the turn only when its `reply_ms` is newer than the row's newest record when the list first saw it busy,
@@ -445,7 +457,7 @@ The policies below are the ones a change must keep; the screens themselves are d
     released unless sending, queueing, holding a side conversation or an open approval. A thread whose agent exits
     stays readable. A session's lifecycle, warm to released, is in `ChatConversations`' type comment.
   - *Kept transcripts.* A released thread's transcript stays in memory for its next open (`ChatTranscriptStore`, 8 MiB,
-    dropped on a memory warning). With Settings › Chat › Keep history on this iPhone (on) it is also saved
+    dropped on a memory warning). With Settings › Privacy & data › Keep history on this iPhone (on) it is also saved
     (`ChatHistoryArchive`): only what the thread showed, never fetched for the save, never the agent's state, requests
     or queue. A chat with nothing in memory whose host is not reached opens on that copy, marked "Saved copy", until
     the host's history reconciles it. Sizes, protection and removal: [security](security.md#dispatch-for-iphone).
@@ -487,7 +499,7 @@ The policies below are the ones a change must keep; the screens themselves are d
     stops the agent.
   - *Stop* is on the working row, away from the trailing controls, and stops only once held 3 s where it is
     (`ChatStopHold`; VoiceOver has Stop Now). The row then reads "stopping"; a refused stop, or an agent still working
-    15 s later, gives it back. The composer's mic asks for a hold too, one second.
+    15 s later, gives it back.
   - *Working row.* It says what the Mac's activity says ([architecture](architecture.md), Agent activity) and counts the
     steps since the agent last wrote. Its unfolded log keeps its height as steps come (`ChatStepWindow`): a window four
     steps tall, every step two lines. The plan's limits in it are read through `chat.limits`
@@ -642,7 +654,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   background refresh), a terminal the user closed from the phone in the last minute, or a stop the agent recovers from
   within 10 s. Permission is asked once a run. There is no Allow or Deny in a banner: an approval belongs to a live
   subscription.
-- **Settings.** Everything is `MobileSettings` in UserDefaults. The Settings app's Dispatch page
+- **Settings.** Light or dark, then a screen each: Appearance, Text, Chat, Notifications (with background refresh and the
+  Apple Watch) and Privacy & data (`SettingsScreens.swift`). Everything is `MobileSettings` in UserDefaults. The Settings app's Dispatch page
   (`Mobile/App/Settings.bundle`) mirrors the fixed choices on the same keys, not those that need live lists or a
   permission prompt. What it changes arrives as `UserDefaults.didChangeNotification` when the app is back and goes
   through the setters (`MobileSettings.reload`); `SettingsTests` keeps the page's values and defaults equal to the
@@ -683,7 +696,8 @@ The policies below are the ones a change must keep; the screens themselves are d
 `DISPATCH_MOBILE_AUTHORIZE_KEYS`, `DISPATCH_MOBILE_HOST_ENV`. Launch arguments open screens and pin state for tests and
 screenshots, among them `-DispatchTabsSample`, `-DispatchTabsShow …` (`SpacesRoot`), `-DispatchTabsScript`,
 `-DispatchTabsFilesRoute` (`commits:<revision>[:<path>]`, `commits:uncommitted[:<path>]`), `-DispatchHostStats`,
-`-DispatchHostEdit`, `-DispatchSettingsShow G1…G5`, `-DispatchHardwareKeyboard YES|NO` and `-DispatchLowPower YES`;
+`-DispatchHostEdit`, `-DispatchSettingsShow G1|appearance|scheme|text|G2|G3|chat|G5|privacy`,
+`-DispatchHardwareKeyboard YES|NO` and `-DispatchLowPower YES`;
 `grep -rn 'forKey: "Dispatch' Mobile` lists them with their parsers. The demo (`Mobile/Demo`) runs the app's own code
 against an in-process `DemoHelper` on the real wire codec; `test/mobile-demo-fixtures.py` regenerates its fixtures, all
 fictional. To force a background refresh, pause in lldb:
@@ -933,7 +947,6 @@ Release build on a real iPhone, by hand. Nothing below has been run on a device 
   (need a relay) are out of scope; iCloud never.
 - iPad: one window only (multi-window needs per-scene compositions and host sessions); no Mac Catalyst and no
   "Designed for iPad" on the Mac. Esc does not go back.
-- The iOS 26 New-button fallback (`.search` tab role) is untested: only the iOS 27 runtime has been used.
 - Keyboard-interactive is untested against a real multi-round server (OTP, PAM).
 - Linux is covered on one arm64
   Ubuntu VM; x86-64, other distributions and a real remote Mac with Homebrew tmux are untested.

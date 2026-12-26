@@ -70,13 +70,15 @@ struct SidebarEntry: Equatable {
     let surfaceIDs: [UUID]
     /// A space's tabs.
     var tabCount: Int? = nil
+    var muted = false
 
-    init(id: UUID, name: String, surfaceIDs: [UUID], tabCount: Int? = nil) {
-        self.id = id; self.name = name; self.surfaceIDs = surfaceIDs; self.tabCount = tabCount
+    init(id: UUID, name: String, surfaceIDs: [UUID], tabCount: Int? = nil, muted: Bool = false) {
+        self.id = id; self.name = name; self.surfaceIDs = surfaceIDs; self.tabCount = tabCount; self.muted = muted
     }
 
     init(space: Space) {
-        self.init(id: space.id, name: space.name, surfaceIDs: space.tabs.flatMap(\.surfaceIDs), tabCount: space.tabs.count)
+        self.init(id: space.id, name: space.name, surfaceIDs: space.tabs.flatMap(\.surfaceIDs), tabCount: space.tabs.count,
+                  muted: space.muted)
     }
 }
 
@@ -158,19 +160,27 @@ struct SidebarSpaceTile: View {
     private var iconsRow: some View {
         HStack(spacing: metrics.hostInHeader ? 8 : 9) {
             if metrics.hostInHeader {
-                AgentActivityGlyph(tabIDs: entry.surfaceIDs, connecting: connecting, size: metrics.activitySize, showsQuiet: false)
-                    .fixedSize().frame(width: metrics.markColumn)
+                activity.frame(width: metrics.markColumn)
             } else {
                 disc
             }
-            Text(entry.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 5) {
+                Text(entry.name).lineLimit(1)
+                if entry.muted { MutedMark(size: metrics.detailSize - 1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let mixedHost { mixedGlyph(mixedHost) }
             if !metrics.hostInHeader {
-                AgentActivityGlyph(tabIDs: entry.surfaceIDs, connecting: connecting, size: metrics.activitySize, showsQuiet: false)
-                    .fixedSize()
+                activity
             }
             shortcutLabel.fixedSize()
         }
+    }
+
+    private var activity: some View {
+        AgentActivityGlyph(tabIDs: entry.surfaceIDs, connecting: connecting, size: metrics.activitySize, showsQuiet: false,
+                           muted: entry.muted)
+            .fixedSize()
     }
 
     /// The disc: the host's icon, plain on the selected row's fill.

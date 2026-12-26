@@ -10,6 +10,7 @@ struct SpaceHoverDetails: Equatable {
     /// Spaces only; a tab's hover has neither.
     var tabs: Int? = nil
     var agents: String? = nil
+    var muted = false
     /// A tab's title: the card does not show it (the tab does), VoiceOver hears it first.
     var title: String? = nil
     /// A tab's agent or reporting program, under the line ("Claude Code · Idle"); nil without one.
@@ -45,11 +46,11 @@ struct SpaceHoverDetails: Equatable {
     /// "local · tmux · 3 tabs", "ssh build-box · tmux · 3 tabs"; a tab's adds its agent.
     var line: String {
         ([remote ? (["ssh"] + [hostName].compactMap { $0 }).joined(separator: " ") : "local", backend]
-            + [tabCount, agents].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
+            + [tabCount, agents, muted ? "muted" : nil].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var summary: String {
-        if let rail { return ([rail.name, rail.host.name, rail.folder, rail.detail].compactMap { $0 }).joined(separator: " · ") }
+        if let rail { return ([rail.name, rail.host.name, rail.folder, rail.detail, muted ? "muted" : nil].compactMap { $0 }).joined(separator: " · ") }
         return ([title, line, activity].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -144,7 +145,7 @@ struct SpaceHoverDetails: Equatable {
         return Self(remote: remote, route: route, backend: backend,
                     tabs: space.structured ? space.windows.count : space.tabs.count,
                     agents: agentSummary(space.tabs.flatMap(\.surfaceIDs).compactMap { runtime.chat.sessions[$0] }),
-                    host: host)
+                    muted: space.muted, host: host)
     }
 }
 
@@ -202,9 +203,12 @@ struct SpaceHoverCard: View {
                 RailCardCloseButton(label: rail.closeLabel ?? "Close", size: fontSize + 6, color: secondary, action: close)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(rail.name).interfaceFont(size: fontSize + 1, weight: .semibold).foregroundStyle(Chrome.ink)
-                    .lineLimit(1).truncationMode(.middle)
-                    .accessibilityLabel(details.summary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(rail.name).interfaceFont(size: fontSize + 1, weight: .semibold).foregroundStyle(Chrome.ink)
+                        .lineLimit(1).truncationMode(.middle)
+                        .accessibilityLabel(details.summary)
+                    if details.muted { MutedMark(size: fontSize - 2).accessibilityHidden(true) }
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     SpaceTabPlaceText(host: rail.host, folder: rail.folder, size: fontSize - 1)
                     if let shortcut = rail.shortcut, !shortcut.isEmpty {
@@ -248,6 +252,10 @@ struct SpaceHoverCard: View {
                 if let agents = details.agents {
                     dot
                     Text(agents).foregroundStyle(secondary).fixedSize()
+                }
+                if details.muted {
+                    dot
+                    Text("muted").foregroundStyle(secondary).fixedSize()
                 }
             }.lineLimit(1)
             if let activity = details.activity {

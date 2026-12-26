@@ -199,7 +199,23 @@ struct SidebarGlassCircle<Label: View>: View {
     }
 }
 
-/// The space menu, in the heading's name: renaming, then detaching and terminating a server's session (a native space
+/// What a space's menus say about its marks and alerts, as the phone's Agents rows do: Mark as Read while something is
+/// unread, then Mute or Unmute.
+struct SpaceReadItems: View {
+    let space: Space
+    let workspace: Workspace
+
+    var body: some View {
+        let surfaces = space.tabs.flatMap(\.surfaceIDs)
+        if TerminalRuntime.shared.unread(surfaces) {
+            Button("Mark as Read") { TerminalRuntime.shared.markRead(surfaces) }
+        }
+        Button(space.muted ? "Unmute" : "Mute") { workspace.setMuted(!space.muted, space: space.id) }
+            .help(space.muted ? "Show this space's activity again" : "No marks or alerts for results; approvals and questions still show")
+    }
+}
+
+/// The space menu, in the heading's name: renaming, reading and muting (`SpaceReadItems`), then detaching and terminating a server's session (a native space
 /// closes). Other spaces are Back's.
 struct SpaceMenuItems: View {
     let space: Space
@@ -210,6 +226,7 @@ struct SpaceMenuItems: View {
         Button("Rename Space…") {
             controller.rename(title: "Rename space", value: workspace.liveName(space)) { workspace.renameSpace(space.id, to: $0) }
         }
+        SpaceReadItems(space: space, workspace: workspace)
         Divider()
         if space.structured {
             Button("Detach") { controller.closeSpace(space.id) }.help(MoveTargetsSection.detachHelp)
@@ -264,12 +281,13 @@ struct SpaceTabsHeading: View {
                     HStack(spacing: 5) {
                         Text(workspace.liveName(space)).interfaceFont(size: metrics.nameSize + 3.5, weight: .semibold)
                             .foregroundStyle(Chrome.ink).lineLimit(1).truncationMode(.middle)
+                        if space.muted { MutedMark(size: metrics.detailSize) }
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Chrome.palette.detail)
                     }
                     .contentShape(Rectangle())
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Spaces · rename, detach, terminate")
+                .help("Spaces · rename, mute, detach, terminate")
                 .accessibilityIdentifier("sidebar-space-name-menu")
                 headingPlace(host)
             }

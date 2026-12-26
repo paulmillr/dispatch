@@ -144,7 +144,7 @@ struct ChatSideScreen: View {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = side.lastAnswer }
                 .disabled(side.lastAnswer == nil)
             Divider()
-            Button("End Side Conversation", systemImage: "xmark", role: .destructive) { session.endSide() }
+            Button("End side conversation", systemImage: "xmark", role: .destructive) { session.endSide() }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))

@@ -194,6 +194,7 @@ struct HostSessionStore {
             clean.id = space.id; clean.hostID = space.hostID
             clean.arrangement = space.arrangement
             clean.splitRatios = space.splitRatios
+            clean.muted = space.muted
             spaces.append(clean)
         }
         var history: [UUID: String] = [:], historyBytes = 0

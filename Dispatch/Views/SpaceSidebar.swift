@@ -120,8 +120,10 @@ struct SpaceSidebar: View {
     /// Rows with an agent waiting for approval or a blocked program.
     private var attentionIDs: Set<UUID> { Set(rowSurfaces.filter { Self.needsAttention($1) }.keys) }
 
-    /// Rows with a finished, unseen reply: the tile's green ●.
-    private var readyIDs: Set<UUID> { Set(rowSurfaces.filter { Self.ready($1) }.keys) }
+    /// Rows with a finished, unseen reply: the tile's green ●. A muted space has none.
+    private var readyIDs: Set<UUID> { Set(rowSurfaces.filter { Self.ready($1) }.keys).subtracting(mutedIDs) }
+
+    private var mutedIDs: Set<UUID> { Set(workspace.spaces.filter(\.muted).map(\.id)) }
 
     /// Whether any of these terminals has an agent waiting for approval or a blocked program.
     static func needsAttention(_ surfaces: [UUID]) -> Bool {
@@ -307,7 +309,7 @@ struct SpaceSidebar: View {
         let surfaces = space.tabs.flatMap(\.surfaceIDs)
         return Button { workspace.selectSpace(space.id) } label: {
             // With its tray showing, the tabs' chips carry the activity: the disc shows no badge of its own.
-            SpaceRailDisc(host: host, surfaceIDs: tray ? [] : surfaces,
+            SpaceRailDisc(host: host, surfaceIDs: tray ? [] : surfaces, muted: space.muted,
                           connecting: !tray && surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
                           selected: selected, hovered: hovered, size: disc, iconSize: typography.hostIconSize)
                 .frame(maxWidth: .infinity).frame(height: pitch)
@@ -918,6 +920,8 @@ struct SpaceSidebar: View {
         Button(harbour ? "Rename Vessel…" : "Rename…") {
             controller.rename(title: harbour ? "Rename vessel" : "Rename space", value: space.name) { workspace.renameSpace(space.id, to: $0) }
         }
+        SpaceReadItems(space: space, workspace: workspace)
+        Divider()
         if space.structured {
             Button(harbour ? "Weigh Anchor (Detach)" : "Detach") { controller.closeSpace(space.id) }
                 .help(MoveTargetsSection.detachHelp)
@@ -956,12 +960,14 @@ struct SpaceSidebar: View {
         let listedSpaces = Set(listed.map(\.id))
         let plotted = workspace.sidebarTabs.filter { listedSpaces.contains($0.space) }
         let channels = harbourChannels()
+        let muted = mutedIDs
         let contacts = plotted.map { tab in
             var vessel = HarbourVessel.make(id: tab.id, name: label(tab), host: workspace.hosts.record(tab.host),
                                             state: workspace.hosts.state(tab.host), surfaceIDs: tab.surfaceIDs,
                                             selected: workspace.selectedSidebarTab == tab.id,
-                                            pending: Self.needsAttention(tab.surfaceIDs), ready: Self.ready(tab.surfaceIDs),
-                                            shortcut: numbers[tab.id] ?? "")
+                                            pending: Self.needsAttention(tab.surfaceIDs),
+                                            ready: Self.ready(tab.surfaceIDs) && !muted.contains(tab.space),
+                                            shortcut: numbers[tab.id] ?? "", muted: muted.contains(tab.space))
             vessel.convoy = tab.space
             vessel.convoyName = workspace.spaces.first { $0.id == tab.space }.map { workspace.liveName($0) }
             vessel.channel = channels[tab.id]
@@ -1168,6 +1174,7 @@ private struct SpaceRailRow: View, Equatable {
 struct SpaceRailDisc: View {
     let host: HostRecord
     let surfaceIDs: [UUID]
+    var muted = false
     let connecting: Bool
     let selected: Bool
     let hovered: Bool
@@ -1191,7 +1198,7 @@ struct SpaceRailDisc: View {
             .liquidGlass(in: Circle(), fallback: Chrome.palette.hover, tint: host.tint?.glassWash, enabled: !selected)
             // On the unselected disc's corner whatever the disc's size, so selecting a space leaves its badge in place.
             .overlay {
-                RailActivityBadge(surfaceIDs: surfaceIDs, connecting: connecting, size: typography.size(.label))
+                RailActivityBadge(surfaceIDs: surfaceIDs, connecting: connecting, size: typography.size(.label), muted: muted)
                     .offset(x: 3, y: 2).frame(width: size, height: size, alignment: .bottomTrailing)
             }
             .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.spaceSwitchDuration), value: selected)
@@ -1199,21 +1206,30 @@ struct SpaceRailDisc: View {
 }
 
 /// A rail disc's or chip's activity, when it has any to show: its glyph on a circle of what it stands on (`well`: a
-/// tray's tone over the rail), so it reads cut out of the disc or chip.
+/// tray's tone over the rail), so it reads cut out of the disc or chip. A muted space's is its struck bell while nothing
+/// waits for the user.
 struct RailActivityBadge: View {
     let surfaceIDs: [UUID]
     let connecting: Bool
     let size: CGFloat
     var well = false
+    var muted = false
 
     /// The rail's own colour, which a badge's circle repeats.
     @MainActor static var railColor: Color { SidebarFill.color ?? (LiquidGlassStore.shared.active ? Chrome.window : Chrome.sidebar) }
 
     var body: some View {
-        let activity = AgentActivity(tabIDs: surfaceIDs, connecting: connecting)
-        if activity.reconnecting || activity.offline || activity.blocked || activity.failed || activity.bellOnly
-            || activity.finished || activity.working {
-            AgentActivityGlyph(tabIDs: surfaceIDs, connecting: connecting, size: size, showsQuiet: false)
+        let activity = AgentActivity(tabIDs: surfaceIDs, connecting: connecting, muted: muted)
+        let active = activity.reconnecting || activity.offline || activity.blocked || activity.failed || activity.bellOnly
+            || activity.finished || activity.working
+        if active || muted {
+            Group {
+                if active {
+                    AgentActivityGlyph(tabIDs: surfaceIDs, connecting: connecting, size: size, showsQuiet: false, muted: muted)
+                } else {
+                    MutedMark(size: size * 0.62)
+                }
+            }
                 .frame(width: size + 4, height: size + 4)
                 .background {
                     Circle().fill(Self.railColor)
@@ -1527,6 +1543,8 @@ struct HarbourVessel: Equatable, Identifiable {
     var convoyName: String? = nil
     /// Its VHF channel, the radar's tag for a vessel it does not label.
     var channel: String? = nil
+    /// Its space is muted: it is calling or at anchor, never inbound or under way.
+    var muted = false
 
     var statusLabel: String {
         switch status {
@@ -1541,22 +1559,24 @@ struct HarbourVessel: Equatable, Identifiable {
                                 shortcut: String) -> HarbourVessel {
         make(id: space.id, name: workspace.liveName(space), host: workspace.hosts.record(space.hostID),
              state: workspace.hosts.state(space.hostID), surfaceIDs: space.tabs.flatMap(\.surfaceIDs), selected: selected,
-             pending: pending, ready: ready, shortcut: shortcut)
+             pending: pending, ready: ready, shortcut: shortcut, muted: space.muted)
     }
 
     /// A vessel for any row: a space, or a tab, by its terminals' agents and programs.
     @MainActor static func make(id: UUID, name: String, host: HostRecord, state: HostConnectionState, surfaceIDs: [UUID],
-                                selected: Bool, pending: Bool, ready: Bool, shortcut: String) -> HarbourVessel {
+                                selected: Bool, pending: Bool, ready: Bool, shortcut: String,
+                                muted: Bool = false) -> HarbourVessel {
         let runtime = TerminalRuntime.shared
         let sessions = surfaceIDs.compactMap { runtime.chat.sessions[$0] }
         // Shells an agent left running (a server, for hours) keep no vessel under way.
-        let working = sessions.filter { $0.agentWorks && AgentWorkingState.isWorking($0) }
+        let working = muted ? [] : sessions.filter { $0.agentWorks && AgentWorkingState.isWorking($0) }
         return HarbourVessel(id: id, name: name, host: host.id == .local ? "Local" : host.name, hostID: host.id,
                              inRange: host.id == .local || state != .disconnected,
-                             status: pending ? .calling : ready ? .inbound : working.isEmpty ? .anchor : .underWay,
+                             status: pending ? .calling : ready && !muted ? .inbound : working.isEmpty ? .anchor : .underWay,
                              since: working.compactMap(\.workingSince).min(), selected: selected, shortcut: shortcut,
                              escorts: sessions.reduce(0) { $0 + $1.subagents.count },
-                             crewed: !sessions.isEmpty || surfaceIDs.contains { !runtime.programs.visible($0).isEmpty })
+                             crewed: !sessions.isEmpty || surfaceIDs.contains { !runtime.programs.visible($0).isEmpty },
+                             muted: muted)
     }
 
     static func elapsed(since date: Date?, now: Date) -> String {
@@ -2085,6 +2105,7 @@ private struct HarbourTrafficList: View {
                     glyph(vessel.status, tint: tint)
                     Text(vessel.name).foregroundStyle(vessel.selected ? Chrome.ink : Chrome.palette.secondary)
                         .truncationMode(.middle)
+                    if vessel.muted { MutedMark(size: size - 2) }
                     Text(vessel.host).foregroundStyle(vessel.selected ? Chrome.muted : Chrome.palette.detail)
                         .truncationMode(.tail).layoutPriority(-1)
                 },
@@ -2101,7 +2122,7 @@ private struct HarbourTrafficList: View {
         }
         .buttonStyle(.plain)
         .contextMenu { menu(vessel.id) }
-        .accessibilityLabel("\(vessel.name), \(vessel.host), \(vessel.statusLabel)")
+        .accessibilityLabel("\(vessel.name), \(vessel.host), \(vessel.statusLabel)" + (vessel.muted ? ", muted" : ""))
         .accessibilityAddTraits(vessel.selected ? .isSelected : [])
         .accessibilityIdentifier("space-\(vessel.id)")
     }

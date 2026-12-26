@@ -134,7 +134,9 @@ final class AppearanceUITests: XCTestCase {
             // Spaces' Needs you count is a badge in the chip row, which scrolls sideways instead of wrapping; a host's
             // name in edit mode's header keeps one line beside its controls below the accessibility sizes (M1e).
             // Manage goal (C4b) is a medium sheet, the mockup's: its rows run on below the sheet's edge and scroll.
-            return screen == "M5d" || screen == "C4b" || frame.maxY <= 120 || issue.element?.elementType == .button
+            // The section chips (P5) are pinned in the bar: their titles grow to AX5, dropping the glyphs and then
+            // scrolling sideways (seen in the screenshots), which the check reports as partial.
+            return ["Spaces", "Agents"].contains(label) || screen == "M5d" || screen == "C4b" || frame.maxY <= 120 || issue.element?.elementType == .button
                 || (screen == "M1e" && label == "Add host")
                 || (["M2a", "M2b"].contains(screen) && Int(label) != nil) || (screen == "M1e" && frame.height <= 30)
         case .sufficientElementDescription:

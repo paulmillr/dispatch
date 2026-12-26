@@ -270,7 +270,7 @@ final class IPadLayoutUITests: XCTestCase {
         let space = app.buttons.matching(identifier: "rail-space").firstMatch
         XCTAssertTrue(space.waitForExistence(timeout: 5))
         space.press(forDuration: 1.2)
-        for item in ["New tab", "Rename"] { XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 5), item) }
+        for item in ["New tab", "Rename…"] { XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 5), item) }
         shot("rail-card")
     }
 
@@ -332,7 +332,7 @@ final class IPadLayoutUITests: XCTestCase {
         shot("half-portrait-tab")
         app.buttons.matching(backPill).firstMatch.tap()
         XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Spaces"].exists, "the tab bar")
+        XCTAssertTrue(app.buttons["Spaces"].exists, "the section chips")
         shot("half-portrait-spaces")
         // The tree's space row pushes its tabs (P2), whose row opens the tab.
         let docs = app.buttons.matching(NSPredicate(format: "identifier == 'space-row' AND label == 'docs'")).firstMatch
