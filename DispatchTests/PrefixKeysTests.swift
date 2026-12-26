@@ -1,5 +1,6 @@
 import AppKit
 import DispatchWire
+import SwiftUI
 import XCTest
 @testable import DispatchApp
 
@@ -13,11 +14,13 @@ final class PrefixKeysTests: RecordedCase {
         let table = try XCTUnwrap(PrefixTable.tmux(prefix: "C-a", repeatTime: "500", keys: [
             "bind-key -T prefix c new-window", "bind-key -T prefix 0 select-window -t :=0",
             "bind-key -T prefix 1 select-window -t :=1", "bind-key -T prefix y run-shell true",
+            "bind-key -r -T prefix S-Left refresh-client -L 10",
         ]))
         let rows = ShortcutRow.prefixRows(table)
         XCTAssertEqual(rows.first?.key, "⌃A 0…1")
         XCTAssertTrue(rows.contains { $0.key == "⌃A c" && $0.explanation == "new tab" })
-        XCTAssertTrue(rows.contains { $0.key == "⌃A y" && $0.explanation.contains("can't run") })
+        XCTAssertEqual(table.rejected.count, 2)
+        XCTAssertEqual(rows.map(\.key), ["⌃A 0…1", "⌃A c", "⌃A ⌃A"], "Keys Dispatch refuses are not listed")
         XCTAssertEqual(rows.last?.key, "⌃A ⌃A")
     }
 
@@ -56,19 +59,67 @@ final class PrefixKeysTests: RecordedCase {
         XCTAssertNil(chord("⇥ / ⇧⇥"))
     }
 
-    /// The sheet's first rows are the everyday ones; the rest wait under More.
+    /// The sheet opens on the everyday keys, a tab's beside a space's; the rest wait under More.
     func testShortcutSheetSplitsEverydayKeysFromMore() {
-        let main = ShortcutRow.navigation.map(\.key), more = ShortcutRow.windowRows(KeyGroups()).map(\.key)
-        for key in ["⌘N", "⇧⌘N", "⌘T", "⌘W", "⌘D", "⇧⌘D", "⇧⌘C", "⇧⌘F", "⌘\\"] {
+        let main = (ShortcutLine.objects + ShortcutLine.actions).flatMap(\.keys)
+        let more = ShortcutRow.secondary.map(\.key) + ShortcutRow.windowRows(KeyGroups()).map(\.key)
+        for key in ["⌘T", "⌘N", "⌘W", "⇧⌘W", "⌘D", "⇧⌘D", "⇧⌘C", "⇧⌘F", "⌘\\"] {
             XCTAssertTrue(main.contains(key), key); XCTAssertFalse(more.contains(key), key)
         }
-        // Left out to keep the sheet short: pane stepping, close space, the sidebar's second key, "9 the last".
-        for key in ["⌥⌘[ ]", "⇧⌘W", "⌃⌘S"] { XCTAssertFalse(main.contains(key), key) }
-        XCTAssertFalse(ShortcutRow.navigation.contains { $0.explanation.contains("the last") })
-        for key in ["⌃⇥", "⌃⇧⇥", "⌘P", "⌃⌘1…4"] {
+        // Left out to keep the sheet short: pane stepping, the sidebar's second key.
+        for key in ["⌥⌘[ ]", "⌃⌘S"] { XCTAssertFalse(main.contains(key), key) }
+        for key in ["⇧⌘N", "⏎", "⌃⇥", "⌃⇧⇥", "⌘P", "⌃⌘1…4"] {
             XCTAssertTrue(more.contains(key), key); XCTAssertFalse(main.contains(key), key)
         }
-        XCTAssertFalse(ShortcutRow.navigation.contains { $0.explanation.contains("prefix") }, "prefix keys are More's")
+    }
+
+    /// An unbound digit group leaves its cells empty, the other column staying; layouts without keys have no line.
+    func testShortcutSheetTableFollowsTheKeyGroups() {
+        let store = KeyGroupsStore.shared, previous = store.current
+        defer { store.current = previous }
+        store.current = KeyGroups()
+        XCTAssertEqual(ShortcutLine.objects.map(\.keys), [["⌘1…9", "⇧⌘1…9"], ["⌘[ ]", "⇧⌘[ ]"], ["⌘T", "⌘N"], ["⌘W", "⇧⌘W"]])
+        store.current.tabs = []; store.current.splits = []
+        XCTAssertNil(ShortcutLine.objects[0].first)
+        XCTAssertEqual(ShortcutLine.objects[0].second?.key, "⇧⌘1…9")
+        XCTAssertFalse(ShortcutLine.actions.contains { $0.label == "layout" })
+    }
+
+    /// The sheet fits without scrolling and stays small, its keys as symbols or by name; More widens nothing.
+    func testShortcutSheetIsSmall() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let style = ShortcutKeyStyle.shared, names = style.names, theme = SidebarThemeStore.shared.current
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil); window.contentView = nil; style.names = names; SidebarThemeStore.shared.current = theme }
+        SidebarThemeStore.shared.current = .light
+        window.appearance = NSAppearance(named: .aqua)
+        func show(_ name: String) async throws -> NSSize {
+            let host = NSHostingView(rootView: WorkspaceShortcutSheet().environment(\.appTypography, AppTypography(contentSize: 14)))
+            let size = host.fittingSize
+            window.setContentSize(size); window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(250))
+            _ = try await PresentationTestSupport.capture(window, named: "shortcut-sheet-\(name)", in: "ui-audit")
+            return size
+        }
+        style.names = false
+        let symbols = try await show("symbols")
+        XCTAssertLessThan(symbols.width, 340); XCTAssertLessThan(symbols.height, 320)
+        style.names = true
+        let named = try await show("names")
+        XCTAssertLessThan(named.width, 480); XCTAssertLessThan(named.height, 320)
+        style.names = false
+        _ = try await show("symbols")
+        let more = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("shortcut-sheet-more", in: window).first)
+        try PresentationTestSupport.click(window, at: NSPoint(x: more.midX, y: more.midY))
+        try await Task.sleep(for: .milliseconds(250))
+        let host = try XCTUnwrap(window.contentView)
+        window.setContentSize(host.fittingSize)
+        try await Task.sleep(for: .milliseconds(250))
+        _ = try await PresentationTestSupport.capture(window, named: "shortcut-sheet-more", in: "ui-audit")
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 360)
+        print("Shortcut sheet: symbols=\(symbols), names=\(named), more=\(host.fittingSize)")
     }
 
     private func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [], up: Bool = false,

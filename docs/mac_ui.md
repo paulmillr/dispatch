@@ -53,8 +53,10 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   panes, tabs, layouts and every command work as with strips. No pane has a strip; each pane's mode switch floats at
   its top-right corner.
   - The sidebar always lists every space. The shown space's tabs open under its row in one tray (`SpaceTabsList`,
-    `SpaceSidebar.spaceGroup`), a row each, under a heading per pane or window group while split; a server window's
-    panes are lines under its row. The tray ends with New Tab and, with two tabs or more, the layout picker. Showing
+    `SpaceSidebar.spaceGroup`), a row each, its title on one line. A split has a row per pane or window group: the tab it
+    shows, led by the pane's place in the layout, with its ⌘ digit. Only the focused pane lists its other tabs; another
+    says "+1", after the most urgent mark among them. A server window's panes are lines under its row. The tray ends
+    with New Tab and, with two tabs or more, the layout picker. Showing
     another space moves the tray. The rail's tray is the same list as chips.
   - While its tray is open a space's row shows no activity: its tabs' rows carry it.
   - A search lists the spaces alone. In tree order a host's heading has a + under the pointer.

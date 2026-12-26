@@ -7,6 +7,7 @@ enum RailContrast {
     static let screens: [Screen] = [
         Screen("R4-rail-contrast", group: "rail-contrast", "The rail's tabs, easier to tell apart: today and three ideas", staged: false) { board },
         Screen("R5-rail-cards", group: "rail-contrast", "A card per pane: three variations, in a split and in a plain local space", staged: false) { RailCards.board },
+        Screen("R6-column-split", group: "rail-contrast", "The full sidebar with a five-pane split: today and three calmer lists", staged: false) { ColumnSplit.board },
     ]
 
     enum Idea { case today, solid, named, cards }
@@ -261,5 +262,152 @@ enum RailCards {
             }
         }
         .frame(height: 34)
+    }
+}
+
+/// The column's tray for a space of many panes: today a heading per pane and a fill per shown tab, and three calmer lists.
+enum ColumnSplit {
+    enum Look { case today, cards, folded, inline }
+    struct Tab { var title: String, agent = false, shown = true, focused = false, activity = Activity.none }
+    struct Pane { var cell: Int, place: String, tabs: [Tab]; var focused: Bool { tabs.contains(where: \.focused) } }
+    static let panes = [
+        Pane(cell: 0, place: "Top left", tabs: [Tab(title: "Invoice picker for the new form", agent: true)]),
+        Pane(cell: 1, place: "Top middle", tabs: [Tab(title: "Mark payments as read and mute", agent: true, focused: true, activity: .working)]),
+        Pane(cell: 2, place: "Top right", tabs: [Tab(title: "Commits", shown: false), Tab(title: "zsh")]),
+        Pane(cell: 3, place: "Bottom left", tabs: [Tab(title: "server", shown: false), Tab(title: "Minimal editor for notes", agent: true, activity: .finished)]),
+        Pane(cell: 4, place: "Bottom right", tabs: [Tab(title: "tests")]),
+    ]
+    static let cells = [CGRect(x: 0, y: 0, width: 1/3, height: 0.5), CGRect(x: 1/3, y: 0, width: 1/3, height: 0.5),
+                        CGRect(x: 2/3, y: 0, width: 1/3, height: 0.5), CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5),
+                        CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)]
+    static let host = MockHost(name: "mini", system: .mac, color: .red)
+
+    @MainActor static var board: some View {
+        HStack(alignment: .top, spacing: 26) {
+            column(.today, "Today", "Five headings for seven tabs, and five gray boxes.")
+            column(.cards, "A · Cards", "As the compact sidebar: a card per pane, the active one lifted. No headings; the key sits on the visible tab.")
+            column(.folded, "B · One row per pane", "Each pane shows the tab you'd see there. Only the active pane lists its other tabs; the rest say +1.")
+            column(.inline, "C · One plain list", "The pane's icon leads its visible tab. Hidden tabs are indented under it. One highlight.")
+        }.padding(26).background(Chrome.window)
+    }
+
+    @MainActor static func column(_ look: Look, _ title: String, _ note: String) -> some View {
+        let p = Chrome.palette
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.ink)
+                Text(note).font(.system(size: 11.5)).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
+            }.frame(width: 240, height: 66, alignment: .topLeading)
+            VStack(spacing: 2) {
+                space("todo", key: "⇧⌘4")
+                VStack(spacing: 0) {
+                    space("billing", key: "⇧⌘5", open: true)
+                    list(look).padding([.horizontal, .bottom], 3)
+                }
+                .background(RoundedRectangle(cornerRadius: 12).fill((host.tint?.foreground ?? p.ink).opacity(look == .today ? 0.08 : 0.1)))
+                space("docs", key: "⇧⌘6")
+            }
+            .padding(8).frame(width: 256).background(TerminalScheme.current.background)
+            .overlay(alignment: .trailing) { Rectangle().fill(Chrome.border).frame(width: 1) }
+        }
+    }
+
+    @MainActor static func space(_ name: String, key: String, open: Bool = false) -> some View {
+        HStack { Text(name).font(.system(size: 13.5, weight: open ? .semibold : .regular)).foregroundStyle(open ? Chrome.ink : Chrome.palette.secondary)
+            Spacer(); shortcut(key) }
+            .padding(.leading, 34).padding(.trailing, 10).frame(height: 33)
+    }
+
+    @MainActor static func shortcut(_ key: String, on: Bool = false) -> some View {
+        Text(key).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(on ? Chrome.palette.accent : Chrome.palette.secondary.opacity(0.5))
+    }
+
+    @MainActor static func glyph(_ pane: Pane) -> some View {
+        Canvas { context, size in
+            let b = CGRect(origin: .zero, size: size).insetBy(dx: 0.75, dy: 0.75)
+            func r(_ c: CGRect) -> CGRect { CGRect(x: b.minX + c.minX * b.width, y: b.minY + c.minY * b.height, width: c.width * b.width, height: c.height * b.height) }
+            context.fill(Path(r(cells[pane.cell])), with: .color(pane.focused ? Chrome.palette.accent : Chrome.palette.secondary.opacity(0.45)))
+            for c in cells { context.stroke(Path(roundedRect: r(c), cornerRadius: 1), with: .color(Chrome.palette.secondary.opacity(0.6)), lineWidth: 1) }
+        }.frame(width: 15, height: 11)
+    }
+
+    @MainActor static func kind(_ tab: Tab) -> some View {
+        Image(systemName: tab.agent ? "text.bubble" : "terminal").font(.system(size: 12.5)).foregroundStyle(Chrome.palette.muted).frame(width: 18)
+    }
+
+    @MainActor static func title(_ tab: Tab, quiet: Bool, lines: Int = 1) -> some View {
+        Text(tab.title).font(.system(size: 13.5, weight: tab.focused ? .semibold : .regular)).lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: lines > 1)
+            .foregroundStyle(tab.focused ? Chrome.ink : quiet ? Chrome.palette.muted : Chrome.palette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @MainActor static var footer: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "plus").font(.system(size: 11.5, weight: .medium)).frame(width: 18); Text("New tab").font(.system(size: 13.5)); Spacer()
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
+        }.foregroundStyle(Chrome.palette.muted).padding(.leading, 30).padding(.trailing, 9).frame(height: 32)
+    }
+
+    @MainActor @ViewBuilder static func list(_ look: Look) -> some View {
+        let p = Chrome.palette, shape = RoundedRectangle(cornerRadius: 9)
+        switch look {
+        case .today:
+            VStack(spacing: 2) {
+                ForEach(panes, id: \.cell) { pane in
+                    HStack(spacing: 7) { glyph(pane); Text(pane.place).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.secondary); Spacer()
+                        shortcut("⌘\(pane.cell + 1)", on: pane.focused) }.padding(.leading, 10).padding(.trailing, 7).frame(height: 28)
+                    ForEach(pane.tabs, id: \.title) { tab in
+                        HStack(alignment: .firstTextBaseline, spacing: 7) { tab.activity.glyph().frame(width: 14); kind(tab); title(tab, quiet: false, lines: 2) }
+                            .padding(.leading, 9).padding(.trailing, 7).padding(.vertical, 8.5)
+                            .background(shape.fill(tab.focused ? p.selection : tab.shown ? p.hover : .clear))
+                    }
+                }
+                footer
+            }
+        case .cards:
+            VStack(spacing: 4) {
+                ForEach(panes, id: \.cell) { pane in
+                    VStack(spacing: 0) {
+                        ForEach(pane.tabs, id: \.title) { tab in
+                            HStack(spacing: 7) { tab.activity.glyph().frame(width: 14); kind(tab).foregroundStyle(tab.focused ? p.accent : p.muted)
+                                title(tab, quiet: !tab.shown); if tab.shown { shortcut("⌘\(pane.cell + 1)", on: tab.focused) } }
+                                .padding(.leading, 9).padding(.trailing, 7).frame(height: 30)
+                        }
+                    }
+                    .background {
+                        if pane.focused {
+                            shape.fill(p.isDark ? Color(white: 0.24) : .white).shadow(color: .black.opacity(p.isDark ? 0 : 0.22), radius: 2.5, y: 1)
+                        } else { shape.fill((p.isDark ? Color.white : .black).opacity(0.035)) }
+                    }
+                }
+                footer
+            }.padding(.horizontal, 2)
+        case .folded:
+            VStack(spacing: 1) {
+                ForEach(panes, id: \.cell) { pane in
+                    let shown = pane.tabs.first(where: \.shown)!
+                    HStack(spacing: 7) { shown.activity.glyph().frame(width: 14); glyph(pane).frame(width: 18); title(shown, quiet: false)
+                        if pane.tabs.count > 1 { Text("+\(pane.tabs.count - 1)").font(.system(size: 11)).foregroundStyle(p.muted) }
+                        shortcut("⌘\(pane.cell + 1)", on: pane.focused) }
+                        .padding(.leading, 9).padding(.trailing, 7).frame(height: 31)
+                        .background(shape.fill(pane.focused ? p.ink.opacity(0.1) : .clear))
+                }
+                footer
+            }
+        case .inline:
+            VStack(spacing: 1) {
+                ForEach(panes, id: \.cell) { pane in
+                    ForEach(pane.tabs.sorted { $0.shown && !$1.shown }, id: \.title) { tab in
+                        HStack(spacing: 7) { tab.activity.glyph().frame(width: 14)
+                            if tab.shown { glyph(pane).frame(width: 18) } else { Color.clear.frame(width: 18, height: 1); kind(tab) }
+                            title(tab, quiet: !tab.shown); if tab.shown { shortcut("⌘\(pane.cell + 1)", on: tab.focused) } }
+                            .padding(.leading, 9).padding(.trailing, 7).frame(height: tab.shown ? 31 : 26)
+                            .background(shape.fill(tab.focused ? p.ink.opacity(0.1) : .clear))
+                    }
+                }
+                footer
+            }
+        }
     }
 }

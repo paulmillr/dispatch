@@ -4,8 +4,8 @@ struct LayoutPicker: View {
     @Environment(\.appTypography) private var typography
     let space: Space
     let workspace: Workspace
-    /// On the rail, a square of this side as plain as the tray's New Tab, its choices opening beside the rail.
-    var railSide: CGFloat?
+    /// In the sidebar, a square of this side as plain as the tray's New Tab, its choices opening beside the sidebar.
+    var plainSide: CGFloat?
     @State private var presented = false
     @State private var hovered = false
     private static let iconInset: CGFloat = 7
@@ -15,9 +15,9 @@ struct LayoutPicker: View {
         Button { presented.toggle() } label: {
             // The icon alone names the layout; its title is in the tooltip and accessibility value.
             let icon = LayoutIcon(preset: paneCount == 1 ? .grid : preset, size: typography.tabSize)
-            if let railSide {
+            if let plainSide {
                 icon.foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
-                    .frame(width: railSide, height: railSide)
+                    .frame(width: plainSide, height: plainSide)
                     .background { if hovered { Circle().fill(Chrome.palette.hover) } }
                     .contentShape(Rectangle())
             } else {
@@ -37,7 +37,7 @@ struct LayoutPicker: View {
         .accessibilityLabel("Choose layout")
         .accessibilityIdentifier("layout-picker")
         .accessibilityValue(shortLabel)
-        .popover(isPresented: $presented, arrowEdge: railSide == nil ? .bottom : .trailing) {
+        .popover(isPresented: $presented, arrowEdge: plainSide == nil ? .bottom : .trailing) {
             LayoutOptions(space: space, workspace: workspace) { presented = false }
         }
     }

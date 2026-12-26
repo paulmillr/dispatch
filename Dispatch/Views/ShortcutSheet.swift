@@ -14,44 +14,10 @@ struct ShortcutRow: Identifiable {
     /// The layouts by the names the View menu and the layout picker give them, in their keys' order.
     static var splitDigits: String { LayoutPreset.allCases.filter { $0.shortcutKey != nil }.map(\.title).joined(separator: " · ") }
 
-    /// What you reach for most, in groups the sheet sets apart: the digit chords, in Settings › Keyboard' order and
-    /// following it; stepping through tabs and spaces (⌃⇥ and search are under More); making, closing and
-    /// splitting; the tab's modes and the sidebar; voice. A chord a row, so its modifiers and its key line up with the
-    /// rows' around it (`ShortcutRow.chord`); the words are brief, so each row keeps to one line.
-    @MainActor static var navigationGroups: [[ShortcutRow]] {
-        let keys = KeyGroupsStore.shared.current, steps = keys.steps
-        func brackets(_ modifiers: NSEvent.ModifierFlags) -> String { KeyGroups.symbols(modifiers) + "[ ]" }
-        let groups: [[ShortcutRow?]] = [
-            [
-                // An unbound group has no shortcut, so no row.
-                keys.shortcut(\.tabs, "1…9").map { .init($0, "tab, or pane when split") },
-                keys.shortcut(\.spaces, "1…9").map { .init($0, "space") },
-                // A layout's key is its pane count (`LayoutPreset.shortcutKey`).
-                keys.shortcut(\.splits, "1…4, 6, 8").map { .init($0, "layout with that many panes") },
-            ],
-            [
-                steps.tabs.map { .init(brackets($0), "previous / next tab") },
-                steps.spaces.map { .init(brackets($0), "previous / next space") },
-            ],
-            [
-                .init("⌘N", "new space"),
-                .init("⇧⌘N", "new local space"),
-                .init("⌘T", "new tab"),
-                .init("⌘W", "close tab"),
-                .init("⌘D", "split right"),
-                .init("⇧⌘D", "split down"),
-            ],
-            [
-                .init("⇧⌘C", "switch terminal / chat"),
-                .init("⇧⌘F", "switch terminal / files"),
-                .init("⌘\\", "show or hide the sidebar"),
-            ],
-            [voiceNavigation],
-        ]
-        return groups.map { $0.compactMap { $0 } }.filter { !$0.isEmpty }
+    /// What the everyday table leaves out, first under More: a local space, voice, and sending in chat.
+    @MainActor static var secondary: [ShortcutRow] {
+        [.init("⇧⌘N", "new local space")] + [voiceNavigation].compactMap { $0 } + chatSend
     }
-
-    @MainActor static var navigation: [ShortcutRow] { Array(navigationGroups.joined()) }
 
     /// Chat's two sends, the only composer keys the sheet lists: Return, and steering a working agent's turn (⌥⌘⏎, or
     /// Return itself when Settings › Features › Chat mode makes it steer).
@@ -67,8 +33,8 @@ struct ShortcutRow: Identifiable {
         return controller.prefixTable(for: surface)
     }
 
-    /// The focused space's prefix keys, each binding as the prefix then its key; a window's digits in one row. Bindings
-    /// Dispatch cannot run are listed as such.
+    /// The focused space's prefix keys, each binding as the prefix then its key; a window's digits in one row. Keys
+    /// Dispatch refuses (`PrefixTable.rejected`, two dozen of tmux's defaults) are no shortcuts here: pressing one says so.
     @MainActor static func prefixRows(_ table: PrefixTable) -> [ShortcutRow] {
         let prefix = table.prefix.symbol
         var digits: [String] = [], rows: [(key: String, row: ShortcutRow)] = []
@@ -78,9 +44,6 @@ struct ShortcutRow: Identifiable {
                 continue
             }
             rows.append((key.symbol, .init("\(prefix) \(key.symbol)", binding.action.title)))
-        }
-        for (key, command) in table.rejected {
-            rows.append((key.symbol, .init("\(prefix) \(key.symbol)", "can't run “\(command)”")))
         }
         let sorted = rows.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.map(\.row)
         let windows = digits.sorted()
@@ -184,6 +147,51 @@ struct ShortcutSheetStyle {
     let keyFont: Font
 }
 
+/// A line of the ⌘/ sheet's everyday table: what is done, then its keys in two columns, a tab's and a space's in the
+/// first block (⇧ is what tells them apart), or each with a word after it.
+struct ShortcutLine: Identifiable {
+    struct Cell: Equatable {
+        let key: String
+        var word: String?
+        /// What the key does in full, in its help and for VoiceOver.
+        let help: String
+    }
+    let label: String
+    let first: Cell?
+    var second: Cell?
+    var id: String { label }
+    var keys: [String] { [first, second].compactMap { $0?.key } }
+
+    /// The digit and bracket chords follow Settings › Keyboard; an unbound group leaves its cell empty, and a line with
+    /// neither goes.
+    @MainActor static var objects: [ShortcutLine] {
+        let keys = KeyGroupsStore.shared.current, steps = keys.steps
+        func cell(_ key: String?, _ help: String) -> Cell? { key.map { Cell(key: $0, help: help) } }
+        func brackets(_ modifiers: NSEvent.ModifierFlags?) -> String? { modifiers.map { KeyGroups.symbols($0) + "[ ]" } }
+        return [
+            .init(label: "go to", first: cell(keys.shortcut(\.tabs, "1…9"), "Go to a tab, or a pane when split"),
+                  second: cell(keys.shortcut(\.spaces, "1…9"), "Go to a space")),
+            .init(label: "prev / next", first: cell(brackets(steps.tabs), "Previous / next tab"),
+                  second: cell(brackets(steps.spaces), "Previous / next space")),
+            .init(label: "new", first: cell("⌘T", "New tab"), second: cell("⌘N", "New space")),
+            .init(label: "close", first: cell("⌘W", "Close tab"), second: cell("⇧⌘W", "Close space")),
+        ].filter { !$0.keys.isEmpty }
+    }
+
+    @MainActor static var actions: [ShortcutLine] {
+        [
+            .init(label: "split", first: .init(key: "⌘D", word: "right", help: "Split right"),
+                  second: .init(key: "⇧⌘D", word: "down", help: "Split down")),
+            // A layout's key is its pane count (`LayoutPreset.shortcutKey`).
+            .init(label: "layout", first: KeyGroupsStore.shared.current.shortcut(\.splits, "1…4, 6, 8")
+                .map { .init(key: $0, help: "Layout with that many panes") }),
+            .init(label: "view", first: .init(key: "⇧⌘C", word: "chat", help: "Switch terminal / chat"),
+                  second: .init(key: "⇧⌘F", word: "files", help: "Switch terminal / files")),
+            .init(label: "sidebar", first: .init(key: "⌘\\", help: "Show or hide the sidebar")),
+        ].filter { !$0.keys.isEmpty }
+    }
+}
+
 /// How the ⌘/ sheets write keys: as macOS does (⇧⌘C) or by name (shift+cmd+C), chosen in the sheet and kept across
 /// launches (`UserDefaults.app`, never under test).
 @MainActor @Observable final class ShortcutKeyStyle {
@@ -225,21 +233,20 @@ struct ShortcutSheetStyle {
     }
 }
 
-/// The sheet ⌘/ opens: the shortcuts for where you are, then everything else under More, and beside More the choice
+/// The sheet ⌘/ opens: the everyday shortcuts as a small table, then everything else under More, and beside More the choice
 /// between keys as symbols and by name (ShortcutKeyStyle).
 struct ShortcutSheet: View {
     let style: ShortcutSheetStyle
-    let primary: [ShortcutGroup]
     let more: [ShortcutGroup]
     @State private var expanded = false
     private var keys: ShortcutKeyStyle { .shared }
 
     var body: some View {
         // Names are wider than symbols: the sheet widens with them before any row wraps.
-        HuggingWidth(maxWidth: keys.names ? 620 : 500) {
+        HuggingWidth(maxWidth: keys.names ? 480 : 360) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
-                    groups(primary)
+                    table
                     footer.padding(.top, 3)
                     if expanded && !more.isEmpty { groups(more) }
                 }.padding(12)
@@ -249,6 +256,43 @@ struct ShortcutSheet: View {
             .font(style.font).foregroundStyle(style.muted)
             // On glass the popover's own system glass shows through.
             .background(LiquidGlassStore.shared.active ? Color.clear : style.background).preferredColorScheme(style.colorScheme)
+    }
+
+    private var table: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 7) {
+            GridRow {
+                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                Text("tab"); Text("space")
+            }.accessibilityHidden(true)
+            ForEach(ShortcutLine.objects) { line($0) }
+            Color.clear.frame(height: 2).gridCellUnsizedAxes(.horizontal)
+            ForEach(ShortcutLine.actions) { line($0) }
+        }
+    }
+
+    private func line(_ line: ShortcutLine) -> some View {
+        GridRow {
+            Text(line.label).fixedSize()
+            cell(line.first)
+                // Alone and wordless it may run on under the second column ("⌃1…4, 6, 8").
+                .gridCellColumns(line.second == nil ? 2 : 1)
+            if line.second != nil { cell(line.second) }
+        }
+    }
+
+    @ViewBuilder private func cell(_ cell: ShortcutLine.Cell?) -> some View {
+        if let cell {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(keys.text(cell.key)).font(style.keyFont).foregroundStyle(style.ink)
+                if let word = cell.word { Text(word) }
+            }
+            .fixedSize()
+            .help(cell.help)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(cell.help).accessibilityValue(keys.text(cell.key))
+        } else {
+            Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+        }
     }
 
     /// More shortcuts' disclosure, and at the end the keys' style.
@@ -374,7 +418,7 @@ struct ShortcutSheetButton<Sheet: View>: View {
     }
 }
 
-/// Outside chat: navigation first, window shortcuts under More.
+/// The everyday table, then the rest of the window's shortcuts under More.
 struct WorkspaceShortcutSheet: View {
     @Environment(\.appTypography) private var typography
 
@@ -382,8 +426,7 @@ struct WorkspaceShortcutSheet: View {
         ShortcutSheet(style: .init(ink: Chrome.ink, muted: Chrome.muted, background: Chrome.sidebar,
                                    colorScheme: Chrome.colorScheme, font: typography.font(.body),
                                    keyFont: typography.shortcut()),
-                      primary: ShortcutRow.navigationGroups.map { .init(rows: $0) } + [.init(rows: ShortcutRow.chatSend)],
-                      more: ShortcutRow.windowGroups.map { .init(rows: $0) }
+                      more: ([ShortcutRow.secondary] + ShortcutRow.windowGroups).map { .init(rows: $0) }
                         + (ShortcutRow.prefix.map { [.init(title: "Prefix keys", rows: ShortcutRow.prefixRows($0))] } ?? []))
             .accessibilityIdentifier("workspace-shortcut-sheet")
     }

@@ -91,7 +91,8 @@ moved to another space keeps them.
     character is refused before anything is sent (`PrefixTable.sendable`, the helper's own rule).
   - A window index selects that server window whatever `base-index` and gaps make the tab's position.
   - Any other binding is refused with a beep and a note naming the key and its command, never replaced by a different
-    action. The badge over the terminal shows the key that armed the prefix, and the ⌘/ sheet lists the space's table.
+    action. The badge over the terminal shows the key that armed the prefix, and the ⌘/ sheet lists the space's table
+    without the refused keys.
   - Control-mode input never passes through tmux's key tables, so root-table (`bind -n`) and custom tables are not
     used.
 - **Pane directory:** a tmux tab's folder is the pane's `pane_current_path` as of the helper's latest read. The

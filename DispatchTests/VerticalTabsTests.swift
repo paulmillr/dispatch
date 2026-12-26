@@ -131,10 +131,6 @@ final class VerticalTabsTests: RecordedCase {
 
         workspace.selectSpace(spaces[2])
         workspace.split(.columns)
-        try await TestSupport.eventually {
-            root.layoutSubtreeIfNeeded()
-            return !PresentationTestSupport.accessibilityFrames("sidebar-pane-2", in: window).isEmpty
-        }
         // The tabs of the space left fade out first.
         try await TestSupport.eventually(diagnostic: "every space's row, the last one's tabs under it: \(rows())") {
             rows() == spaces + tabs(spaces[2])
@@ -153,6 +149,75 @@ final class VerticalTabsTests: RecordedCase {
         try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("space-\(spaces[2])", in: window).count == 1 }
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("sidebar-space-tabs", in: window).isEmpty, "Nautical too")
         try await capture("column-tray-nautical")
+    }
+
+    /// A split has a row per pane, the tab it shows; the focused pane alone lists its other tabs, in order, and another's
+    /// count on its row, whose click focuses the pane and opens it.
+    func testASplitsPanesFoldTheirOtherTabs() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let restore = TestSupport.preserveRuntime()
+        defer { restore() }
+        let controller = AppDelegate(), workspace = controller.workspace, chat = TerminalRuntime.shared.chat
+        controller.settings.values = Preferences()
+        controller.settings.values.verticalTabs = true
+        // The runtime gives a workspace its own preferences, so the choice comes after.
+        TerminalRuntime.shared.workspace = workspace
+        workspace.verticalTabs = true
+        workspace.newLocalSpace()
+        for _ in 0..<3 { workspace.newTab() }
+        let titles = ["Fix the invoice rounding in every report", "server", "Review the parser", "notes"]
+        for (tab, title) in zip(try XCTUnwrap(workspace.current).tabs, titles) { workspace.updateTab(tab.id, customTitle: title) }
+        workspace.split(.columns)
+        func panes() throws -> [SpaceTabsList.SplitPane] {
+            let space = workspace.liveSpace(try XCTUnwrap(workspace.current))
+            return SpaceTabsList.panes(of: space, tabs: workspace.sidebarTabs(in: space))
+        }
+        func rows(_ pane: SpaceTabsList.SplitPane) throws -> (tabs: [SidebarTab], shown: UUID?, hidden: [SidebarTab]) {
+            SpaceTabsList.rows(of: pane, in: workspace.liveSpace(try XCTUnwrap(workspace.current)))
+        }
+        // The pane holding several tabs, and the one that has focus after it.
+        let index = try XCTUnwrap(try panes().firstIndex { $0.tabs.count > 1 })
+        let many = try panes()[index], other = try panes()[1 - index]
+        workspace.selectPane(at: index)
+        XCTAssertEqual(try rows(panes()[index]).tabs.map(\.id), many.tabs.map(\.id), "The focused pane lists its tabs, in order")
+        XCTAssertTrue(try rows(panes()[index]).hidden.isEmpty)
+        workspace.selectPane(at: 1 - index)
+        let folded = try rows(panes()[index])
+        XCTAssertEqual(folded.tabs.map(\.id), [try XCTUnwrap(folded.shown)])
+        XCTAssertEqual(folded.hidden.map(\.id), many.tabs.map(\.id).filter { $0 != folded.shown })
+
+        // A reply finished behind the "+": its mark shows on the row.
+        let unread = chat.session(for: try XCTUnwrap(folded.hidden.first).id)
+        unread.active = true; unread.hasNewMessages = true
+        defer { chat.close(folded.hidden[0].id) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 264, height: 360),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil); window.contentView = nil }
+        for theme in [SidebarTheme.light, .dark] {
+            SidebarThemeStore.shared.current = theme
+            window.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+            for (name, pane) in [("folded", 1 - index), ("open", index)] {
+                workspace.selectPane(at: pane)
+                window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
+                window.makeKeyAndOrderFront(nil)
+                func listed() -> [UUID] {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return PresentationTestSupport.views(of: ReorderTrackingView.self, in: window.contentView!).compactMap {
+                        if case .tab(let id) = $0.configuration.item { return id } else { return nil }
+                    }
+                }
+                let expected = name == "open" ? many.tabs.count + other.tabs.count : 2
+                try await Task.sleep(for: .milliseconds(400))
+                _ = try await PresentationTestSupport.capture(window, named: "column-panes-\(name)-\(theme.rawValue)", in: "sidebar-validation")
+                try await TestSupport.eventually(diagnostic: "\(name): \(listed().count) of \(expected); \(PresentationTestSupport.accessibilityIdentifiers(in: window))") { listed().count == expected }
+            }
+        }
+        // A click on a folded pane's row focuses it.
+        workspace.selectPane(at: 1 - index)
+        let row = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-tab-\(try XCTUnwrap(folded.shown))", in: window).first)
+        try PresentationTestSupport.click(window, at: NSPoint(x: row.midX, y: row.midY))
+        try await TestSupport.eventually { workspace.current?.focusedPane == many.id }
     }
 
     /// A space's tabs list in its panes' reading order, each pane's in order; the listed tab that is active is the

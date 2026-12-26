@@ -1320,7 +1320,7 @@ struct RailTabsTray: View {
                 Rectangle().fill(Chrome.ink.opacity(0.18)).frame(width: chip - 4, height: 1)
                     .padding(.top, typography.expanded(3).rounded())
                     .accessibilityHidden(true)
-                LayoutPicker(space: space, workspace: workspace, railSide: chip)
+                LayoutPicker(space: space, workspace: workspace, plainSide: chip)
             }
             RailNewTabButton(workspace: workspace, size: chip).frame(height: chip)
         }
