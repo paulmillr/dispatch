@@ -256,7 +256,8 @@ extension SettingsTests {
 
 /// The Settings app's Dispatch page (`Mobile/App/Settings.bundle`).
 extension SettingsTests {
-    /// Every row is a key the models read, with their values, titles and default: the page shows what the app does.
+    /// Appearance and Notifications alone. Every row is a key the models read, with their values, the app's titles and
+    /// default: the page shows what the app does.
     func testSettingsAppPageMatchesTheModels() throws {
         let url = try XCTUnwrap(Bundle.main.url(forResource: "Settings", withExtension: "bundle")).appendingPathComponent("Root.plist")
         let page = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
@@ -269,23 +270,15 @@ extension SettingsTests {
         let choices: [String: Choice] = [
             MobileSettings.appearanceKey: choice(fresh.appearance, \.title),
             MobileSettings.lineSpacingKey: choice(fresh.lineSpacing, \.title),
-            MobileSettings.textContrastKey: choice(fresh.textContrast, \.title),
-            MobileSettings.cursorKey: choice(fresh.cursor, \.title),
             MobileSettings.chatFontKey: choice(fresh.chatFont, \.rawValue),
-            MobileSettings.chatTextSizeKey: choice(fresh.chatTextSize, \.title),
             MobileSettings.notificationSoundKey: choice(fresh.notificationSound, \.title),
-            MobileSettings.colorVisionKey: choice(fresh.colorVision, \.title),
+            MobileSettings.colorVisionKey: choice(fresh.colorVision) { $0 == .typical ? "Off" : $0.title },
         ]
         let switches: [String: Bool] = [
-            MobileSettings.ligaturesKey: fresh.ligatures,
-            MobileSettings.boldIsBrightKey: fresh.boldIsBright,
-            MobileSettings.cursorBlinkKey: fresh.cursorBlink,
             MobileSettings.notifyNeedsYouKey: fresh.notifyNeedsYou,
             MobileSettings.notifyFinishedKey: fresh.notifyFinished,
             MobileSettings.notifyFailedKey: fresh.notifyFailed,
             MobileSettings.notificationTextKey: fresh.notificationText,
-            MobileSettings.autoApproveUnsafePastesKey: fresh.autoApproveUnsafePastes,
-            MobileSettings.hostColorsKey: fresh.showHostColors,
         ]
         for row in rows {
             let key = try XCTUnwrap(row["Key"] as? String)
@@ -344,7 +337,7 @@ extension SettingsTests {
     }
 }
 
-/// Colorblind-friendly and Color-code hosts, as the Mac's.
+/// Colorblind-friendly, as the Mac's.
 extension SettingsTests {
     /// The terminal's scheme follows the vision on its own side; a scheme already made for it stays.
     func testColorblindModeConformsTheScheme() {
@@ -427,22 +420,16 @@ extension SettingsTests {
         XCTAssertEqual(Set(TerminalSchemes.listed(all, for: .blueYellow).map(\.file)), ["Modus Operandi Tritanopia", "Modus Vivendi Tritanopia"])
     }
 
-    /// Hosts are drawn from the store the settings feed: the vision's colours, or gray with Color-code hosts off.
+    /// Hosts are drawn from the store the settings feed: the vision's colours.
     func testHostColorsFollowTheSettings() {
         let store = defaults()
         let settings = MobileSettings(defaults: store)
         let colors = HostColorStore()
-        colors.enabled = false
+        colors.vision = .redGreen
         settings.hostColors = colors
-        XCTAssertTrue(colors.enabled, "taken at once")
-        XCTAssertEqual(colors.vision, .typical)
+        XCTAssertEqual(colors.vision, .typical, "taken at once")
         settings.colorVision = .blueYellow
         XCTAssertEqual(colors.vision, .blueYellow)
-        settings.showHostColors = false
-        XCTAssertFalse(colors.enabled)
-        XCTAssertFalse(store.bool(forKey: MobileSettings.hostColorsKey))
-        XCTAssertFalse(MobileSettings(defaults: store).showHostColors)
-        XCTAssertTrue(MobileSettings(defaults: defaults()).showHostColors, "on by default")
     }
 
     /// Added and removed are the catalog's green and red, and in colorblind mode the vision's schemes' own, per side.

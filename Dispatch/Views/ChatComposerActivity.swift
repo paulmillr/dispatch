@@ -251,7 +251,7 @@ struct ChatComposerActivity: View {
                         // What the agent is doing and the session's counters; never a tool's output (the step's
                         // own row shows that).
                         Text(state.label).foregroundStyle(theme.ink)
-                        ChatSessionStats(session: session)
+                        if ChatSessionStats.shows(session) { ChatSessionStats(session: session) }
                         ChatLimitsSection(session: session)
                     }.task { await ChatLimitsStore.shared.describe(session) }
                         .font(theme.typography.detail).foregroundStyle(theme.muted)

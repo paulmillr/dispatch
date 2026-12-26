@@ -70,7 +70,6 @@ final class MobileSettings {
     nonisolated static let notificationSoundKey = "notify.sound"
     nonisolated static let notificationTextKey = "notify.text"
     nonisolated static let colorVisionKey = "colorVision"
-    nonisolated static let hostColorsKey = "hosts.colors"
     /// Settings › Appearance › Show git branches (the Mac's): each space's branch beside its name in Spaces, off by default;
     /// the list and Settings read it (`@AppStorage`).
     nonisolated static let gitBranchesKey = "spaces.gitBranches"
@@ -267,15 +266,6 @@ final class MobileSettings {
         }
     }
 
-    /// Color-code hosts (the Mac's `showHostColors`); off draws every host in neutral grey.
-    var showHostColors: Bool {
-        didSet {
-            guard showHostColors != oldValue else { return }
-            defaults.set(showHostColors, forKey: Self.hostColorsKey)
-            applyHostColors()
-        }
-    }
-
     /// Where host colours are drawn from (`HostTint`): the composition sets `HostColorStore.shared`; tests leave it nil
     /// or give their own.
     @ObservationIgnored var hostColors: HostColorStore? {
@@ -285,7 +275,6 @@ final class MobileSettings {
     private func applyHostColors() {
         guard let hostColors else { return }
         if hostColors.vision != colorVision { hostColors.vision = colorVision }
-        if hostColors.enabled != showHostColors { hostColors.enabled = showHostColors }
     }
 
     /// Each side's scheme not made for `colorVision` gives way to that vision's own for the side, or, leaving colorblind
@@ -329,7 +318,6 @@ final class MobileSettings {
         notificationSound = defaults.string(forKey: Self.notificationSoundKey).flatMap(NotificationSound.init(rawValue:)) ?? .standard
         notificationText = defaults.object(forKey: Self.notificationTextKey) as? Bool ?? false
         colorVision = defaults.string(forKey: Self.colorVisionKey).flatMap(ColorVision.init(rawValue:)) ?? .typical
-        showHostColors = defaults.object(forKey: Self.hostColorsKey) as? Bool ?? true
         // What the shared models read (`didSet` does not run in an initializer).
         TabSegment.agentStart = chatAgentStart
     }
@@ -390,7 +378,6 @@ final class MobileSettings {
         take(\.notifyFailed)
         take(\.notificationSound)
         take(\.notificationText)
-        take(\.showHostColors)
         // After the scheme: a new vision conforms the scheme, which the saved one must not undo.
         take(\.colorVision)
         return changed

@@ -39,13 +39,15 @@ final class ChatActivityTests: XCTestCase {
         XCTAssertFalse(activity(approval: true).visible)
     }
 
-    func testTheClockStartsAtTheSendThenTheTurnThenWhenWorkBegan() {
+    func testTheClockStartsAtTheSendThenTheRequestThenTheTurnThenWhenWorkBegan() {
         let sent = Date(timeIntervalSince1970: 1_000), turn = Date(timeIntervalSince1970: 900),
-            seen = Date(timeIntervalSince1970: 800), unknown = Date(timeIntervalSince1970: 0)
-        XCTAssertEqual(ChatActivity.started(submitted: sent, turnStarted: turn, workingSince: seen), sent)
-        XCTAssertEqual(ChatActivity.started(submitted: nil, turnStarted: turn, workingSince: seen), turn)
-        XCTAssertEqual(ChatActivity.started(submitted: nil, turnStarted: unknown, workingSince: seen), seen)
-        XCTAssertEqual(ChatActivity.started(submitted: nil, turnStarted: nil, workingSince: nil), nil)
+            seen = Date(timeIntervalSince1970: 800), unknown = Date(timeIntervalSince1970: 0),
+            request = Date(timeIntervalSince1970: 700)
+        XCTAssertEqual(ChatActivity.started(submitted: sent, request: request, turnStarted: turn, workingSince: seen), sent)
+        XCTAssertEqual(ChatActivity.started(submitted: nil, request: request, turnStarted: turn, workingSince: seen), request)
+        XCTAssertEqual(ChatActivity.started(submitted: nil, request: nil, turnStarted: turn, workingSince: seen), turn)
+        XCTAssertEqual(ChatActivity.started(submitted: nil, request: nil, turnStarted: unknown, workingSince: seen), seen)
+        XCTAssertEqual(ChatActivity.started(submitted: nil, request: nil, turnStarted: nil, workingSince: nil), nil)
     }
 
     /// Subagents and shells alone take no turn: a message goes now, as on the Mac.

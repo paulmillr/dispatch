@@ -1,3 +1,6 @@
+import DispatchCore
+import DispatchWire
+import SwiftUI
 import XCTest
 @testable import DispatchApp
 
@@ -106,17 +109,44 @@ import XCTest
         XCTAssertEqual(title("monthly"), "monthly", "a length the agent names but does not state keeps its name")
     }
 
-    /// Antigravity's groups: each window says its group, two groups' windows of one length stay apart, and a group not
-    /// used yet tells no reset.
-    func testAGroupsWindowsSayTheirGroup() {
-        let gemini = ChatLimitWindow(name: "seven_day", used: 79, resets_at: time.timeIntervalSince1970 + 86_400, group: "Gemini")
-        let others = ChatLimitWindow(name: "seven_day", used: 0, resets_at: 0, group: "Third-party")
-        XCTAssertEqual(gemini.title, "Gemini weekly")
-        XCTAssertEqual(ChatLimitWindow(name: "five_hour", used: 0, resets_at: 0, group: "Gemini").title, "Gemini 5-hour")
-        XCTAssertNotEqual(gemini.id, others.id)
-        XCTAssertTrue(gemini.resetKnown)
-        XCTAssertFalse(others.resetKnown)
-        XCTAssertEqual(window.id, "/" + window.name)
+    /// Of Antigravity's groups of models only Gemini's windows are shown, named as another agent's; a window not used yet
+    /// tells no reset.
+    func testOnlyGeminisGroupIsShown() {
+        for group in [nil, "Gemini", "Gemini Models"] { XCTAssertTrue(ChatLimitWindow.shows(group: group), group ?? "none") }
+        for group in ["Third-party", "Claude and GPT Models"] { XCTAssertFalse(ChatLimitWindow.shows(group: group), group) }
+        XCTAssertTrue(window.resetKnown)
+        XCTAssertFalse(ChatLimitWindow(name: "five_hour", used: 0, resets_at: 0).resetKnown)
+        XCTAssertEqual(ChatLimitsWording.of("agy")?.plan, "Your Gemini quota")
+    }
+
+    /// In the popover's 292 points a limit's name, reset and share stand on one line while they fit whole, else the reset
+    /// goes under the name; nothing is cut either way. The render is `build/ui-audit/chat-limits.png`.
+    func testALimitsHeadingIsNeverCut() throws {
+        func heading(_ name: String, _ detail: String) -> some View {
+            ChatLimitHeading(name: name, detail: detail, value: "20%", tone: .primary).font(.system(size: 13)).frame(width: 292)
+        }
+        func height(_ view: some View) -> CGFloat { NSHostingView(rootView: view).fittingSize.height }
+        let line = height(heading("Weekly", ""))
+        XCTAssertEqual(height(heading("Weekly", "resets Tue 4:52am")), line, accuracy: 1, "one line")
+        XCTAssertGreaterThan(height(heading("An extension's own long name", "resets Tue 4:52am")), line * 1.8, "the reset under the name")
+        XCTAssertGreaterThan(height(heading("A group whose name alone is wider than the popover weekly", "resets Tue 4:52am")), line * 2.8,
+                             "the name wraps")
+        let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 14) {
+            heading("Weekly", "resets Tue 4:52am"); heading("5-hour", "resets in 2h 22m")
+            heading("An extension's own long name", "resets Tue 4:52am")
+        }.padding(14).background(Color.black).environment(\.colorScheme, .dark))
+        view.frame.size = view.fittingSize
+        let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        try PresentationTestSupport.save(image, named: "chat-limits", in: "ui-audit")
+    }
+
+    /// Without a report the session's stats are left out rather than say so.
+    func testNoUsageShowsNothing() {
+        let session = ChatSession(id: System.uuid())
+        XCTAssertFalse(ChatSessionStats.shows(session))
+        session.usage = ChatUsage(Api.ChatUsage(input: 1_200, output: 300))
+        XCTAssertTrue(ChatSessionStats.shows(session))
     }
 
     func testResetTimes() {

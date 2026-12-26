@@ -52,13 +52,16 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
 - **Vertical tabs** (Settings › General › Tabs & spaces, `Preferences.verticalTabs`) is presentation only: spaces,
   panes, tabs, layouts and every command work as with strips. No pane has a strip; each pane's mode switch floats at
   its top-right corner.
-  - The sidebar goes into the shown space (`SpaceTabsList`): a bar with the sidebar toggle and New Tab, the space's
-    name (its menu), host and folder, then a row per tab, under a heading per pane or window group while split. A
-    server window's panes are lines under its row.
-  - Back and a search list the spaces, with "+ space" under the list; in tree order a host's heading has a + under the
-    pointer. Which list shows (`sidebarListsSpaces`) is view state, never saved.
+  - The sidebar always lists every space. The shown space's tabs open under its row in one tray (`SpaceTabsList`,
+    `SpaceSidebar.spaceGroup`), a row each, under a heading per pane or window group while split; a server window's
+    panes are lines under its row. The tray ends with New Tab and, with two tabs or more, the layout picker. Showing
+    another space moves the tray. The rail's tray is the same list as chips.
+  - While its tray is open a space's row shows no activity: its tabs' rows carry it.
+  - A search lists the spaces alone. In tree order a host's heading has a + under the pointer.
   - An offline host's heading has one ✕, after its name, that removes the host and its cached spaces from the sidebar
     (`HostInformationButton`); the host's mark at the end only opens its widget.
+  - The widget's color row picks the host's color (`HostColorPicker`): Automatic, one of eight, or No color, which
+    draws the host in gray wherever its color shows. Logins on one machine share the choice.
   - Hover on headings comes from an AppKit tracking area (`PointerTracker`): the heading's AppKit controls hide it from
     SwiftUI's `onHover`.
 - **Sidebar rail.** Dragged under halfway between its rail and its minimum, the sidebar snaps to a rail of discs, one
@@ -75,7 +78,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   - Beside the rail the content lays out as with the sidebar hidden, with the title row across both. In full screen the
     rail leads with the sidebar toggle, and full screen's edge-reveal button stays hidden, or a second toggle would
     draw over it.
-- **Mark as Read and Mute** are in a space's menus: its row's or disc's, and its name's with Vertical tabs
+- **Mark as Read and Mute** are in a space's menus: its row's or disc's
   (`SpaceReadItems`), as on the phone's Agents rows.
   - *Mark as Read* shows while the space has something unread and clears that mark: results, programs' done and failed
     reports, bells (`TerminalRuntime.markRead`). Approvals and questions stay.

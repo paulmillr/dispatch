@@ -12,11 +12,11 @@ struct MobileEmptyState: View {
         }
     }
 
-    /// M1d's copy for Spaces, verbatim. The mockup has no copy for Agents ("Agents shows its own empty copy until a
+    /// M1d's copy for Spaces, but for its mosh, which the app does not offer. The mockup has no copy for Agents ("Agents shows its own empty copy until a
     /// host exists"); its sentence is in the same voice.
     var message: String {
         switch section {
-        case .spaces: "Add a Mac or Linux machine you can reach over SSH. Dispatch keeps the session alive over mosh as you move between networks."
+        case .spaces: "Add a Mac or Linux machine you can reach over SSH. Your work keeps running there while you move between networks."
         case .agents: "Add a host and the coding agents running on it show up here as conversations you can pick up on the go."
         }
     }

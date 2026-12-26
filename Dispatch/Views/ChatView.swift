@@ -667,8 +667,14 @@ struct ChatSessionStats: View {
                     Text("(\(count(usage.input)) in, \(count(usage.output)) out)")
                         .help("Cumulative session tokens")
                 }
-            } else { Text("Usage unavailable").help("Waiting for agent-reported session usage") }
+            }
         }
+    }
+    /// Whether the agent reported anything these draw; without it they are left out, not a line saying so.
+    static func shows(_ session: ChatSession) -> Bool {
+        guard let usage = session.usage else { return false }
+        return usage.contextRemaining != nil || usage.input != nil || usage.output != nil
+            || session.agentID == "pi" && cost(usage) != nil
     }
     private func count(_ value: Int?) -> String { Self.count(value) }
     /// `ChatUsage.costText`, shared with the phone.

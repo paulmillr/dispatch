@@ -158,6 +158,95 @@ extension ChatTurn: Codable {
     private enum CodingKeys: String, CodingKey { case id, started, ended, durableEnd, fileOffset, items }
 }
 
+/// The one clock beside "thinking" and "working" (`ChatActivity.started`): since the user's last message that opened a
+/// turn, through its subagents and shells and the turns the agent went on with by itself. Read from the transcript, so
+/// a rebuilt view, a reconnection and another device show the same time.
+struct ChatRequestClock: Equatable {
+    /// A request by the turn that opened it.
+    struct Request: Equatable {
+        let turn: String
+        let started: Date
+    }
+    /// What the request was read from: records that stream into a turn change none of it.
+    private struct Source: Equatable {
+        let count: Int, first: String?, last: String?, opener: String?, started: Date?, ended: Date?
+    }
+    private struct Send: Equatable {
+        let at: Date, before: String?
+    }
+
+    private var source: Source?
+    private var request: Request?
+    /// The request this device sent, by this device's clock: it does not move once the transcript has it.
+    private var sent: Request?
+    private var sending: Send?
+    /// The turn that was over when the agent began another with nothing left running: until the new turn's records
+    /// arrive, the transcript's request is not the one being worked on.
+    private var settled: String?
+
+    /// When the request being worked on began; nil where the transcript does not tell it.
+    var started: Date? {
+        guard let request, settled == nil || settled != source?.last || source?.ended == nil else { return nil }
+        return local ? sent?.started : request.started
+    }
+    /// `started` is this device's time, not the host's.
+    var local: Bool { sent != nil && sent?.turn == request?.turn }
+
+    mutating func read(_ turns: [ChatTurn]) {
+        let last = turns.last
+        let source = Source(count: turns.count, first: turns.first?.id, last: last?.id, opener: last?.opener?.id,
+                            started: last?.started, ended: last?.ended)
+        guard source != self.source else { return }
+        self.source = source
+        request = Self.request(turns)
+        // The first new request at about the time of the send is the one sent; a page of history read meanwhile is not.
+        if let sending, let request, request.turn != sending.before,
+           abs(request.started.timeIntervalSince(sending.at)) < 60 {
+            sent = Request(turn: request.turn, started: sending.at)
+            self.sending = nil
+        }
+    }
+
+    /// This device sent a prompt that opens a turn; nil once it is settled or failed.
+    mutating func submitted(at date: Date?) {
+        sending = date.map { Send(at: $0, before: request?.turn) }
+    }
+
+    /// A turn began (`fromIdle`: with no subagents or shells left running before it) or none runs.
+    mutating func turn(running: Bool, fromIdle: Bool = false) {
+        if !running { settled = nil } else if fromIdle { settled = source?.ended == nil ? nil : source?.last }
+    }
+
+    /// A turn that begins this soon after the last ended goes on with its work (Codex pursuing a goal).
+    static let pause: TimeInterval = 5
+
+    /// The request the last turn works on: that turn if the user's message opened it, else back over the turns the agent
+    /// began by itself, because a background task reported or right after the last one. A turn that woke later (a
+    /// schedule) is a request of its own.
+    static func request(_ turns: [ChatTurn]) -> Request? {
+        var index = turns.count - 1
+        guard index >= 0, turns[index].opener != nil else { return nil }
+        while true {
+            let turn = turns[index], opener = turn.opener
+            let dated = turn.started.timeIntervalSince1970 > 0
+            let began = dated ? turn.started : opener?.source?.time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            if opener?.kind == .user { return began.map { Request(turn: turn.id, started: $0) } }
+            let reported = opener?.source?.reportsTask == true
+            let previous = index > 0 ? turns[index - 1] : nil
+            let follows = dated && previous?.ended.map { turn.started.timeIntervalSince($0) <= pause } == true
+            guard reported || follows else { return began.map { Request(turn: turn.id, started: $0) } }
+            // What it reports on began in a turn that is not loaded.
+            guard index > 0 else { return nil }
+            index -= 1
+        }
+    }
+}
+
+private extension ChatTurn {
+    /// What opened it: its first item that is not a mere notice (a model change).
+    var opener: ChatItem? { items.first { $0.kind != .notice || $0.source?.reportsTask == true } ?? items.first }
+}
+
 @MainActor @Observable
 /// A helper interaction (permission or questions): the producer owns expiry; `complete` receives the
 /// decision and any answers.
@@ -834,6 +923,7 @@ final class ChatSession: Identifiable {
         didSet {
             cachedRows = nil; cachedVisibleRows = nil
             holdWhileReading(oldValue)
+            updateClock { $0.read(turns) }
         }
     }
     var approvals: [PendingApproval] = [] { didSet { cachedRows = nil; cachedVisibleRows = nil; releaseTranscript(.reading) } }
@@ -1380,17 +1470,29 @@ final class ChatSession: Identifiable {
         cachedVisibleRows = nil; releaseTranscript(.reading)
         if !busy { submittedThinkingAt = nil; endPendingReply() }
         updateWorkingSince()
+        if busy != oldValue { updateClock { $0.turn(running: busy, fromIdle: subagents.isEmpty && shells.isEmpty) } }
     } }
     // Keep a locally submitted turn on one clock across remote acknowledgement.
-    var submittedThinkingAt: Date?
+    var submittedThinkingAt: Date? { didSet { updateClock { $0.submitted(at: submittedThinkingAt) } } }
+    /// The request the agent works on, for the activity clock.
+    private(set) var requestClock = ChatRequestClock()
+    private func updateClock(_ change: (inout ChatRequestClock) -> Void) {
+        var clock = requestClock
+        change(&clock)
+        if clock != requestClock { requestClock = clock }
+    }
+    /// The activity clock's start without the transcript, for the sidebar's radar.
+    var workStarted: Date? {
+        ChatActivity.started(submitted: submittedThinkingAt, request: requestClock.started, turnStarted: nil, workingSince: workingSince)
+    }
     /// Subagents the agent reports running (`State.agents`); background agents keep running while it is idle.
     var subagents: [ChatSubagent] = [] { didSet { updateWorkingSince() } }
     /// Background shells the agent reports running (`State.shells`); they outlive their turn, a server by hours.
     var shells: [ChatShell] = []
     /// A turn or subagents run: the agent's own work, without shells it left running.
     var agentWorks: Bool { busy || !subagents.isEmpty }
-    /// When the agent last became busy or started running subagents: the activity clock when no live turn has a
-    /// start (e.g. a turn that ended while its agents run). Lives here, not in a view, so rebuilding a view
+    /// When the agent last became busy or started running subagents: the activity clock when the transcript tells
+    /// neither the request's start (`requestClock`) nor a live turn's. Lives here, not in a view, so rebuilding a view
     /// (switching tabs) doesn't restart it.
     private var agentWorkingSince: Date?
     /// That; with only shells left, when the oldest of them started.
@@ -1888,7 +1990,8 @@ final class ChatSession: Identifiable {
     func showOptimisticPrompt(_ text: String, attachments: [ChatAttachment] = [], at date: Date = .now) {
         optimisticPromptDelivered = false
         optimisticPromptRetained = false
-        submittedThinkingAt = date
+        // A message steered into the running turn joins it, and its clock.
+        if !busy { submittedThinkingAt = date }
         var prompt = ChatItem(id: "pending-" + System.uuid().uuidString, kind: .user, text: text)
         prompt.attachments = attachments
         optimisticPrompt = prompt
@@ -2055,20 +2158,19 @@ struct ChatLimitWindow: Decodable, Equatable, Sendable {
     let name: String
     let used: Int
     let resets_at: TimeInterval
-    /// The models it counts, where the agent has several groups' windows (Antigravity: "Gemini", "Third-party").
-    var group: String? = nil
 
-    /// One window among an agent's: its group and length.
-    var id: String { (group ?? "") + "/" + name }
+    /// One window among an agent's: its length.
+    var id: String { name }
 
-    /// "5-hour", "Weekly"; another length (`window_<minutes>`, Codex) in the largest whole unit; with its group
-    /// before it ("Gemini weekly").
-    var title: String { group.map { "\($0) \(length.lowercased())" } ?? length }
+    /// Whether a group's windows are shown: an agent's without groups, and of Antigravity's ("Gemini Models",
+    /// "Third-party") Gemini's alone.
+    static func shows(group: String?) -> Bool { group.map { $0.lowercased().hasPrefix("gemini") } ?? true }
 
-    /// Whether the agent said when it resets (Antigravity says none for a group not used yet).
+    /// Whether the agent said when it resets (Antigravity says none for a window not used yet).
     var resetKnown: Bool { resets_at > 0 }
 
-    private var length: String {
+    /// "5-hour", "Weekly"; another length (`window_<minutes>`, Codex) in the largest whole unit.
+    var title: String {
         if name == "five_hour" { return "5-hour" }
         if name == "seven_day" { return "Weekly" }
         guard name.hasPrefix("window_"), let minutes = Int(name.dropFirst("window_".count)), minutes > 0 else { return name }
@@ -2127,7 +2229,7 @@ struct ChatLimitsWording: Equatable {
                  explanation: "Dispatch asks Codex only when you \(opening), at most \(pace). Codex then asks OpenAI for your plan's usage.",
                  none: "No limits to show. Codex reports them when you sign in with ChatGPT.")
         case "agy":
-            Self(agent: "Antigravity", title: "Show Antigravity limits here?", plan: "Your Antigravity quota",
+            Self(agent: "Antigravity", title: "Show Antigravity limits here?", plan: "Your Gemini quota",
                  explanation: "Dispatch asks Antigravity only when you \(opening), at most \(pace). It runs agy usage, which asks Google for your quota.",
                  none: "No limits to show. Antigravity reports them when you sign in with Google, not with a Gemini API key.")
         default: nil

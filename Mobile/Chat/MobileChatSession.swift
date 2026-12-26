@@ -197,13 +197,26 @@ final class MobileChatSession: Identifiable {
     private(set) var awaitingAck = false
     /// The acknowledged turn started; the agent counts as working until its next state (ChatSession.starting).
     private(set) var starting = false
-    /// When the agent last began working, or with only shells left when the oldest of them started: the clock when no
-    /// live turn has a start time.
+    /// When the agent last began working, or with only shells left when the oldest of them started: the clock when the
+    /// transcript tells neither the request's start nor a live turn's (`clockStart`).
     private(set) var workingSince: Date?
     /// `workingSince` counts the agent's own work (`agentWorks`), not its shells'.
     @ObservationIgnored private var agentClock = false
     /// When this phone sent the prompt the agent is working on.
-    private(set) var submittedAt: Date?
+    private(set) var submittedAt: Date? { didSet { updateClock { $0.submitted(at: submittedAt) } } }
+    /// The request the agent works on (`ChatRequestClock`), as on the Mac.
+    private var requestClock = ChatRequestClock()
+    /// Where the clock beside "thinking" and "working" starts, for the working row, the rows of Agents and Spaces and
+    /// the watch. With only shells left, a turn whose end was never written (interrupted) is not what runs.
+    var clockStart: Date? {
+        ChatActivity.started(submitted: submittedAt, request: requestClock.started,
+                             turnStarted: agentWorks ? openTurnStarted : nil, workingSince: workingSince)
+    }
+    private func updateClock(_ change: (inout ChatRequestClock) -> Void) {
+        var clock = requestClock
+        change(&clock)
+        if clock != requestClock { requestClock = clock }
+    }
     /// When the agent last stopped working, and when the live turn last ended: the thread rides out the moment until
     /// the other half of that change arrives (`ChatThreadView.settle`), since state and records come apart.
     private(set) var stoppedWorking: Date?
@@ -399,6 +412,7 @@ final class MobileChatSession: Identifiable {
 
     /// The step line again when the open turn or its tool items changed, its notes when the texts they read did.
     private func refreshStepIfChanged() {
+        updateClock { $0.read(latest.turns) }
         let turn = latest.openTurn
         let items = turn?.items ?? []
         let source = StepSource(turn: turn?.id, started: turn?.started,
@@ -1180,6 +1194,8 @@ final class MobileChatSession: Identifiable {
 
     private func updateWorkingSince() {
         if !turnRunning, stopping { stopping = false; stopToken = nil }
+        if !turnRunning { updateClock { $0.turn(running: false) } }
+        else if workingSince == nil { updateClock { $0.turn(running: true, fromIdle: runningSubagents == 0 && shells.isEmpty) } }
         if !working {
             if workingSince != nil { stoppedWorking = Date() }
             update(\.workingSince, nil)

@@ -619,7 +619,7 @@ private struct EditHostItem: Identifiable {
 }
 
 /// The Spaces section (P1, W0): the hosts as sections of spaces, the OFFLINE group at the end, and the
-/// host editing of M1e. Its Edit (the pencil or Done's checkmark trailing) is the shared stack's
+/// host editing of M1e. Its Edit (the pencil or Done's checkmark leading) is the shared stack's
 /// (`SpacesToolbar`).
 struct SpacesRoot: View {
     @Bindable var navigator: SpacesNavigator
@@ -666,58 +666,44 @@ private struct SpacesHome: View {
     }
 }
 
-/// The Spaces header's Edit, in the shared stack's navigation bar before New (`NewToolbar`): a pencil, or Done's
-/// checkmark in edit mode (P1), and before that the app's Settings.
+/// The Spaces header's items in the shared stack's navigation bar: Edit leading, a pencil that becomes Done's checkmark in
+/// edit mode (P1), and in edit mode the app's Settings, by name, trailing in New's place (`NewToolbar`).
 struct SpacesToolbar: ToolbarContent {
     @Bindable var model: MobileTabs
     @Binding var editing: Bool
     let settings: () -> Void
-    /// The Duo's narrow sidebar: a bare glyph, beside the name in 263 points.
+    /// The Duo's sidebar: the title leads the bar, so Edit stands trailing, before New or Settings.
+    var titleInBar = false
+    /// Its narrow form: bare glyphs, beside the title in 263 points.
     var narrow = false
 
     var body: some ToolbarContent {
-        if !model.workspaces.isEmpty, narrow {
+        if !model.workspaces.isEmpty {
+            if narrow {
+                ToolbarItem(placement: .topBarTrailing) { edit.buttonStyle(.plain) }.sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: titleInBar ? .topBarTrailing : .topBarLeading) { edit }
+            }
             if editing {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: settings) {
-                        Image(systemName: "gearshape")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 32, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Settings")
+                    Button("Settings", action: settings).tint(.primary)
                 }
-                .sharedBackgroundVisibility(.hidden)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { editing.toggle() } label: {
-                    Image(systemName: editing ? "checkmark" : "pencil")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(editing ? Color.dispatchPink : .primary)
-                        .frame(width: 32, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(editing ? "Done" : "Edit")
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else if !model.workspaces.isEmpty {
-            if editing {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: settings) { Image(systemName: "gearshape").foregroundStyle(.primary) }
-                        .accessibilityLabel("Settings")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { editing.toggle() } label: {
-                    Image(systemName: editing ? "checkmark" : "pencil")
-                        .foregroundStyle(editing ? Color.dispatchPink : .primary)
-                }
-                .accessibilityLabel(editing ? "Done" : "Edit")
             }
         }
+    }
+
+    private var edit: some View {
+        Button { withAnimation { editing.toggle() } } label: {
+            let glyph = Image(systemName: editing ? "checkmark" : "pencil")
+                .foregroundStyle(editing ? Color.dispatchPink : .primary)
+                .contentTransition(.symbolEffect(.replace))
+            if narrow {
+                glyph.font(.body.weight(.semibold)).frame(width: 32, height: 44).contentShape(Rectangle())
+            } else {
+                glyph
+            }
+        }
+        .accessibilityLabel(editing ? "Done" : "Edit")
     }
 }
 
@@ -763,11 +749,11 @@ private struct SpacesTree: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(20)
-            // The chips right under the large title (P1): the list's own top margin would leave a gap there.
+            // Right under the title and the chips (`SectionHeaderBar`): the list's own top margin would leave a gap there.
             .contentMargins(.top, editing ? nil : 0, for: .scrollContent)
             .scrollContentBackground(.hidden)
-            // Not while editing: the drags start where the pull would.
-            .hostsRefreshable(editing ? nil : model.refresh)
+            // A pull does nothing while editing. Taken off instead, the list was made anew, and lost its place.
+            .hostsRefreshable(model.refresh.map { refresh in { if !navigator.editing { await refresh() } } })
             .background { SectionScrollLink().accessibilityHidden(true) }
             .environment(\.editMode, .constant(editing ? .active : .inactive))
             .alert(removing?.question.title ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -791,6 +777,7 @@ private struct SpacesTree: View {
                         // As a tab row's long press: the space's menu (`SpaceMenuItems`); dragged out of it, the space
                         // moves among its host's (`SpaceDrag`). Edit has its own handles.
                         .contextMenu { SpaceMenuItems(navigator: navigator, space: row.space) }
+                        .menuIconsPlain()
                         .modifier(SpaceDrag(row: row.space, visible: section.spaces.map(\.id.key), model: model, on: true))
                 }
                 if section.detached > 0, filter == .all {
@@ -973,7 +960,7 @@ struct SpacesOfflineHostRow: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            SpacesHostChip(host: host)
+            if host.plain { PlainSSHMark() }
             Text(note)
                 .font(.subheadline)
                 .foregroundStyle(.tertiary)
@@ -985,21 +972,9 @@ struct SpacesOfflineHostRow: View {
         .onTapGesture(perform: stats)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(host.name)
-        .accessibilityValue([host.plain ? HostSummary.plainSSH : host.multiplexer, "Offline", note].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([host.plain ? HostSummary.plainSSH : nil, "Offline", note].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Shows the host’s connection")
-    }
-}
-
-/// The multiplexer a host's spaces come from (`MultiplexerMark`), the plain SSH mark, or nothing while unknown.
-struct SpacesHostChip: View {
-    let host: TabsHost
-    var body: some View {
-        if host.plain {
-            PlainSSHMark()
-        } else if let multiplexer = host.multiplexer {
-            MultiplexerMark(name: multiplexer)
-        }
     }
 }
 
@@ -1037,9 +1012,9 @@ struct SpacesHostDisc: View {
 
 }
 
-/// A host's section header (P1, M1e): the name, the multiplexer its spaces come from (`SpacesHostChip`) and, folded,
+/// A host's section header (P1, M1e): the name, "Plain SSH" without the helper (`PlainSSHMark`) and, folded,
 /// "2 spaces · 1"; the glyph disc at the end opens its stats. The rest of the row (the name and the room after it) folds or unfolds the
-/// host's spaces: one button outside edit mode (VoiceOver: the host's name, a heading, the multiplexer and "Expanded"
+/// host's spaces: one button outside edit mode (VoiceOver: the host's name, a heading, and "Expanded"
 /// or "Collapsed" with the unread it rolls up); in edit mode its remove, Info and reorder controls keep their own taps
 /// and the rest of the row toggles.
 struct SpacesHostHeader: View {
@@ -1077,7 +1052,7 @@ struct SpacesHostHeader: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(section.host.name)
                         .accessibilityValue(Self.value(collapsed: section.collapsed, unread: section.unread,
-                                                       multiplexer: section.host.plain ? HostSummary.plainSSH : section.host.multiplexer,
+                                                       plain: section.host.plain,
                                                        freshness: freshness))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityHint(section.collapsed ? "Shows its spaces" : "Hides its spaces")
@@ -1089,10 +1064,10 @@ struct SpacesHostHeader: View {
         }
     }
 
-    /// "tmux, Collapsed, 3 unread, Updated just now", "Expanded": where the spaces come from when known, the row's
-    /// state, the unread a collapsed host rolls up, and the host's last update.
-    static func value(collapsed: Bool, unread: Int, multiplexer: String? = nil, freshness: String? = nil) -> String {
-        [multiplexer, collapsed ? "Collapsed" : "Expanded", collapsed && unread > 0 ? "\(unread) unread" : nil, freshness]
+    /// "Collapsed, 3 unread, Updated just now", "Plain SSH, Expanded": a host without the helper says so first, then the
+    /// row's state, the unread a collapsed host rolls up, and the host's last update.
+    static func value(collapsed: Bool, unread: Int, plain: Bool = false, freshness: String? = nil) -> String {
+        [plain ? HostSummary.plainSSH : nil, collapsed ? "Collapsed" : "Expanded", collapsed && unread > 0 ? "\(unread) unread" : nil, freshness]
             .compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -1143,7 +1118,7 @@ struct SpacesHostHeader: View {
                 .foregroundStyle(Color(uiColor: .label))
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .accessibilityAddTraits(.isHeader)
-            if chip { SpacesHostChip(host: section.host) }
+            if chip, section.host.plain { PlainSSHMark() }
             if note, section.collapsed {
                 Text(section.foldedNote)
                     .font(.subheadline)
@@ -1212,6 +1187,7 @@ struct SpacesNewSpaceLine: View {
         }
         .disabled(creating)
         .contextMenu { NewSpaceQuickMenu(destinations: destinations, host: host.id, create: quick) }
+        .menuIconsPlain()
         .accessibilityLabel("New space on \(host.name)")
         .accessibilityValue(creating ? "Creating" : "")
         .accessibilityHint(destinations.isEmpty ? "" : "Hold for a space with the defaults")

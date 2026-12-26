@@ -50,8 +50,9 @@ with each app.
 - **Server-owned sessions.** Detaching a native view from tmux is not terminating server work. Backend snapshots
   reconcile existing presentation identities in place.
 - **Remote trust.** A host is one login: a machine and the account on it. Aliases of one account group; two accounts on
-  one machine are two hosts that share the machine's color, each named `account@host`. A host saved without its account
-  learns it from its connection (`HostRegistry.learn`). Grouping is presentation, not a permission boundary: grouped
+  one machine are two hosts that share the machine's color. The one `ssh host` reaches without naming a user keeps the
+  bare name; the others are named `account@host` (`HostRegistry.nameLogins`). A host saved without its account learns it
+  from its connection (`HostRegistry.learn`). Grouping is presentation, not a permission boundary: grouped
   aliases can have different grants. Remote operations carry authenticated connection/process identities and
   generations, and a remote PID is never a local PID. Agent hooks on a remote connection need that connection's grant.
   Ordinary SSH works without the helper.
@@ -185,8 +186,12 @@ with each app.
   runs, whatever it runs; "working" while only subagents or background shells run, which outlive their turn; "waiting
   for your answer" or "waiting for your approval" while the work waits for the user; "stopping" from Stop until the turn
   ends; and on the Mac "loading conversation…" during a history read. Only "thinking" and "working" move and carry the
-  clock, which starts at this device's send, else the turn's reported start, else when the agent was first seen working
-  (`ChatActivity.started`); with only shells left it is the oldest shell's start. Subagents and shells running alone are
+  clock (`ChatActivity.started`). It is one clock per request (`ChatRequestClock`), read from the transcript: it starts
+  with the user's message that opened a turn (at this device's send when it was sent here) and runs on through its
+  subagents and shells and the turns the agent begins by itself, when a background task reports or within 5 seconds of
+  the last turn. The next message that opens a turn starts it again; a steered one does not, and a turn woken later (a
+  schedule) has its own. Where the transcript does not tell, it is the running turn's reported start, else when the
+  agent was first seen working, or with only shells left the oldest shell's start. Subagents and shells running alone are
   no turn: a message goes to the agent at once, nothing steers, and Stop is not offered, since stopping them would mean
   driving each agent's own panel. So what decides how a message goes reads the turn (`busy`, `turnRunning`), never the
   indicator. Shells show as working only in the chat itself: a server can run for hours, so the radar, the iPhone's rows

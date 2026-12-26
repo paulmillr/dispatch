@@ -33,7 +33,7 @@ enum MobileSheet: Hashable, Identifiable {
 
 /// The app's root: titled Dispatch, Spaces and Agents as chips under the title (`MobileSectionChips`), and New as the
 /// "+" at the top right of both (`NewToolbar`). In Spaces it opens New space (always a new space with one shell tab, never a tab in an existing one;
-/// New Tab is ⌘T and each space's capsule), with no host yet New host (M1d). In Agents it opens New chat (M9a).
+/// New Tab is ⌘T and each space's capsule). In Agents it opens New chat (M9a).
 ///
 /// One navigation stack holds both sections: pushed screens (a tab, a space, space details, message details) cover the
 /// whole screen, chips and all. The title and the toolbars are the stack's, the toolbar chosen by the selected section.
@@ -84,10 +84,9 @@ struct MobileRoot: View {
 
     private var noHosts: Bool { tabs.workspaces.isEmpty }
 
-    /// New: in Spaces New space (or New host while there is no host), in Agents New chat.
+    /// New: in Spaces New space, in Agents New chat.
     private func new() {
         switch section {
-        case .spaces where noHosts: composition.hosts.keys.prepare { sheet = .newHost }
         case .spaces: navigator.newSpaceFromBar()
         case .agents: sheet = .newChat
         }
@@ -98,10 +97,6 @@ struct MobileRoot: View {
             section = next
             UserDefaults.standard.set(next == .agents ? "agents" : "spaces", forKey: Self.sectionKey)
         })
-    }
-
-    private var newTitle: String {
-        section == .spaces && noHosts ? MobileSheet.newHost.title : section.newTitle
     }
 
     var body: some View {
@@ -303,9 +298,9 @@ struct MobileRoot: View {
         }
     }
 
-    /// `titleInBar`: the Duo's sidebar has the title in the bar's row, beside its controls, instead of the phone's
-    /// large title on a second line (P5): the sidebar sits beside a tab whose header is one row. An
-    /// iPad's keeps the large title: its tab's header keeps the switch under it (`TabScreen.segmentInHeader`), and
+    /// `titleInBar`: the Duo's sidebar has the title in the bar's row, beside its controls, instead of the
+    /// title over the list (P5): the sidebar sits beside a tab whose header is one row. An
+    /// iPad's stack keeps it over the list: its tab's header keeps the switch under it (`TabScreen.segmentInHeader`), and
     /// name, capsule and Edit in one row overflowed its 280-point sidebar.
     private func stack(path: Binding<[TabsRoute]>, titleInBar: Bool) -> some View {
         let narrow = titleInBar && MobileSplit.narrow(sidebar: columns.sidebar, device: device)
@@ -318,10 +313,11 @@ struct MobileRoot: View {
         return NavigationStack(path: path) {
             sections
                 .navigationTitle(Self.title)
-                .toolbarTitleDisplayMode(titleInBar ? .inline : .large)
+                .toolbarTitleDisplayMode(.inline)
                 .modifier(HostsSubtitle(hosts: subtitle))
-                // The title is the leading item instead (it stays the screen's name for VoiceOver).
-                .toolbar(removing: titleInBar ? .title : nil)
+                // Drawn over the list (`SectionHeaderBar`), or in the Duo's sidebar as the leading item; the bar's own on a
+                // phone's side. It stays the screen's name for VoiceOver.
+                .toolbar(removing: titleInBar || titled ? .title : nil)
                 .toolbar {
                     if titleInBar {
                         ToolbarItem(placement: .topBarLeading) {
@@ -334,13 +330,15 @@ struct MobileRoot: View {
                         .sharedBackgroundVisibility(.hidden)
                     }
                     if section == .spaces {
-                        SpacesToolbar(model: tabs, editing: $navigator.editing, settings: { sheet = .settings }, narrow: narrow)
+                        SpacesToolbar(model: tabs, editing: $navigator.editing, settings: { sheet = .settings },
+                                      titleInBar: titleInBar, narrow: narrow)
                     } else if !conversations.conversations.isEmpty {
-                        AgentsToolbar(filter: $conversations.filter, glyph: narrow)
+                        AgentsToolbar(filter: $conversations.filter, titleInBar: titleInBar, glyph: narrow)
                     }
-                    // Edit has Settings and Done there (and its own Add host).
-                    if section == .agents || !navigator.editing {
-                        NewToolbar(title: newTitle, narrow: narrow, action: new)
+                    // Edit has Settings there (and its own Add host); without a host the empty states' Add host is the one
+                    // thing to do.
+                    if !noHosts, section == .agents || !navigator.editing {
+                        NewToolbar(title: section.newTitle, narrow: narrow, action: new)
                     }
                 }
                 .navigationDestination(for: TabsRoute.self) { route in
@@ -370,7 +368,7 @@ struct MobileRoot: View {
                             agents
                         }
                     }
-                    .modifier(SectionChipsBar(on: chips, section: selection, needsYou: conversations.needsYouCount))
+                    .modifier(SectionHeaderBar(title: chips && titled, chips: chips && !(item == .spaces && navigator.editing), section: selection, needsYou: conversations.needsYouCount))
                     .tint(.dispatchPink)
                     .background(Color.canvas)
                     .toolbarVisibility(.hidden, for: .tabBar)
@@ -383,6 +381,12 @@ struct MobileRoot: View {
             }
         }
         .modifier(ShellSheets(apply: true, sheet: $sheet, afterSheet: $afterSheet, composition: composition))
+    }
+
+    /// The title stands over the list: not in a split's sidebar (the bar has it), nor on a phone's side, where the height
+    /// is the list's.
+    private var titled: Bool {
+        !MobileSplit.applies(to: windowSize, device: device) && !MobileLandscape.applies(to: windowSize, device: device)
     }
 
     /// The chat demo's screens have headers of their own (Debug only).
@@ -432,26 +436,39 @@ struct MobileRoot: View {
     }
 }
 
-/// The chips over a section's list, pinned with the bar: the list scrolls under both.
-private struct SectionChipsBar: ViewModifier {
-    let on: Bool
+/// Over a section's list, pinned with the bar: the app's name as a large title, then the chips; the list scrolls under
+/// both. The system's own large title moves with the list, so a pull took it down behind the pinned chips and a scroll up
+/// into the bar's buttons. No chips in Spaces' Edit; the bar itself stays, so the list is the same one.
+private struct SectionHeaderBar: ViewModifier {
+    let title: Bool
+    let chips: Bool
     @Binding var section: MobileSection
     let needsYou: Int
     /// The user's text size: a bar caps what it holds.
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
-        if on {
-            content.safeAreaBar(edge: .top, spacing: 0) {
-                MobileSectionChips(section: $section, needsYou: needsYou).dynamicTypeSize(typeSize)
+        content.safeAreaBar(edge: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                if title {
+                    Text(MobileRoot.title)
+                        .font(.largeTitle.weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, chips ? 0 : 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("root-title")
+                }
+                if chips { MobileSectionChips(section: $section, needsYou: needsYou) }
             }
-        } else {
-            content
+            .dynamicTypeSize(typeSize)
         }
     }
 }
 
-/// New: the "+" ending the bar's trailing items in Spaces and Agents, named for what it makes (`MobileRoot.newTitle`).
+/// New: the "+" ending the bar's trailing items in Spaces and Agents, named for what it makes (`MobileSection.newTitle`).
 struct NewToolbar: ToolbarContent {
     let title: String
     /// The Duo's narrow sidebar: a bare glyph, as Edit and Group beside it.
@@ -565,7 +582,7 @@ extension View {
 }
 
 /// The shared stack's bar follows the shown section's list. The stack holds a `TabView`, so its bar never found the
-/// tabs' lists: the large title stayed where it was and the rows scrolled under it, without the bar's edge effect.
+/// tabs' lists: the rows scrolled under it without its edge effect.
 /// Behind a section's list, this hands the nearest scroll view to the stack's root (`setContentScrollView`) whenever
 /// the list comes on screen (its tab chosen, a tab screen popped).
 struct SectionScrollLink: UIViewRepresentable {

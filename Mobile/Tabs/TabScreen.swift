@@ -922,7 +922,10 @@ struct TabModeButton: View {
     private func item(_ title: String, _ symbol: String, checked: Bool, action: @escaping () -> Void) -> some View {
         Toggle(isOn: Binding(get: { checked }, set: { _ in action() })) {
             Text(title)
-            Image(symbol: symbol)
+            // In the label's colour as other menus' (`menuIconsPlain`): the menu's tint is its button's.
+            if let icon = (UIImage(systemName: symbol) ?? UIImage(named: symbol))?.withTintColor(.label, renderingMode: .alwaysOriginal) {
+                Image(uiImage: icon)
+            }
         }
     }
 }

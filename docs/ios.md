@@ -140,10 +140,14 @@ Rules the shared code keeps for both apps:
   and `ChatConversations.update`; Chat's urgency flows back into Spaces' dots.
 - **The root** (`MobileRoot`) is one `NavigationStack` titled "Dispatch" over both sections: a `TabView` with its bar
   hidden, so each section keeps its list and scroll position, switched by the chips under the title
-  (`MobileSectionChips`, pinned, Agents with the needs-you count). The stack's bar cannot find the lists through the tab
+  (`MobileSectionChips`, Agents with the needs-you count). The app draws the title itself, pinned with the chips
+  (`SectionHeaderBar`): the system's large title moves with the list, behind the chips on a pull. On a phone's side the
+  bar's inline title stands instead. The stack's bar cannot find the lists through the tab
   bar controller, so each section's list hands its scroll view to the stack's root when it comes on screen
-  (`SectionScrollLink`); without it the large title stayed put over the rows. The bar ends with "+" (`NewToolbar`): New
-  space in Spaces (New host while there is none; in Edit, Settings and Done instead), New chat in Agents. The iPad's
+  (`SectionScrollLink`); without it the bar has no edge effect over the rows. The bar ends with "+" (`NewToolbar`): New
+  space in Spaces (in Edit, Settings instead; none without a host, when the empty states offer Add host), New chat in Agents, and starts with Edit
+  (Done's checkmark in it, the chips gone) or Agents' menu; in the Duo's sidebar the title starts it and those stand
+  before "+". The iPad's
   sidebar keeps its New at the foot, since its bar has no room for another control; in Edit, Settings takes its
   filter's place.
 - **Identity.** Node, tab, space and backend ids change with every helper connection. Everything kept on the phone
@@ -330,10 +334,11 @@ The policies below are the ones a change must keep; the screens themselves are d
   phone is locked. Secure Enclave keys require biometrics at signature time. Older protected software keys retain Face
   ID for each key read. Temporary copies left by older builds restore missing keys behind Face ID. A key record an older
   build saved without the details the helper reads from the key shows its kind's label (`KeyRecord.typeLabel`) until it
-  is read, record by record, so Edit host and the key screens never wait on it. A new host takes the colour the fewest
-  hosts show and keeps it until Edit host's Color picks another (Automatic gives back the free one); colours are drawn
-  per machine (`HostColorStore`). Two hosts reaching one machine and account show its spaces and agents once, under the
-  first in the list (`sameMachine`), as the Mac keys a host by machine and uid.
+  is read, record by record, so Edit host and the key screens never wait on it. A host saved without a name takes its
+  address's first label, and `user@` before it when another user's host there has that name. A new host takes
+  the colour the fewest hosts show and keeps it until Edit host's Color picks another or No color (gray); Automatic
+  gives back the free one. Colours are drawn per machine (`HostColorStore`). Two hosts reaching one machine and account
+  show its spaces and agents once, under the first in the list (`sameMachine`), as the Mac keys a host by machine and uid.
 - **Key storage.** A key's Keychain accounts are named by `KeyRecord.secrets`, not its id: importing its file again
   stores the new pair under a new id, then switches the record. Removals go through `KeyStore.discard`, which keeps what
   the Keychain refuses in `removals`. A screen that shows or takes secrets is marked `privacyCovered()`
@@ -656,8 +661,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   subscription.
 - **Settings.** Light or dark, the color scheme, the terminal's font and its size, then a screen each: Appearance, Chat,
   Notifications (with background refresh and the Apple Watch) and Privacy & data (`SettingsScreens.swift`). Everything is `MobileSettings` in UserDefaults. The Settings app's Dispatch page
-  (`Mobile/App/Settings.bundle`) mirrors the fixed choices on the same keys, not those that need live lists or a
-  permission prompt. What it changes arrives as `UserDefaults.didChangeNotification` when the app is back and goes
+  (`Mobile/App/Settings.bundle`) has the main choices of Appearance and Notifications on the same keys and by the app's
+  names; the rest is in the app alone. What it changes arrives as `UserDefaults.didChangeNotification` when the app is back and goes
   through the setters (`MobileSettings.reload`); `SettingsTests` keeps the page's values and defaults equal to the
   models'. Per host, in Edit host: Helper, Chat, Files & git, UDP transport.
   - *Terminal style.* Each change posts `TerminalStyle.changed` and every open presence restyles at once, keeping its
@@ -909,8 +914,8 @@ Found while building the thread and its animations; each cost a debugging sessio
 - **Exploring the app headlessly.** Start the live fixture, add a throwaway XCUITest that adds the host like
   `MobileLiveTests.addHost`, drives the screens and writes `XCUIScreen.main.screenshot().pngRepresentation` (and
   `app.debugDescription`) to a folder, and delete it afterwards. The fixture's Claude echoes prompts ("Local Claude
-  fixture reply: …"); "permission tool please" yields an approval. In forms: New host defaults to Key file (tap
-  Password first); a text field's `value` comes back truncated and a tap lands mid-text, so clear a field by tapping
+  fixture reply: …"); "permission tool please" yields an approval. In forms: New host defaults to Key file (pick
+  Password under Sign in with first); a text field's `value` comes back truncated and a tap lands mid-text, so clear a field by tapping
   it, then tapping near its trailing edge (`coordinate(withNormalizedOffset: (0.97, 0.5))`) and deleting its length plus
   a margin. Use `192.0.2.1` (TEST-NET-1) for a host that never answers, and don't match failure text on words the form's
   own helper text contains.

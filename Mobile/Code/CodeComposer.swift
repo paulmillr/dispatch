@@ -201,6 +201,7 @@ struct CodeComposer: View {
                     }
                     // Photo over File: a menu opening upwards would list the first item last.
                     .menuOrder(.fixed)
+                    .menuIconsPlain()
                     .buttonStyle(.plain)
                     .chatSurface(Circle())
                     .accessibilityLabel("Attach")

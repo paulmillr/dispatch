@@ -243,6 +243,7 @@ struct AgentsScreen: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in 36 }
         .schemeRows(marked: selected ? Color.primary.opacity(0.08) : nil)
         .contextMenu { menu(row, tab: tab) }
+        .menuIconsPlain()
         // Close as Spaces' rows have it, also by a full swipe: the row goes at once (`closing`) while Tabs checks, and
         // comes back for the question (a working agent) or a refusal. Not on a host not reached: there is nothing to
         // close, and no full swipe (it would mute).
@@ -739,10 +740,12 @@ private struct AgentsChrome: ViewModifier {
 /// a glyph in the Duo's narrow sidebar; a glass disc in the iPad's sidebar (`circle`), as its filter and Edit.
 struct AgentsToolbar: ToolbarContent {
     @Binding var filter: AgentsFilter
+    /// The Duo's sidebar: the title leads the bar, so the menu stands trailing, before New.
+    var titleInBar = false
     var glyph = false
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { AgentsGroupMenu(filter: $filter, glyph: glyph) }
+        ToolbarItem(placement: titleInBar ? .topBarTrailing : .topBarLeading) { AgentsGroupMenu(filter: $filter, glyph: glyph) }
     }
 }
 

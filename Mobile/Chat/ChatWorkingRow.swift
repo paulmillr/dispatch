@@ -262,13 +262,7 @@ struct ChatWorkingRow: View {
         return activity.visible ? activity : ChatActivity(state: .thinking)
     }
 
-    /// The clock: the prompt this phone sent, else the turn's start, else when the agent began working. With only shells
-    /// left, a turn whose end was never written (interrupted) is not what runs.
-    private var started: Date? {
-        ChatActivity.started(submitted: session.submittedAt,
-                             turnStarted: session.agentWorks ? session.transcript.openTurn?.started : nil,
-                             workingSince: session.workingSince)
-    }
+    private var started: Date? { session.clockStart }
 
     /// Only a turn can be stopped: subagents or shells running alone have none (the row says "working" then).
     private var canStop: Bool { session.turnRunning && session.phase == .verified }
@@ -635,12 +629,9 @@ struct ChatLimitsLine: View {
     var named = true
     var now = Date()
 
-    /// The week (the longest window still running) and the shorter one shown beside it, if any. Of an agent with
-    /// several groups' windows (Antigravity), the group nearest its limit.
+    /// The week (the longest window still running) and the shorter one shown beside it, if any.
     static func windows(_ all: [ChatLimitWindow], now: Date) -> (main: ChatLimitWindow, short: ChatLimitWindow?)? {
-        let running = all.filter { $0.resets > now }
-        let group = running.max { $0.used < $1.used }?.group
-        let shown = running.filter { $0.group == group }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
+        let shown = all.filter { $0.resets > now }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
         guard let main = shown.first else { return nil }
         return (main, shown.dropFirst().last)
     }

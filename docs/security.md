@@ -1068,7 +1068,7 @@ Remove all data option on iPhone clears the file. Exported copies stay where you
 ## Checking access
 
 For plain SSH, untick **Upload the Dispatch helper** in the Mac's sheet (**Dispatch helper** in Settings › Hosts), or
-choose **Restricted · SSH only** when adding or editing a host on iPhone, then save. This clears all helper features
+turn **Helper** off when adding or editing a host on iPhone, then save. This clears all helper features
 including UDP. It preserves the ability to run commands as the SSH user. Previous installations, hooks, remote
 processes and data remain on the host.
 
@@ -1335,8 +1335,9 @@ The helper, its upload, its checks, its limits and what it reads and changes are
   `agent.side`, `agent.submit`, `agent.version`, `backend.register`, `cancel`, `events`, `file.read`, `file.text`,
   `git.read`, `hooks.configure`, `host.identity`, `input.window`,
   `shell.lifecycle`, `stats.ping`, `stats.processes`, `stats.sample`, `tmux.pane`. The Chat and Files & git switches
-  take capabilities out of it; only the **UDP transport** switch (off) adds `udp`. The New host sheet says so in words
-  before the first connection, and a test fails if a capability has no words there.
+  take capabilities out of it; only the **UDP transport** switch (off) adds `udp`. The New host sheet says so in short
+  before the first connection, and in full under **What the helper can do**; a test fails if a capability has no words
+  there.
 - **Commands** run on exec channels without a PTY or `env` requests: the setup, then the helper. Nothing the host sends
   goes into a command. To check that a plain host still answers, the phone runs `:` (the shell's no-op).
 - **A helper that cannot start or be used** leaves the connection up as plain SSH, with the reason shown; nothing is

@@ -20,7 +20,7 @@ enum WatchThreadBuilder {
             key: WatchConversationKey(host: session.key.host.uuidString, node: session.key.node), generated: now,
             title: row?.name ?? session.title ?? session.key.node, agent: session.agentLabel ?? session.agentKey,
             model: session.modelLabel, phase: phase, reason: reason, working: session.agentWorks,
-            activity: session.activity, workingSince: session.workingSince, items: Array(all.suffix(limit)),
+            activity: session.activity, workingSince: session.working ? session.clockStart : nil, items: Array(all.suffix(limit)),
             earlier: all.count > limit || session.hasEarlier, queueStopped: session.queueStopped,
             canStop: session.phase == .verified && session.turnRunning, route: route(session), notes: notes(session),
             failure: session.failure)

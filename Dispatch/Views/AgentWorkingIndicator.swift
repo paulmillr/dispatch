@@ -49,11 +49,11 @@ struct AgentWorkingState: Equatable {
         else { turn = session.turns.last }
         // With only shells left, a turn whose end was never written (interrupted) is not what runs.
         let current = session.agentWorks && turn != nil && turn?.ended == nil && !session.awaitingPromptAck
-        // A turn that has ended while its subagents still run counts from when the session started working.
         let reported = turn.flatMap { current && $0.started.timeIntervalSince1970 > 0 ? $0.started : nil }
-        started = loading ? nil : ChatActivity.started(submitted: session.submittedThinkingAt, turnStarted: reported,
+        started = loading ? nil : ChatActivity.started(submitted: session.submittedThinkingAt,
+                                                       request: session.requestClock.started, turnStarted: reported,
                                                        workingSince: session.workingSince)
-        usesLocalClock = loading || reported == nil || session.submittedThinkingAt != nil
+        usesLocalClock = loading || reported == nil || session.submittedThinkingAt != nil || session.requestClock.local
     }
 
     func finished(at date: Date, label: String, receivedAt: Date = .now) -> Self {
@@ -91,7 +91,7 @@ struct AgentWorkingIndicator: View {
                         .disabled(!state.visible)
                     if expanded && state.visible {
                         VStack(alignment: .leading, spacing: 10) {
-                            ChatSessionStats(session: session)
+                            if ChatSessionStats.shows(session) { ChatSessionStats(session: session) }
                             Button(action: stop) {
                                 Label(session.interruptionID == nil ? "Stop thinking" : "Stopping…", systemImage: "stop.fill")
                             }

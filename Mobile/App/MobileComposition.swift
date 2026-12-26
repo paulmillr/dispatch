@@ -111,7 +111,7 @@ final class MobileComposition {
             conversations.filter = defaults.string(forKey: Self.agentsFilterKey).flatMap(AgentsFilter.init(rawValue:)) ?? .all
             conversations.filterChanged = { defaults.set($0.rawValue, forKey: Self.agentsFilterKey) }
         }
-        // Hosts draw in Settings' colorblind colours, or grey with Color-code hosts off.
+        // Hosts draw in Settings' colorblind colours.
         settings.hostColors = .shared
         // The Settings app's Dispatch page: its badge switch reaches the icon as Settings' own does.
         settings.followOutsideChanges { [weak self] in self?.updateBadge() }
@@ -603,7 +603,7 @@ final class MobileComposition {
     }
 
     /// A chat tab's line in Spaces (P2, P3), Agents' rows and the watch's rows: while the agent works, its current step
-    /// and when its turn started (the rows count "· 48s" from it, the watch's from `workingSince`); while it waits, the
+    /// and when the request it works on began (`clockStart`; the rows count "· 48s" from it, the watch's from `workingSince`); while it waits, the
     /// approval or question ("Allow cargo test --workspace?", as the watch's `waitingText`); once done, its last
     /// message. The model stays in the chat; the agent is the row's mark. Reads the session's cached step
     /// (`MobileChatSession.currentStep`), not its transcript, so a streamed word redraws no row. `detail` false (Agents,
@@ -616,7 +616,7 @@ final class MobileComposition {
             if session.agentWorks {
                 let step = !detail ? session.currentStepGist ?? "working" : session.currentStep
                     ?? session.activity.flatMap { $0.isEmpty ? nil : $0.prefix(1).uppercased() + $0.dropFirst() } ?? "working"
-                return TabsStatus(text: step, since: session.submittedAt ?? session.openTurnStarted ?? session.workingSince,
+                return TabsStatus(text: step, since: session.clockStart,
                                   note: session.currentNote, kind: session.currentStepKind, steps: session.currentStepCount,
                                   agents: session.subagents.count, asked: session.currentPrompt,
                                   thought: session.currentThought)

@@ -131,9 +131,15 @@ struct SidebarSpaceTile: View {
     let connecting: Bool
     var metrics = SidebarMetrics.icons(contentSize: 14)
     var selection: Namespace.ID?
+    /// Vertical tabs: its tabs are open under it. They carry the activity, and the tray they share the selection's fill.
+    var open = false
     @State private var hovered = false
     @Environment(\.pointerOver) private var pointerOver
 
+    /// Where the name starts: under it, vertical tabs' rows put their kind's glyph.
+    static func nameInset(_ metrics: SidebarMetrics) -> CGFloat {
+        metrics.hostInHeader ? 10 + metrics.markColumn + 8 : 5 + metrics.discSize + 9
+    }
     private var selectedFill: Color { host.tint.map { $0.foreground.opacity(0.16) } ?? Chrome.palette.selection }
     private func glyph(_ host: HostRecord) -> some View {
         HostGlyph(host: host, size: metrics.hostIconSize)
@@ -160,17 +166,17 @@ struct SidebarSpaceTile: View {
     private var iconsRow: some View {
         HStack(spacing: metrics.hostInHeader ? 8 : 9) {
             if metrics.hostInHeader {
-                activity.frame(width: metrics.markColumn)
+                Group { if !open { activity } }.frame(width: metrics.markColumn)
             } else {
                 disc
             }
             HStack(spacing: 5) {
-                Text(entry.name).lineLimit(1)
+                Text(entry.name).fontWeight(open ? .semibold : nil).lineLimit(1)
                 if entry.muted { MutedMark(size: metrics.detailSize - 1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let mixedHost { mixedGlyph(mixedHost) }
-            if !metrics.hostInHeader {
+            if !metrics.hostInHeader, !open {
                 activity
             }
             shortcutLabel.fixedSize()
@@ -199,7 +205,9 @@ struct SidebarSpaceTile: View {
         .frame(height: metrics.rowHeight)
         .background {
             let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius)
-            if selected {
+            if open {
+                EmptyView()
+            } else if selected {
                 if let selection {
                     shape.fill(selectedFill).matchedGeometryEffect(id: "space-selection", in: selection)
                 } else {

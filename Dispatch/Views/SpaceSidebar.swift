@@ -15,28 +15,20 @@ struct SpaceSidebar: View {
     private var sidebarFont: Font { AppFont.ui(size: metrics.nameSize) }
     /// How far the header row's last control ends from the sidebar's trailing edge (windowRow, or full screen's header).
     private var barTrailing: CGFloat { windowControls ? (glass ? 8 + Self.glassRowInset : 8) : 8 }
-    /// The rows' inset from the sidebar's edges (rowsScroll, SpaceTabsList).
+    /// The rows' inset from the sidebar's edges (rowsScroll).
     private var listInset: CGFloat { glass ? Self.glassInset + Self.glassRowInset : 10 }
     /// The selected row: the current space.
     private var selectedRow: UUID? { workspace.selectedSpace }
     private func select(_ row: UUID) { workspace.selectSpace(row) }
-    /// Vertical tabs, inside the shown space: the sidebar lists its tabs (SpaceTabsList) under a bar with Back. A
-    /// search, or Back, lists the spaces.
-    private var inside: Bool {
-        workspace.verticalTabs && !workspace.sidebarListsSpaces && workspace.current != nil && !searchOpen && searchQuery.isEmpty
-    }
+    /// Vertical tabs: whether the shown space's tabs are open under it. A search lists the spaces alone.
+    private var listsTabs: Bool { workspace.verticalTabs && searchQuery.isEmpty }
+    /// The header controls' side: the strip's track on glass, else the flat header buttons'.
+    private var controlSide: CGFloat { glass ? StripTab.glassTrackHeight(typography) : Self.headerButtonSize }
     /// The footer's host icons are the app's host icon size, like the tab bar's host button in a cell as tall.
     private var footerIconSize: CGFloat { typography.hostIconSize }
     private var footerCellHeight: CGFloat {
         glass ? StripTab.glassTrackHeight(typography) : max(typography.expanded(28), footerIconSize + 12)
     }
-    /// Vertical tabs' way into a space and back: a level slides 60 points in from `edge` as it fades in, and
-    /// out the same way, quick enough to read as a cut with a direction.
-    private static func push(from edge: Edge) -> AnyTransition {
-        let offset: CGFloat = edge == .leading ? -60 : 60
-        return .offset(x: offset).combined(with: .opacity)
-    }
-
     /// The footer's cells sit this far inside the sidebar's edges.
     private static let footerInset: CGFloat = 4
     @Bindable var workspace: Workspace
@@ -166,20 +158,12 @@ struct SpaceSidebar: View {
             VStack(spacing: 0) {
                 // Outside full screen the window row carries the header's buttons. Search opens above the footer.
                 if windowControls { windowRow } else { header }
-                // Going into a space pushes its tabs in from the trailing edge over the spaces leaving by the leading
-                // one; Back the reverse (`push`). Overlaid and clipped to the column, so neither shows beside it.
-                ZStack(alignment: .top) {
-                    if inside, let space = workspace.current {
-                        SpaceTabsList(space: space, workspace: workspace, settings: settings, controller: controller,
-                                      metrics: metrics, waiting: attentionIDs.subtracting([space.id]).count)
-                            .transition(Self.push(from: .trailing))
-                    } else if harbour { harbourList(listed: listed, attention: attention) }
-                    else { spaceList(listed: listed, attention: attention).transition(Self.push(from: .leading)) }
+                Group {
+                    if harbour { harbourList(listed: listed, attention: attention) }
+                    else { spaceList(listed: listed, attention: attention) }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
-                .clipped()
             }
-            .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.pushDuration), value: inside)
             .layoutPriority(1)
             VStack(spacing: 0) {
                 if searchOpen || !searchQuery.isEmpty {
@@ -370,7 +354,7 @@ struct SpaceSidebar: View {
         if #available(macOS 26, *) { return glass } else { return false }
     }
     /// "+ space" under the last space (in tree order under the last host's group), and "+ local" beside it while a remote
-    /// host is connected. The header has none: inside a space (vertical tabs) its plus is New Tab.
+    /// host is connected.
     private var newSpaceButtons: some View {
         let remote = workspace.liveHosts.contains(where: { $0.id != .local })
         return HStack(spacing: glass ? 4 : 6) {
@@ -513,30 +497,21 @@ struct SpaceSidebar: View {
 
     /// The header row after the sidebar toggle (or the full-screen slot), icons only: the grouping toggle, then at the
     /// end the shortcuts button (New Space is "+ space" under the list, in either order); where the row is tight the
-    /// shortcuts button goes (Help › Keyboard Shortcuts, ⌘/, still opens the sheet). Inside a space (vertical
-    /// tabs), the layout picker and New Tab (SpaceTabsBar). Nautical's radar keeps its title instead.
-    private var headerControls: some View {
-        // Overlaid, so going into a space and back crossfades the two bars in place (`push`).
-        ZStack {
-            if inside, let space = workspace.current {
-                // New Tab ends where the rows' shortcuts do.
-                SpaceTabsBar(space: space, workspace: workspace, controller: controller,
-                             trailing: listInset + metrics.shortcutInset - barTrailing)
-                    .transition(.opacity)
-            } else if harbour {
-                HStack(spacing: 4) { Spacer(minLength: 0); harbourTitle; shortcutsButton }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    headerControls(shortcuts: true)
-                    headerControls(shortcuts: false)
-                }
-                .transition(.opacity)
+    /// shortcuts button goes (Help › Keyboard Shortcuts, ⌘/, still opens the sheet). Nautical's radar keeps its title
+    /// instead.
+    @ViewBuilder private var headerControls: some View {
+        if harbour {
+            HStack(spacing: 4) { Spacer(minLength: 0); harbourTitle; shortcutsButton }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                headerControls(shortcuts: true)
+                headerControls(shortcuts: false)
             }
         }
     }
 
     /// The grouping toggle after the sidebar toggle; at the end the keyboard shortcuts, which end where the rows'
-    /// shortcuts do, over the tree headings' host discs, as New Tab ends the bar inside a space.
+    /// shortcuts do, over the tree headings' host discs.
     private func headerControls(shortcuts: Bool) -> some View {
         HStack(spacing: 4) {
             groupingToggle
@@ -601,7 +576,14 @@ struct SpaceSidebar: View {
             .onChange(of: arrangement) { _, _ in
                 if let id = selectedRow { DispatchQueue.main.async { scroll.scrollTo(id) } }
             }
-            .onAppear { if let id = selectedRow { scroll.scrollTo(id) } }
+            // With Vertical tabs, the shown tab stays in view as ⌘1…9 or ⌘[ / ⌘] move it.
+            .onChange(of: listsTabs ? workspace.selectedSidebarTab : nil) { _, id in
+                if let id { DispatchQueue.main.async { scroll.scrollTo(id) } }
+            }
+            .onAppear {
+                if let id = selectedRow { scroll.scrollTo(id) }
+                if listsTabs, let id = workspace.selectedSidebarTab { scroll.scrollTo(id) }
+            }
         }
     }
 
@@ -648,7 +630,7 @@ struct SpaceSidebar: View {
                     if !spaces.isEmpty || !detachedEntries(host.id).isEmpty || (host.id == .local && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                         hostGroup(host) {
                             ForEach(spaces) { space in
-                                spaceRow(space, pending: attention.contains(space.id), shortcut: shortcuts[space.id] ?? "")
+                                spaceGroup(space, pending: attention.contains(space.id), shortcut: shortcuts[space.id] ?? "")
                             }
                         }
                     }
@@ -656,7 +638,7 @@ struct SpaceSidebar: View {
                 newSpaceButtons
             } else {
                 ForEach(listed) { space in
-                    spaceRow(space, pending: attention.contains(space.id), shortcut: shortcuts[space.id] ?? "")
+                    spaceGroup(space, pending: attention.contains(space.id), shortcut: shortcuts[space.id] ?? "")
                 }
                 newSpaceButtons
                 flatDetachedSection
@@ -716,12 +698,12 @@ struct SpaceSidebar: View {
                     .accessibilityIdentifier("host-card-\(host.id.rawValue)")
                 // Before the host's mark, which still opens its widget.
                 headingPlus(host)
-                // The heading ends in the host's mark, which opens its widget, centered under the header's New Space as a
-                // space's heading centers it under New Tab.
+                // The heading ends in the host's mark, which opens its widget, centered under the header's last
+                // control.
                 if metrics.hostInHeader {
                     hostButton(host, removable: false) { HostHeadingMark(host: host, metrics: metrics) }
                         .help(host.id == .local ? "Local · Host stats" : host.details)
-                        .padding(.trailing, metrics.shortcutInset + (SidebarGlassCircle<EmptyView>.side(typography) - metrics.discSize) / 2)
+                        .padding(.trailing, metrics.shortcutInset + (controlSide - metrics.discSize) / 2)
                 }
             }
             .frame(height: metrics.headerHeight)
@@ -876,15 +858,38 @@ struct SpaceSidebar: View {
         }
     }
 
-    private func spaceRow(_ space: Space, pending: Bool, shortcut: String) -> some View {
+    /// A space's row and, with Vertical tabs, the shown space's tabs under it (`SpaceTabsList`) in one tray, the
+    /// selection's fill at half strength so the shown tab's own reads on it. The tray opens and closes as the selection
+    /// moves; every other space keeps its place.
+    private func spaceGroup(_ space: Space, pending: Bool, shortcut: String) -> some View {
+        let open = listsTabs && workspace.selectedSpace == space.id
+        return VStack(spacing: 0) {
+            spaceRow(space, pending: pending && !open, shortcut: shortcut, open: open)
+            if open {
+                SpaceTabsList(space: space, workspace: workspace, settings: settings, controller: controller,
+                              metrics: metrics.nested(cornerRadius: max(4, metrics.cornerRadius - SpaceTabsList.margin)),
+                              indent: max(0, SidebarSpaceTile.nameInset(metrics) - SpaceTabsList.margin - (SpaceTabRow.titleInset - 18 - 7)))
+                    .transition(.opacity)
+            }
+        }
+        .background {
+            if open {
+                RoundedRectangle(cornerRadius: metrics.cornerRadius)
+                    .fill(workspace.hosts.record(space.hostID).tint?.foreground.opacity(0.08) ?? RailTabsTray.wellTone)
+                    .matchedGeometryEffect(id: "space-selection", in: selection)
+            }
+        }
+    }
+
+    private func spaceRow(_ space: Space, pending: Bool, shortcut: String, open: Bool = false) -> some View {
         SpaceSidebarRow(sidebar: self, space: space, selected: workspace.selectedSpace == space.id, pending: pending,
-                        shortcut: shortcut, selection: selection).equatable()
+                        shortcut: shortcut, selection: selection, open: open).equatable()
     }
 
     /// The body of `SpaceSidebarRow`. It reads selection only through its arguments,
     /// so a space switch re-renders the two rows whose selection changed, not every row.
     fileprivate func rowContent(_ space: Space, selected: Bool, pending: Bool, shortcut: String, selection: Namespace.ID,
-                                hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
+                                open: Bool, hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
         let flat = settings.values.spaceOrder != .tree
         let hover = SpaceHoverDetails.make(space: space, host: workspace.hosts.record(space.hostID), runtime: .shared)
         return Button { workspace.selectSpace(space.id) } label: {
@@ -894,7 +899,7 @@ struct SpaceSidebar: View {
                              mixedHost: workspace.hosts.ordered(mixed).first(where: { $0.id != .local }),
                              selected: selected, pending: pending, shortcut: shortcut,
                              connecting: surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
-                             metrics: metrics, selection: selection)
+                             metrics: metrics, selection: selection, open: open)
         }
         .environment(\.pointerOver, hovered)
         .accessibilityHint(hover.summary)
@@ -991,7 +996,12 @@ struct SpaceSidebar: View {
                                    select: { select($0) },
                                    menu: { id in AnyView(Group {
                                        if let space = listed.first(where: { $0.id == id }) { spaceMenu(space) }
-                                   }) })
+                                   }) },
+                                   tabs: { id in
+                                       guard listsTabs, workspace.selectedSpace == id, let space = workspace.current else { return nil }
+                                       return AnyView(SpaceTabsList(space: space, workspace: workspace, settings: settings,
+                                                                    controller: controller, metrics: metrics))
+                                   })
                     .padding(.horizontal, glass ? Self.glassInset + Self.glassRowInset : 10).padding(.top, 10)
             }
             .frame(width: area.size.width, height: area.size.height, alignment: .top)
@@ -1131,17 +1141,19 @@ private struct SpaceSidebarRow: View, Equatable {
     let pending: Bool
     let shortcut: String
     let selection: Namespace.ID
+    /// Its tabs are open under it (Vertical tabs).
+    let open: Bool
     @State private var hovered = false
 
     var body: some View {
         // Live: its tabs' titles and directories re-render this row, not the sidebar.
         sidebar.rowContent(sidebar.workspace.liveSpace(space), selected: selected, pending: pending, shortcut: shortcut,
-                           selection: selection, hovered: hovered) { hovered = $0 }
+                           selection: selection, open: open, hovered: hovered) { hovered = $0 }
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.space == rhs.space && lhs.selected == rhs.selected && lhs.pending == rhs.pending
-            && lhs.shortcut == rhs.shortcut && lhs.selection == rhs.selection
+            && lhs.shortcut == rhs.shortcut && lhs.selection == rhs.selection && lhs.open == rhs.open
     }
 }
 
@@ -1573,7 +1585,7 @@ struct HarbourVessel: Equatable, Identifiable {
         return HarbourVessel(id: id, name: name, host: host.id == .local ? "Local" : host.name, hostID: host.id,
                              inRange: host.id == .local || state != .disconnected,
                              status: pending ? .calling : ready && !muted ? .inbound : working.isEmpty ? .anchor : .underWay,
-                             since: working.compactMap(\.workingSince).min(), selected: selected, shortcut: shortcut,
+                             since: working.compactMap(\.workStarted).min(), selected: selected, shortcut: shortcut,
                              escorts: sessions.reduce(0) { $0 + $1.subagents.count },
                              crewed: !sessions.isEmpty || surfaceIDs.contains { !runtime.programs.visible($0).isEmpty },
                              muted: muted)
@@ -2045,6 +2057,8 @@ private struct HarbourTrafficList: View {
     var clearSector: () -> Void = {}
     let select: (UUID) -> Void
     let menu: (UUID) -> AnyView
+    /// Vertical tabs: the shown space's, under its row.
+    var tabs: (UUID) -> AnyView? = { _ in nil }
 
     private var size: CGFloat { typography.size(offset: -1.5) }
     private var font: Font { HarbourType.mono(size) }
@@ -2065,7 +2079,10 @@ private struct HarbourTrafficList: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(vessels) { row($0).id($0.id) }
+                        ForEach(vessels) { vessel in
+                            row(vessel).id(vessel.id)
+                            if let tabs = tabs(vessel.id) { tabs }
+                        }
                     }.padding(.top, 2)
                 }
                 .scrollIndicators(.never)

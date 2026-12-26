@@ -75,6 +75,11 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     var colorName: String?
     /// The login's account, which names it once its machine has another login (`nameLogins`).
     var account: String? = nil
+    /// Whether an ssh command that named no user reached this login. Nil in records saved before it: their
+    /// destinations tell.
+    var reachedByDefault: Bool? = nil
+    /// The login ssh picks for its machine by itself, which keeps the bare name (`nameLogins`).
+    var isDefaultLogin: Bool { reachedByDefault ?? destinations.contains { !$0.contains("@") } }
     var color: HostColor? { colorName.flatMap(HostColor.init(rawValue:)) }
     static let local = HostRecord(id: .local, name: "Local", system: .mac, destinations: [], order: -1)
     var details: String {
@@ -112,6 +117,7 @@ final class HostRegistry {
                 nextOrder += 1
             }
         }
+        nameLogins()
         assignColors()
     }
 
@@ -152,8 +158,9 @@ final class HostRegistry {
         update(terminal, generation: generation, destination: destination, state: state)
     }
 
+    /// `namesUser`: whether the ssh command said who logs in (`SSHShell.namesUser`); nil reads it from `destination`.
     @discardableResult
-    func update(_ terminal: UUID, generation: UUID, destination: String,
+    func update(_ terminal: UUID, generation: UUID, destination: String, namesUser: Bool? = nil,
                 greeting: SSHGreeting? = nil, state: HostConnectionState) -> TerminalHostContext? {
         guard let previous = terminals[terminal], previous.generation == generation else { return nil }
         let identity = greeting.flatMap { value in
@@ -186,6 +193,13 @@ final class HostRegistry {
             }
             for alias in prior?.destinations ?? [] where !record.destinations.contains(alias) { record.destinations.append(alias) }
             if !destination.isEmpty, !record.destinations.contains(destination) { record.destinations.append(destination) }
+            if identity != nil {
+                if !(namesUser ?? destination.contains("@")) { record.reachedByDefault = true }
+                else if record.reachedByDefault == nil {
+                    // `ssh -l root build` leaves a destination without a user, which is no sign of the default login.
+                    record.reachedByDefault = record.destinations.contains { $0 != destination && !$0.contains("@") }
+                }
+            }
             if identity != nil, let account = greeting.flatMap({ Self.account(destination: destination, home: $0.home) }) { record.account = account }
             if let hostname = greeting?.hostname.map(Self.label), !hostname.isEmpty { record.hostname = hostname }
             if let os = greeting?.os.map(Self.label), !os.isEmpty {
@@ -316,12 +330,19 @@ final class HostRegistry {
         records[machine] = nil
     }
 
-    /// Logins on one machine would all read as the machine, so each says its account.
+    /// Logins on one machine would all read as the machine, so each says its account, except the one ssh picks by
+    /// itself (`ssh build`): it keeps the bare name, unless another such login has the same one (the account in ssh's
+    /// configuration changed).
     private func nameLogins() {
         let remote = records.values.filter { $0.id.rawValue.hasPrefix("ssh:") }
-        for (_, logins) in Dictionary(grouping: remote, by: \.id.machine) where logins.count > 1 {
-            for login in logins where !login.name.contains("@") {
-                if let account = login.account { records[login.id]?.name = account + "@" + login.name }
+        for (_, logins) in Dictionary(grouping: remote, by: \.id.machine) {
+            for login in logins {
+                let bare = Self.displayName(login.name)
+                let bareIsFree = !logins.contains { $0.id != login.id && $0.isDefaultLogin && Self.displayName($0.name) == bare }
+                var name = login.name
+                if login.isDefaultLogin, bareIsFree { name = bare }
+                else if logins.count > 1, let account = login.account { name = account + "@" + bare }
+                if name != login.name { records[login.id]?.name = name }
             }
         }
     }

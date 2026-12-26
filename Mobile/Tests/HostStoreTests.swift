@@ -17,6 +17,18 @@ final class HostStoreTests: RecordedCase {
         HostRecord(name: name, address: name + ".tail3f.ts.net", user: "alex", auth: auth)
     }
 
+    /// A host saved without a name takes its address's; only a second user there says who it is.
+    func testASecondLoginSavedWithoutANameSaysItsUser() {
+        func name(_ user: String, _ others: [HostRecord], port: Int = 22) -> String {
+            HostRecord.automaticName(address: "studio.tail3f.ts.net", port: port, user: user, among: others)
+        }
+        XCTAssertEqual(name("admin", []), "studio")
+        XCTAssertEqual(name("admin", [host("studio")]), "admin@studio")
+        XCTAssertEqual(name("alex", [host("studio")]), "studio", "The same login is no other user")
+        XCTAssertEqual(name("admin", [host("studio")], port: 2222), "studio", "Another port can be another machine")
+        XCTAssertEqual(name("admin", [host("ai")]), "studio")
+    }
+
     /// A hosts file this build cannot read is moved aside, never written over by the next save (Remove all data deletes
     /// it); a multiplexer preference this build does not know reads as Automatic instead of making the file unreadable.
     func testAnUnreadableFileIsKeptAsideAndAnUnknownPreferenceIsAutomatic() throws {

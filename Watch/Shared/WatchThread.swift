@@ -21,7 +21,7 @@ struct WatchThread: Codable, Equatable, Sendable {
     var working: Bool
     /// What it is doing ("thinking", "Reading files", `MobileChatSession.activity`).
     var activity: String?
-    /// Since when it works (`MobileChatSession.workingSince`), for "thinking 48s".
+    /// Since when it works (`MobileChatSession.clockStart`), for "thinking 48s".
     var workingSince: Date?
     /// Oldest first, newest last; at most the request's `limit`.
     var items: [WatchItem]

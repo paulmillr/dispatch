@@ -371,8 +371,7 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
 - **Agent limits (Claude Code, Codex, Antigravity):** the activity popover (a click on "thinking"; on the phone, the
   unfolded working row) shows the plan's usage windows, only those the agent reports, read with `chat.limits`.
   Consent, how often and what each read touches: [security](security.md#agent-chat). Antigravity reports a 5-hour and
-  a weekly window for each group of models: the popover lists each under its group's name, and the phone shows the
-  group nearest its limit.
+  a weekly window for each group of models; both apps show Gemini's alone (`ChatLimitWindow.shows`).
 - **Side conversations:** `/btw` is a read-only fork and `/side` a full-permission fork, for local/remote Codex and
   local Claude. Chat treats them as its own only where the helper lists the command. Their replies stay out of the
   parent transcript, and closing the sheet ends the child process; once an answer is in or coming, Escape must be

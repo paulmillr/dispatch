@@ -67,14 +67,20 @@ final class HelperChat {
       return parts.joined(separator: "\n")
     }
 
+    private static let taskReports = [
+      ("Background command \"", "Background", "apple.terminal"), ("Agent \"", "Agent", "person.2"),
+      ("Monitor event: \"", "Monitor", "waveform.path.ecg"), ("Monitor \"", "Monitor", "waveform.path.ecg"),
+    ]
+
+    /// A notice about a background task, finished or not: work the agent left running woke it.
+    var reportsTask: Bool { kind == "notice" && Self.taskReports.contains { text.hasPrefix($0.0) } }
+
     /// What a background task's report says (`Background command "make" completed (exit code 0)`, `Agent "Review"
     /// finished`, `Monitor event: "Build failed"`), as the step both apps show it as; nil for any other notice. An
     /// agent still "waiting on its own background work" reports that over and over: it stays a notice, which folds
     /// (`ChatNoticeFold`).
     static func taskReport(_ text: String) -> (tool: Tool, exitCode: Int?)? {
-      let kinds = [("Background command \"", "Background", "apple.terminal"), ("Agent \"", "Agent", "person.2"),
-                   ("Monitor event: \"", "Monitor", "waveform.path.ecg"), ("Monitor \"", "Monitor", "waveform.path.ecg")]
-      guard let (prefix, title, symbol) = kinds.first(where: { text.hasPrefix($0.0) }),
+      guard let (prefix, title, symbol) = taskReports.first(where: { text.hasPrefix($0.0) }),
         let quote = text.lastIndex(of: "\""), quote >= text.index(text.startIndex, offsetBy: prefix.count)
       else { return nil }
       let name = text[text.index(text.startIndex, offsetBy: prefix.count)..<quote]

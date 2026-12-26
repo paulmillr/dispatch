@@ -25,7 +25,6 @@ struct SettingsScreen<Content: View>: View {
 /// the terminal, contrast, colours for colour blindness, and how the lists look.
 struct LooksSettingsView: View {
     @Bindable var settings: MobileSettings
-    @Environment(HostSessions.self) private var sessions
     @AppStorage(MobileSettings.gitBranchesKey) private var showGitBranches = false
     @AppStorage(MobileSettings.agentRowLinesKey) private var agentRowLines = 2
 
@@ -57,9 +56,6 @@ struct LooksSettingsView: View {
                 }
             }
             Section("Lists") {
-                if !sessions.ordered.isEmpty {
-                    Toggle("Color-code hosts", isOn: $settings.showHostColors)
-                }
                 Toggle("Show git branches", isOn: $showGitBranches)
                     .accessibilityIdentifier("settings-git-branches")
                 Picker("Agent rows", selection: $agentRowLines) {

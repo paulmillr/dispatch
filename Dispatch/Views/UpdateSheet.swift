@@ -241,8 +241,6 @@ struct SettingsUpdateHeader: View {
     @Environment(\.appTypography) private var typography
     let updater: AppUpdater
 
-    static let privacy = "Checks the Homebrew release feed on GitHub daily, and reads a newer release’s notes from GitHub. Downloads are verified before installation. No analytics are sent."
-
     private var phase: UpdateSheet.Phase? { UpdateSheet.phase(updater) }
     /// The newer release found: the one downloading or ready, or one this copy can't install itself.
     private var found: UpdateRelease? { updater.release ?? updater.available }

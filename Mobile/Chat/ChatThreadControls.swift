@@ -757,8 +757,8 @@ struct ChatSideReturn: View {
         Button(action: open) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.triangle.branch").font(.caption.weight(.semibold))
-                Text(side.title).font(.footnote.weight(.semibold).monospaced())
-                Text(side.busy ? "· answering…" : "· side conversation").font(.footnote)
+                Text("Side conversation").font(.footnote.weight(.semibold))
+                if side.busy { Text("· answering…").font(.footnote) }
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
             }
             .foregroundStyle(.secondary)

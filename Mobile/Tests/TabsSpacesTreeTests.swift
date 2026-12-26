@@ -298,8 +298,6 @@ final class TabsSpacesTreeTests: RecordedCase {
         XCTAssertEqual(SpacesHostHeader.value(collapsed: false, unread: 3), "Expanded")
         XCTAssertEqual(SpacesHostHeader.value(collapsed: true, unread: 3), "Collapsed, 3 unread")
         XCTAssertEqual(SpacesHostHeader.value(collapsed: true, unread: 0), "Collapsed")
-        XCTAssertEqual(SpacesHostHeader.value(collapsed: true, unread: 2, multiplexer: "tmux"), "tmux, Collapsed, 2 unread",
-                       "where its spaces come from, when known")
         let found = await TestSupport.windowScene()
         let scene = try XCTUnwrap(found)
         let window = UIWindow(windowScene: scene)

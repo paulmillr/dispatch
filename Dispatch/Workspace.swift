@@ -41,9 +41,6 @@ final class Workspace {
     /// Settings' vertical tabs (Preferences.verticalTabs): no tab strips; the sidebar lists the shown space's tabs.
     /// Presentation only: spaces, panes and tabs are the same either way.
     var verticalTabs = false
-    /// Vertical tabs' sidebar is back at the spaces (its Back button) instead of inside the shown space. Showing a
-    /// space goes into it again (`selectSpace`). View state, never saved.
-    var sidebarListsSpaces = false
     /// The main window's room for panes (`MainView` measures it, on resizes and screen changes). Layouts of more than
     /// four panes need it (`hasRoom`); nil, as before a window shows and in tests that set none, leaves them all open.
     /// A layout already applied never changes when the room shrinks: its panes only get smaller. View state, never saved.
@@ -429,8 +426,6 @@ final class Workspace {
 
     func selectSpace(_ id: UUID, node: UInt64? = nil) {
         guard spaces.contains(where: { $0.id == id }) else { return }
-        // Showing a space goes into it: vertical tabs' sidebar lists its tabs.
-        if sidebarListsSpaces { sidebarListsSpaces = false }
         selectedSpace = id
         focusRequest = System.uuid()
         let container = current?.containers.first { $0.id == current?.activeWindow?.id }

@@ -332,7 +332,7 @@ struct SettingsView: View {
             if let updater { SettingsUpdateHeader(updater: updater) } else { SettingsGroupTitle(title: "Dispatch") }
         } content: {
             if updater != nil {
-                row("Automatic updates", detail: "checks daily, asks before restarting", privacy: SettingsUpdateHeader.privacy) {
+                row("Automatic updates", detail: "checks GitHub daily, asks before restarting") {
                     settingToggle("Automatic updates", isOn: Binding(get: { draft.automaticUpdates == true },
                                                                      set: { draft.automaticUpdates = $0 }))
                         .accessibilityIdentifier("settings-automatic-updates")
@@ -384,8 +384,7 @@ struct SettingsView: View {
                     }
                     .accessibilityIdentifier("settings-ssh-fallbacks")
                 }
-                cardOption("Diagnostics", detail: "anonymous app diagnostics saved on this Mac", detailBelow: true,
-                           privacy: "Stays on this Mac; nothing is sent anywhere.") {
+                cardOption("Diagnostics", detail: "anonymous, stays on this Mac", detailBelow: true) {
                     settingToggle("Enable diagnostics", isOn: $draft.enableDiagnostics)
                         .accessibilityIdentifier("enable-diagnostics")
                         .help("No host details, personal information, or conversation content.")
@@ -406,8 +405,7 @@ struct SettingsView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
                 }
-                cardOption("Chat log", detail: "when a message was sent, refused or retried, and why", detailBelow: true,
-                           privacy: "Stays on this Mac; nothing is sent anywhere.") {
+                cardOption("Chat log", detail: "when a message was sent or refused, and why; stays on this Mac", detailBelow: true) {
                     HStack(spacing: 8) {
                         Button("Show in Finder") {
                             if ChatLog.shared.files.isEmpty { NSSound.beep() } else { NSWorkspace.shared.activateFileViewerSelecting(ChatLog.shared.files) }
@@ -528,15 +526,15 @@ struct SettingsView: View {
     private static let blinkingCursor = "Blinking"
 
     /// Colors' row under Follow system (and Nautical): how the window and its terminals look, folded like General's
-    /// Tabs & spaces; its title opens it too. The sidebar's size, terminal opacity, text contrast, colorblind mode, host
-    /// colors, the sidebar in the terminal's color, Liquid Glass, then animations.
+    /// Tabs & spaces; its title opens it too. The sidebar's size, terminal opacity, text contrast, colorblind mode,
+    /// the sidebar in the terminal's color, animations, then Liquid Glass.
     @ViewBuilder private var appearanceOptions: some View {
         // A switch that can't be changed here (no Liquid Glass on this system) isn't counted.
         let fold = Fold(title: "Appearance", changed: changed {
-            [$0.terminalOpacity, $0.showHostColors, $0.textContrast, $0.colorVision, $0.animations]
+            [$0.terminalOpacity, $0.textContrast, $0.colorVision, $0.animations]
                 + (LiquidGlassStore.supported ? [$0.liquidGlass] : [])
         }, isExpanded: $appearanceExpanded)
-        row("Appearance", detail: "opacity, contrast, host colors, glass and animations") { foldButton(fold, card: "Appearance") }
+        row("Appearance", detail: "opacity, contrast, animations and glass") { foldButton(fold, card: "Appearance") }
             .contentShape(Rectangle()).onTapGesture { toggle(fold) }
         if appearanceExpanded {
             foldedOptions {
@@ -572,20 +570,15 @@ struct SettingsView: View {
                             }), choices: [ColorVision.redGreen, .blueYellow].map(\.title))
                     }.padding(.leading, 16)
                 }
-                cardOption("Color-code remote hosts", detail: "colored or gray icons, tabs and borders", detailBelow: true) {
-                    settingToggle("Color-code remote hosts", isOn: $draft.showHostColors)
-                        .accessibilityIdentifier("settings-host-colors")
-                        .help("Tints remote tabs, borders and sidebar items in each host’s color. Off, they’re marked in gray.")
+                cardOption("Enable animations", detail: "off, as Reduce Motion in System Settings › Accessibility", detailBelow: true) {
+                    settingToggle("Enable animations", isOn: $draft.animations)
+                        .accessibilityIdentifier("settings-animations")
                 }
                 // Only an older system, where the switch is off and disabled, says why.
                 cardOption("Liquid Glass", detail: LiquidGlassStore.supported ? nil : "requires macOS 26 or later", detailBelow: true) {
                     settingToggle("Liquid Glass", isOn: $draft.liquidGlass)
                         .disabled(!LiquidGlassStore.supported)
                         .accessibilityIdentifier("settings-liquid-glass")
-                }
-                cardOption("Enable animations", detail: "off, as Reduce Motion in System Settings › Accessibility", detailBelow: true) {
-                    settingToggle("Enable animations", isOn: $draft.animations)
-                        .accessibilityIdentifier("settings-animations")
                 }
             }
         }
@@ -665,7 +658,7 @@ struct SettingsView: View {
         VStack(spacing: 8) {
             // An agent on or off for Chat on every machine; Hosts chooses where its hooks are installed.
             integrationCard("Chat mode", detail: "coding agent CLIs as chat",
-                            privacy: "Reads the agents' transcripts, in memory only. Their hooks go into their own config: on this Mac only for agents you install in Hosts › This Mac (or Yes at setup), on SSH hosts as each host allows.",
+                            info: "Reads the agents' transcripts, in memory only. Adds hooks to an agent's own config: on this Mac for agents you install in Hosts › This Mac or at setup, on SSH hosts as each host allows.",
                             enabled: chatEnabled, fold: chatFold) {
                 agentsOption
                 cardOption("While the agent works", detail: "⏎ queues or steers · ⌥⌘⏎ does the other",
@@ -775,8 +768,7 @@ struct SettingsView: View {
                         enabled: $draft.enableHostDetection,
                         fold: Fold(title: "Options", changed: changed { [$0.autoGrantNewHosts, $0.autoReconnectSSH, $0.moshServerNetworkTimeout] },
                                    isExpanded: $remoteHelperExpanded)) {
-            cardOption("Auto-confirm uploads", detail: "new hosts get all features except UDP", detailBelow: true,
-                       privacy: "Skips choosing what the helper may see on a new host.") {
+            cardOption("Auto-confirm uploads", detail: "new hosts get all features except UDP", detailBelow: true) {
                 settingToggle("Auto-confirm uploads", isOn: $draft.autoGrantNewHosts)
                     .accessibilityIdentifier("settings-auto-confirm-uploads")
                     .help("The helper can see processes, files you can read, agent transcripts and Git. It is kept in a versioned folder in ~/.dispatch on each host.")
@@ -806,7 +798,6 @@ struct SettingsView: View {
     /// one.
     private var dictationSettings: some View {
         integrationCard("Dictation", detail: "always local & on-device",
-                        privacy: "Listens only while you dictate; audio stays in memory. The text goes into the draft, which is saved.",
                         enabled: $draft.dictationEnabled,
                         fold: Fold(title: "Options",
                                    changed: changed {
@@ -835,7 +826,7 @@ struct SettingsView: View {
             }
             WakeWordsSetting(words: $draft.dictationWakeWords, engine: draft.dictationEngine, model: draft.whisperModel)
             cardOption("Read replies aloud", detail: "in conversation mode: this chat's replies and questions,\nand a word when other agents finish or need you",
-                       detailBelow: true, privacy: "Anyone nearby hears the replies, permission requests and questions.") {
+                       detailBelow: true) {
                 settingToggle("Read replies aloud", isOn: $draft.dictationReadReplies)
                     .accessibilityIdentifier("settings-dictation-read-replies")
             }
@@ -990,8 +981,9 @@ struct SettingsView: View {
         case history: "spaces, tabs and their output"
         default: "spaces, tabs and splits"
         }
-        return cardOption("On launch", detail: detail, detailBelow: true, privacy: "Keeps your spaces, tabs, folders and SSH destinations in a private file on this Mac. No passwords, keys or commands. "
-            + "With history, also writes everything local and plain SSH tabs showed to disk on quit, including any secrets you typed or printed.") {
+        return cardOption("On launch", detail: detail, detailBelow: true,
+                          privacy: "Reopening saves spaces, tabs, folders and SSH destinations on this Mac, never passwords, keys or commands. "
+            + "With history, also what local and plain SSH tabs showed, including any secrets in it.") {
             dropdown("On launch", selection: Binding(get: { shown }, set: { choice in
                 draft.rememberHosts = choice != fresh
                 draft.restoreTerminalOutput = choice == history
@@ -1010,31 +1002,29 @@ struct SettingsView: View {
                      draft.autoApproveUnsafePastes ? "pastes approved" : "unsafe pastes ask",
                      draft.secureKeyboardEntry ? "secure keyboard" : "secure at password prompts",
                      draft.enableKittyGraphics ? "kitty images" : "no images"]
-        row("Security", detail: state.joined(separator: " · "),
-            privacy: "What programs in any tab, and other apps, can reach: your clipboard, your keystrokes and files on this Mac.") {
+        row("Security", detail: state.joined(separator: " · ")) {
             foldButton(fold, card: "Security")
         }
             .contentShape(Rectangle()).onTapGesture { toggle(fold) }
         if securityExpanded {
             foldedOptions {
                 cardOption("Programs can copy", detail: "to your clipboard, via OSC 52", detailBelow: true,
-                           privacy: "Any program in any tab, remote hosts included, can replace your clipboard without asking.") {
+                           info: "Any program in any tab, remote hosts included, can replace your clipboard without asking.") {
                     settingToggle("Programs can copy", isOn: $draft.allowClipboardWrites)
                         .accessibilityIdentifier("settings-remote-clipboard")
                         .help("OSC 52, the kitty clipboard protocol and tmux buffers, in local and remote tabs alike. Programs can never read your clipboard.")
                 }
                 cardOption("Automatically approve unsafe pastes", detail: "off asks before a paste could run commands", detailBelow: true,
-                           privacy: "Line breaks outside bracketed paste and embedded paste terminators can execute commands immediately. Ordinary bracketed pastes never ask.") {
+                           info: "Unsafe: a line break the program would run at once, or a hidden code that ends the paste early. Ordinary bracketed pastes never ask.") {
                     settingToggle("Automatically approve unsafe pastes", isOn: $draft.autoApproveUnsafePastes)
                         .accessibilityIdentifier("settings-auto-approve-unsafe-pastes")
                 }
                 cardOption("Secure keyboard entry", detail: "other apps can't read what you type; off, only at password prompts", detailBelow: true,
-                           privacy: "On: while Dispatch is the active app, apps with Input Monitoring see none of your keystrokes. Other apps' Option-only global hotkeys, some text expanders and keyboard tools stop working meanwhile. Off: the same protection only while the focused terminal waits for a password on this Mac (sudo, ssh's own prompt); a prompt on an SSH host can't be seen from here.") {
+                           info: "On, other apps can't see your keystrokes while Dispatch is active, and some global hotkeys and text expanders stop working. Off, that applies only at password prompts on this Mac, not on SSH hosts.") {
                     settingToggle("Secure keyboard entry", isOn: $draft.secureKeyboardEntry)
                         .accessibilityIdentifier("settings-secure-keyboard-entry")
                 }
-                cardOption("Kitty graphics", detail: "programs can show images in the terminal", detailBelow: true,
-                           privacy: "Only images sent in a program's output are shown. Dispatch never opens a file a program names.") {
+                cardOption("Kitty graphics", detail: "programs can show images in the terminal", detailBelow: true) {
                     settingToggle("Kitty graphics", isOn: $draft.enableKittyGraphics)
                         .help("Kitty's image protocol, for images sent inline, in local and remote tabs alike. Limited to 64 MiB for each screen.")
                 }
@@ -1418,7 +1408,6 @@ struct SettingsView: View {
             Searchable(title: "Terminal opacity", tab: .theme, place: "Colors › Appearance", words: "transparency translucent", open: appearance),
             Searchable(title: "Colorblind-friendly", tab: .theme, place: "Colors › Appearance", words: "color blindness vision", open: appearance),
             Searchable(title: "Improve text contrast", tab: .theme, place: "Colors › Appearance", open: appearance),
-            Searchable(title: "Color-code remote hosts", tab: .theme, place: "Colors › Appearance", words: "host colors", open: appearance),
             Searchable(title: "Enable animations", tab: .theme, place: "Colors › Appearance", words: "reduce motion animation", open: appearance),
             Searchable(title: "Liquid Glass", tab: .theme, place: "Colors › Appearance", open: appearance),
             Searchable(title: "Color scheme", tab: .theme, place: "Theme", words: "theme palette surprise"),
@@ -1547,7 +1536,7 @@ struct SettingsView: View {
     }
 
     private func integrationCard<Options: View>(_ title: String, detail: String, detailWarning: Bool = false, detailLink: DetailLink? = nil,
-                                                privacy: String? = nil, enabled: Binding<Bool>? = nil,
+                                                privacy: String? = nil, info: String? = nil, enabled: Binding<Bool>? = nil,
                                                 fold: Fold? = nil, hasOptions: Bool = true,
                                                 @ViewBuilder options: () -> Options) -> some View {
         VStack(spacing: 0) {
@@ -1555,7 +1544,7 @@ struct SettingsView: View {
                 // A folded card's title opens it too.
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
-                        SettingsTitle(title: title, privacy: privacy).fontWeight(.semibold)
+                        SettingsTitle(title: title, privacy: privacy, info: info).fontWeight(.semibold)
                             .foregroundStyle(SettingsControlStyle.selectedText)
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(detail).foregroundStyle(detailWarning ? Chrome.palette.warning : SettingsControlStyle.detail)
@@ -1601,9 +1590,9 @@ struct SettingsView: View {
 
 
     /// An indented row depends on the row above it.
-    private func row<Control: View>(_ title: String, detail: String? = nil, indented: Bool = false, privacy: String? = nil,
+    private func row<Control: View>(_ title: String, detail: String? = nil, indented: Bool = false,
                                     info: String? = nil, @ViewBuilder control: () -> Control) -> some View {
-        SettingsRow(title: title, detail: detail, indented: indented, privacy: privacy, info: info, control: control)
+        SettingsRow(title: title, detail: detail, indented: indented, info: info, control: control)
     }
 
     /// After the vision changes, a scheme that isn't for it gives way (`ColorSchemes.conform`).

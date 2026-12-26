@@ -328,16 +328,16 @@ struct SpaceMenuItems: View {
         let shells = space.kind == .plainShell
         if shells {
             Button(role: .destructive) { navigator.actions.close(.space(space.ref), .close) } label: {
-                Text("Close all shells"); Text("ends every shell of this host"); Image(systemName: "xmark")
+                DestructiveMenuLabel(title: "Close all shells", symbol: "xmark")
             }
             .disabled(space.tabs.isEmpty)
         } else {
             Button { navigator.actions.close(.space(space.ref), .detach) } label: {
-                Text("Detach"); Text(SpaceCloseCopy.detachNote); Image(systemName: "eject")
+                Label("Detach", systemImage: "eject")
             }
             .disabled(!connected)
             Button(role: .destructive) { navigator.actions.close(.space(space.ref), .terminate) } label: {
-                Text("Terminate…"); Text(SpaceCloseCopy.terminateNote); Image(systemName: "xmark.octagon")
+                DestructiveMenuLabel(title: "Terminate…", symbol: "xmark.octagon")
             }
             .disabled(!connected)
         }
@@ -346,9 +346,6 @@ struct SpaceMenuItems: View {
 
 /// What closing a space says (the Mac's choices; docs/integrations.md: closing a space always detaches).
 enum SpaceCloseCopy {
-    static let detachNote = "keeps everything running"
-    /// One line in the menu, as Detach's.
-    static let terminateNote = "ends all its work"
     /// The Close space dialog's message (P3's Close space, ⌘⇧W).
     static let message = "Detach keeps the space and its work running on the host; Terminate ends its windows and the processes in them."
 }

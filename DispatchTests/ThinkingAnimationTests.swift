@@ -554,6 +554,83 @@ final class ThinkingAnimationTests: RecordedCase {
 }
 
 extension ThinkingAnimationTests {
+    private static func item(_ id: String, _ kind: String, _ text: String = "") throws -> ChatItem {
+        let record = HelperChat.Record(id: id, turn: nil, kind: kind, text: text, title: "", output: "", blocks: [], completed: true,
+                                       exit_code: nil, patch: nil, time_ms: nil, documents: [], tool: nil, inline_reasoning: false)
+        guard case .item(let item)? = record.display?.action else { throw CocoaError(.coderInvalidValue) }
+        return item
+    }
+
+    /// One clock from the user's message through its turn, the shell it left running and the turn that shell's report
+    /// woke; the next message starts it again, a steered one does not.
+    func testOneClockRunsFromTheMessageThroughShellsAndTheirReports() throws {
+        let asked = Date(timeIntervalSince1970: 1_800_000_000)
+        func after(_ seconds: TimeInterval) -> Date { asked.addingTimeInterval(seconds) }
+        let session = ChatSession(id: System.uuid())
+        session.active = true; session.busy = true; session.activeTurnID = "t1"
+        session.turns = [.init(id: "t1", started: asked, items: [try Self.item("u1", "user", "Run the tests")])]
+        XCTAssertEqual(AgentWorkingState(session).started, asked)
+        session.shells = [.init(id: "b1", started: after(60))]
+        session.turns[0].ended = after(90)
+        session.busy = false
+        XCTAssertEqual(AgentWorkingState(session).label, "working")
+        XCTAssertEqual(AgentWorkingState(session).started, asked, "The shell goes on with the request's clock")
+        // Busy again, its records still on their way, then with them.
+        session.busy = true
+        XCTAssertEqual(AgentWorkingState(session).started, asked)
+        session.shells = []; session.activeTurnID = "t2"
+        session.turns.append(.init(id: "t2", started: after(600), items: [
+            try Self.item("n1", "notice", "Background command \"make test\" completed (exit code 0)")]))
+        XCTAssertEqual(AgentWorkingState(session).label, "thinking")
+        XCTAssertEqual(AgentWorkingState(session).started, asked, "The report's turn goes on with it too")
+        XCTAssertEqual(session.workStarted, asked, "The radar counts the same")
+        session.showOptimisticPrompt("Only the fast ones")
+        XCTAssertEqual(AgentWorkingState(session).started, asked, "A message steered into the turn joins its clock")
+        session.optimisticPrompt = nil
+        session.turns[1].ended = after(700)
+        session.busy = false
+        XCTAssertFalse(AgentWorkingState(session).visible)
+
+        // Sent here: this Mac's own time, which stays once the transcript has the turn and it ended.
+        let sent = after(1_000)
+        session.showOptimisticPrompt("Next", at: sent)
+        session.busy = true
+        XCTAssertEqual(AgentWorkingState(session).started, sent)
+        session.activeTurnID = "t3"
+        session.turns.append(.init(id: "t3", started: after(1_002), items: [try Self.item("u3", "user", "Next")]))
+        session.shells = [.init(id: "b2", started: after(1_010))]
+        session.turns[2].ended = after(1_020)
+        session.busy = false
+        XCTAssertEqual(AgentWorkingState(session).started, sent, "No jump to the host's time as the turn ends")
+        session.shells = []
+        // Typed elsewhere: until its records arrive, the finished request is not what runs.
+        session.busy = true
+        XCTAssertEqual(AgentWorkingState(session).started, session.workingSince)
+        session.activeTurnID = "t4"
+        session.turns.append(.init(id: "t4", started: after(5_000), items: [try Self.item("u4", "user", "From the terminal")]))
+        XCTAssertEqual(AgentWorkingState(session).started, after(5_000))
+    }
+
+    /// Which turn a request began in (`ChatRequestClock.request`).
+    func testARequestGoesOnThroughTheTurnsItsOwnWorkBegan() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func turn(_ id: String, _ from: TimeInterval, _ to: TimeInterval?, _ items: ChatItem...) -> ChatTurn {
+            .init(id: id, started: start.addingTimeInterval(from), ended: to.map { start.addingTimeInterval($0) }, items: items)
+        }
+        func began(_ turns: ChatTurn...) -> String? { ChatRequestClock.request(turns)?.turn }
+        let user = try Self.item("u", "user", "Go"), reply = try Self.item("a", "assistant", "Done"),
+            waits = try Self.item("w", "notice", "Agent \"Review\" is waiting on its own background work"),
+            report = try Self.item("r", "notice", "Agent \"Review\" finished"), note = try Self.item("m", "notice", "Model changed")
+        XCTAssertNil(began())
+        XCTAssertNil(began(turn("t1", 0, nil)), "Nothing says yet what opened it")
+        XCTAssertEqual(began(turn("t1", 0, 10, user), turn("t2", 100, 110, waits), turn("t3", 200, nil, report, reply)), "t1")
+        XCTAssertEqual(began(turn("t1", 0, 10, user), turn("t2", 100, nil, note, user)), "t2", "A notice before the message opens nothing")
+        XCTAssertEqual(began(turn("t1", 0, 10, user), turn("t2", 100, nil, report, user)), "t1", "A message into the report's turn")
+        XCTAssertEqual(began(turn("t1", 0, 10, user), turn("t2", 11, nil, reply)), "t1", "It went on at once, as with a goal")
+        XCTAssertEqual(began(turn("t1", 0, 10, user), turn("t2", 3_600, nil, note, reply)), "t2", "Woken by a schedule: its own request")
+        XCTAssertNil(began(turn("t2", 100, nil, report)), "Its request is not loaded")
+    }
+
     func testRunningShellsListAndShowAsWorkingWithNoTurn() {
         let session = ChatSession(id: System.uuid())
         session.active = true

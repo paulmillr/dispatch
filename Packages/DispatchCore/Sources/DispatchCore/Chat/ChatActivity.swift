@@ -69,10 +69,12 @@ public struct ChatActivity: Equatable, Sendable {
         }
     }
 
-    /// Where the clock starts: the prompt this device sent, else the running turn's reported start (a record without a
-    /// time starts at the epoch: unknown), else `workingSince`: when this device saw the agent start working (a turn that
-    /// ended while its subagents run keeps that one clock), or with only shells left, when the oldest of them started.
-    public static func started(submitted: Date?, turnStarted: Date?, workingSince: Date?) -> Date? {
-        submitted ?? turnStarted.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil } ?? workingSince
+    /// Where the clock starts: the prompt this device sent, else the start of the `request` being worked on (the user's
+    /// last message that opened a turn, and the turns the agent went on with by itself: one clock from "thinking" to
+    /// "working" and back). Where the transcript does not tell that, the running turn's reported start (a record
+    /// without a time starts at the epoch: unknown), else `workingSince`: when this device saw the agent start working,
+    /// or with only shells left, when the oldest of them started.
+    public static func started(submitted: Date?, request: Date?, turnStarted: Date?, workingSince: Date?) -> Date? {
+        submitted ?? request ?? turnStarted.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil } ?? workingSince
     }
 }

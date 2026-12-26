@@ -38,7 +38,7 @@ final class TransitionUITests: XCTestCase {
     func testSheets() {
         let empty = launch(environment: ["DISPATCH_MOBILE_SCRIPTED": "empty"])
         rest()
-        tap(empty.buttons["New host"])
+        tap(empty.buttons["Add host"])
         XCTAssertTrue(empty.navigationBars["New host"].exists)
         tap(empty.buttons["Cancel"])
         empty.terminate()
@@ -91,7 +91,7 @@ final class TransitionUITests: XCTestCase {
             host.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
             rest()
             XCTAssertFalse(app.buttons["e2e"].exists, "collapsed")
-            XCTAssertEqual(host.value as? String, "tmux, Collapsed, 1 unread")
+            XCTAssertEqual(host.value as? String, "Collapsed, 1 unread")
             host.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
             rest()
             XCTAssertTrue(app.buttons["e2e"].exists, "expanded")

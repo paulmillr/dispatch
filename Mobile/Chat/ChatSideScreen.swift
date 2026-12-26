@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// C3: a side conversation, pushed over the main thread: "‹ Main" returns (the side stays open, a capsule over the main
-/// composer comes back to it), the title is the command ("btw", "side") over the conversation and the agent, a banner
-/// says what it may do, then its own thread and composer ("Ask on the side"). The ⋯ menu brings the last answer into
+/// composer comes back to it), the header says what it may do ("read-only", "can make changes") and whose side it is,
+/// then its own thread and composer ("Ask on the side"). The ⋯ menu brings the last answer into
 /// the main composer, turns a /btw into a /side ("Allow changes", asking its question again with full permissions,
 /// where the agent offers /side), copies it, and ends it (its process too).
 struct ChatSideScreen: View {
@@ -85,13 +85,6 @@ struct ChatSideScreen: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width - 32 }) { column = $0 }
         .environment(\.chatColumnWidth, column)
         .environment(\.chatMeasure, measure)
-        // The banner stays under the header, the thread meets the composer (C3).
-        .safeAreaBar(edge: .top, spacing: 0) {
-            banner
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
-        }
         .safeAreaBar(edge: .bottom) {
             CodeComposer(text: $side.draft, placeholder: "Ask on the side", working: false,
                          focus: $focused, send: { side.send() }, steer: nil, stop: {},
@@ -102,32 +95,16 @@ struct ChatSideScreen: View {
         .tabsPushedScreen()
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            TabsScreenHeader(title: side.title, column: columnWidth, trailingWidth: 44) {
+            TabsScreenHeader(title: "Side conversation", column: columnWidth, trailingWidth: 44) {
                 TabsBackPill(label: "Main") { dismiss() }
             } subtitle: {
-                Text([conversation, session.agentKey ?? session.agentName].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([side.readOnly ? "read-only" : "can make changes", conversation].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .accessibilityIdentifier("chat-side-scope")
             } trailing: {
                 menu
             }
         }
         .onAppear { if side.question == nil { focused = true } }
-    }
-
-    private var banner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.branch").font(.caption.weight(.semibold)).accessibilityHidden(true)
-            Text(side.readOnly ? "Side conversation · read-only, kept out of the main thread"
-                 : "Side conversation · can make changes, kept out of the main thread")
-                .font(.caption)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Color.faintFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .frame(maxWidth: measure)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("chat-side-banner")
     }
 
     private var menu: some View {
@@ -144,7 +121,9 @@ struct ChatSideScreen: View {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = side.lastAnswer }
                 .disabled(side.lastAnswer == nil)
             Divider()
-            Button("End side conversation", systemImage: "xmark", role: .destructive) { session.endSide() }
+            Button(role: .destructive) { session.endSide() } label: {
+                DestructiveMenuLabel(title: "End side conversation", symbol: "xmark")
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))

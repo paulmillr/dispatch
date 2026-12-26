@@ -7,8 +7,7 @@ import SwiftUI
 /// row whose pull-down holds Home (the default), the host's recent project folders from agent history
 /// (`projects.recent`, when the host's helper accepted that feature) and Other folder…, which turns the row into a
 /// typed path with completions from the directories the host's open tabs are in. Create makes the space on the host's
-/// multiplexer and opens it in the terminal. The host row marks the multiplexer the host shows (`MultiplexerMark`), as
-/// Spaces' host header does.
+/// multiplexer and opens it in the terminal.
 struct NewSpaceSheet: View {
     let model: MobileTabs
     /// A host's New space pre-selects it; New tab's picker passes the recent space's.
@@ -211,7 +210,6 @@ struct NewSpaceSheet: View {
                         } else if workspace?.route == nil {
                             Text("offline").font(.footnote).foregroundStyle(.tertiary)
                         }
-                        if let multiplexer = host.multiplexer { MultiplexerMark(name: multiplexer) }
                     } else {
                         Text("No host").font(.body).foregroundStyle(.secondary)
                     }

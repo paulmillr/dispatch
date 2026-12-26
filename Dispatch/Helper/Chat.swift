@@ -177,7 +177,8 @@ final class ChatLink {
   }
   #endif
 
-  /// chat.limits (019): the usage windows this chat's agent reports now; empty when it reports none.
+  /// chat.limits (019): the usage windows this chat's agent reports now; empty when it reports none. Of Antigravity's
+  /// groups of models only Gemini's (`ChatLimitWindow.shows`).
   func limits() async throws -> [ChatLimitWindow] {
     #if DEBUG
     // A demo host's plan (0.1.9 Mobile/Chat/ChatDemo.swift chat.limits): the week at 83%, resetting in three days.
@@ -186,9 +187,9 @@ final class ChatLink {
     }
     #endif
     guard let chat else { throw HelperFailure(code: "unavailable", message: "The chat is not open.") }
-    return try await AppHelper.call(Api.Commands.ChatLimits.self, .init(chat: chat), route: route).windows.map {
-      ChatLimitWindow(name: $0.name, used: Int($0.used ?? 0), resets_at: TimeInterval($0.resetsAt ?? 0), group: $0.group)
-    }
+    return try await AppHelper.call(Api.Commands.ChatLimits.self, .init(chat: chat), route: route).windows
+      .filter { ChatLimitWindow.shows(group: $0.group) }
+      .map { ChatLimitWindow(name: $0.name, used: Int($0.used ?? 0), resets_at: TimeInterval($0.resetsAt ?? 0)) }
   }
 
   /// The harnesses `route`'s chat part can start, in the helper's order (chat.launches).

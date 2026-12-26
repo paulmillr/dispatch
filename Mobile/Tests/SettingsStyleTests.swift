@@ -471,7 +471,7 @@ final class SettingsStyleTests: RecordedCase {
                                         "Notifications, Sound", "Privacy & data"])
         _ = try await rows(LooksSettingsView(settings: settings),
                            ["Chat font, Comic Sans", "Line spacing, Normal", "Improve terminal contrast, Light themes", "Color blindness, Off",
-                            "Color-code hosts", "Show git branches", "Agent rows, 2 lines"])
+                            "Show git branches", "Agent rows, 2 lines"])
         _ = try await rows(ChatSettingsView(settings: settings), ["Show code keys in chat", "Dictation, Apple"])
         let privacy = try await rows(PrivacySettingsView(composition: composition, settings: settings, removed: {}),
                                      ["Ask before unsafe pastes", "Plain SSH programs can copy", "Keep a chat log", "Safety overview",

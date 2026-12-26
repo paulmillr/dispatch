@@ -101,6 +101,16 @@ final class SpacesUITests: XCTestCase {
         spaces.tap()
         XCTAssertTrue(eventually { spaces.isSelected })
         XCTAssertTrue(row.waitForNonExistence(timeout: 3), "Spaces again")
+        // With hosts that refresh (the sample's do not): Edit made the list anew and the title went blank.
+        app.buttons["Edit"].firstMatch.tap()
+        wait(app.buttons["Settings"], "Settings by name")
+        XCTAssertTrue(app.staticTexts["Dispatch"].waitForExistence(timeout: 2), "the title in Edit")
+        XCTAssertFalse(chips.exists, "no chips in Edit")
+        shot("sections-edit")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(spaces.waitForExistence(timeout: 3), "the chips again")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(app.staticTexts["Dispatch"].exists, "the title after Edit")
     }
 
     /// The chips stay pinned while a list longer than the screen scrolls, at a large text size, which they fit at; back
@@ -117,8 +127,11 @@ final class SpacesUITests: XCTestCase {
         let row = app.buttons.matching(identifier: "agents-row").firstMatch
         wait(row, "Agents' rows")
         shot("sections-large")
+        let title = app.staticTexts["root-title"].frame, chip = agents.frame
         app.swipeUp()
         Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(app.staticTexts["root-title"].frame, title, "the title stays where it is, as the chips")
+        XCTAssertEqual(agents.frame, chip)
         shot("sections-large-scrolled")
         // Tapped where they are drawn: over a scrolled row `isHittable` answers for the row under the bar.
         func tap(_ chip: XCUIElement) {
@@ -253,11 +266,12 @@ final class SpacesUITests: XCTestCase {
         XCTAssertTrue(first.waitForNonExistence(timeout: 3), "folded")
         header.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         wait(first, "unfolded")
-        // The bar's trailing end: Edit's pencil, then "+" (New space).
+        // The bar: Edit's pencil leading, "+" (New space) trailing.
         let new = app.buttons["new"]
         wait(new, "New at the top right")
         XCTAssertEqual(new.label, "New space")
-        XCTAssertLessThan(app.buttons["Edit"].firstMatch.frame.midX, new.frame.midX, "after Edit")
+        XCTAssertLessThan(app.buttons["Edit"].firstMatch.frame.maxX, app.windows.firstMatch.frame.midX, "Edit leading")
+        XCTAssertGreaterThan(new.frame.minX, app.windows.firstMatch.frame.midX, "New trailing")
         XCTAssertLessThan(new.frame.maxY, first.frame.minY, "in the bar")
         shot("spaces-root")
         first.press(forDuration: 1.2)
@@ -273,8 +287,10 @@ final class SpacesUITests: XCTestCase {
         app.buttons["Edit"].firstMatch.tap()
         wait(app.textFields["Rename app"], "the space's name field")
         XCTAssertFalse(new.exists, "no New in Edit")
-        // Settings in the bar before Done, Add host over the hosts.
-        XCTAssertLessThan(app.buttons["Settings"].frame.maxX, app.buttons["Done"].frame.midX, "Settings before Done")
+        // Done in Edit's place, Settings in New's, no chips; Add host over the hosts.
+        XCTAssertLessThan(app.buttons["Done"].frame.maxX, app.windows.firstMatch.frame.midX, "Done where Edit was")
+        XCTAssertGreaterThan(app.buttons["Settings"].frame.minX, app.windows.firstMatch.frame.midX, "Settings where New was")
+        XCTAssertFalse(app.descendants(matching: .any)["sections"].exists, "no chips in Edit")
         XCTAssertLessThan(app.buttons["Settings"].frame.maxY, app.buttons["Add host"].frame.minY, "in the bar")
         XCTAssertLessThan(app.buttons["Add host"].frame.maxY, app.textFields["Rename app"].frame.minY, "over the spaces")
         shot("spaces-edit")

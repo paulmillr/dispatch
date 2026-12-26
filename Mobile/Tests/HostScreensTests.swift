@@ -233,18 +233,20 @@ final class HostScreensTests: RecordedCase {
         XCTAssertFalse(reopened.helper)
         XCTAssertTrue(reopened.chat, "a host saved without the helper gets Chat on with it")
 
-        XCTAssertTrue(String(NewHostSheet.statement(helper: true).characters).hasPrefix("Dispatch installs its helper"))
-        let plainWords = String(NewHostSheet.statement(helper: false).characters)
+        XCTAssertEqual(NewHostSheet.statement(helper: true), NewHostSheet.helperSummary)
+        let plainWords = NewHostSheet.statement(helper: false)
         XCTAssertEqual(plainWords, NewHostSheet.plainStatement)
-        XCTAssertFalse(plainWords.contains("Dispatch installs its helper"))
+        XCTAssertFalse(plainWords.contains("Installs a helper"))
         XCTAssertTrue(plainWords.contains("installs nothing"))
 
         let (sessions, _) = sessions([.hold])
         let helperOn = Self.labels(try await spoken(NewHostSheet(), sessions: sessions) { elements in
-            Self.labels(elements).contains { $0.hasPrefix("Dispatch installs its helper") }
+            Self.labels(elements).contains(NewHostSheet.helperSummary)
         })
         XCTAssertTrue(helperOn.contains("Helper"), "\(helperOn)")
         XCTAssertTrue(helperOn.contains("Chat"), "\(helperOn)")
+        XCTAssertTrue(helperOn.contains("What the helper can do"), "the whole statement is a tap away: \(helperOn)")
+        XCTAssertFalse(helperOn.contains { $0.hasPrefix("Restricted") }, "Helper off is the same: \(helperOn)")
         XCTAssertFalse(helperOn.contains { $0.hasPrefix("Multiplexer") }, "tmux is the only one: \(helperOn)")
         XCTAssertFalse(helperOn.contains(NewHostSheet.plainStatement))
 
@@ -254,7 +256,7 @@ final class HostScreensTests: RecordedCase {
         XCTAssertTrue(off.contains("Helper"), "\(off)")
         XCTAssertFalse(off.contains("Chat"), "\(off)")
         XCTAssertFalse(off.contains { $0.hasPrefix("Multiplexer") }, "\(off)")
-        XCTAssertFalse(off.contains { $0.contains("Dispatch installs its helper") }, "\(off)")
+        XCTAssertFalse(off.contains(NewHostSheet.helperSummary), "\(off)")
     }
 
     /// Edit host holds every setting of the host: the switches, Color (Automatic until picked) and, last, Remove host;
@@ -265,7 +267,7 @@ final class HostScreensTests: RecordedCase {
             Self.labels(elements).contains("Remove host")
         })
         XCTAssertTrue(edit.contains { $0.hasPrefix("Color") && $0.contains("Automatic") }, "\(edit)")
-        for row in ["Helper", "Chat", "Files & git"] { XCTAssertTrue(edit.contains(row), "\(row) in \(edit)") }
+        for row in ["Name", "Address", "Port", "Username", "Helper", "Chat", "Files & git", "UDP transport"] { XCTAssertTrue(edit.contains(row), "\(row) in \(edit)") }
         let new = Self.labels(try await spoken(NewHostSheet(), sessions: sessions) { elements in
             Self.labels(elements).contains("Helper")
         })
@@ -315,8 +317,8 @@ final class HostScreensTests: RecordedCase {
             $0.contains { $0.accessibilityLabel == "studio" }
         }
         let row = try XCTUnwrap(elements.first { $0.accessibilityLabel == "studio" })
-        XCTAssertEqual(row.accessibilityValue, "Plain SSH, Expanded", "the mark replaces the multiplexer's")
-        XCTAssertEqual(SpacesHostHeader.value(collapsed: false, unread: 0, multiplexer: HostSummary.plainSSH), "Plain SSH, Expanded")
+        XCTAssertEqual(row.accessibilityValue, "Plain SSH, Expanded")
+        XCTAssertEqual(SpacesHostHeader.value(collapsed: false, unread: 0, plain: true), "Plain SSH, Expanded")
     }
 
     func testHintNamesBothMultiplexers() {

@@ -160,7 +160,6 @@ final class TerminalRuntime {
         KeyGroupsStore.shared.current = preferences.keyGroups
         LiquidGlassStore.shared.enabled = preferences.liquidGlass
         HostColorStore.shared.choices = preferences.hostColors
-        HostColorStore.shared.enabled = preferences.showHostColors
         MotionStore.shared.animations = preferences.animations
         HostColorStore.shared.vision = preferences.colorVision
         DictationStore.shared.enabled = preferences.dictationEnabled
@@ -224,7 +223,6 @@ final class TerminalRuntime {
         KeyGroupsStore.shared.current = preferences.keyGroups
         LiquidGlassStore.shared.enabled = preferences.liquidGlass
         HostColorStore.shared.choices = preferences.hostColors
-        HostColorStore.shared.enabled = preferences.showHostColors
         MotionStore.shared.animations = preferences.animations
         DictationStore.shared.enabled = preferences.dictationEnabled
         DictationStore.shared.key = preferences.dictationKey

@@ -11,8 +11,8 @@ final class SettingsSynchronizationTests: RecordedCase {
     func testHostColorChoicesPersistApplyAndDropUnknownColors() throws {
         let tint = HostTint(hostID: "host-color-fixture:501")
         XCTAssertEqual(tint.machine, HostTint(hostID: "host-color-fixture:0").machine, "Every login on a machine shares its color")
-        let decoded = try JSONDecoder().decode(Preferences.self, from: Data(#"{"fontSize":14,"hostColors":{"a":"blue","b":"chartreuse"}}"#.utf8))
-        XCTAssertEqual(decoded.hostColors, ["a": .blue], "An unknown color drops only that choice")
+        let decoded = try JSONDecoder().decode(Preferences.self, from: Data(#"{"fontSize":14,"hostColors":{"a":"blue","b":"chartreuse","c":"none"}}"#.utf8))
+        XCTAssertEqual(decoded.hostColors, ["a": .blue, "c": .uncolored], "An unknown color drops only that choice")
         XCTAssertEqual(decoded.fontSize, 14)
         let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
         defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
@@ -56,26 +56,35 @@ final class SettingsSynchronizationTests: RecordedCase {
         XCTAssertEqual(SidebarFill.divider, Chrome.palette.sidebarDivider)
     }
 
-    /// Settings › Theme › Appearance › Color-code remote hosts: on by default; off keeps remote chrome but draws it without hue.
-    func testHostColorsSettingDefaultsOnAndDrawsNeutralWhenOff() throws {
-        XCTAssertTrue(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).showHostColors)
-        var preferences = Preferences(); preferences.showHostColors = false
-        let decoded = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
-        XCTAssertFalse(decoded.showHostColors)
+    /// No color in a host's picker: it draws in gray beside colored hosts, the same gray for every such host, in every
+    /// vision; no host gets it automatically. The switch it replaced is ignored in a saved file.
+    func testAnUncoloredHostDrawsNeutralGray() throws {
+        let old = try JSONDecoder().decode(Preferences.self, from: Data(#"{"fontSize":15,"showHostColors":false}"#.utf8))
+        XCTAssertEqual(old.fontSize, 15)
+        XCTAssertFalse(HostColor.allCases.contains(.uncolored))
         let colors = HostColorStore.shared, themes = SidebarThemeStore.shared
-        let previous = (colors.enabled, themes.current)
-        defer { AppReplay.retire { colors.enabled = previous.0; themes.current = previous.1 } }
+        let previous = (colors.choices, colors.persist, colors.vision, themes.current)
+        defer { AppReplay.retire {
+            colors.choices = previous.0; colors.persist = previous.1; colors.vision = previous.2; themes.current = previous.3
+        } }
+        colors.persist = { _ in }
         themes.current = .dark
-        let tint = HostTint(hostID: "host-colors-off-fixture").showing(.red)
-        colors.enabled = true
-        let tone = HostTint.Tone.darkColor
-        XCTAssertEqual(NSColor(tint.color).usingColorSpace(.sRGB),
-                       NSColor(HostTint.oklch(tone.lightness, tone.chroma, HostColor.red.hue)).usingColorSpace(.sRGB))
-        colors.enabled = false
-        let neutral = try XCTUnwrap(NSColor(tint.color).usingColorSpace(.sRGB))
-        XCTAssertEqual(neutral.redComponent, neutral.greenComponent, accuracy: 0.002)
-        XCTAssertEqual(neutral.greenComponent, neutral.blueComponent, accuracy: 0.002)
-        XCTAssertEqual(NSColor(tint.showing(.blue).color).usingColorSpace(.sRGB), neutral, "Every host draws the same gray")
+        let tint = HostTint(hostID: "uncolored-fixture"), other = HostTint(hostID: "colored-fixture").showing(.red)
+        let red = NSColor(other.color).usingColorSpace(.sRGB)
+        colors.choose(.uncolored, for: tint.machine)
+        for vision in ColorVision.allCases {
+            colors.vision = vision
+            for color in [tint.color, tint.edge, tint.foreground, tint.tabForeground] {
+                let drawn = try XCTUnwrap(NSColor(color).usingColorSpace(.sRGB))
+                XCTAssertEqual(drawn.redComponent, drawn.greenComponent, accuracy: 0.002)
+                XCTAssertEqual(drawn.greenComponent, drawn.blueComponent, accuracy: 0.002)
+            }
+            XCTAssertEqual(NSColor(HostTint(hostID: "another").showing(.uncolored).color).usingColorSpace(.sRGB),
+                           NSColor(tint.color).usingColorSpace(.sRGB), "Every uncolored host draws the same gray")
+        }
+        colors.vision = .typical
+        XCTAssertEqual(NSColor(other.color).usingColorSpace(.sRGB), red, "Other hosts keep their colors")
+        XCTAssertGreaterThan(try XCTUnwrap(red).saturationComponent, 0.3)
     }
 
     /// Settings › Keys saves modifier names; a file whose groups clash keeps the defaults, not the other settings.
@@ -237,9 +246,8 @@ final class SettingsSynchronizationTests: RecordedCase {
     /// and deleted take the terminal scheme's colors, which that mode's schemes keep apart.
     func testColorblindHostAndChangeColorsStayApartAndReadable() {
         let store = SidebarThemeStore.shared, colors = HostColorStore.shared, chat = ChatThemeStore.shared
-        let previous = (store.current, colors.vision, colors.enabled, chat.current)
-        defer { AppReplay.retire { store.current = previous.0; colors.vision = previous.1; colors.enabled = previous.2; chat.current = previous.3 } }
-        colors.enabled = true
+        let previous = (store.current, colors.vision, chat.current)
+        defer { AppReplay.retire { store.current = previous.0; colors.vision = previous.1; chat.current = previous.2 } }
         func srgb(_ color: Color, over ground: Color) -> ThemeColor {
             let fill = NSColor(color).usingColorSpace(.sRGB)!, base = NSColor(ground).usingColorSpace(.sRGB)!
             let a = fill.alphaComponent

@@ -35,8 +35,8 @@ final class HostFreshnessTests: RecordedCase {
 
     /// VoiceOver reads the host's last update after the rest of its header.
     func testTheHostHeaderReadsTheLastUpdate() {
-        XCTAssertEqual(SpacesHostHeader.value(collapsed: false, unread: 0, multiplexer: "tmux", freshness: "Updated just now"),
-                       "tmux, Expanded, Updated just now")
+        XCTAssertEqual(SpacesHostHeader.value(collapsed: false, unread: 0, freshness: "Updated just now"),
+                       "Expanded, Updated just now")
         XCTAssertEqual(SpacesHostHeader.value(collapsed: true, unread: 2), "Collapsed, 2 unread", "no line, nothing read")
     }
 
