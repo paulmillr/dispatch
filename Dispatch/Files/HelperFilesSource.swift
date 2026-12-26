@@ -9,7 +9,7 @@ final class HelperFilesSource: FilesSource, Sendable {
     let endpoint: FilesEndpoint
     let home: String?
     let hostLabel: String?
-    /// The connection's grant has Files without Copy files in: copies into this host are refused before they start.
+    /// The connection's grant has Files without Edit and copy in files: copies into this host are refused before they start.
     let readOnly: Bool
 
     init(endpoint: FilesEndpoint, home: String?, hostLabel: String?, readOnly: Bool = false) {
@@ -87,6 +87,10 @@ final class HelperFilesSource: FilesSource, Sendable {
         try await part(path, .bytes(UInt64(data.count))) {
             try await FilesLink.write($0, path: path, data: data, mode: mode, replace: replace, parent: parent, replaced: replaced)
         }
+    }
+
+    func save(_ path: String, data: Data, expected: FileRevision?) async throws -> FileRevision {
+        try await part(path, .bytes(UInt64(data.count))) { try await FilesLink.save($0, path: path, data: data, expected: expected) }
     }
 
     func pack(transfer: String, base: String, paths: [String]) async throws -> PackedArchive {

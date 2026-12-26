@@ -42,7 +42,7 @@ final class UncommittedChangesTests: RecordedCase {
     /// the app as a failure.
     func testErrorsAreWordedAsTheMacs() async throws {
         let work = try await TestSupport.work()
-        func failure(_ folder: String, capabilities: [String] = HelperGrant.capabilities) async throws -> WorkingTreeGitError? {
+        func failure(_ folder: String, capabilities: [String] = TestSupport.reading) async throws -> WorkingTreeGitError? {
             let reader = TestSupport.workingTreeReader(try await TestSupport.open(capabilities: capabilities).route)
             do {
                 _ = try await reader.status(work + "/files/" + folder)
@@ -56,7 +56,7 @@ final class UncommittedChangesTests: RecordedCase {
         let broken = try await failure("status-broken")
         XCTAssertEqual(broken, .failed("fatal: bad object HEAD"))
         XCTAssertEqual(broken?.transient, false)
-        let denied = try await failure("status", capabilities: HelperGrant.capabilities.filter { $0 != "git.read" })
+        let denied = try await failure("status", capabilities: TestSupport.reading.filter { $0 != "git.read" })
         XCTAssertEqual(denied, .unavailable("Git isn’t allowed on this host: turn on Files & git for it"))
         XCTAssertEqual(denied?.transient, false)
     }

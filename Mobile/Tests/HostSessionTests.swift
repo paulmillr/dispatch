@@ -738,9 +738,9 @@ final class HostSessionTests: RecordedCase {
         XCTAssertNil(actions.saveFailure)
     }
 
-    /// The helper's grant is the spike's plus `git.read` (Files & git), and the New host sheet discloses every capability in it.
+    /// The helper's grant is the spike's plus `git.read` and `file.write` (Files & git), and the New host sheet discloses every capability in it.
     func testHelperGrantMatchesTheSpikeAndTheStatement() {
-        XCTAssertEqual(HelperGrant.capabilities.joined(separator: ","), "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,git.read,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp")
+        XCTAssertEqual(HelperGrant.capabilities.joined(separator: ","), "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,file.write,git.read,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp")
         for capability in HelperGrant.capabilities {
             let disclosure = HelperGrant.disclosures.first { capability.hasPrefix($0.prefix) }
             XCTAssertNotNil(disclosure, "\(capability) is not disclosed")

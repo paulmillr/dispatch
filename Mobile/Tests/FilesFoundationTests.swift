@@ -198,9 +198,9 @@ final class FilesFoundationTests: RecordedCase {
 
     // MARK: Grant
 
-    func testTheGrantAddsGitReadWithFilesAndNeverWrites() {
+    func testTheGrantAddsGitReadAndWritesWithFilesOnly() {
         XCTAssertTrue(HelperGrant.capabilities.contains("git.read"))
-        XCTAssertFalse(HelperGrant.capabilities.contains("file.write"))
+        XCTAssertTrue(HelperGrant.capabilities.contains("file.write"))
         XCTAssertEqual(HelperGrant.capabilities, HelperGrant.capabilities.sorted(), "listed in order")
         XCTAssertEqual(HelperGrant.capabilities(chat: true, files: true, udp: true), HelperGrant.capabilities)
         // UDP only with the host's switch on, off by default.
@@ -208,14 +208,15 @@ final class FilesFoundationTests: RecordedCase {
         let noFiles = HelperGrant.capabilities(chat: true, files: false)
         XCTAssertFalse(noFiles.contains("git.read"))
         XCTAssertFalse(noFiles.contains("file.read"))
-        XCTAssertEqual(Set(HelperGrant.capabilities(chat: true, files: true)).subtracting(noFiles), ["git.read", "file.read", "file.text"])
+        XCTAssertEqual(Set(HelperGrant.capabilities(chat: true, files: true)).subtracting(noFiles), ["git.read", "file.read", "file.text", "file.write"])
         let neither = Set(HelperGrant.capabilities(chat: false, files: false))
         XCTAssertFalse(neither.contains { $0.hasPrefix("agent.") || $0 == "hooks.configure" || $0 == "git.read" })
         XCTAssertTrue(HelperGrant.chatOffCapabilities.contains("git.read"))
-        for capabilities in [HelperGrant.capabilities, noFiles, Array(neither)] {
+        for capabilities in [noFiles, Array(neither)] {
             XCTAssertFalse(capabilities.contains("file.write"))
         }
         XCTAssertTrue(HelperGrant.statement.contains("git status, diffs and history"))
+        XCTAssertTrue(HelperGrant.statement.contains("saves the files you edit"))
     }
 
     // MARK: Git facts
@@ -379,7 +380,7 @@ final class FilesFoundationTests: RecordedCase {
             let saved = try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(host))
             let grant = Set(HelperGrant.selected(saved))
             XCTAssertEqual(grant.isEmpty, !draft.helper)
-            XCTAssertFalse(grant.contains("file.write"))
+            XCTAssertEqual(grant.contains("file.write"), draft.helper && draft.files, "\(mask)")
             for capability in HelperGrant.capabilities {
                 var expected = draft.helper
                 if capability.hasPrefix("agent.") || capability.hasPrefix("hooks.") { expected = expected && draft.chat }

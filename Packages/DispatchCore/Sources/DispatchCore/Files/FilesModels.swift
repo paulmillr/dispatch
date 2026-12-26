@@ -227,13 +227,14 @@ public enum FilesSourceError: Error, Hashable, Sendable {
 
 /// Lists, reads and copies files on one host. Paths are absolute on that host. Implementations are the
 /// helper on that host (`HelperFilesSource`) and the tests' in-memory tree (`FakeFilesSource`).
-public protocol FilesSource: GitSource {
+public protocol FilesSource: FileEditSource {
     var endpoint: FilesEndpoint { get }
     /// The account's home on that host: the default root and the `~` of the crumbs.
     var home: String? { get }
     /// The host's short name ("homelab"; the crumbs add the colon); nil on this Mac.
     var hostLabel: String? { get }
-    /// Nothing may be copied in: the host's grant has Files without Copy files in. This Mac's files never are.
+    /// Nothing may be edited or copied in: the host's grant has Files without Edit and copy in files. This Mac's files
+    /// never are.
     var readOnly: Bool { get }
 
     /// One level. `hidden` false omits dot-names at the source.

@@ -78,6 +78,7 @@ struct FilesView: View {
             // itself); a text field or editor with the keyboard keeps ⌃D for itself.
             .filesExitPair(session)
         }
+        .modifier(FileEditPrompts(session: session))
     }
 
     private var tabTransition: AnyTransition { reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)) }
@@ -392,6 +393,7 @@ private struct FilesListColumn: View, Equatable {
             .frame(maxHeight: .infinity)
             .overlay(alignment: .top) { FilesScrollEdge() }
             if let error = result.rootError { FilesRootErrorLine(message: error) }
+            if let problem = session.newFile?.problem { FilesRootErrorLine(message: problem, identifier: "files-new-problem") }
             FileTransferRows(session: session)
             FilesFooter(session: session, itemCount: result.itemCount, shown: result.ids)
         }
@@ -496,6 +498,7 @@ final class FilesPreviewDividerView: NSView {
 /// (F2e: never a stale list shown as if it were live).
 private struct FilesRootErrorLine: View {
     let message: String
+    var identifier = "files-root-error"
     @Environment(\.appTypography) private var typography
 
     var body: some View {
@@ -513,7 +516,7 @@ private struct FilesRootErrorLine: View {
         .overlay(alignment: .top) { palette.separator.frame(height: 1) }
         .help(message)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("files-root-error")
+        .accessibilityIdentifier(identifier)
     }
 }
 

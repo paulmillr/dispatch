@@ -200,38 +200,27 @@ final class HostStatisticsTests: RecordedCase {
         XCTAssertTrue(probe.stats.active)
     }
 
-    /// Edit host's Color: a colour is the user's; Automatic gives back the colour the fewest other hosts show.
+    /// Edit host's Color: a new host has one no other shows, which it keeps until another is chosen; No color is a choice
+    /// like any (gray where it is drawn: HostStoreTests).
     func testColorChoice() throws {
-        var other = HostRecord(name: "studio", address: "studio.local", user: "alex", auth: .password)
-        other.color = .blue
         var record = HostRecord(name: "mba2", address: "mba2.local", user: "alex", auth: .password)
         record.color = .blue
         let (sessions, _) = registry(record) { _ in [.hold] }
+        let other = HostRecord(name: "studio", address: "studio.local", user: "alex", auth: .password)
         sessions.add(other)
-        XCTAssertEqual(sessions.automaticColor(of: record.id), .blue, "not picked: the colour it has")
+        let given = try XCTUnwrap(sessions.store.record(other.id)?.color)
+        XCTAssertNotEqual(given, .blue, "a new host's colour is one no other shows")
+        XCTAssertNotEqual(given, .uncolored)
         XCTAssertNil(sessions.colorOwner(of: record.id))
-        var edited = record
-        sessions.setColor(nil, in: &edited)
-        XCTAssertEqual(edited, record, "Automatic on a host not picked: nothing changes")
-        sessions.setColor(.green, in: &edited)
-        sessions.update(edited)
-        let automatic = try XCTUnwrap(sessions.automaticColor(of: record.id))
-        XCTAssertNotEqual(automatic, .blue, "what Automatic would give: the colour the fewest other hosts show")
-        XCTAssertEqual(sessions.store.record(record.id)?.color, .green)
-        XCTAssertEqual(sessions.store.record(record.id)?.colorPicked, true)
-        var back = try XCTUnwrap(sessions.store.record(record.id))
-        sessions.setColor(nil, in: &back)
-        sessions.update(back)
-        back = try XCTUnwrap(sessions.store.record(record.id))
-        XCTAssertFalse(back.colorPicked)
-        XCTAssertEqual(back.color, automatic, "the colour the Automatic row showed")
-
-        // No color is a choice like a colour (gray where it is drawn: HostStoreTests), and Automatic never gives it.
-        sessions.setColor(.uncolored, in: &back)
-        sessions.update(back)
-        back = try XCTUnwrap(sessions.store.record(record.id))
-        XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(back)).color, .uncolored)
-        XCTAssertNotEqual(sessions.automaticColor(of: record.id), .uncolored)
+        for color in [HostColor.green, .uncolored] {
+            var edited = try XCTUnwrap(sessions.store.record(record.id))
+            edited.color = color
+            sessions.update(edited)
+            let saved = try XCTUnwrap(sessions.store.record(record.id))
+            XCTAssertEqual(saved.color, color)
+            XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(saved)), saved)
+        }
+        XCTAssertEqual(sessions.store.record(other.id)?.color, given, "another host's choice moves nobody's")
 
         // A second host of the same machine shows the first's colour: its picker names it.
         let twin = HostRecord(name: "mba2-lan", address: "192.168.1.20", user: "alex", auth: .password, tintSeed: record.tintSeed)
@@ -239,13 +228,10 @@ final class HostStatisticsTests: RecordedCase {
         XCTAssertEqual(sessions.colorOwner(of: twin.id)?.id, record.id)
         XCTAssertNil(sessions.colorOwner(of: record.id))
 
-        // Saved and read back; a record from before the picker reads as Automatic.
-        let data = try JSONEncoder().encode(sessions.store.record(record.id))
-        XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: data), sessions.store.record(record.id))
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        object["colorPicked"] = nil
-        let old = try JSONDecoder().decode(HostRecord.self, from: JSONSerialization.data(withJSONObject: object))
-        XCTAssertFalse(old.colorPicked)
+        // The mark builds with an Automatic choice saved is ignored: the colour it had is the host's.
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        object["colorPicked"] = false
+        XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: JSONSerialization.data(withJSONObject: object)).color, .blue)
     }
 
     /// Low Power Mode samples every 30 s, so every other bar has no sample of its own: it takes the later one (as the Mac's

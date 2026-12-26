@@ -3,7 +3,9 @@ import Foundation
 import DispatchWire
 
 /// The grant the phone runs the helper with (docs/ios.md, Helper contract): the Mac's full profile with hooks on
-/// (`HostGrant.capabilities(.full, hooks: true)`) without general file writes (`file.write`). Two per-host switches narrow it: Chat off drops hooks and the agent capabilities, Files & git off removes general reads and Git.
+/// (`HostGrant.capabilities(.full, hooks: true)`).
+/// Two per-host switches narrow it: Chat off drops hooks and the agent capabilities, Files & git off removes reading
+/// and saving files (`file.write`, the editor) and Git.
 /// Without the helper (the Helper switch, docs/ios.md Plain SSH)
 /// nothing runs at all. The New host sheet states what this grant lets it do (`disclosures`); the driver answers the
 /// helper's ssh.open with it. UDP changes only the carrier, never the granted features.
@@ -49,5 +51,5 @@ enum HelperGrant {
         ("udp", "UDP"),
     ]
 
-    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux sessions, your coding agents’ transcripts and files your account can read when Files is on, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it goes on recording the last 15 minutes of CPU, memory and disk use there for a day after you disconnect; it adds hooks to Claude Code, Codex, Pi and Antigravity so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
+    static let statement = "Dispatch installs its helper in ~/.dispatch on the host and runs it over this connection, as your user. It reads your tmux sessions, your coding agents’ transcripts and files your account can read when Files is on, where it also saves the files you edit, your repositories’ git status, diffs and history (read only), the host’s CPU, memory and processes, and which machine it is; it goes on recording the last 15 minutes of CPU, memory and disk use there for a day after you disconnect; it adds hooks to Claude Code, Codex, Pi and Antigravity so you can answer them here, and opens terminals and types into them when you ask. It uses UDP when enabled and available, otherwise SSH. "
 }

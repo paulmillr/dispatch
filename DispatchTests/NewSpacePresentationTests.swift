@@ -445,7 +445,7 @@ final class NewSpacePresentationTests: RecordedCase {
             window.sendEvent(try PresentationTestSupport.mouseEvent(.mouseMoved, in: window, at: to))
         }
         let identifier = "host-new-space-\(remote.hostID.rawValue)"
-        try await TestSupport.eventually { Set(controls()) == ["sidebar-new-space", "host-new-space-local"] }
+        try await TestSupport.eventually { window.isVisible && controls().isEmpty }
         let heading = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("host-card-\(remote.hostID.rawValue)", in: window).first)
         try point(NSPoint(x: heading.minX + 10, y: heading.midY))
         try await TestSupport.eventually(diagnostic: "controls: \(controls())") { controls().contains(identifier) }
@@ -460,9 +460,8 @@ final class NewSpacePresentationTests: RecordedCase {
         try await TestSupport.eventually(diagnostic: "controls: \(controls())") { !controls().contains(identifier) }
     }
 
-    /// The sidebar's header has no New Space in either order: "+ space" and, while a remote host is connected, "+ local"
-    /// follow the last space (in tree order the last host's group). "+ space" makes a space where ⌘N would, on the shown
-    /// space's host, and the tree's headings keep their discs.
+    /// The sidebar's header has no New Space in either order. In flat order "+ space" and, while a remote host is
+    /// connected, "+ local" follow the last space; tree order has neither, its headings' + being under the pointer.
     func testBothOrdersHaveTheListButtonsAndNoHeaderPlus() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -495,7 +494,7 @@ final class NewSpacePresentationTests: RecordedCase {
             return PresentationTestSupport.views(of: NewSpaceNativeButton.self, in: root)
         }
         // Under every space, once the order's layout settled.
-        func placed(_ label: String) async throws {
+        func placed(_ label: String, _ expected: Set<String>) async throws {
             var placed = ""
             try await TestSupport.eventually(diagnostic: "\(label): \(placed)") {
                 let buttons = controls()
@@ -504,27 +503,26 @@ final class NewSpacePresentationTests: RecordedCase {
                 }.map { root.convert($0.bounds, from: $0) }
                 let frames = buttons.map { root.convert($0.bounds, from: $0) }
                 placed = "buttons \(zip(buttons.map { $0.accessibilityIdentifier() }, frames).map { "\($0) \($1)" }), spaces \(rows)"
-                return Set(buttons.map { $0.accessibilityIdentifier() }) == ["sidebar-new-space", "host-new-space-local"]
+                return Set(buttons.map { $0.accessibilityIdentifier() }) == expected
                     && rows.count == workspace.spaces.count
                     && frames.allSatisfy { frame in
                         rows.allSatisfy { root.isFlipped ? frame.minY >= $0.maxY - 1 : frame.maxY <= $0.minY + 1 }
                     }
             }
         }
-        try await placed("tree")
+        try await placed("tree", [])
         let treeText = try await PresentationTestSupport.capture(window, named: "tree-list-buttons", in: "new-space-validation").text()
         XCTAssertTrue(treeText.contains("LOCAL"), "Headings in capitals: \(treeText)")
-        let plus = try XCTUnwrap(controls().first { $0.accessibilityIdentifier() == "sidebar-new-space" })
         workspace.selectSpace(remote.id)
-        plus.performClick(nil)
+        workspace.newSpace()
         XCTAssertEqual(workspace.spaces.count, 3)
         XCTAssertEqual(workspace.current?.hostID, remote.hostID, "On the shown space's host, as ⌘N")
         workspace.selectSpace(local)
-        plus.performClick(nil)
+        workspace.newSpace()
         XCTAssertEqual(workspace.spaces.count, 4)
         XCTAssertEqual(workspace.current?.hostID, .local)
         controller.settings.values.spaceOrder = .flat
-        try await placed("flat")
+        try await placed("flat", ["sidebar-new-space", "host-new-space-local"])
         // Once the rows have moved into flat order (the switch animates them).
         var flatText = ""
         try await TestSupport.eventually(diagnostic: flatText) {

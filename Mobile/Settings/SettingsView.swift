@@ -130,7 +130,7 @@ extension MobileComposition {
     }
 
     /// Settings' Remove all data: every host (its session ends, its password goes), every key and Keychain secret, the
-    /// trusted host keys, the seen markers and mutes, the cache, drafts and the outbox, the transcripts kept in memory and saved (`chat-history`),
+    /// trusted host keys, the seen markers and mutes, the cache, drafts and the outbox, the transcripts kept in memory and saved (`chat-history`), unsaved edits of files (`file-edits`),
     /// the remembered agents and models (`ChatModelMemory`) and Spaces' per-host values (recent space, collapsed hosts, space order: `spaces.json`, and
     /// any left in UserDefaults by an older build); background refresh turns off and its notifications and the badge
     /// go. Appearance, the theme, the fonts and font sizes, the notification switches and Spaces' menu stay. `keepingKeys`: the SSH keys, their Keychain items (private keys and
@@ -149,6 +149,7 @@ extension MobileComposition {
         // Gone with their hosts already (`ChatConversations.remove`); the saved copies too, and any left.
         conversations.forgetTranscripts()
         conversations.archive?.removeAll()
+        FileEditRecovery.shared.removeAll()
         for key in conversations.drafts.buckets.keys { conversations.drafts.remove(key) }
         conversations.drafts.flush()
         cache.removeAll()

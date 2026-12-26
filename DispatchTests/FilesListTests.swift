@@ -647,7 +647,7 @@ final class FilesListTests: RecordedCase {
     }
 
     /// The row menu: Copy (the files) and Copy Path, Download…, on this Mac Reveal in Finder and on a host Copy scp
-    /// Command; nothing opens the terminal or an editor.
+    /// Command; Edit for a file (FilesEditMenuTests); nothing opens the terminal or another app's editor.
     func testRowMenuCopiesDownloadsAndOffersScpOnAHost() async throws {
         let source = FakeFilesSource.mockupAPI()
         let session = await session(source)
@@ -656,13 +656,13 @@ final class FilesListTests: RecordedCase {
         let menu = NSMenu()
         controller.menuNeedsUpdate(menu)
         let titles = { menu.items.filter { !$0.isSeparatorItem }.map(\.title) }
-        XCTAssertEqual(titles(), ["Preview", "Copy", "Copy Path", "Download…", "Show Enclosing Folder", "Reveal in Finder",
-                                  "Refresh"])
+        XCTAssertEqual(titles(), ["Preview", "Edit", "New File", "Copy", "Copy Path", "Download…", "Show Enclosing Folder",
+                                  "Reveal in Finder", "Refresh"])
         XCTAssertEqual(menu.items.first { $0.title == "Copy" }?.keyEquivalentModifierMask, [.command])
         XCTAssertEqual(menu.items.first { $0.title == "Copy Path" }?.keyEquivalentModifierMask, [.command, .option])
         session.availability = .available(FakeFilesSource(endpoint: .remote(SSHConnectionID()), hostLabel: "homelab"))
         controller.menuNeedsUpdate(menu)
-        XCTAssertEqual(titles(), ["Preview", "Copy", "Copy Path", "Copy scp Command", "Download…",
+        XCTAssertEqual(titles(), ["Preview", "Edit", "New File", "Copy", "Copy Path", "Copy scp Command", "Download…",
                                   "Show Enclosing Folder", "Refresh"])
         XCTAssertFalse(titles().contains { $0.localizedCaseInsensitiveContains("terminal") })
         XCTAssertFalse(titles().contains { $0.localizedCaseInsensitiveContains("editor") })

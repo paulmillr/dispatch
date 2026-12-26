@@ -30,7 +30,7 @@ final class FilesResolverTests: RecordedCase {
         XCTAssertEqual(decide(Facts(machine: .none, host: "")), .unavailable("This tab has closed"))
         XCTAssertEqual(decide(ssh()), .remote(connection, home: "/home/ivan", host: "homelab"))
         XCTAssertEqual(decide(ssh { $0.link?.grantsWrite = false }), .remote(connection, home: "/home/ivan", host: "homelab", readOnly: true),
-                       "Files without Copy files in lists read-only")
+                       "Files without Edit and copy in files lists read-only")
         XCTAssertEqual(decide(ssh { $0.link?.grantsFiles = false }), .notGranted(host: "homelab", scope: scope))
         XCTAssertEqual(decide(ssh { $0.link = nil; $0.connection = nil }), .plainSSH(host: "homelab"),
                        "No connection of the app's: the user's own ssh")
@@ -74,7 +74,7 @@ final class FilesResolverTests: RecordedCase {
         XCTAssertFalse(resolver.source(for: first, home: "/home/ivan", host: "homelab") === a, "An ended connection's source is gone")
         XCTAssertTrue(resolver.source(for: second, home: "/home/ivan", host: "homelab") === b)
 
-        // Copy files in turned off while the connection lives: a read-only source from then on.
+        // Edit and copy in files turned off while the connection lives: a read-only source from then on.
         let readOnly = try XCTUnwrap(resolver.availability(.remote(second, home: "/home/ivan", host: "homelab", readOnly: true)).source)
         XCTAssertFalse(readOnly === b)
         XCTAssertTrue(readOnly.readOnly)

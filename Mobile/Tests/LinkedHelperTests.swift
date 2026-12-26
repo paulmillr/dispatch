@@ -72,7 +72,7 @@ final class LinkedHelperTests: RecordedCase {
         if !AppReplay.replaying { try "[\(live.host)]:\(live.port) \(live.hostKey)\n".write(to: known, atomically: true, encoding: .utf8) }
         defer { try? FileManager.default.removeItem(at: known.deletingLastPathComponent()) }
         let clock = ContinuousClock(), begun = clock.now
-        let permission = Api.PermissionDecision(capabilities: ordinary ? [] : HelperGrant.capabilities)
+        let permission = Api.PermissionDecision(capabilities: ordinary ? [] : TestSupport.reading)
         // The same selected grant as the phone's driver: the host's switches, all on for this fixture.
         let host = try await AppHelper.shared.open(.init(destination: live.host, transport: world.transport, payload: world.payload, permission: permission, scope: world.scope,
                                                        client: System.uuid().uuidString, plain: ordinary))

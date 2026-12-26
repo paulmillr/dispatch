@@ -504,6 +504,7 @@ final class HostSessions {
         SafetyHistory.shared.record(.host, .removed, scope: id.uuidString)
         keyLogins.keep(store.hosts)
         keys.removePassword(for: id)
+        FileEditRecovery.shared.remove(host: id)
         if !store.hosts.contains(where: { $0.address.lowercased() == record.address.lowercased() && $0.port == record.port }) {
             knownHosts.forget(host: record.address, port: record.port)
         }

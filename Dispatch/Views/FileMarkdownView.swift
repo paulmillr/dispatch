@@ -91,7 +91,7 @@ extension FilesSession {
     }
 }
 
-/// A Markdown file rendered for reading (Files' preview with the eye on): a centred column of prose
+/// A Markdown file rendered for reading (Files' preview, its source button off): a centred column of prose
 /// (`FileMarkdownStyle`), six sizes of heading, and sections that fold from the chevron a heading shows beside it
 /// under the pointer (or while folded). The header's outline (`FileMarkdownOutlineButton`) lists the headings and
 /// scrolls to one. Folds are the tab's, by file (`FilesSession.previewFolds`), and never change the file; a search

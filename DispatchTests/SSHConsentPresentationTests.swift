@@ -220,7 +220,7 @@ final class SSHConsentPresentationTests: RecordedCase {
         }
     }
 
-    /// A host that only reads (Copy files in off in Settings › Hosts) shows Files as a dash. Saving keeps it reading
+    /// A host that only reads (Edit and copy in files off in Settings › Hosts) shows Files as a dash. Saving keeps it reading
     /// only; a click adds copying in, a second turns Files off.
     func testAReadOnlyHostGainsNoWritingUntilFilesIsClicked() async throws {
         let reading = HostIntegrationDraft.defaultFeatures.subtracting([.filesWrite])

@@ -65,7 +65,13 @@ extension MobileComposition {
         let preview = FilePreview(path: path, host: host.name) { browsers.source(ref.host) }
         return AnyView(FilePreviewScreen(preview: preview, host: host,
                                          root: browsers.browser(ref, host: host.name).root ?? root,
-                                         actions: actions, folder: folder))
+                                         actions: actions, folder: folder,
+                                         editsAtOnce: {
+                                             // New File opens what it made in the editor.
+                                             guard browsers.preferences.created == path else { return false }
+                                             browsers.preferences.created = nil
+                                             return true
+                                         }))
     }
 
     /// The pushed screen's back pill: the Files mode the tab shows, or the folder or mode pushed before it.

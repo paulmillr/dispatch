@@ -283,7 +283,7 @@ final class FilesDropTests: RecordedCase {
                       "Another host's same path is another folder")
     }
 
-    /// A host whose grant has Files without Copy files in takes no drop and no paste, from Finder or another tab, and
+    /// A host whose grant has Files without Edit and copy in files takes no drop and no paste, from Finder or another tab, and
     /// says so: the session names the host while attempts keep coming. Copying out of it still works.
     func testAReadOnlyHostRefusesCopiesVisibly() throws {
         let local = FakeFilesSource(endpoint: .local)

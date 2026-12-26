@@ -2951,6 +2951,25 @@
       ]
     },
     {
+      "name": "files_save_params",
+      "kind": "message",
+      "doc": "files.save's: the file's absolute path and its whole new contents. expected is the revision the text was edited from; without it the file must not exist yet.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "bytes"
+        },
+        {
+          "name": "bytes",
+          "type": "bytes"
+        },
+        {
+          "name": "expected",
+          "type": "files_revision?"
+        }
+      ]
+    },
+    {
       "name": "files_summary_params",
       "kind": "message",
       "fields": [
@@ -9747,6 +9766,13 @@
       "name": "files.remove",
       "doc": "Removes a file, or a folder with everything in it, never following a symlink inside.",
       "params": "files_path_params"
+    },
+    {
+      "id": 17,
+      "name": "files.save",
+      "doc": "Saves an edited file: replaces its contents only while it is still the expected revision (changed otherwise), or creates it (exists when something is there). A symlink's target is saved and the link stays; mode, owner, extended attributes and hard links stay as they were. A file the account may not write is refused (permission_denied), though its folder would let it be replaced.",
+      "params": "files_save_params",
+      "result": "files_revision"
     },
     {
       "id": 7,

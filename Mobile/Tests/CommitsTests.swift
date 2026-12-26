@@ -14,7 +14,7 @@ final class CommitsTests: RecordedCase {
     /// The fixture repositories' clock (scripts/commits_fixture.py NOW).
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
-    private func queries(_ repository: String, capabilities: [String] = HelperGrant.capabilities) async throws -> CommitsQueries {
+    private func queries(_ repository: String, capabilities: [String] = TestSupport.reading) async throws -> CommitsQueries {
         let host = try await TestSupport.open(capabilities: capabilities)
         let work = try await TestSupport.work()
         return CommitsQueries(source: HelperMobileFilesSource(route: host.route, host: "mba2"), root: work + "/" + repository, host: "mba2")
@@ -692,7 +692,7 @@ extension CommitsTests {
     /// Upstream's denied/disconnected reads come from real grants and an ended real route, not scripted failures.
     func testAFailedReadSaysWhyAndKeepsWhatShows() async throws {
         let log = CommitsLog()
-        log.attach(try await queries("web", capabilities: HelperGrant.capabilities.filter { $0 != "git.read" }))
+        log.attach(try await queries("web", capabilities: TestSupport.reading.filter { $0 != "git.read" }))
         await log.refresh()
         // Upstream GitQueries itself says "Git metadata"; its scripted test retained the older "Files & git" label.
         XCTAssertEqual(log.phase, .failed("Git isn’t allowed on mba2: turn on Git metadata for this host"))

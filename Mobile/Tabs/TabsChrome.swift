@@ -604,20 +604,25 @@ extension View {
     /// pill and the edge swipe still goes back. No tab bar: the one stack holds the tab bar (`MobileRoot`), so a push
     /// covers it as UIKit pushes do (`toolbar(.hidden, for: .tabBar)` dropped it a frame early on push and left the root
     /// without it for about 25 frames on pop; SwiftUI's hosting controllers ignore `hidesBottomBarWhenPushed`).
-    func tabsPushedScreen() -> some View {
+    /// `swipeBack` false: a screen that asks before it goes (unsaved edits).
+    func tabsPushedScreen(swipeBack: Bool = true) -> some View {
         navigationBarBackButtonHidden(true)
             .navigationBarTitleDisplayMode(.inline)
-            .background(TabsSwipeBack())
+            .background(TabsSwipeBack(allowed: swipeBack))
             .background(Color.canvas)
     }
 }
 
 /// Hiding the back button turns off UIKit's edge swipe back; this keeps it on for the stack it is in.
 struct TabsSwipeBack: UIViewControllerRepresentable {
+    var allowed = true
+
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.allowed = allowed }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var allowed = true
+
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             guard let navigation = navigationController, let gesture = navigation.interactivePopGestureRecognizer else { return }
@@ -626,7 +631,7 @@ struct TabsSwipeBack: UIViewControllerRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            (navigationController?.viewControllers.count ?? 0) > 1
+            allowed && (navigationController?.viewControllers.count ?? 0) > 1
         }
     }
 }

@@ -76,7 +76,7 @@ pub(crate) fn capability(part: u16, id: u16, params: &[u8], attachment: bool) ->
         _ if release(part, id, params) => "",
         Some(Stats(_)) => required(cap::STATS_SAMPLE),
         Some(Files(c)) => match c {
-            command::Files::Write(_) | command::Files::UnpackOpen(_) | command::Files::UnpackWrite(_) | command::Files::UnpackClose(_)
+            command::Files::Write(_) | command::Files::Save(_) | command::Files::UnpackOpen(_) | command::Files::UnpackWrite(_) | command::Files::UnpackClose(_)
             | command::Files::Mkdir(_) | command::Files::Move(_) | command::Files::Remove(_) => required("files.write"),
             #[cfg(feature = "local")]
             command::Files::Read(_) if attachment => required("attachments.read"),

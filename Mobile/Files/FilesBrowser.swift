@@ -63,6 +63,8 @@ final class FilesBrowser {
     }
     /// The search field shows; `query` filters the folder by name, then the search walks below it.
     var searching = false
+    /// New File asks for its name.
+    var naming = false
     var query = "" { didSet { if query != oldValue { search() } } }
     private(set) var hits: [Hit] = []
     /// The walk below the folder runs (or waits out its debounce).
@@ -207,6 +209,22 @@ final class FilesBrowser {
         guard searching, !query.isEmpty else { return entries }
         return entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
+
+    /// New File: the empty file made in the shown folder, never over one that is there; its path. The preview opens it in
+    /// the editor (`FilesPreferences.created`).
+    func create(_ name: String) async throws -> String {
+        if let problem = FileNaming.problem(name) { throw FilesSourceError.other(code: "name", message: problem + ".") }
+        guard let folder else { throw FilesSourceError.offline(host) }
+        guard let source = source() else { throw FilesSourceError.offline(host) }
+        let path = FilesPath.join(folder, name)
+        _ = try await source.save(path, data: Data(), expected: nil)
+        preferences.created = path
+        await load(force: true)
+        return path
+    }
+
+    /// Files can be made here now: the host answers.
+    var canCreate: Bool { folder != nil && source() != nil }
 
     /// The shown folder again (and git's marks): pull to refresh, Refresh, the app coming to the foreground, an agent's
     /// turn ending.
@@ -536,6 +554,8 @@ final class FilesPreferences {
     /// The sort's way (`FilesBrowser.ascending`).
     var ascending = true
     var hidden = false
+    /// The file New File just made, which its preview opens in the editor, once.
+    @ObservationIgnored var created: String?
 }
 
 /// Every tab's `FilesBrowser`, made on first use and kept while the tab lives, and how they reach the host
