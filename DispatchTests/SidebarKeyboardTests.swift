@@ -115,6 +115,6 @@ final class SidebarKeyboardTests: RecordedCase {
         XCTAssertEqual(selected["space-\(spaces[2])"], true, "\(selected)")
         XCTAssertEqual(selected["space-\(spaces[0])"], false)
         XCTAssertEqual(selected["sidebar-tab-\(try XCTUnwrap(workspace.activeTab?.id))"], true)
-        XCTAssertTrue(headings.contains { $0.contains("Local") }, "\(headings)")
+        XCTAssertTrue(headings.contains("Local"), "\(headings)")
     }
 }

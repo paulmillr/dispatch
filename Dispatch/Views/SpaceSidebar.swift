@@ -753,6 +753,8 @@ struct SpaceSidebar: View {
         LazyVStack(spacing: metrics.rowSpacing) {
             HStack(spacing: 8) {
                 hostHeader(host) { hostHeading(host) }
+                    .accessibilityLabel((host.id == .local ? "Local" : host.name)
+                        + (host.id == .local || workspace.hosts.state(host.id) == .connected ? "" : ", " + workspace.hosts.state(host.id).shownLabel))
                     .accessibilityAddTraits(.isHeader)
                     .help(host.id == .local ? "Local" : host.details)
                     .accessibilityIdentifier("host-card-\(host.id.rawValue)")

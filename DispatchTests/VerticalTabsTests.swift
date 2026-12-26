@@ -614,10 +614,13 @@ final class VerticalTabsTests: RecordedCase {
                 let focused = try XCTUnwrap(workspace.selectedSidebarTab)
                 var chip = NSRect.zero
                 try await TestSupport.eventually(diagnostic: "no chip for \(name)") {
-                    chip = PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(focused)", in: window).first ?? .zero
-                    return !chip.isEmpty
+                    // Settled: the same frame twice.
+                    let frame = PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(focused)", in: window).first ?? .zero
+                    defer { chip = frame }
+                    return !frame.isEmpty && frame == chip
                 }
                 try await Task.sleep(for: .milliseconds(250))
+                chip = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(focused)", in: window).first)
                 let snapshot = try await PresentationTestSupport.capture(window, named: "rail-cards-\(name)-\(theme.rawValue)", in: "sidebar-validation")
                 let bitmap = snapshot.bitmap, scale = CGFloat(bitmap.pixelsWide) / window.contentView!.bounds.width
                 func color(_ x: CGFloat, _ y: CGFloat) throws -> ThemeColor {
