@@ -61,6 +61,47 @@ final class HostRegistryTests: RecordedCase {
         XCTAssertEqual(hosts.ordered([id, .authenticated("two", uid: 501)]).map(\.id), [.local, id, .authenticated("two", uid: 501)])
     }
 
+    /// `ssh build` and `ssh admin@build`, in either order: only the login that needed its user named shows it.
+    func testTheDefaultLoginKeepsTheBareName() throws {
+        let alice = HostID.authenticated("one", uid: 501), admin = HostID.authenticated("one", uid: 502)
+        func connect(_ hosts: HostRegistry, _ shell: SSHShell, uid: UInt32, home: String) {
+            let terminal = System.uuid(), generation = System.uuid()
+            hosts.begin(terminal, generation: generation, destination: shell.destination)
+            hosts.update(terminal, generation: generation, destination: shell.destination, namesUser: shell.namesUser,
+                         greeting: SSHGreeting(version: 1, host: "one", boot: "boot", uid: uid, home: home, capabilities: []),
+                         state: .connected)
+        }
+        let plain = SSHShell(destination: "build")
+        for named in [SSHShell(destination: "admin@build"), SSHShell(destination: "build", options: ["-l", "admin"]),
+                      SSHShell(destination: "build", options: ["-p", "2222", "-o", "User=admin"])] {
+            for defaultFirst in [true, false] {
+                let hosts = HostRegistry(defaults: nil)
+                if defaultFirst { connect(hosts, plain, uid: 501, home: "/home/alice") }
+                connect(hosts, named, uid: 502, home: "/home/admin")
+                if !defaultFirst {
+                    XCTAssertEqual(hosts.record(admin).name, "build", "Alone on its machine")
+                    connect(hosts, plain, uid: 501, home: "/home/alice")
+                }
+                XCTAssertEqual(hosts.record(alice).name, "build", "\(named) \(defaultFirst)")
+                XCTAssertEqual(hosts.record(admin).name, "admin@build", "\(named) \(defaultFirst)")
+            }
+        }
+        // The account ssh's configuration names changed: both were reached as `build`, so both say theirs.
+        let changed = HostRegistry(defaults: nil)
+        connect(changed, plain, uid: 501, home: "/home/alice")
+        connect(changed, plain, uid: 502, home: "/home/admin")
+        XCTAssertEqual([alice, admin].map { changed.record($0).name }, ["alice@build", "admin@build"])
+
+        // Builds before this named both; the default one loses its account at launch.
+        let suite = "HostRegistryTests-\(System.uuid())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let saved = [HostRecord(id: alice, name: "alice@build", destinations: ["build"], order: 0, account: "alice"),
+                     HostRecord(id: admin, name: "admin@build", destinations: ["admin@build"], order: 1, account: "admin")]
+        defaults.set(try JSONEncoder().encode(saved), forKey: "HostRegistry.v1")
+        let relaunched = HostRegistry(defaults: defaults)
+        XCTAssertEqual([alice, admin].map { relaunched.record($0).name }, ["build", "admin@build"])
+    }
+
     func testALoginNamesItsMachineWithoutGuessingOtherIds() {
         XCTAssertEqual(HostID.authenticated("one", uid: 501).machine, .authenticated("one"))
         XCTAssertEqual(HostID.authenticated("one").machine, .authenticated("one"), "A machine's own id is left alone")

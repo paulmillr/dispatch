@@ -37,7 +37,7 @@ struct PadSidebar: View {
         NavigationStack(path: Binding(get: { navigator.splitPath.sidebar }, set: { navigator.setSidebar($0) })) {
             Group {
                 switch section {
-                case .spaces: SpacesRoot(navigator: navigator, hostActions: hostActions, addHost: addHost, settings: settings)
+                case .spaces: SpacesRoot(navigator: navigator, hostActions: hostActions, addHost: addHost)
                 case .agents: agents
                 }
             }
@@ -88,7 +88,23 @@ struct PadSidebar: View {
             // One item: as two, the bar folded them into its overflow menu beside the window controls.
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: tight ? 4 : 8) {
-                PadFilterMenu(model: model)
+                // Edit shows every space, whatever the filter: the app's Settings take its place.
+                if navigator.editing {
+                    Button(action: settings) {
+                        Image(systemName: "gearshape")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Circle())
+                    .contentShape(.hoverEffect, Circle())
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("Settings")
+                } else {
+                    PadFilterMenu(model: model)
+                }
                 Button { navigator.editing.toggle() } label: {
                     Image(systemName: navigator.editing ? "checkmark" : "pencil")
                         .font(.body.weight(.semibold))
@@ -114,7 +130,7 @@ struct PadSidebar: View {
     }
 }
 
-/// The sidebar's filter: the tree's filter row (`TabsQuery`: All, Needs you, Agents) as one menu, with Show offline hosts;
+/// The sidebar's filter: the tree's filter (`TabsQuery`: All, Needs you, Agents) as one menu, with Show offline hosts;
 /// the disc shows the filter's glyph, pink while one filters, and the needs-you count.
 struct PadFilterMenu: View {
     @Bindable var model: MobileTabs
@@ -193,7 +209,7 @@ struct PadNewSpaceButton: View {
     }
 }
 
-/// The sidebar's title as the switch between its sections (the phone's tab bar): "Spaces ⌄" or "Agents ⌄" opens a menu
+/// The sidebar's title as the switch between its sections (the phone's chips): "Spaces ⌄" or "Agents ⌄" opens a menu
 /// of both with their shortcuts; while Spaces shows, the needs-you count sits beside it, as the phone's Agents tab
 /// item carries it. Without room for the title, the section's glyph.
 struct PadSectionSwitch: View {

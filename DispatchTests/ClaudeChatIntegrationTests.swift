@@ -190,11 +190,12 @@ final class ClaudeChatIntegrationTests: RecordedCase {
             let shell = try XCTUnwrap(session.shells.first)
             XCTAssertEqual(shell.title, "Wait for the Dispatch fixture release")
             XCTAssertEqual(shell.detail?.hasPrefix("while [ ! -e dispatch-shell-release ]"), true)
-            XCTAssertFalse(AgentWorkingState.isWorking(session), "A running shell is not the agent's work")
+            XCTAssertEqual(AgentWorkingState(session).label, "working")
+            XCTAssertFalse(session.agentWorks, "A running shell takes no turn: a message goes at once")
             try await System.write(Data(), to: state.appendingPathComponent("work/dispatch-shell-release"))
             try await TestSupport.eventually(timeout: .seconds(15), diagnostic: "shells=\(session.shells.map(\.id)) \(screen())") {
                 session.shells.isEmpty && !session.busy && session.turns.flatMap(\.items).contains {
-                    $0.kind == .notice && $0.text.contains("Wait for the Dispatch fixture release")
+                    $0.kind == .tool && $0.output.hasPrefix("Background command \"Wait for the Dispatch fixture release\"")
                 }
             }
             let beforeDecline = session.model

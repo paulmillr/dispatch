@@ -143,24 +143,13 @@ final class CustomThemeTests: RecordedCase {
         XCTAssertEqual(saved.colorVision, .blueYellow)
     }
 
-    /// Surprise me keeps one surprise per side among the user's schemes, for the vision asked: the other side's, which
-    /// may be in use, stays; a kept one stays when the next comes.
-    func testSurprisesReplaceEachOtherUntilKept() throws {
-        let first = try SurpriseScheme.make(light: false, vision: .typical, seed: 1)
-        XCTAssertTrue(SurpriseScheme.isSurprise(first))
-        XCTAssertEqual(CustomThemes.theme(named: first)?.isLight, false)
-        for seed: UInt64 in 2...20 { _ = try SurpriseScheme.make(light: true, vision: .redGreen, seed: seed) }
-        let surprises = CustomThemes.list().filter { SurpriseScheme.isSurprise($0.name) }
-        XCTAssertEqual(surprises.count, 2, "\(CustomThemes.list().map(\.name))")
-        XCTAssertTrue(surprises.contains { $0.name == first }, "the dark surprise outlives the light ones")
-        let last = try XCTUnwrap(surprises.first { $0.name != first }).name
-        XCTAssertEqual(CustomThemes.theme(named: last)?.isLight, true)
-        XCTAssertEqual(ColorSchemes.vision(of: last), .redGreen)
-        try SurpriseScheme.keep(last)
-        XCTAssertFalse(SurpriseScheme.isSurprise(last))
-        let next = try SurpriseScheme.make(light: true, vision: .typical, seed: 99)
-        XCTAssertEqual(Set(CustomThemes.list().map(\.name)), [first, last, next])
-        XCTAssertNotEqual(last, next)
+    /// Surprise me chooses another of the schemes listed, never the one in use, and any of them can come up.
+    func testSurpriseMeChoosesAnotherListedScheme() {
+        let names = ["Mine", "Default", "Nord", "Root Access"]
+        let picks = (0..<30).map { ColorSchemeGallery.surprise(among: names, besides: "Default", random: $0) }
+        XCTAssertEqual(Set(picks), ["Mine", "Nord", "Root Access"])
+        XCTAssertEqual(ColorSchemeGallery.surprise(among: names, besides: "Deleted", random: 5), "Default")
+        XCTAssertNil(ColorSchemeGallery.surprise(among: ["Default"], besides: "Default", random: 3), "Nothing else to choose")
     }
 
     func testAMissingSchemeFallsBackInsteadOfFailingTheTerminal() {
@@ -265,7 +254,7 @@ final class CustomThemeTests: RecordedCase {
 }
 
 /// Duplicate and Edit: the editor's slots fall back to what the terminal draws, and what it saves no longer carries a
-/// recipe or a surprise mark but keeps the colorblind mode it was edited in, so Settings lists it there.
+/// recipe but keeps the colorblind mode it was edited in, so Settings lists it there.
 extension CustomThemeTests {
     func testEditedSchemesDropTheirRecipeAndKeepTheirColorblindMode() throws {
         var theme = sample()
@@ -275,12 +264,10 @@ extension CustomThemeTests {
         theme[.ansi(4)] = try XCTUnwrap(ThemeColor(hex: "#6c8cf0"))
         XCTAssertEqual(theme.palette[4]?.hex, "#6c8cf0")
 
-        var made = ThemeGenerator.make(ThemeRecipe.standard.with(vision: .redGreen))
-        made.extra.append(SurpriseScheme.marker)
+        let made = ThemeGenerator.make(ThemeRecipe.standard.with(vision: .redGreen))
         XCTAssertNotNil(ThemeRecipe(theme: made))
         let saved = ThemeEditorView.saved(made, vision: .redGreen)
         XCTAssertNil(ThemeRecipe(theme: saved), "hand-edited colors leave the maker")
-        XCTAssertFalse(saved.extra.contains(SurpriseScheme.marker), "an edited surprise is kept")
         XCTAssertEqual(ThemeEditorView.vision(in: saved), .redGreen)
         try CustomThemes.save(saved, named: "Edited")
         XCTAssertEqual(ColorSchemes.vision(of: "Edited"), .redGreen, "listed in the colorblind mode it was edited in")

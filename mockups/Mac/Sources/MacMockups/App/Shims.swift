@@ -9,9 +9,9 @@ import SwiftUI
 enum System {
     /// Ids, as System.uuid: the mockups draw one fixed state, so any id does.
     static func uuid(for key: String = "") -> UUID { UUID() }
-    /// The checkout's bundled fonts, which AppFont.register reads as the app reads its bundle's.
+    /// The checkout's resources: AppFont.register reads the bundled fonts in its Fonts folder, as in the app's bundle.
     static let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../../../../Dispatch/Resources/Fonts").standardizedFileURL
+        .appendingPathComponent("../../../../../Dispatch/Resources").standardizedFileURL
 }
 
 /// Settings.swift's: the app's own text (tabs, the sidebar, Files, Git and Settings).
@@ -74,14 +74,11 @@ struct Preferences {
     static var selectedText: Color { Chrome.ink }
 }
 
-/// SettingsColorSchemes.swift's: names a suggested name steps around (none in the mockups).
-enum SurpriseScheme {
-    static func takenNames() -> Set<String> { [] }
-}
-
 /// CustomThemes.swift's.
 enum CustomThemes {
     static func sanitized(_ name: String) -> String { name }
+    /// Names a suggested name steps around (none in the mockups).
+    static func takenNames() -> Set<String> { [] }
 }
 
 /// TerminalImport.swift's: an AppKit color in sRGB, or in Display P3 when it lies outside sRGB.

@@ -266,10 +266,12 @@ final class MobileTabs {
 
     /// P1's groups outside edit mode: the hosts that are up or on their way (under a filter, only those with a match),
     /// then the OFFLINE group's hosts (none while filtering or while "Show offline hosts" is off).
-    var groups: (online: [SpacesSection], offline: [SpacesSection]) {
-        let all = sections()
-        let online = all.filter { !$0.offline && (!query.filtering || !$0.spaces.isEmpty) }
-        let offline = showOffline && !query.filtering ? all.filter(\.offline) : []
+    var groups: (online: [SpacesSection], offline: [SpacesSection]) { groups(query.filter) }
+
+    func groups(_ filter: TabsQuery.Filter) -> (online: [SpacesSection], offline: [SpacesSection]) {
+        let all = sections(filter: filter), filtering = filter != .all
+        let online = all.filter { !$0.offline && (!filtering || !$0.spaces.isEmpty) }
+        let offline = showOffline && !filtering ? all.filter(\.offline) : []
         return (online, offline)
     }
 

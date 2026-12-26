@@ -213,12 +213,8 @@ struct ChatLimitsSection: View {
 
     private func extensionRow(_ row: ChatLimitRow) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(verbatim: row.label).foregroundStyle(theme.ink)
-                if !row.detail.isEmpty { Text(verbatim: row.detail) }
-                Spacer(minLength: 8)
-                Text(verbatim: row.value).monospacedDigit().foregroundStyle((row.used ?? 0) >= 80 ? tone(row.used ?? 0) : theme.ink)
-            }
+            ChatLimitHeading(name: row.label, detail: row.detail, value: row.value,
+                             tone: (row.used ?? 0) >= 80 ? tone(row.used ?? 0) : theme.ink)
             if let used = row.used {
                 GeometryReader { box in
                     ZStack(alignment: .leading) {
@@ -234,12 +230,8 @@ struct ChatLimitsSection: View {
 
     private func row(_ window: ChatLimitWindow) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(window.title).foregroundStyle(theme.ink)
-                if window.resetKnown { Text(window.resetText(now: store.now)) }
-                Spacer(minLength: 8)
-                Text("\(window.used)%").monospacedDigit().foregroundStyle(window.used >= 80 ? tone(window.used) : theme.ink)
-            }
+            ChatLimitHeading(name: window.title, detail: window.resetKnown ? window.resetText(now: store.now) : "",
+                             value: "\(window.used)%", tone: window.used >= 80 ? tone(window.used) : theme.ink)
             GeometryReader { box in
                 ZStack(alignment: .leading) {
                     Capsule().fill(theme.border)
@@ -258,5 +250,39 @@ struct ChatLimitsSection: View {
     /// "read just now", then "read 40s ago".
     static func age(_ seconds: TimeInterval) -> String {
         seconds < 5 ? "read just now" : "read \(Int(seconds))s ago"
+    }
+}
+
+/// Over a limit's bar: its name, the detail (when it resets) and the share, on one line where they fit whole, else the
+/// detail under the name; the name wraps before anything is cut.
+struct ChatLimitHeading: View {
+    @Environment(\.chatTheme) private var theme
+    let name: String
+    let detail: String
+    let value: String
+    let tone: Color
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Text(verbatim: name).foregroundStyle(theme.ink)
+                if !detail.isEmpty { Text(verbatim: detail) }
+                Spacer(minLength: 8)
+                share
+            }
+            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: name).foregroundStyle(theme.ink).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    share
+                }
+                if !detail.isEmpty { Text(verbatim: detail).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+    }
+
+    private var share: some View {
+        Text(verbatim: value).monospacedDigit().foregroundStyle(tone).fixedSize()
     }
 }

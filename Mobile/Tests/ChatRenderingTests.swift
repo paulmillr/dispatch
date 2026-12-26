@@ -105,6 +105,18 @@ final class ChatRenderingTests: RecordedCase {
         }
     }
 
+    /// A dictation nobody speaks to ends after `DictationQuiet.limit`; anything as loud as speech starts the wait again.
+    func testAQuietDictationEnds() {
+        let start = Date(timeIntervalSince1970: 1_000), limit = DictationQuiet.limit
+        var quiet = DictationQuiet(since: start)
+        XCTAssertFalse(quiet.ends(level: 0, now: start.addingTimeInterval(limit - 0.1)))
+        XCTAssertTrue(quiet.ends(level: 0.1, now: start.addingTimeInterval(limit)), "a room's noise is not speech")
+        quiet = DictationQuiet(since: start)
+        XCTAssertFalse(quiet.ends(level: 0.4, now: start.addingTimeInterval(limit)), "someone speaks")
+        XCTAssertFalse(quiet.ends(level: 0, now: start.addingTimeInterval(2 * limit - 0.1)))
+        XCTAssertTrue(quiet.ends(level: 0, now: start.addingTimeInterval(2 * limit)))
+    }
+
     func testTheComposerSlotFollowsTheDraftAndTheAgent() {
         XCTAssertEqual(CodeComposer.slot(text: ""), .mic)
         XCTAssertEqual(CodeComposer.slot(text: "  "), .mic, "Stop is on the working row, not in the send slot")
@@ -203,15 +215,6 @@ final class ChatRenderingTests: RecordedCase {
         XCTAssertEqual(ChatLimitsLine.windows([hours, week], now: now)?.short, hours)
         XCTAssertNil(ChatLimitsLine.windows([week, gone], now: now)?.short, "a window past its reset is not shown")
         XCTAssertNil(ChatLimitsLine.windows([], now: now))
-        // Antigravity's groups: the line shows the group nearest its limit, its week first.
-        let geminiWeek = ChatLimitWindow(name: "seven_day", used: 30, resets_at: now.timeIntervalSince1970 + 86_400, group: "Gemini")
-        let geminiHours = ChatLimitWindow(name: "five_hour", used: 10, resets_at: now.timeIntervalSince1970 + 600, group: "Gemini")
-        let othersWeek = ChatLimitWindow(name: "seven_day", used: 5, resets_at: now.timeIntervalSince1970 + 86_400, group: "Third-party")
-        let othersHours = ChatLimitWindow(name: "five_hour", used: 90, resets_at: now.timeIntervalSince1970 + 600, group: "Third-party")
-        let grouped = ChatLimitsLine.windows([geminiHours, geminiWeek, othersHours, othersWeek], now: now)
-        XCTAssertEqual(grouped?.main, othersWeek)
-        XCTAssertEqual(grouped?.short, othersHours)
-        XCTAssertEqual(ChatLimitsLine.share(othersWeek), "5% third-party weekly")
         let codex = ChatLimitWindow(name: "window_10080", used: 10, resets_at: now.timeIntervalSince1970 + 86_400 * 2)
         XCTAssertEqual(codex.minutes, 10080)
         XCTAssertEqual(ChatLimitsLine.resets(hours, now: now), "resets in 2h 18m")

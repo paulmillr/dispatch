@@ -1,9 +1,10 @@
 import AppKit
+import DispatchCore
 import SwiftUI
 import XCTest
 @testable import DispatchApp
 
-/// Settings › Vertical tabs: no tab strips; the sidebar goes into the shown space and lists its tabs (SpaceTabsList).
+/// Settings › Vertical tabs: no tab strips; the sidebar lists every space, the shown one's tabs under it (SpaceTabsList).
 @MainActor
 final class VerticalTabsTests: RecordedCase {
     /// Off by default, and stored under the key of the mode it replaced (tabs only), so a choice made there carries over.
@@ -22,7 +23,6 @@ final class VerticalTabsTests: RecordedCase {
         XCTAssertTrue(String(decoding: try JSONEncoder().encode(preferences), as: UTF8.self).contains(#""tabsOnly":true"#))
     }
 
-    /// Back lists the spaces; showing a space, by its row, its digits or a tab anywhere, goes into it again.
     /// Where a tab is (mockups/Mac U11 B): the space's folder is where most of its tabs are, and only a tab elsewhere
     /// gets a line, its folder's name; a plain SSH tab on another host names that host alone.
     func testOnlyATabElsewhereSaysWhereItIs() async throws {
@@ -53,26 +53,212 @@ final class VerticalTabsTests: RecordedCase {
         XCTAssertEqual(SpaceHoverDetails.distinct("billing", from: "Invoices"), "billing")
     }
 
-    func testShowingASpaceGoesIntoIt() throws {
-        let workspace = Workspace()
+    /// The column keeps every space's row: the shown space's tabs open under its own, before the next space's, and close
+    /// as another is shown. Its last line makes a tab; a search lists the spaces alone; a split gets its panes' headings.
+    func testTheColumnListsEverySpaceAndTheShownOnesTabs() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let restore = TestSupport.preserveRuntime()
+        defer { restore() }
+        let runtime = TerminalRuntime.shared
+        let controller = AppDelegate(), workspace = controller.workspace
+        controller.settings.values = Preferences()
+        controller.settings.values.verticalTabs = true
         workspace.verticalTabs = true
-        workspace.newSpace()
-        let first = try XCTUnwrap(workspace.selectedSpace)
-        let tab = try XCTUnwrap(workspace.activeTab?.id)
-        workspace.newSpace()
-        let second = try XCTUnwrap(workspace.selectedSpace)
-        XCTAssertFalse(workspace.sidebarListsSpaces)
-        workspace.sidebarListsSpaces = true
-        workspace.selectSpace(first)
-        XCTAssertFalse(workspace.sidebarListsSpaces, "Choosing a space goes into it")
-        workspace.sidebarListsSpaces = true
-        workspace.selectSpace(at: 1)
-        XCTAssertEqual(workspace.selectedSpace, second)
-        XCTAssertFalse(workspace.sidebarListsSpaces, "So do the space digits")
-        workspace.sidebarListsSpaces = true
-        workspace.selectTab(tab)
-        XCTAssertEqual(workspace.selectedSpace, first)
-        XCTAssertFalse(workspace.sidebarListsSpaces, "And showing a tab of another space")
+        runtime.workspace = workspace
+        runtime.start(preferences: controller.settings.values)
+        defer { runtime.stop(); HostStats.shared.stop() }
+        workspace.onCloseTabs = { runtime.close($0) }
+        var spaces: [UUID] = []
+        for (name, tabs) in [("api", 3), ("docs", 1), ("website", 2)] {
+            workspace.newLocalSpace()
+            let id = try XCTUnwrap(workspace.selectedSpace)
+            workspace.renameSpace(id, to: name)
+            for _ in 1..<tabs { workspace.newTab() }
+            spaces.append(id)
+        }
+        workspace.selectSpace(spaces[0])
+        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                                styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; controller.window = window
+        window.contentView = NSHostingView(rootView: MainView(workspace: workspace, settings: controller.settings,
+                                                              controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        /// The column's rows from the top: spaces and tabs.
+        func rows() -> [UUID] {
+            root.layoutSubtreeIfNeeded()
+            return PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).compactMap { view -> (CGFloat, UUID)? in
+                let y = -view.convert(view.bounds, to: nil).midY
+                switch view.configuration.item {
+                case .space(let id), .tab(let id): return (y, id)
+                default: return nil
+                }
+            }.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        func tabs(_ space: UUID) -> [UUID] {
+            workspace.spaces.first { $0.id == space }.map { workspace.sidebarTabs(in: $0).map(\.id) } ?? []
+        }
+        func capture(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(400))
+            _ = try await PresentationTestSupport.capture(window, named: name, in: "sidebar-validation")
+        }
+        try await TestSupport.eventually(diagnostic: "\(rows())") { rows() == [spaces[0]] + tabs(spaces[0]) + spaces[1...] }
+        try await capture("column-tray")
+        // The layout picker is on the space's row, before its shortcut, and takes its own click.
+        let picker = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("layout-picker", in: window).first)
+        let api = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("space-\(spaces[0])", in: window).first)
+        XCTAssertEqual(PresentationTestSupport.accessibilityFrames("layout-picker", in: window).count, 1)
+        XCTAssertEqual(picker.midY, api.midY, accuracy: 1.5)
+        XCTAssertGreaterThan(picker.minX, api.midX); XCTAssertLessThan(picker.maxX, api.maxX - 20, "before the shortcut")
+        func menu() -> NSWindow? {
+            (window.childWindows ?? []).first { !PresentationTestSupport.accessibilityFrames("layout-option-\(LayoutPreset.columns.rawValue)", in: $0).isEmpty }
+        }
+        try PresentationTestSupport.click(window, at: NSPoint(x: picker.midX, y: picker.midY))
+        try await TestSupport.eventually(diagnostic: "no layout menu") { menu() != nil }
+        XCTAssertEqual(workspace.selectedSpace, spaces[0])
+        try PresentationTestSupport.click(window, at: NSPoint(x: picker.midX, y: picker.midY))
+        try await TestSupport.eventually(diagnostic: "the menu stayed") { menu() == nil }
+        /// The heights of the first space's tab rows; one says its folder on a second line.
+        func heights() -> [CGFloat] {
+            root.layoutSubtreeIfNeeded()
+            return tabs(spaces[0]).compactMap { id in
+                PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).first { $0.configuration.item == .tab(id) }?.bounds.height
+            }
+        }
+        // The folder's line comes with the shell's first report.
+        try await TestSupport.eventually(diagnostic: "no two-line row: \(heights())") { heights().max() ?? 0 > heights().min() ?? 0 }
+        let grouped = heights()
+
+        // A click on another space's row opens its tabs there; the first keeps its row.
+        let docs = try XCTUnwrap(PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).first {
+            $0.configuration.item == .space(spaces[1])
+        })
+        try PresentationTestSupport.click(window, at: docs.convert(NSPoint(x: docs.bounds.midX, y: docs.bounds.midY), to: nil))
+        try await TestSupport.eventually(diagnostic: "\(rows())") { rows() == [spaces[0], spaces[1]] + tabs(spaces[1]) + [spaces[2]] }
+        try await Task.sleep(for: .milliseconds(300))
+        let plus = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-new-tab", in: window).first)
+        try PresentationTestSupport.click(window, at: NSPoint(x: plus.midX, y: plus.midY))
+        try await TestSupport.eventually(diagnostic: "\(rows())") {
+            tabs(spaces[1]).count == 2 && rows() == [spaces[0], spaces[1]] + tabs(spaces[1]) + [spaces[2]]
+        }
+
+        workspace.selectSpace(spaces[2])
+        workspace.split(.columns)
+        // The tabs of the space left fade out first.
+        try await TestSupport.eventually(diagnostic: "every space's row, the last one's tabs under it: \(rows())") {
+            rows() == spaces + tabs(spaces[2])
+        }
+        try await capture("column-tray-split")
+        controller.settings.values.spaceOrder = .flat
+        try await TestSupport.eventually { workspace.spaceOrder == .flat && rows() == spaces + tabs(spaces[2]) }
+        try await capture("column-tray-flat")
+        workspace.selectSpace(spaces[0])
+        try await TestSupport.eventually(diagnostic: "rows \(heights()), grouped \(grouped)") { heights() == grouped }
+        let themes = SidebarThemeStore.shared, theme = themes.current
+        defer { themes.current = theme }
+        themes.current = .light
+        try await capture("column-tray-light")
+        themes.current = .nautical
+        try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("space-\(spaces[2])", in: window).count == 1 }
+        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("sidebar-space-tabs", in: window).isEmpty, "Nautical too")
+        try await capture("column-tray-nautical")
+    }
+
+    /// A split has a row per pane, the tab it shows; the focused pane alone lists its other tabs, in order, and another's
+    /// count on its row, whose click focuses the pane and opens it.
+    func testASplitsPanesFoldTheirOtherTabs() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let restore = TestSupport.preserveRuntime()
+        defer { restore() }
+        let controller = AppDelegate(), workspace = controller.workspace, chat = TerminalRuntime.shared.chat
+        controller.settings.values = Preferences()
+        controller.settings.values.verticalTabs = true
+        // The runtime gives a workspace its own preferences, so the choice comes after.
+        TerminalRuntime.shared.workspace = workspace
+        workspace.verticalTabs = true
+        workspace.newLocalSpace()
+        for _ in 0..<3 { workspace.newTab() }
+        let titles = ["Fix the invoice rounding in every report", "server", "Review the parser", "notes"]
+        for (tab, title) in zip(try XCTUnwrap(workspace.current).tabs, titles) { workspace.updateTab(tab.id, customTitle: title) }
+        workspace.split(.columns)
+        func panes() throws -> [SpaceTabsList.SplitPane] {
+            let space = workspace.liveSpace(try XCTUnwrap(workspace.current))
+            return SpaceTabsList.panes(of: space, tabs: workspace.sidebarTabs(in: space))
+        }
+        func rows(_ pane: SpaceTabsList.SplitPane) throws -> (tabs: [SidebarTab], shown: UUID?, hidden: [SidebarTab]) {
+            SpaceTabsList.rows(of: pane, in: workspace.liveSpace(try XCTUnwrap(workspace.current)))
+        }
+        // The pane holding several tabs, and the one that has focus after it.
+        let index = try XCTUnwrap(try panes().firstIndex { $0.tabs.count > 1 })
+        let many = try panes()[index], other = try panes()[1 - index]
+        workspace.selectPane(at: index)
+        // The focused pane lists its tabs from the shown one round, so its row is first and ⌘] still steps down.
+        let ids = many.tabs.map(\.id), start = try XCTUnwrap(ids.firstIndex(of: XCTUnwrap(workspace.activeTab?.id)))
+        XCTAssertGreaterThan(start, 0, "The shown tab is not the pane's first")
+        let opened = Array(ids[start...] + ids[..<start])
+        XCTAssertEqual(try rows(panes()[index]).tabs.map(\.id), opened)
+        XCTAssertTrue(try rows(panes()[index]).hidden.isEmpty)
+        workspace.selectPane(at: 1 - index)
+        let folded = try rows(panes()[index])
+        XCTAssertEqual(folded.tabs.map(\.id), [try XCTUnwrap(folded.shown)])
+        XCTAssertEqual(folded.hidden.map(\.id), many.tabs.map(\.id).filter { $0 != folded.shown })
+
+        // A reply finished behind the "+": its mark shows on the row.
+        let unread = chat.session(for: try XCTUnwrap(folded.hidden.first).id)
+        unread.active = true; unread.hasNewMessages = true
+        defer { chat.close(folded.hidden[0].id) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 264, height: 360),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil); window.contentView = nil }
+        for theme in [SidebarTheme.light, .dark] {
+            SidebarThemeStore.shared.current = theme
+            window.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+            for (name, pane) in [("folded", 1 - index), ("open", index)] {
+                workspace.selectPane(at: pane)
+                window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
+                window.makeKeyAndOrderFront(nil)
+                func listed() -> [UUID] {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return PresentationTestSupport.views(of: ReorderTrackingView.self, in: window.contentView!).compactMap {
+                        if case .tab(let id) = $0.configuration.item { return id } else { return nil }
+                    }
+                }
+                let expected = name == "open" ? many.tabs.count + other.tabs.count : 2
+                try await Task.sleep(for: .milliseconds(400))
+                _ = try await PresentationTestSupport.capture(window, named: "column-panes-\(name)-\(theme.rawValue)", in: "sidebar-validation")
+                try await TestSupport.eventually(diagnostic: "\(name): \(listed().count) of \(expected); \(PresentationTestSupport.accessibilityIdentifiers(in: window))") { listed().count == expected }
+            }
+        }
+        // A click on a folded pane's row focuses it.
+        workspace.selectPane(at: 1 - index)
+        let row = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-tab-\(try XCTUnwrap(folded.shown))", in: window).first)
+        let listing = try XCTUnwrap(window.contentView)
+        func listed() -> [(id: UUID, y: CGFloat)] {
+            listing.layoutSubtreeIfNeeded()
+            return PresentationTestSupport.views(of: ReorderTrackingView.self, in: listing).compactMap { view -> (UUID, CGFloat)? in
+                if case .tab(let id) = view.configuration.item { return (id, -view.convert(view.bounds, to: nil).midY) } else { return nil }
+            }.sorted { $0.1 < $1.1 }
+        }
+        let shown = try XCTUnwrap(folded.shown), place = try XCTUnwrap(listed().first { $0.id == shown }).y
+        try PresentationTestSupport.click(window, at: NSPoint(x: row.midX, y: row.midY))
+        try await TestSupport.eventually { workspace.current?.focusedPane == many.id }
+        // Its row never moves while the pane opens under it.
+        for _ in 0..<20 {
+            XCTAssertEqual(try XCTUnwrap(listed().first { $0.id == shown }).y, place, accuracy: 0.5)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        func pane() -> [UUID] { listed().map(\.id).filter(ids.contains) }
+        try await TestSupport.eventually(diagnostic: "\(pane()) for \(opened)") { pane() == opened }
+        // Another tab chosen in the open pane: nothing is reordered; coming back to the pane starts from that one.
+        workspace.selectTab(opened[1])
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(pane(), opened)
+        workspace.selectPane(at: 1 - index)
+        try await TestSupport.eventually(diagnostic: "\(pane())") { pane() == [opened[1]] }
+        workspace.selectPane(at: index)
+        try await TestSupport.eventually(diagnostic: "\(pane())") { pane() == [opened[1], opened[2], opened[0]] }
     }
 
     /// A space's tabs list in its panes' reading order, each pane's in order; the listed tab that is active is the
@@ -389,5 +575,75 @@ final class VerticalTabsTests: RecordedCase {
                 && chipIDs().count == 2
         }
         _ = try await PresentationTestSupport.capture(window, named: "rail-tabs-split", in: "sidebar-validation")
+    }
+
+    /// The rail tells its tabs apart: the focused one is filled in the accent, well clear of its card, and a split's
+    /// focused pane's card is lifted off the other's, in light and dark, on a host's colour and on none.
+    func testTheRailsFocusedTabAndPaneStandOut() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let restore = TestSupport.preserveRuntime()
+        defer { restore() }
+        let controller = AppDelegate(), workspace = controller.workspace
+        controller.settings.values = Preferences()
+        controller.settings.values.verticalTabs = true
+        controller.settings.values.spaceOrder = .flat
+        workspace.verticalTabs = true
+        let host = HostID.authenticated("rail-fixture", uid: 501)
+        workspace.hosts.restore([HostRecord(id: host, name: "build", system: HostSystem(os: "Linux", distribution: "debian"),
+                                            destinations: ["build"], order: 1, colorName: HostColor.green.rawValue)])
+        for _ in 0..<2 {
+            workspace.newLocalSpace()
+            for _ in 0..<3 { workspace.newTab() }
+            workspace.split(.columns)
+        }
+        workspace.newLocalSpace(); workspace.newTab()
+        workspace.spaces[0].hostID = host
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 56, height: 460),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil); window.contentView = nil }
+        for theme in [SidebarTheme.light, .dark] {
+            SidebarThemeStore.shared.current = theme
+            window.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+            for (space, name) in zip(workspace.spaces, ["host-split", "local-split", "local"]) {
+                workspace.selectSpace(space.id)
+                window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings,
+                                                                          controller: controller, rail: true))
+                window.orderFront(nil)
+                let live = workspace.liveSpace(space)
+                let focused = try XCTUnwrap(workspace.selectedSidebarTab)
+                var chip = NSRect.zero
+                try await TestSupport.eventually(diagnostic: "no chip for \(name)") {
+                    // Settled: the same frame twice.
+                    let frame = PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(focused)", in: window).first ?? .zero
+                    defer { chip = frame }
+                    return !frame.isEmpty && frame == chip
+                }
+                try await Task.sleep(for: .milliseconds(250))
+                chip = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(focused)", in: window).first)
+                let snapshot = try await PresentationTestSupport.capture(window, named: "rail-cards-\(name)-\(theme.rawValue)", in: "sidebar-validation")
+                let bitmap = snapshot.bitmap, scale = CGFloat(bitmap.pixelsWide) / window.contentView!.bounds.width
+                func color(_ x: CGFloat, _ y: CGFloat) throws -> ThemeColor {
+                    let c = try XCTUnwrap(bitmap.colorAt(x: Int(x * scale), y: Int((window.contentView!.bounds.height - y) * scale))?.usingColorSpace(.sRGB))
+                    return ThemeColor(red: c.redComponent, green: c.greenComponent, blue: c.blueComponent)
+                }
+                // Inside the chip's corner, clear of its glyph; and in the card's margin beside it.
+                let middle = window.contentView!.bounds.midX, side = SpaceSidebar.railDisc(AppTypography(contentSize: 14))
+                let fill = try color(middle - side * 0.36, chip.midY), card = try color(middle - side * 0.36 - 5, chip.midY)
+                // The layout picker under the tabs, over New Tab, inside the rail.
+                let picker = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("layout-picker", in: window).first)
+                let plus = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-rail-new-tab", in: window).first)
+                XCTAssertLessThan(picker.maxY, chip.minY, name)
+                XCTAssertGreaterThanOrEqual(picker.minY, plus.maxY, name)
+                XCTAssertTrue(picker.minX >= 0 && picker.maxX <= window.contentView!.bounds.maxX, name)
+                XCTAssertGreaterThan(fill.contrast(with: card), 3, "\(name) \(theme): the focused tab on its card")
+                if name != "local" {
+                    let other = try XCTUnwrap(workspace.sidebarTabs(in: live).first { SpaceTabsList.selection($0, in: live) == .shown })
+                    let frame = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(other.id)", in: window).first)
+                    let flat = try color(middle - side * 0.36 - 5, frame.midY)
+                    XCTAssertGreaterThan(card.contrast(with: flat), 1.2, "\(name) \(theme): the lifted card and the flat one")
+                }
+            }
+        }
     }
 }

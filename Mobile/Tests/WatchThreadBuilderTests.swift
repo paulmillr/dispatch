@@ -170,7 +170,7 @@ final class WatchThreadBuilderTests: RecordedCase {
         XCTAssertNil(working.transcript.openTurn.flatMap { ChatStep.steps($0, directory: nil, reasoning: false).last })
         // Upstream 82d7d1c: the row's words are the session's (its step, else its activity word), counted from the turn's start.
         XCTAssertNil(working.currentStep, "no step yet: the activity word, when the agent gives one")
-        XCTAssertNotNil(working.submittedAt ?? working.openTurnStarted ?? working.workingSince)
+        XCTAssertNotNil(working.clockStart)
     }
 
     /// While an agent waits, its row says its approval's command (upstream testTheRowsStepAndQuestionComeFromTheSession's
@@ -199,10 +199,11 @@ final class WatchThreadBuilderTests: RecordedCase {
                                    summary: ChatConversationSummary(busy: true), urgency: PaneUrgency(waiting: false, working: true, unread: false),
                                    muted: false, unread: false)
         let status = try XCTUnwrap(MobileComposition.status(row, session: working))
-        XCTAssertEqual(status.text, working.currentStep ?? working.activity ?? "working", "the words: no time in them")
+        // The agent's activity word starts the line, so it is capitalized; it may arrive after the turn's start.
+        let word = working.activity.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        XCTAssertEqual(status.text, working.currentStep ?? word ?? "working", "the words: no time in them")
         XCTAssertFalse(status.text.contains(" · "))
-        XCTAssertEqual(status.since, working.submittedAt ?? working.openTurnStarted ?? working.workingSince,
-                       "counted from the turn's start, as the watch's workingSince")
+        XCTAssertEqual(status.since, working.clockStart, "counted from the request's start, as the watch's workingSince")
         let since = try XCTUnwrap(status.since)
         XCTAssertEqual(TabsStatusText.text(status, now: since.addingTimeInterval(48)), status.text + " · 48s")
         XCTAssertEqual(TabsStatusText.text(status, now: since.addingTimeInterval(49)), status.text + " · 49s", "ticks")

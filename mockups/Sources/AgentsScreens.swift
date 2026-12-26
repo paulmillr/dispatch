@@ -92,22 +92,20 @@ struct AgentsListScreen: View {
     var scrolled = false
     /// A1e: grouped by host (the Group menu's Host), each host a section, the host gone from its rows.
     var byHost = false
+    /// P4, P5: the root's two ways to switch sections; the section chips leave the filters to the Group menu.
+    var root: RootStyle? = nil
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
+                if root != .chips {
+                    Section {
                         AgentsChips(selected: filter)
-                        // In from the chip's edge to its text: the row's rounded corner masks a line at its bottom
-                        // leading edge (the app's 4 points lose the first letter).
-                        Text("Updated just now · vps offline")
-                            .font(.footnote).foregroundStyle(.secondary).padding(.leading, 14)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                    .listSectionSpacing(4)
                 }
-                .listSectionSpacing(4)
                 if byHost {
                     let all = MockAgents.needsYou + MockAgents.working + MockAgents.recent
                     ForEach(["mba2", "studio", "ai"], id: \.self) { host in
@@ -155,12 +153,15 @@ struct AgentsListScreen: View {
             }
             }
             .background(Color.canvas)
-            .navigationTitle("Agents")
-            .toolbarTitleDisplayMode(.large)
+            .modifier(SectionTitle(style: root ?? .tabs, selected: 1))
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Image(systemName: "rectangle.3.group")
-                        .foregroundStyle(byHost ? Color.dispatchPink : .primary)
+                if root != nil {
+                    SectionToolbar(selected: 1)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Image(systemName: "rectangle.3.group")
+                            .foregroundStyle(byHost ? Color.dispatchPink : .primary)
+                    }
                 }
             }
         }

@@ -27,9 +27,10 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   the one before (`TabSelection.replacement`). It holds for tabs, server windows, panes and spaces. A tmux
   server's own choice does not move the selection (`TabCloseSelectionTests`).
 - **Automatic tab names** (`TerminalTab.displayLabel`, `ContainerTab.displayLabel`, the phone's `MobileTab.label`) take
-  the first of: what Files shows while the tab shows it (`FilesTab.tabName`: the open file with its folder, the folder,
-  the open commit's subject, or "Commits" and the branch); the agent's conversation title; the program's title or the
-  multiplexer's name; the folder at a prompt. Antigravity's own terminal title shows as the conversation it names. A
+  the first of: what Files shows while the tab shows it (`FilesTab.tabName`: the file opened in the list's
+  place, with its folder; else the folder, also while a selected file previews beside the list; the open commit's
+  subject, or "Commits" and the branch); the agent's conversation title; the program's title or the multiplexer's name;
+  the folder at a prompt. Antigravity's own terminal title shows as the conversation it names. A
   launcher's name (`dispatch-helper launch claude`) shows as the agent, with Chat off too.
 - **Where a tab is.** The host by its name in its colour, then the folder's name (`build-box · app`). The folder is the
   tab's live one (`Workspace.liveTab`), never a space's launch folder, and none for a plain SSH tab, whose folder this
@@ -52,22 +53,36 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
 - **Vertical tabs** (Settings › General › Tabs & spaces, `Preferences.verticalTabs`) is presentation only: spaces,
   panes, tabs, layouts and every command work as with strips. No pane has a strip; each pane's mode switch floats at
   its top-right corner.
-  - The sidebar goes into the shown space (`SpaceTabsList`): a bar with the sidebar toggle and New Tab, the space's
-    name (its menu), host and folder, then a row per tab, under a heading per pane or window group while split. A
-    server window's panes are lines under its row.
-  - Back and a search list the spaces, with "+ space" under the list; in tree order a host's heading has a + under the
-    pointer. Which list shows (`sidebarListsSpaces`) is view state, never saved.
+  - The sidebar always lists every space. The shown space's tabs open under its row in one tray (`SpaceTabsList`,
+    `SpaceSidebar.spaceGroup`), a row each, its title on one line. A split has a row per pane or window group: the tab it
+    shows, led by the pane's place in the layout, with its ⌘ digit. Only the focused pane lists its other tabs,
+    under the one it showed as it took focus, whose row stays put (`PaneLead`); another says "+1", after the most urgent
+    mark among them. A server window's panes are lines under its row. The tray ends
+    with New Tab. With two tabs or more the space's row has the layout picker before its shortcut (Nautical: beside New
+    Tab). Showing
+    another space moves the tray. The rail's tray is the same list as chips.
+  - While its tray is open a space's row shows no activity: its tabs' rows carry it.
+  - A search lists the spaces alone. In tree order a host's heading has a + under the pointer.
   - An offline host's heading has one ✕, after its name, that removes the host and its cached spaces from the sidebar
     (`HostInformationButton`); the host's mark at the end only opens its widget.
+  - The widget's color row picks the host's color (`HostColorPicker`): Automatic, one of eight, or No color, which
+    draws the host in gray wherever its color shows. Logins on one machine share the choice.
   - Hover on headings comes from an AppKit tracking area (`PointerTracker`): the heading's AppKit controls hide it from
     SwiftUI's `onHover`.
+- **Keyboard and VoiceOver** (`SidebarKeyboard`). ⌥⌘S (Navigate › Focus Sidebar), ↓ in the space search or, under Full
+  Keyboard Access, Tab gives the list the keyboard. ↑ ↓ move a ring over the spaces and the open one's tabs and open
+  nothing, so passing a row never marks it read; → opens a space's tabs, ← goes to a tab's space. Return opens the row and
+  hands it the keyboard, Esc hands it back. VoiceOver hears each row passed, which space and tab are selected, and
+  the hosts as headings.
 - **Sidebar rail.** Dragged under halfway between its rail and its minimum, the sidebar snaps to a rail of discs, one
   per space (`SpaceSidebar.railBody`); dragged out past that point it returns to the column. The column's width is kept
   meanwhile (`WindowState.sidebarRail`). ⌘\ hides and shows either.
   - A disc keeps a column row's ways: click, drag, drop, the space menu. Its activity is a badge, at the same place
     whether the space is selected or not (`SpaceRailDisc`).
-  - With Vertical tabs the selected space's tabs are chips in a tray under its disc (`RailTabsTray`), which then carry
-    the badges.
+  - With Vertical tabs the selected space's tabs are chips under its disc (`RailTabsTray`), which then carry the badges.
+    Disc and chips stand on one ground in the host's colour, a card per pane, the focused pane's lifted. The accent
+    fills the focused tab alone; a tab another pane shows is outlined. Under a hairline the layout picker (two tabs or
+    more), then New Tab, end them; with the sidebar hidden the picker floats beside the top-right pane's mode switch.
   - Under the pointer a card names the space or tab (`SpaceHoverDetails.rail`), with a ✕ that closes it or detaches a
     server's session. A card's panel never becomes key, and stays while the pointer crosses the gap to it.
   - At the foot one disc stands for the hosts (`RailHostsButton`), with a dot while one is disconnected. Hovering or a
@@ -75,6 +90,16 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   - Beside the rail the content lays out as with the sidebar hidden, with the title row across both. In full screen the
     rail leads with the sidebar toggle, and full screen's edge-reveal button stays hidden, or a second toggle would
     draw over it.
+- **Mark as Read and Mute** are in a space's menus: its row's or disc's
+  (`SpaceReadItems`), as on the phone's Agents rows.
+  - *Mark as Read* shows while the space has something unread and clears that mark: results, programs' done and failed
+    reports, bells (`TerminalRuntime.markRead`). Approvals and questions stay.
+  - *Mute* leaves the space's row, disc or vessel only the marks of its host and of what waits for the user, beside a
+    struck bell. Its results have no banner, sound or place in ⌘J; an approval or question has all of them and the
+    Dock badge. Its tabs keep their own marks. Unmuting alerts for nothing that finished meanwhile.
+  - The space carries its mute (`Space.muted`) across reconnects and in the saved session. The sessions of a tmux server
+    on this Mac are not saved with the spaces and get new ids each launch, so theirs are kept by the server's keys
+    (`MutedSessions`).
 - **Hover.** Under the pointer a control shows a faint fill in its own shape (`HoverFill`), nothing while disabled. The
   cursor stays the arrow on every control: only links, text and resize handles change it. An action is a button, never
   link-coloured text.

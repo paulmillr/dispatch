@@ -79,7 +79,7 @@ struct HostTint: Hashable, Sendable {
         case .edge: self.dark ? HostColor.maxLift - (HostColor.maxLift - look.lift) * 0.75 : (look.lift - HostColor.maxLift) * 0.6
         case .none: 0.0
         }
-        return Self.oklch(tone.lightness + shift, HostColorStore.shared.enabled ? tone.chroma : 0, look.hue)
+        return Self.oklch(tone.lightness + shift, preset == .uncolored ? 0 : tone.chroma, look.hue)
     }
     @MainActor var color: Color {
         if offline { return dark ? Color(red: 90/255, green: 90/255, blue: 100/255) : Chrome.muted }
@@ -139,7 +139,11 @@ struct HostTint: Hashable, Sendable {
 /// so removing a case also retires it for hosts that never chose a color.
 enum HostColor: String, CaseIterable, Codable, Sendable {
     case red, orange, yellow, green, cyan, blue, purple, pink
-    var title: String { rawValue.capitalized }
+    /// Chosen for a host to draw it in neutral gray: still marked as remote, but not by hue. Only a choice, so it isn't
+    /// in `allCases` and no host gets it automatically.
+    case uncolored = "none"
+    static let allCases: [HostColor] = [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink]
+    var title: String { self == .uncolored ? "No color" : rawValue.capitalized }
     /// The OKLCH hue (0..<1 of a turn); HostTint.Tone sets the rest. Steps of about 45°, each nudged onto a clear
     /// color: exact steps can't land on both red (25°) and a yellow that isn't olive (95°).
     var hue: Double {
@@ -152,6 +156,7 @@ enum HostColor: String, CaseIterable, Codable, Sendable {
         case .blue: 250
         case .purple: 300
         case .pink: 345
+        case .uncolored: 0
         }
         return degrees / 360
     }
@@ -183,8 +188,6 @@ final class HostColorStore {
     var choices: [String: HostColor] = [:]
     /// Automatic colors HostRegistry assigned to remembered hosts, by HostTint.machine.
     var automatic: [String: HostColor] = [:]
-    /// Settings' Color-code remote hosts; off draws every host in neutral gray (Preferences.showHostColors).
-    var enabled = true
     /// Settings' colorblind mode: hosts take that vision's colors (`HostColor.look`).
     var vision = ColorVision.typical
     /// Saves the choices; the application sets it.

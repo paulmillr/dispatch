@@ -380,6 +380,20 @@
     /// The name of the multiplexer behind a backend id; nil before that backend opened.
     func multiplexer(of backend: UInt64) -> String? { kind(of: backend)?.name }
 
+    /// What names a space's session for as long as its server runs, whatever ids a launch gives it: the server's key and
+    /// the session's in it (tmux $1). Nil for a plain space, and while the server has told no key.
+    func sessionKey(_ space: Space) -> String? {
+      guard let backend = space.backend, let node = space.node, let route = routes[backend] else { return nil }
+      return trees[route]?.tree.sessions.first { UInt64($0.id) == node }.flatMap { sessionKey($0, backend: backend, route: route) }
+    }
+
+    private func sessionKey(_ session: Api.MuxSession, backend: UInt64, route: Route) -> String? {
+      // A route opened before the server's key was known names the backend by its id, which only this helper knows.
+      let server = UInt16(route.key) == nil ? route.key : backends.first { UInt64($0.id) == backend }?.target
+      guard let server, let target = session.target else { return nil }
+      return "\(route.mux) \(server) \(target)"
+    }
+
     func source(_ route: Route) -> String {
       backends.first { Self.route($0) == route && $0.name != route.key }?.name
         ?? multiplexers.first { UInt64($0.kind.rawValue) == route.mux }?.kind.name ?? "Terminal"
@@ -2717,7 +2731,12 @@
         tabs += (previous.first { $0.id == identifier }?.containers ?? [])
           .filter { (placeholders.contains($0.id) || $0.gone) && !kept.contains($0.id) }
         guard let first = tabs.first?.terminals.first else { continue }
-        var space = previous.first { $0.id == identifier } ?? Space(name: session.name, tab: first)
+        let known = previous.first { $0.id == identifier }
+        var space = known ?? Space(name: session.name, tab: first)
+        // Muted in an earlier launch, or before it was detached.
+        if known == nil, endpoint == .local, let key = sessionKey(session, backend: tree.backend, route: route) {
+          space.muted = workspace.mutedSessions.contains(key)
+        }
         space.id = identifier
         space.name = session.name
         space.backend = tree.backend

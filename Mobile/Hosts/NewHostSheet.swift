@@ -38,8 +38,6 @@ struct NewHostSheet: View {
     @State private var probe: HostSession?
     @State private var failure: String?
     @FocusState private var focused: Field?
-    /// The port field grows with the text: at a fixed 64 points the accessibility sizes cut even "22" to an ellipsis.
-    @ScaledMetric(relativeTo: .body) private var portWidth: CGFloat = 64
 
     private enum Field { case name, address, port, user, password }
 
@@ -86,7 +84,9 @@ struct NewHostSheet: View {
         }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var record = editing ?? HostRecord(id: id, name: "", address: "", user: "", auth: auth)
-        record.name = trimmedName.isEmpty ? String(trimmedAddress.split(separator: ".").first ?? Substring(trimmedAddress)) : trimmedName
+        record.name = !trimmedName.isEmpty ? trimmedName
+            : HostRecord.automaticName(address: trimmedAddress, port: port, user: trimmedUser,
+                                       among: sessions.store.hosts.filter { $0.id != record.id })
         record.address = trimmedAddress
         record.port = port
         record.user = trimmedUser
@@ -104,76 +104,59 @@ struct NewHostSheet: View {
                 Form {
                     Group {
                         Section {
-                            TextField("studio", text: $name)
-                                .focused($focused, equals: .name)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .submitLabel(.next)
-                                .onSubmit { focused = .address }
-                        } header: {
-                            MobileSectionHeader("Name")
-                        }
-                        Section {
-                            HStack(spacing: 12) {
+                            HostFormRow("Name") {
+                                TextField("studio", text: $name)
+                                    .focused($focused, equals: .name)
+                                    .submitLabel(.next)
+                                    .onSubmit { focused = .address }
+                            }
+                            HostFormRow("Address") {
                                 TextField("studio.tail3f.ts.net", text: $address)
                                     .focused($focused, equals: .address)
                                     .monospaced()
                                     .keyboardType(.URL)
                                     .textContentType(.URL)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                Divider()
+                            }
+                            HostFormRow("Port") {
                                 TextField("22", text: $port)
                                     .focused($focused, equals: .port)
                                     .monospaced()
                                     .keyboardType(.numberPad)
-                                    .frame(width: portWidth)
                             }
-                        } header: {
-                            MobileSectionHeader("Host")
-                        } footer: {
-                            Text("Hostname or Tailscale name · port")
+                            HostFormRow("Username") {
+                                TextField("alex", text: $user)
+                                    .focused($focused, equals: .user)
+                                    .monospaced()
+                                    .textContentType(.username)
+                            }
                         }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         Section {
-                            TextField("alex", text: $user)
-                                .focused($focused, equals: .user)
-                                .monospaced()
-                                .textContentType(.username)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        } header: {
-                            MobileSectionHeader("Username")
-                        }
-                        Section {
-                            Picker("Authentication", selection: $method) {
+                            Picker("Sign in with", selection: $method) {
                                 Text("Password").tag(Method.password)
                                 Text("Key file").tag(Method.key)
                             }
-                            .pickerStyle(.segmented)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets())
+                            .pickerStyle(.menu)
+                            .accessibilityIdentifier("host-sign-in")
                             if method == .password {
-                                SecureField(editing?.auth == .password ? "Unchanged" : "Password", text: $password)
-                                    .focused($focused, equals: .password)
-                                    .textContentType(.password)
+                                HostFormRow("Password") {
+                                    SecureField(editing?.auth == .password ? "Unchanged" : "Required", text: $password)
+                                        .focused($focused, equals: .password)
+                                        .textContentType(.password)
+                                }
                             } else {
                                 KeyList(selection: $keyID)
                                 Button("Import key…") { importingKey = true }
                                 Button("Create key…") { creatingKey = true }
                             }
-                        } header: {
-                            MobileSectionHeader("Authentication")
                         } footer: {
-                            if method == .key {
-                                Text("Private keys stay in the Keychain; Secure Enclave keys are available for P-256 and unlock with Face ID.")
-                            }
+                            if method == .key { Text("Private keys stay in the Keychain.") }
                         }
                         if method == .key, let keyID, let key = sessions.keys.key(keyID) {
                             PublicKeyActions(key: key)
                         }
                         Section {
-                            Button("Restricted · SSH only") { features.useRestricted() }
-                                .accessibilityHint("Clear all helper permissions. Commands still run as your SSH account.")
                             Toggle("Helper", isOn: $features.helper)
                                 .accessibilityHint(Self.helperHint)
                             if features.showsHelperRows {
@@ -181,6 +164,7 @@ struct NewHostSheet: View {
                                 Toggle("Files & git", isOn: $features.files)
                                 Toggle("UDP transport", isOn: $features.udp)
                                     .accessibilityHint("Off keeps all allowed features over SSH")
+                                NavigationLink("What the helper can do") { HelperDetailsView() }
                             }
                         } header: {
                             MobileSectionHeader("On the host")
@@ -200,11 +184,7 @@ struct NewHostSheet: View {
                                         }
                                     }
                                 }
-                            }
-                            Section {
-                                Button(role: .destructive) { confirmingRemoval = true } label: {
-                                    Text("Remove host").frame(maxWidth: .infinity)
-                                }
+                                Button("Remove host", role: .destructive) { confirmingRemoval = true }
                                 // Anchored to the button, so the dialog rises from it.
                                 .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
                                     Button("Remove host", role: .destructive) {
@@ -228,6 +208,9 @@ struct NewHostSheet: View {
                     .schemeRows()
                 }
                 .schemeForm()
+                // Close enough that the helper's words begin on New host's first screen.
+                .listSectionSpacing(16)
+                .contentMargins(.top, 4, for: .scrollContent)
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(editing == nil ? "New host" : "Edit host")
                 .navigationBarTitleDisplayMode(.inline)
@@ -280,10 +263,11 @@ struct NewHostSheet: View {
         }
     }
 
-    /// The words under the Helper switch: what the helper does on the host, or with the switch off what plain SSH does.
-    static func statement(helper: Bool) -> AttributedString {
-        helper ? helperStatement : AttributedString(plainStatement)
-    }
+    /// The words under the Helper switch: what the helper does on the host in short (`HelperDetailsView` has all of it),
+    /// or with the switch off what plain SSH does.
+    static func statement(helper: Bool) -> String { helper ? helperSummary : plainStatement }
+
+    static let helperSummary = "Installs a helper in ~/.dispatch that runs as your user. It reads your sessions, agents and files, opens terminals, adds hooks to your agents, and records CPU, memory and disk use for a day after you disconnect."
 
     /// With Helper off (docs/ios.md, Plain SSH): a shell over SSH, nothing installed.
     static var plainStatement: String {
@@ -293,10 +277,10 @@ struct NewHostSheet: View {
     /// VoiceOver's hint on the Helper switch (New host, host detail).
     static let helperHint = "Off: plain SSH, nothing is installed on the host"
 
-    /// What the helper does on the host, linking the details.
+    /// Everything the helper does on the host (`HelperGrant.statement`), linking the security document.
     static let helperStatement: AttributedString = {
         var text = AttributedString(HelperGrant.statement)
-        var link = AttributedString("What the helper can do")
+        var link = AttributedString("Security details")
         link.link = URL(string: "https://github.com/paulmillr/dispatch/blob/main/docs/security.md#ssh-integration")
         text.append(link)
         return text
@@ -369,6 +353,46 @@ struct NewHostSheet: View {
     }
 }
 
+/// What the helper can do, whole: every permission in words before the first connection, from New host and Edit host.
+struct HelperDetailsView: View {
+    var body: some View {
+        Form {
+            Section { Text(NewHostSheet.helperStatement).textSelection(.enabled) }.schemeRows()
+        }
+        .schemeForm()
+        .navigationTitle("What the helper can do")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A labelled field of New host and Edit host: the label leading at one width, over the field at accessibility sizes. The
+/// field speaks the label; its prompt is an example.
+private struct HostFormRow<Field: View>: View {
+    let label: String
+    let field: Field
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 92
+    @Namespace private var pair
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ label: String, @ViewBuilder field: () -> Field) {
+        self.label = label
+        self.field = field()
+    }
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            Text(label)
+                .frame(width: typeSize.isAccessibilitySize ? nil : width, alignment: .leading)
+                .accessibilityLabeledPair(role: .label, id: label, in: pair)
+            field
+                .accessibilityLabel(label)
+                .accessibilityLabeledPair(role: .content, id: label, in: pair)
+        }
+    }
+}
+
 /// New host's Helper, Chat and Files & git rows (M8a): the sheet's own copy of them. Chat and Files are
 /// kept apart from the record, which forces them off without the helper (`HostRecord.helper`): turning Helper off only
 /// hides them, and turning it on again shows them as they were (on, for a host saved without the helper: their default).
@@ -392,18 +416,11 @@ struct HostFeatureDraft: Equatable {
     /// The Chat and Files & git rows show with the helper only.
     var showsHelperRows: Bool { helper }
 
-    mutating func useRestricted() {
-        helper = false
-        chat = false
-        files = false
-        udp = false
-    }
-
     func apply(to record: inout HostRecord) {
         record.helper = helper
         record.chat = helper && chat
         record.files = helper && files
-        record.udp = udp
+        record.udp = helper && udp
     }
 }
 

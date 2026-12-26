@@ -135,6 +135,7 @@ final class WindowState {
     /// the window starts that much sooner beside it (TabBarPlacement.leading).
     var railWidth: CGFloat = 52
     var spaceSearchFocusRequest: UUID?
+    let sidebarKeyboard = SidebarKeyboard()
     /// The ⌘/ sheet outside chat: on the sidebar, or the content area when it is hidden.
     var shortcutsPresented = false
 

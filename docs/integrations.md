@@ -91,7 +91,8 @@ moved to another space keeps them.
     character is refused before anything is sent (`PrefixTable.sendable`, the helper's own rule).
   - A window index selects that server window whatever `base-index` and gaps make the tab's position.
   - Any other binding is refused with a beep and a note naming the key and its command, never replaced by a different
-    action. The badge over the terminal shows the key that armed the prefix, and the ⌘/ sheet lists the space's table.
+    action. The badge over the terminal shows the key that armed the prefix, and the ⌘/ sheet lists the space's table
+    without the refused keys.
   - Control-mode input never passes through tmux's key tables, so root-table (`bind -n`) and custom tables are not
     used.
 - **Pane directory:** a tmux tab's folder is the pane's `pane_current_path` as of the helper's latest read. The
@@ -290,9 +291,11 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
 - **Transcript:** a re-read of the same transcript file adds only records the chat lacks. History is replaced only
   when its file was replaced or shortened, or for another branch (Pi's tree). A replacement that shares records with
   the shown turns is merged, removing only what the page proves gone, so remaining rows, expanded groups and the
-  reading position stay. A conversation continued under a new id keeps its rows. Claude Code writes each interim
-  report of a background agent as a turn of its own, so a run of adjacent notices shows a repeated text once, with a
-  count (`ChatNoticeFold`).
+  reading position stay. A conversation continued under a new id keeps its rows.
+- **Background task reports (Claude Code):** each starts a turn of its own. A finished command or agent and a monitor's
+  event show as that turn's step, with the outcome (`HelperChat.Record.taskReport`): in the Mac's step group, and on the
+  iPhone in the working row and message details, not in the thread. An agent's interim "is waiting on its own background
+  work" stays a notice, and a run of adjacent notices shows a repeated text once, with a count (`ChatNoticeFold`).
 - **Hidden terminal:** a chat tab that shows its transcript has a hidden terminal like any other
   ([architecture](architecture.md#what-crosses-the-link)): its screens come at a falling rate, and the current one at
   once when Terminal shows.
@@ -361,16 +364,15 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   - agy has no subagent hooks: those its transcript launched with `invoke_subagent` count until a system message says
     they went idle or were canceled. The panel agy draws under its prompt wins while it lists them, since a cancel in
     `/agents` reaches the transcript only with the next turn. A conversation resumed in a new process runs none.
-- **Background shells (Claude Code):** the count beside the subagents' opens one row per shell: what Claude said it
-  does (else its command), its command, and how long it has run. They read from the transcript only (the Bash result
-  names the task; its notification or `TaskStop` ends it) and do not keep the working line or its clock: a server can
-  run for hours while Claude waits for input. A conversation resumed in a new Claude process drops the shells of the
-  old one. The iPhone shows them as a line over its composer.
+- **Background shells (Claude Code):** the count beside the subagents' opens one row per shell: what Claude said it does
+  (else its command), its command, and how long it has run. They read from the transcript only (the Bash result names
+  the task; its notification or `TaskStop` ends it). While only they run the chat says "working" and messages go at
+  once: Claude's own status is then `shell`, which the helper reads as idle. A conversation resumed in a new Claude
+  process drops the shells of the old one. The iPhone shows their count on its working row.
 - **Agent limits (Claude Code, Codex, Antigravity):** the activity popover (a click on "thinking"; on the phone, the
   unfolded working row) shows the plan's usage windows, only those the agent reports, read with `chat.limits`.
   Consent, how often and what each read touches: [security](security.md#agent-chat). Antigravity reports a 5-hour and
-  a weekly window for each group of models: the popover lists each under its group's name, and the phone shows the
-  group nearest its limit.
+  a weekly window for each group of models; both apps show Gemini's alone (`ChatLimitWindow.shows`).
 - **Side conversations:** `/btw` is a read-only fork and `/side` a full-permission fork, for local/remote Codex and
   local Claude. Chat treats them as its own only where the helper lists the command. Their replies stay out of the
   parent transcript, and closing the sheet ends the child process; once an answer is in or coming, Escape must be

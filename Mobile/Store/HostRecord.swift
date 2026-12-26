@@ -88,6 +88,16 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
         address == other.address && port == other.port && user == other.user && auth == other.auth
     }
 
+    /// The name of a host saved without one: its address's first label. A second login there says its user
+    /// (`admin@studio`), as on the Mac, where `others` already has a host of that name at the address.
+    static func automaticName(address: String, port: Int, user: String, among others: [HostRecord]) -> String {
+        let bare = String(address.split(separator: ".").first ?? Substring(address))
+        let taken = others.contains {
+            $0.name == bare && $0.address.lowercased() == address.lowercased() && $0.port == port && $0.user != user
+        }
+        return taken ? user + "@" + bare : bare
+    }
+
     /// The operating system line: the helper's label, else what the system names itself.
     static func osLabel(_ identity: Api.SshIdentity) -> String {
         if let label = identity.osLabel, !label.isEmpty { return label }

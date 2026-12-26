@@ -236,8 +236,9 @@ extension ChatThreadUpdatesTests {
     }
 
     /// Antigravity's background tasks reach the phone as any agent's shells (docs/integrations.md, Antigravity,
-    /// Background tasks): agy gives no description, so the task's command is its title, over the composer until the
-    /// helper says it ended; then the sheet closes. A task is no work of the agent's.
+    /// Background tasks): agy gives no description, so the task's command is its title, on the working row until the
+    /// helper says it ended; then the sheet closes. Meanwhile the row says "working", since the task started, with no
+    /// turn to stop, queue behind or steer into.
     func testAntigravityTasksShowAsShellsByTheirCommand() throws {
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
@@ -246,12 +247,15 @@ extension ChatThreadUpdatesTests {
         XCTAssertEqual(chat.shells.map(\.title), ["sleep 8; echo fixture-slow-tool-ran"])
         XCTAssertEqual(chat.shells.map(\.detail), [nil], "The command is the title, not repeated under it")
         XCTAssertEqual(chat.shells.first?.started, Date(timeIntervalSince1970: 1_796_347_128))
-        XCTAssertEqual(ChatShellsLine.label(chat.shells), "sleep 8; echo fixture-slow-tool-ran")
-        XCTAssertFalse(chat.working)
+        XCTAssertEqual(ChatShellsBadge.title(chat.shells), "1 shell running: sleep 8; echo fixture-slow-tool-ran")
+        XCTAssertEqual(chat.indicator.label, "working")
+        XCTAssertEqual(chat.workingSince, chat.shells.first?.started)
+        XCTAssertFalse(chat.turnRunning || chat.agentWorks)
         chat.showingShells = true
         chat.receive(state: HelperChat.State(busy: false, activity: "idle", compacting: false))
         XCTAssertTrue(chat.shells.isEmpty)
-        XCTAssertFalse(chat.showingShells)
+        XCTAssertFalse(chat.showingShells || chat.working)
+        XCTAssertNil(chat.workingSince)
     }
 
     /// The same state again, then a subagent's tokens growing (`chat.state` about once a second while one runs): nothing
@@ -306,6 +310,48 @@ extension ChatThreadUpdatesTests {
         chat.receive(state: state(busy: false, agents: 0))
         XCTAssertFalse(chat.indicator.visible)
         XCTAssertFalse(chat.working)
+    }
+
+    /// One clock from the user's message through its turn, the shell it left running and the turn that shell's report
+    /// woke, as on the Mac (`ChatRequestClock`); the next message starts it again.
+    func testOneClockRunsFromTheMessageThroughShellsAndTheirReports() throws {
+        let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
+                                     drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+        let asked: Int64 = 1_796_347_000_000
+        func state(busy: Bool, shell: Bool) -> HelperChat.State {
+            HelperChat.State(busy: busy, activity: busy ? "working" : "idle", compacting: false,
+                             shells: shell ? [HelperChat.Shell(id: "b1", command: "make test", started_ms: UInt64(asked) + 60_000)] : nil)
+        }
+        func receive(_ id: String, _ kind: String, turn: String, text: String = "", after: Int64) throws {
+            let record = ChatFixture.record(id, kind, turn: turn, text: text, time: asked + after)
+            chat.receive(live: [try JSONDecoder().decode(HelperChat.Record.self, from: JSONSerialization.data(withJSONObject: record))])
+        }
+        let start = Date(timeIntervalSince1970: Double(asked) / 1_000)
+        try receive("t1:started", "turn_started", turn: "t1", after: 0)
+        try receive("u1", "user", turn: "t1", text: "Run the tests", after: 0)
+        chat.receive(state: state(busy: true, shell: false))
+        XCTAssertEqual(chat.clockStart, start)
+        chat.receive(state: state(busy: true, shell: true))
+        try receive("t1:ended", "turn_ended", turn: "t1", after: 90_000)
+        chat.receive(state: state(busy: false, shell: true))
+        XCTAssertEqual(chat.indicator.label, "working")
+        XCTAssertEqual(chat.clockStart, start, "The shell goes on with the request's clock")
+        chat.receive(state: state(busy: true, shell: false))
+        XCTAssertEqual(chat.clockStart, start, "Busy again, its records still on their way")
+        try receive("t2:started", "turn_started", turn: "t2", after: 600_000)
+        try receive("n1", "notice", turn: "t2", text: "Background command \"make test\" completed (exit code 0)", after: 600_000)
+        XCTAssertEqual(chat.indicator.label, "thinking")
+        XCTAssertEqual(chat.clockStart, start, "The report's turn goes on with it too")
+        XCTAssertEqual(WatchThreadBuilder.page(chat, row: nil).workingSince, start, "The watch counts the same")
+        try receive("t2:ended", "turn_ended", turn: "t2", after: 700_000)
+        chat.receive(state: state(busy: false, shell: false))
+        XCTAssertNil(WatchThreadBuilder.page(chat, row: nil).workingSince)
+        // Typed elsewhere: until its records arrive, the finished request is not what runs.
+        chat.receive(state: state(busy: true, shell: false))
+        XCTAssertEqual(chat.clockStart, chat.workingSince)
+        try receive("t3:started", "turn_started", turn: "t3", after: 5_000_000)
+        try receive("u3", "user", turn: "t3", text: "Next", after: 5_000_000)
+        XCTAssertEqual(chat.clockStart, start.addingTimeInterval(5_000))
     }
 
     /// `currentStep` is read again only when the open turn, its tool items or its last message change, never for

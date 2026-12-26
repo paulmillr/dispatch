@@ -70,13 +70,15 @@ struct SidebarEntry: Equatable {
     let surfaceIDs: [UUID]
     /// A space's tabs.
     var tabCount: Int? = nil
+    var muted = false
 
-    init(id: UUID, name: String, surfaceIDs: [UUID], tabCount: Int? = nil) {
-        self.id = id; self.name = name; self.surfaceIDs = surfaceIDs; self.tabCount = tabCount
+    init(id: UUID, name: String, surfaceIDs: [UUID], tabCount: Int? = nil, muted: Bool = false) {
+        self.id = id; self.name = name; self.surfaceIDs = surfaceIDs; self.tabCount = tabCount; self.muted = muted
     }
 
     init(space: Space) {
-        self.init(id: space.id, name: space.name, surfaceIDs: space.tabs.flatMap(\.surfaceIDs), tabCount: space.tabs.count)
+        self.init(id: space.id, name: space.name, surfaceIDs: space.tabs.flatMap(\.surfaceIDs), tabCount: space.tabs.count,
+                  muted: space.muted)
     }
 }
 
@@ -129,9 +131,18 @@ struct SidebarSpaceTile: View {
     let connecting: Bool
     var metrics = SidebarMetrics.icons(contentSize: 14)
     var selection: Namespace.ID?
+    /// Vertical tabs: its tabs are open under it. They carry the activity, and the tray they share the selection's fill.
+    var open = false
+    /// Leaves room before the shortcut for the layout picker, which the row lays over it (`SpaceSidebar.rowContent`): the
+    /// row's own click and drag would take the picker's.
+    var layoutSlot = false
     @State private var hovered = false
     @Environment(\.pointerOver) private var pointerOver
 
+    /// Where the name starts: under it, vertical tabs' rows put their kind's glyph.
+    static func nameInset(_ metrics: SidebarMetrics) -> CGFloat {
+        metrics.hostInHeader ? 10 + metrics.markColumn + 8 : 5 + metrics.discSize + 9
+    }
     private var selectedFill: Color { host.tint.map { $0.foreground.opacity(0.16) } ?? Chrome.palette.selection }
     private func glyph(_ host: HostRecord) -> some View {
         HostGlyph(host: host, size: metrics.hostIconSize)
@@ -158,19 +169,39 @@ struct SidebarSpaceTile: View {
     private var iconsRow: some View {
         HStack(spacing: metrics.hostInHeader ? 8 : 9) {
             if metrics.hostInHeader {
-                AgentActivityGlyph(tabIDs: entry.surfaceIDs, connecting: connecting, size: metrics.activitySize, showsQuiet: false)
-                    .fixedSize().frame(width: metrics.markColumn)
+                // A stack keeps the empty column's width, so the name stays where it was as the tabs open.
+                ZStack { if !open { activity } }.frame(width: metrics.markColumn)
             } else {
                 disc
             }
-            Text(entry.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 5) {
+                Text(entry.name).fontWeight(open ? .semibold : nil).lineLimit(1)
+                if entry.muted { MutedMark(size: metrics.detailSize - 1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let mixedHost { mixedGlyph(mixedHost) }
-            if !metrics.hostInHeader {
-                AgentActivityGlyph(tabIDs: entry.surfaceIDs, connecting: connecting, size: metrics.activitySize, showsQuiet: false)
-                    .fixedSize()
+            if !metrics.hostInHeader, !open {
+                activity
+            }
+            if layoutSlot {
+                Color.clear.frame(width: Self.layoutSide, height: Self.layoutSide)
+                    .anchorPreference(key: LayoutSlot.self, value: .bounds) { $0 }
             }
             shortcutLabel.fixedSize()
         }
+    }
+
+    static let layoutSide: CGFloat = 24
+    /// Where the row's layout picker goes.
+    struct LayoutSlot: PreferenceKey {
+        static let defaultValue: Anchor<CGRect>? = nil
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+    }
+
+    private var activity: some View {
+        AgentActivityGlyph(tabIDs: entry.surfaceIDs, connecting: connecting, size: metrics.activitySize, showsQuiet: false,
+                           muted: entry.muted)
+            .fixedSize()
     }
 
     /// The disc: the host's icon, plain on the selected row's fill.
@@ -189,7 +220,9 @@ struct SidebarSpaceTile: View {
         .frame(height: metrics.rowHeight)
         .background {
             let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius)
-            if selected {
+            if open {
+                EmptyView()
+            } else if selected {
                 if let selection {
                     shape.fill(selectedFill).matchedGeometryEffect(id: "space-selection", in: selection)
                 } else {

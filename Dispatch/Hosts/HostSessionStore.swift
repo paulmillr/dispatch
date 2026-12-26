@@ -81,6 +81,7 @@ struct HostSessionStore {
                 let destination = connection.shell.destination
                 if !record.destinations.contains(destination) { record.destinations.append(destination) }
                 record.account = connection.scope?.account ?? HostRegistry.account(destination: destination, home: "")
+                record.reachedByDefault = record.reachedByDefault == true || !connection.shell.namesUser
                 logins[login] = record
             }
             let retired = affected.filter { machine in
@@ -194,6 +195,7 @@ struct HostSessionStore {
             clean.id = space.id; clean.hostID = space.hostID
             clean.arrangement = space.arrangement
             clean.splitRatios = space.splitRatios
+            clean.muted = space.muted
             spaces.append(clean)
         }
         var history: [UUID: String] = [:], historyBytes = 0

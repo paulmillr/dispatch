@@ -97,7 +97,9 @@ final class TerminalRuntime {
 
     private func filesName(_ tab: TerminalTab) -> String? {
         guard let session = files.existing(tab.focusedSurfaceID), session.visible else { return nil }
-        let file = session.preview.flatMap { preview -> String? in
+        // A file selected in the list only previews beside it: the tab is still at the folder. One opened in the list's
+        // place (`drilled`) is where the tab is.
+        let file = !session.drilled ? nil : session.preview.flatMap { preview -> String? in
             if case .folder = preview.kind { return nil }
             return preview.path
         }
@@ -160,7 +162,6 @@ final class TerminalRuntime {
         KeyGroupsStore.shared.current = preferences.keyGroups
         LiquidGlassStore.shared.enabled = preferences.liquidGlass
         HostColorStore.shared.choices = preferences.hostColors
-        HostColorStore.shared.enabled = preferences.showHostColors
         MotionStore.shared.animations = preferences.animations
         HostColorStore.shared.vision = preferences.colorVision
         DictationStore.shared.enabled = preferences.dictationEnabled
@@ -224,7 +225,6 @@ final class TerminalRuntime {
         KeyGroupsStore.shared.current = preferences.keyGroups
         LiquidGlassStore.shared.enabled = preferences.liquidGlass
         HostColorStore.shared.choices = preferences.hostColors
-        HostColorStore.shared.enabled = preferences.showHostColors
         MotionStore.shared.animations = preferences.animations
         DictationStore.shared.enabled = preferences.dictationEnabled
         DictationStore.shared.key = preferences.dictationKey
@@ -445,7 +445,9 @@ final class TerminalRuntime {
         let id = tab.id
         // The open space search keeps the keyboard: a request queued before it opened (a tab mounting, a pane
         // focusing after a detach) would take it back and close the still empty search.
-        guard (views[id]?.window as? MainWindow)?.state?.spaceSearchFocusRequest == nil else { return }
+        // So does the sidebar's list while it is moved through.
+        let state = (views[id]?.window as? MainWindow)?.state
+        guard state?.spaceSearchFocusRequest == nil, state?.sidebarKeyboard.holdsKeyboard != true else { return }
         // Files covers the terminal and takes the keyboard itself, on a focus request (its list, once mounted).
         if files.isShowing(id) {
             files.existing(id)?.focusRequest = System.uuid()

@@ -367,7 +367,7 @@ final class FilesFoundationTests: RecordedCase {
         XCTAssertEqual(FilesOfflineAccessory.ago(since, now: since.addingTimeInterval(3 * 3600)), "3h ago")
     }
 
-    func testEveryHostGrantAndRestrictedProfile() throws {
+    func testEveryHostGrantAndHelperOff() throws {
         for mask in 0..<16 {
             var host = HostRecord(name: "studio", address: "studio.local", user: "alex", auth: .password)
             var draft = HostFeatureDraft()
@@ -387,7 +387,7 @@ final class FilesFoundationTests: RecordedCase {
                 if capability == "udp" { expected = expected && draft.udp }
                 XCTAssertEqual(grant.contains(capability), expected, "\(mask) · \(capability)")
             }
-            draft.useRestricted()
+            draft.helper = false
             draft.apply(to: &host)
             XCTAssertFalse(host.helper || host.chat || host.udp || host.files)
             XCTAssertTrue(HelperGrant.selected(host).isEmpty)

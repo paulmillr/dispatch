@@ -54,7 +54,7 @@ enum MobileSplit {
     /// What the tab would keep in laptop posture (taller than wide, the fold across): a phone's width, between the
     /// iPhone 17's 402 points and the Air's 420, so its terminal and chat lay out as on the phone.
     static let laptopTab: CGFloat = 405
-    /// The sidebar's narrowest: the narrow sidebar's tab bar (glyphs only) and rows still fit.
+    /// The sidebar's narrowest: the narrow sidebar's bar, section chips and rows still fit.
     static let narrowestSidebar: CGFloat = 250
     /// The sidebar in book posture: the iPad's (`padSidebar`), so the tab gets the rest of the window across the fold.
     static let bookSidebar: CGFloat = 320
@@ -101,9 +101,9 @@ enum MobileSplit {
         columns(width: size.width, height: size.height, device: device).sidebar
     }
 
-    /// A sidebar narrower than a phone (laptop posture): its tab bar shows glyphs only, which labelled crowded each
-    /// other under 283 points, and Agents' rows put their host first. Never on an iPad: its sidebar is 280 at the
-    /// least, where the labels fit, and the narrow rows cost a full-screen mini (296) every tab's name.
+    /// A sidebar narrower than a phone (laptop posture): the bar's controls are bare glyphs beside a smaller
+    /// title, and Agents' rows put their host first. Never on an iPad: its sidebar is 280 at the
+    /// least, where they fit, and the narrow rows cost a full-screen mini (296) every tab's name.
     static func narrow(sidebar width: CGFloat, device: Device = .phone) -> Bool { device == .phone && width < 300 }
 
     /// The window's size before the first layout measures it, so a launch on the unfolded screen does not draw the

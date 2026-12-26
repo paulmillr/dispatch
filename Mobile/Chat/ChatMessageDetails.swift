@@ -440,7 +440,8 @@ struct ChatStepOutput: View {
         .navigationBarTitleDisplayMode(.inline)
         .environment(\.openURL, MobileChatMarkdown.openURL)
         .task {
-            guard step.kind != .think else { return }
+            // A background task's report (`Record.taskReport`) is all there: the helper has no tool by its id.
+            guard step.kind != .think, step.item.source?.kind != "notice" else { return }
             do { record = try await session.fullOutput(of: step.item) } catch { self.error = error.localizedDescription }
         }
     }

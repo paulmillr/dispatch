@@ -239,14 +239,11 @@ enum TabsShellCopy {
     static let closeConfirm = "Close Shells"
 }
 
-/// A tab's menu (long press on a row, the tab's header): Rename… (a space's rows: its Edit in that place, which renames
-/// there), Move to the host's other spaces under it, then Detach (hidden on this connection, still running; not from the
+/// A tab's menu (long press on a row, the tab's header): Rename… (`TabsDialogs`), Move to the host's other spaces under it, then Detach (hidden on this connection, still running; not from the
 /// tab's own header) and Close Tab (which asks while work runs); a shell tab's is Close Tab alone.
 struct TabsTabMenu: View {
     let actions: TabsActions
     let tab: TabRef
-    /// The space's Edit, in Rename…'s place (a space's rows).
-    var edit: (() -> Void)? = nil
     /// Detach; the tab's header leaves it to the rows.
     var detach = true
 
@@ -261,11 +258,7 @@ struct TabsTabMenu: View {
     static func isShell(_ tab: TabRef) -> Bool { ShellSessions.isKey(tab.key) }
 
     @ViewBuilder private var multiplexerItems: some View {
-        if let edit {
-            Button("Edit", systemImage: "pencil", action: edit)
-        } else {
-            Button("Rename…", systemImage: "pencil") { actions.rename(.tab(tab)) }
-        }
+        Button("Rename…", systemImage: "pencil") { actions.rename(.tab(tab)) }
         SpaceMoveMenu(targets: actions.moveTargets(tab)) { actions.move(tab, to: $0) }
         // How it ends, set apart where Detach is offered; the header's Close Tab follows Move to directly.
         if detach {

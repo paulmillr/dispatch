@@ -40,6 +40,8 @@ struct SpacesRootScreen: View {
     var newInBar = false
     /// The title on the bar's row beside Edit (the iPad sidebar's; the Duo's beside its chips).
     var titleInBar: Bool? = nil
+    /// P4, P5: the root's two ways to switch sections, without the filter row.
+    var root: RootStyle? = nil
     private var inBar: Bool { titleInBar ?? compactFilters }
     var body: some View {
         NavigationStack {
@@ -47,7 +49,7 @@ struct SpacesRootScreen: View {
                 VStack(spacing: 22) {
                     if compactFilters {
                         if barFilter == 0 { FilterDiscs(selected: filter) }
-                    } else { FilterRow(selected: filter) }
+                    } else if root == nil { FilterRow(selected: filter) }
                     hostSection("mba2", glyph: "apple.logo", tint: hostTint, mux: "tmux",
                                 spaces: [("app", "dark-mode", "1", true), ("e2e", nil, "", false)], detached: 2)
                     hostSection("studio", glyph: "apple.logo", tint: .primary, mux: "tmux",
@@ -82,11 +84,11 @@ struct SpacesRootScreen: View {
                     .padding(.horizontal, 16).padding(.bottom, 8)
                 }
             }
-            .navigationTitle(inBar ? "" : "Spaces")
+            .modifier(SpacesTitle(root: root, inBar: inBar))
             // The iPad sidebar (320 points) puts the title on the bar's row at the leading edge, as Apple's iPad
             // sidebars do, with Edit at the trailing end of the same row; the phone keeps the large title.
-            .navigationBarTitleDisplayMode(inBar ? .inline : .large)
             .toolbar {
+                if root != nil { SectionToolbar(selected: 0) }
                 if inBar {
                     ToolbarItem(placement: .topBarLeading) {
                         HStack(spacing: 10) {
@@ -119,14 +121,16 @@ struct SpacesRootScreen: View {
                     }
                     .sharedBackgroundVisibility(.hidden)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if compactFilters, barFilter != 0 {
-                        Image(systemName: "pencil").font(.body.weight(.semibold)).frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: Circle())
-                    } else {
-                        Text("Edit").fixedSize().padding(.horizontal, 18).frame(height: 44).glassEffect(.regular.interactive(), in: Capsule())
+                if root == nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if compactFilters, barFilter != 0 {
+                            Image(systemName: "pencil").font(.body.weight(.semibold)).frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: Circle())
+                        } else {
+                            Text("Edit").fixedSize().padding(.horizontal, 18).frame(height: 44).glassEffect(.regular.interactive(), in: Capsule())
+                        }
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
         }
     }
@@ -188,6 +192,19 @@ struct SpacesRootScreen: View {
                 }
             }
             .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 22))
+        }
+    }
+}
+
+/// Spaces' title: the exploration's (`SectionTitle`), else its own, on the bar's row in an iPad's sidebar.
+private struct SpacesTitle: ViewModifier {
+    let root: RootStyle?
+    let inBar: Bool
+    func body(content: Content) -> some View {
+        if let root {
+            content.modifier(SectionTitle(style: root, selected: 0))
+        } else {
+            content.navigationTitle(inBar ? "" : "Spaces").navigationBarTitleDisplayMode(inBar ? .inline : .large)
         }
     }
 }

@@ -141,7 +141,7 @@ final class MobileLiveTests: XCTestCase {
         shot("M2a-this-mac")
 
         // M7a through New chat's "New space…" (Agents), then its first tab opens in Terminal.
-        app.tabBars.buttons["Agents"].tap()
+        app.buttons["Agents"].tap()
         app.buttons["New chat"].tap()
         wait(app.staticTexts["New chat"], 5, "M9a")
         app.buttons["Space"].tap()
@@ -158,7 +158,7 @@ final class MobileLiveTests: XCTestCase {
         // opens from Spaces.
         wait(app.staticTexts["New chat"], 20, "back in New chat with the space made")
         app.buttons["Close"].tap()
-        app.tabBars.buttons["Spaces"].tap()
+        app.buttons["Spaces"].tap()
         let made = app.buttons.matching(NSPredicate(format: "label CONTAINS 'e2e'")).firstMatch
         wait(made, 20, "the new space in Spaces")
         made.tap()
@@ -182,7 +182,7 @@ final class MobileLiveTests: XCTestCase {
         // M9a: Claude in a new tab of the space, a message, an approval, an answer. Back past the space's screen to the
         // tab bar.
         while back(app).exists { back(app).tap() }
-        app.tabBars.buttons["Agents"].tap()
+        app.buttons["Agents"].tap()
         app.buttons["New chat"].tap()
         wait(app.staticTexts["New chat"], 5, "M9a")
         let agent = app.buttons["claude"]
@@ -293,7 +293,7 @@ final class MobileLiveTests: XCTestCase {
     private func linuxHost(_ app: XCUIApplication, _ linux: Linux) throws {
         // Back to Spaces' root, then edit mode's Add host.
         while back(app).exists { back(app).tap() }
-        app.tabBars.buttons["Spaces"].tap()
+        app.buttons["Spaces"].tap()
         app.buttons["Edit"].tap()
         app.buttons["Add host"].tap()
         wait(app.navigationBars["New host"], 5, "M8a")

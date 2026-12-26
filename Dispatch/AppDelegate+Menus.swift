@@ -150,6 +150,7 @@ extension AppDelegate {
         add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
         let navigate = menu("Navigate")
         add(navigate, "Search Spaces", #selector(focusSpaceSearch), "p", target: self)
+        add(navigate, "Focus Sidebar", #selector(focusSidebar), "s", [.command, .option], target: self)
         navigate.addItem(.separator())
         add(navigate, "Next Attention", #selector(nextAttention), "j", target: self)
         add(navigate, "Previous Attention", #selector(previousAttention), "J", [.command, .shift], target: self)

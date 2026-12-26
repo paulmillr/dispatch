@@ -138,8 +138,7 @@ private struct PadRailSpace: View {
                     }
                 }
             }
-            SpaceMenuItems(navigator: navigator, space: row.space,
-                           edit: ("Rename", { navigator.actions.rename(.space(row.space.ref)) }))
+            SpaceMenuItems(navigator: navigator, space: row.space)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.space.name)

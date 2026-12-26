@@ -24,6 +24,9 @@ enum CustomThemes {
         return config.appendingPathComponent("ghostty/themes", isDirectory: true)
     }
 
+    /// Every scheme name in use, the user's and the bundled ones.
+    static func takenNames() -> Set<String> { BundledThemes.names.union(list().map(\.name)) }
+
     /// Dispatch's themes, then Ghostty's whose names Dispatch's don't take, each sorted by name.
     static func list() -> [Entry] {
         let own = entries(in: directory, ghostty: false)

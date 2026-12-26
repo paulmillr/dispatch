@@ -1,57 +1,76 @@
 import SwiftUI
 
-/// Vertical tabs' sidebar inside a space (Preferences.verticalTabs, mockups/Mac U1–U10): the space's heading, then its
-/// tabs, a row each ("+ tab" is the bar's, SpaceTabsBar). A split lists its tabs under a heading per
-/// pane, and a tmux space whose windows are split side by side its windows under a heading per group; a
-/// window's panes are a line each. A row's close button shows under the pointer. Rows are presentation only: they
-/// select, reorder and close what the strips did.
+/// Vertical tabs in the sidebar's column (Preferences.verticalTabs): the shown space's tabs under its row, a row each,
+/// in the tray the two share (`SpaceSidebar.spaceGroup`), as `RailTabsTray` does on the rail; every other space keeps
+/// its row. A split has a row per pane, the tab it shows, led by the layout with that pane filled; the focused pane opens to
+/// its other tabs, the rest count theirs ("+1", `PaneMark`). So does a tmux space whose windows are split side by side,
+/// a row per group; a window's panes are a line each. New Tab ends it; the layout picker is the space's row's. A row's
+/// close button shows under the pointer. Rows are presentation only: they select, reorder and close what the strips did.
 struct SpaceTabsList: View {
     let space: Space
     let workspace: Workspace
     let settings: SettingsStore
     let controller: AppDelegate
     let metrics: SidebarMetrics
-    /// Other spaces waiting for approval or on a blocked program: Back's badge.
-    let waiting: Int
-    @Environment(\.appTypography) private var typography
-    private var glass: Bool { LiquidGlassStore.shared.active }
-    private var listInset: CGFloat { glass ? SpaceSidebar.glassInset + SpaceSidebar.glassRowInset : 10 }
+    /// How far a tab's row starts past its own inset, so its kind's glyph stands under the space's name.
+    var indent: CGFloat = 0
+    /// The picker beside New Tab: Nautical's, whose rows have no room for it.
+    var layoutPicker = false
+    @MotionReduced private var reduceMotion
+    @State private var lead = PaneLead()
+
+    /// The tray's margin around the tabs' rows.
+    static let margin: CGFloat = 3
 
     var body: some View {
         let space = workspace.liveSpace(space)
         let tabs = workspace.sidebarTabs(in: space)
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(spacing: 2) {
-                    SpaceTabsHeading(space: space, workspace: workspace, controller: controller, metrics: metrics,
-                                     waiting: waiting,
-                                     pickerCenter: metrics.shortcutInset + SidebarGlassCircle<EmptyView>.side(typography) / 2)
-                    if space.usesPaneShortcuts {
-                        let panes = Self.panes(of: space, tabs: tabs)
-                        ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
-                            paneHeading(pane, cells: panes.map(\.cell), index: index).padding(.top, index == 0 ? 0 : 6)
-                            ForEach(pane.tabs) { row($0, in: space) }
+        let panes = space.usesPaneShortcuts ? Self.panes(of: space, tabs: tabs) : []
+        // The keyboard steps through the rows as they stand.
+        let _ = controller.windowState.sidebarKeyboard.tabs = (space.id, panes.isEmpty ? tabs.map(\.id) : panes.flatMap { pane in
+            Self.rows(of: pane, in: space, lead: pane.focused ? lead.tab(of: pane, in: space) : nil).tabs.map(\.id)
+        })
+        VStack(spacing: 2) {
+            if space.usesPaneShortcuts {
+                ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
+                    let rows = Self.rows(of: pane, in: space, lead: pane.focused ? lead.tab(of: pane, in: space) : nil)
+                    VStack(spacing: 0) {
+                        ForEach(rows.tabs) { tab in
+                            row(tab, in: space, pane: tab.id != rows.shown ? nil : PaneMark(
+                                cells: panes.map(\.cell), index: index, focused: pane.focused,
+                                key: settings.values.keyGroups.shortcut(\.tabs, String(index + 1)) ?? "", hidden: rows.hidden))
+                            // The panes below make room, then the opened tabs show; folding, they go at once: no text
+                            // crosses another's.
+                            .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.1).delay(reduceMotion ? 0 : 0.08)),
+                                                    removal: .identity))
                         }
-                    } else {
-                        ForEach(tabs) { row($0, in: space) }
+                    }
+                    // The open pane's tabs read as one group.
+                    .background {
+                        if rows.tabs.count > 1 { RoundedRectangle(cornerRadius: metrics.cornerRadius).fill(Chrome.palette.hover) }
                     }
                 }
-                .padding(.horizontal, listInset)
-                .padding(.bottom, 8)
+            } else {
+                ForEach(tabs) { row($0, in: space) }
             }
-            .onChange(of: workspace.selectedSidebarTab) { _, id in
-                if let id { DispatchQueue.main.async { withAnimation { scroll.scrollTo(id) } } }
+            HStack(spacing: 4) {
+                SidebarNewTabButton(workspace: workspace, metrics: metrics, indent: indent)
+                if layoutPicker, space.layoutTabCount > 1 {
+                    LayoutPicker(space: space, workspace: workspace, plainSide: 24).padding(.trailing, 2)
+                }
             }
-            .onAppear { if let id = workspace.selectedSidebarTab { scroll.scrollTo(id) } }
         }
+        .padding([.horizontal, .bottom], Self.margin)
+        .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.spaceSwitchDuration), value: space.focusedPane)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-space-tabs")
     }
 
-    @ViewBuilder private func row(_ tab: SidebarTab, in space: Space) -> some View {
+    @ViewBuilder private func row(_ tab: SidebarTab, in space: Space, pane: PaneMark? = nil) -> some View {
         let selection = selection(tab, in: space)
         let shortcut = shortcut(tab, in: space)
         SpaceTabRow(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
-                    metrics: metrics, selection: selection, shortcut: shortcut)
+                    metrics: metrics, selection: selection, shortcut: shortcut, pane: pane, indent: indent)
             .id(tab.id)
     }
 
@@ -105,32 +124,47 @@ struct SpaceTabsList: View {
         }
     }
 
-    /// A pane's heading in a split, one step out from its tabs: the layout with this pane filled in the activity
-    /// column (tabs only's pane glyph), its place ("Left", "Top right") where their glyphs start, and its ⌘ digit, in
-    /// the accent while focused. A click focuses the pane.
-    private func paneHeading(_ pane: SplitPane, cells: [CGRect], index: Int) -> some View {
-        let key = settings.values.keyGroups.shortcut(\.tabs, String(index + 1)) ?? ""
-        return Button { workspace.selectPane(at: index) } label: {
-            HStack(spacing: 7) {
-                SidebarPaneGlyph(cells: cells, cell: index, lit: pane.focused, size: metrics.detailSize + 1).frame(width: 14)
-                Text(Self.place(cells[index], among: cells, index: index)).interfaceFont(size: metrics.detailSize, weight: .semibold)
-                    .foregroundStyle(Chrome.palette.secondary).lineLimit(1)
-                Spacer(minLength: 4)
-                if !key.isEmpty {
-                    Text(key).font(.system(size: metrics.shortcutSize).monospacedDigit()).tracking(metrics.shortcutSize * 0.06)
-                        .foregroundStyle(pane.focused ? Chrome.accent : Chrome.palette.secondary.opacity(metrics.shortcutOpacity))
-                }
+    /// A pane's rows: every tab of the focused pane, from `lead` on and round to the one before it (as ⌘[ and ⌘] step);
+    /// of another pane the one it shows, the rest counted on it.
+    static func rows(of pane: SplitPane, in space: Space, lead: UUID? = nil) -> (tabs: [SidebarTab], shown: UUID?, hidden: [SidebarTab]) {
+        guard let shown = shown(in: pane, of: space) else { return ([], nil, []) }
+        guard pane.focused else { return ([shown], shown.id, pane.tabs.filter { $0.id != shown.id }) }
+        let start = pane.tabs.firstIndex { $0.id == lead ?? shown.id } ?? 0
+        return (Array(pane.tabs[start...] + pane.tabs[..<start]), shown.id, [])
+    }
+
+    private static func shown(in pane: SplitPane, of space: Space) -> SidebarTab? {
+        pane.tabs.first { selection($0, in: space) != .none } ?? pane.tabs.first
+    }
+
+    /// The tab the focused pane's rows start from: the one it showed as it took focus, whose row so stays where it was as
+    /// the others open under it. Choosing among them moves nothing; focus leaving and coming back starts anew. Read and
+    /// set in the list's body, unobserved, so the first frame of a switch has the order already.
+    @MainActor final class PaneLead {
+        private var pane: UUID?
+        private var tab: UUID?
+
+        func tab(of focused: SplitPane, in space: Space) -> UUID? {
+            if pane != focused.id || !focused.tabs.contains(where: { $0.id == tab }) {
+                pane = focused.id
+                tab = SpaceTabsList.shown(in: focused, of: space)?.id
             }
-            .padding(.leading, 6).padding(.trailing, metrics.shortcutInset)
-            .frame(height: typography.expanded(25)).contentShape(Rectangle())
+            return tab
         }
-        .buttonStyle(.plain)
-        .help("Focus this pane" + (key.isEmpty ? "" : " · \(key)"))
-        .accessibilityIdentifier("sidebar-pane-\(index + 1)")
+    }
+
+    /// What the row of a pane's shown tab says of the pane: where it sits, its ⌘ digit, the tabs it holds unlisted.
+    struct PaneMark {
+        let cells: [CGRect]
+        let index: Int
+        let focused: Bool
+        let key: String
+        let hidden: [SidebarTab]
+        var place: String { SpaceTabsList.place(cells[index], among: cells, index: index) }
     }
 
     /// A pane's place among its split's `cells` (`place`), or "Pane 3" by its digit when another cell shares the name,
-    /// as the two inner columns of four do: every heading then numbers, so none reads as a place and another as a count.
+    /// as the two inner columns of four do: every pane then numbers, so none reads as a place and another as a count.
     static func place(_ frame: CGRect, among cells: [CGRect], index: Int) -> String {
         let names = cells.map(place)
         return Set(names).count == names.count ? place(frame) : "Pane \(index + 1)"
@@ -149,160 +183,47 @@ struct SpaceTabsList: View {
     }
 }
 
-/// The bar inside a space, after the sidebar toggle: New Tab (⌘T) at the end, ending where the rows' shortcuts do
-/// (`trailing`). Back and the layout picker lead and end the space's heading under it (SpaceTabsHeading), the picker
-/// under New Tab; the space menu is the heading's name's.
-struct SpaceTabsBar: View {
-    let space: Space
+/// The tray's last line: New Tab (⌘T) in the shown space, its plus and words where the tabs' glyphs and titles are.
+private struct SidebarNewTabButton: View {
     let workspace: Workspace
-    let controller: AppDelegate
-    /// Past the header row's own trailing inset, so New Tab ends in line with the rows' shortcuts.
-    var trailing: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Spacer(minLength: 8)
-            Button { workspace.newTab() } label: {
-                SidebarGlassCircle { Image(systemName: "plus").font(SidebarGlassCircle<EmptyView>.glyph) }
-            }
-            .buttonStyle(.plain)
-            .help("New Tab · ⌘T")
-            .accessibilityLabel("New tab")
-            .accessibilityIdentifier("sidebar-new-tab")
-        }
-        .padding(.leading, 4)
-        .padding(.trailing, max(0, trailing))
-    }
-}
-
-/// A control of vertical tabs' sidebar: a glass circle as tall as the strip's track; flat, the header buttons' square.
-struct SidebarGlassCircle<Label: View>: View {
-    @Environment(\.appTypography) private var typography
-    @ViewBuilder let label: Label
-
-    @MainActor static func side(_ typography: AppTypography) -> CGFloat {
-        LiquidGlassStore.shared.active ? StripTab.glassTrackHeight(typography) : 24
-    }
-    /// One glyph weight for every circle (Back, New Tab), so none reads larger than another.
-    static var glyph: Font { .system(size: 13, weight: .medium) }
-
-    var body: some View {
-        let side = Self.side(typography)
-        if LiquidGlassStore.shared.active {
-            label.foregroundStyle(Chrome.palette.secondary).frame(width: side, height: side)
-                .liquidGlass(in: Circle(), interactive: true).glassHover(Circle()).contentShape(Circle())
-        } else {
-            label.foregroundStyle(Chrome.palette.secondary).frame(width: side, height: side)
-                .background(Chrome.palette.sidebarAction, in: RoundedRectangle(cornerRadius: 4))
-                .glassHover(RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle())
-        }
-    }
-}
-
-/// The space menu, in the heading's name: renaming, then detaching and terminating a server's session (a native space
-/// closes). Other spaces are Back's.
-struct SpaceMenuItems: View {
-    let space: Space
-    let workspace: Workspace
-    let controller: AppDelegate
-
-    var body: some View {
-        Button("Rename Space…") {
-            controller.rename(title: "Rename space", value: workspace.liveName(space)) { workspace.renameSpace(space.id, to: $0) }
-        }
-        Divider()
-        if space.structured {
-            Button("Detach") { controller.closeSpace(space.id) }.help(MoveTargetsSection.detachHelp)
-            Button("Terminate…") { controller.terminateSpace(space.id) }
-        } else {
-            Button("Close Space") { controller.closeSpace(space.id) }
-        }
-    }
-}
-
-/// The space at the head of its tabs: Back to the spaces (a glass circle, as iOS 26's, with the count of other spaces
-/// that need you) centered in the space before the name; the name, larger than a tab's, where their titles start,
-/// which opens the space menu (SpaceMenuItems); dimmed under it the host (remote) and the folder; and at the end, with two tabs or more, the
-/// layout picker, centered under the bar's New Tab (the host's widget is the footer's). A rule sets it apart from the tabs.
-struct SpaceTabsHeading: View {
-    let space: Space
-    let workspace: Workspace
-    let controller: AppDelegate
     let metrics: SidebarMetrics
-    let waiting: Int
-    /// How far from the heading's trailing edge the layout picker centers (under the bar's New Tab).
-    let pickerCenter: CGFloat
-    @Environment(\.appTypography) private var typography
+    let indent: CGFloat
+    @State private var hovered = false
 
     var body: some View {
-        let host = workspace.hosts.record(space.hostID)
-        // The name starts where the tab titles do: a row's leading inset, its activity column and kind glyph.
-        // The bar's circles' size, which the layout picker sits under.
-        let side = SidebarGlassCircle<EmptyView>.side(typography)
-        let titleColumn = SpaceTabRow.titleInset
-        let gap: CGFloat = 5
-        HStack(spacing: gap) {
-            // Back, centered in the free space before the name.
-            Button { workspace.sidebarListsSpaces = true } label: {
-                SidebarGlassCircle { Image(systemName: "chevron.left").font(SidebarGlassCircle<EmptyView>.glyph) }
-                    .overlay(alignment: .topTrailing) {
-                        if waiting > 0 {
-                            Text("\(waiting)").font(.system(size: 9.5, weight: .bold)).foregroundStyle(Chrome.window)
-                                .frame(minWidth: 14, minHeight: 14).background(Chrome.palette.green, in: Capsule())
-                                .offset(x: 4, y: -3)
-                        }
-                    }
+        Button { workspace.newTab() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "plus").font(.system(size: metrics.nameSize - 2, weight: .medium)).frame(width: 18)
+                Text("New tab").interfaceFont(size: metrics.nameSize).lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .help(waiting > 0 ? "Back to spaces · \(waiting) need\(waiting == 1 ? "s" : "") you" : "Back to spaces")
-            .accessibilityLabel("Back to spaces")
-            .accessibilityValue(waiting > 0 ? "\(waiting) waiting" : "")
-            .accessibilityIdentifier("sidebar-back")
-            .frame(width: max(SidebarGlassCircle<EmptyView>.side(typography), titleColumn - gap))
-            VStack(alignment: .leading, spacing: 1) {
-                Menu { SpaceMenuItems(space: space, workspace: workspace, controller: controller) } label: {
-                    HStack(spacing: 5) {
-                        Text(workspace.liveName(space)).interfaceFont(size: metrics.nameSize + 3.5, weight: .semibold)
-                            .foregroundStyle(Chrome.ink).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Chrome.palette.detail)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Spaces · rename, detach, terminate")
-                .accessibilityIdentifier("sidebar-space-name-menu")
-                headingPlace(host)
-            }
-            Spacer(minLength: 0)
-            // The layout picker, with two tabs or more (as a strip shows it), centered under the bar's New Tab.
-            if space.layoutTabCount > 1 {
-                LayoutPicker(space: space, workspace: workspace).buttonStyle(.plain)
-                    .frame(minWidth: side)
-                    .padding(.trailing, pickerCenter - side / 2)
-            }
+            .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.detailText)
+            .padding(.leading, SpaceTabRow.titleInset - 18 - 7 + indent)
+            .frame(height: metrics.rowHeight)
+            .background(hovered ? Chrome.palette.hover : .clear, in: RoundedRectangle(cornerRadius: metrics.cornerRadius))
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 4)
-        .overlay(alignment: .bottom) { Rectangle().fill(Chrome.border).frame(height: 1).offset(y: 6) }
-        .padding(.bottom, 12)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sidebar-space-heading")
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("New Tab · ⌘T")
+        .accessibilityLabel("New tab")
+        .accessibilityIdentifier("sidebar-new-tab")
     }
+}
 
-    /// Where the space is, as the phone says it (mockups/Mac U11 B): the host by its name in its colour (a remote one),
-    /// then the folder's name; the full path in the help and for VoiceOver.
-    @ViewBuilder private func headingPlace(_ host: HostRecord) -> some View {
-        let folder = SpaceTabPlace.spaceDirectory(space, in: workspace)
-        let named = folder.flatMap { SpaceHoverDetails.folderName($0.path, home: $0.home) }
-        // A space named for its folder would say its name twice: a remote one's line says its host alone, a local one's
-        // goes; the path stays in the help.
-        let shown = SpaceHoverDetails.distinct(named, from: workspace.liveName(space))
-        if space.hostID != .local || shown != nil {
-        SpaceTabPlaceText(host: space.hostID == .local ? nil : host, folder: shown, size: metrics.detailSize)
-            .help(folder?.path ?? "")
-            .accessibilityLabel([space.hostID == .local ? nil : host.name, folder?.path]
-                .compactMap { $0 }.joined(separator: ", "))
-            .accessibilityIdentifier("sidebar-space-place")
+/// What a space's menus say about its marks and alerts, as the phone's Agents rows do: Mark as Read while something is
+/// unread, then Mute or Unmute.
+struct SpaceReadItems: View {
+    let space: Space
+    let workspace: Workspace
+
+    var body: some View {
+        let surfaces = space.tabs.flatMap(\.surfaceIDs)
+        if TerminalRuntime.shared.unread(surfaces) {
+            Button("Mark as Read") { TerminalRuntime.shared.markRead(surfaces) }
         }
+        Button(space.muted ? "Unmute" : "Mute") { workspace.setMuted(!space.muted, space: space.id) }
+            .help(space.muted ? "Show this space's activity again" : "No marks or alerts for results; approvals and questions still show")
     }
 }
 
@@ -320,6 +241,10 @@ struct SpaceTabRow: View {
     let metrics: SidebarMetrics
     let selection: Selection
     let shortcut: String
+    /// Its pane's, on the row of the tab a split's pane shows: it leads with the pane in place of the tab's kind.
+    var pane: SpaceTabsList.PaneMark?
+    /// How far its content starts past the row's inset (`SpaceTabsList.indent`); its fill spans the tray.
+    var indent: CGFloat = 0
     @State private var hovered = false
 
     /// Where a row's title starts: its inset, the activity column and the kind's glyph, with their gaps.
@@ -345,55 +270,67 @@ struct SpaceTabRow: View {
                     }
                 }
                 .frame(width: 14, height: line)
-                SpaceTabLabel.kind(tab, in: workspace).font(.system(size: metrics.nameSize - 1))
-                    .foregroundStyle(Chrome.muted).frame(width: 18, height: line)
+                Group {
+                    if let pane {
+                        SidebarPaneGlyph(cells: pane.cells, cell: pane.index, lit: pane.focused, size: metrics.detailSize + 2)
+                            .accessibilityElement().accessibilityLabel(pane.place + " pane")
+                    } else {
+                        SpaceTabLabel.kind(tab, in: workspace).font(.system(size: metrics.nameSize - 1)).foregroundStyle(Chrome.muted)
+                    }
+                }
+                .frame(width: 18, height: line)
                 // Semibold while selected, at its regular width (`AppFont.semiboldTracking`), as a strip tab's: the title
                 // neither shifts nor wraps differently as the selection moves.
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(Font(AppFont.native(size: metrics.nameSize, semibold: selected)))
                         .tracking(selected ? AppFont.semiboldTracking(name, size: metrics.nameSize) : 0)
-                        .lineLimit(2).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
-                    // Only a tab that is not where its space is says where it is (mockups/Mac U11 B).
-                    if let place = SpaceTabPlace.elsewhere(tab, in: space, workspace: workspace, title: name) {
+                        .lineLimit(1).truncationMode(.tail)
+                    // Only a tab that is not where its space is says where it is (mockups/Mac U11 B); a split's rows
+                    // keep to one line, their cards saying it.
+                    if !space.usesPaneShortcuts, let place = SpaceTabPlace.elsewhere(tab, in: space, workspace: workspace, title: name) {
                         SpaceTabPlaceText(host: place.host, folder: place.folder, size: metrics.detailSize)
                             .help(place.path ?? "")
                             .accessibilityIdentifier("sidebar-tab-place-\(tab.id)")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !shortcut.isEmpty {
-                    Text(shortcut).font(.system(size: metrics.shortcutSize).monospacedDigit()).tracking(metrics.shortcutSize * 0.06)
-                        .foregroundStyle(Chrome.palette.secondary.opacity(metrics.shortcutOpacity)).frame(height: line)
+                if let hidden = pane?.hidden, !hidden.isEmpty { more(hidden).frame(height: line) }
+                let key = pane?.key ?? shortcut
+                if !key.isEmpty {
+                    Text(key).font(.system(size: metrics.shortcutSize).monospacedDigit()).tracking(metrics.shortcutSize * 0.06)
+                        .foregroundStyle(pane?.focused == true ? Chrome.accent : Chrome.palette.secondary.opacity(metrics.shortcutOpacity))
+                        .fixedSize().frame(height: line)
                 }
             }
             // The row's padding is inside the reorder view, so its hover and drop marks span the row; it leaves the close
             // button's corner to the button.
-            .padding(.leading, 6).padding(.trailing, metrics.shortcutInset)
+            .padding(.leading, 6 + indent).padding(.trailing, metrics.shortcutInset - SpaceTabsList.margin)
             .padding(.vertical, max(0, (metrics.rowHeight - line) / 2))
             .frame(minHeight: metrics.rowHeight)
             .contentShape(Rectangle())
             .overlay {
                 LocalReorder(item: tab.window ? .window(tab.id) : .tab(tab.id), edge: .vertical,
-                             leadingButtonWidth: hovered ? 6 + 14 + 3 : 0,
+                             leadingButtonWidth: hovered ? 6 + indent + 14 + 3 : 0,
                              spaceHover: SpaceTabLabel.hover(tab, name: name, host: host, in: workspace, space: space),
                              hoverFontSize: metrics.nameSize, dragLabel: name, hovering: { hovered = $0 }, select: { select() },
                              accepts: accepts, drop: drop)
             }
-            if tab.members.count > 1 {
+            if tab.members.count > 1, pane?.focused != false {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(tab.members) { member in paneLine(member) }
                 }
-                .padding(.leading, Self.titleInset).padding(.trailing, metrics.shortcutInset)
+                .padding(.leading, Self.titleInset + indent).padding(.trailing, metrics.shortcutInset - SpaceTabsList.margin)
                 .padding(.bottom, max(0, (metrics.rowHeight - line) / 2))
             }
         }
         .foregroundStyle(selected ? Chrome.ink : Chrome.palette.secondary)
         .background {
             let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius)
-            shape.fill(selection == .focused ? Chrome.palette.selection
-                       : selection == .shown || hovered ? Chrome.palette.hover : .clear)
+            shape.fill(selection == .focused ? Chrome.ink.opacity(0.1) : hovered ? Chrome.palette.hover : .clear)
         }
-        .modifier(AttentionMotion(pending: SpaceSidebar.needsAttention(tab.surfaceIDs), cornerRadius: metrics.cornerRadius))
+        .sidebarCursor(controller.windowState.sidebarKeyboard.cursor == tab.id, cornerRadius: metrics.cornerRadius)
+        .modifier(AttentionMotion(pending: SpaceSidebar.needsAttention(tab.surfaceIDs + (pane?.hidden ?? []).flatMap(\.surfaceIDs)),
+                                  cornerRadius: metrics.cornerRadius))
         .onHover { hovered = $0 }
         .contextMenu { SpaceTabMenu(tab: tab, space: space, workspace: workspace, controller: controller, name: name) }
         // A window's pane lines stay controls of their own.
@@ -402,6 +339,19 @@ struct SpaceTabRow: View {
         // The close button shows only under the pointer: VoiceOver and Full Keyboard Access close from here.
         .accessibilityAction(named: "Close") { close() }
         .accessibilityIdentifier("sidebar-tab-\(tab.id)")
+    }
+
+    /// A pane's unlisted tabs: their count, after the most urgent mark among them, so none finishes or waits unseen.
+    private func more(_ hidden: [SidebarTab]) -> some View {
+        let surfaces = hidden.flatMap(\.surfaceIDs), activity = AgentActivity(tabIDs: surfaces)
+        return HStack(spacing: 3) {
+            if activity.reconnecting || activity.offline || activity.blocked || activity.finished || activity.working {
+                AgentActivityGlyph(tabIDs: surfaces, connecting: false, size: metrics.activitySize - 1, showsQuiet: false).fixedSize()
+            }
+            Text("+\(hidden.count)").font(.system(size: metrics.shortcutSize).monospacedDigit()).foregroundStyle(Chrome.palette.detailText)
+                .accessibilityLabel("\(hidden.count) more tab\(hidden.count == 1 ? "" : "s")")
+        }
+        .fixedSize()
     }
 
     private var connecting: Bool { tab.surfaceIDs.contains { workspace.hostMoveMotion.connecting.contains($0) } }
@@ -527,7 +477,7 @@ struct SpaceTabMenu: View {
         let terminal: TerminalTab? = tab.window
             ? space.containers.first { $0.id == tab.id }?.focusedTerminal.map { workspace.liveTab($0.id) ?? $0 }
             : workspace.liveTab(tab.id)
-        return terminal.map { SpaceHoverDetails.make(tab: $0, host: host, runtime: .shared, title: tab.window ? name : nil) }
+        return terminal.map { SpaceHoverDetails.make(tab: $0, host: host, runtime: .shared, title: name) }
     }
 }
 

@@ -74,7 +74,7 @@ struct NewChatSpaceMaker {
     var form: @MainActor (_ created: @escaping (SpaceRef) -> Void) -> AnyView
 }
 
-/// M9a: New chat, from the New button on Agents (`MobileSheet.newChat`). Space is a pull-down of existing spaces with
+/// M9a: New chat, from the "+" on Agents (`MobileSheet.newChat`). Space is a pull-down of existing spaces with
 /// "New space…" at the end (the form over this sheet) and, as holding New space does in Spaces, a "New space on" menu
 /// of hosts that makes one at once with the form's defaults (a pull-down's items cannot be held, so
 /// the quick menu is a submenu here). Either way the new space becomes the chat's, its field showing the making in
