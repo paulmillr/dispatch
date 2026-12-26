@@ -8,6 +8,22 @@ import UIKit
 enum CodeSyntax {
     enum Role: String, CaseIterable, Sendable {
         case plain, keyword, call, string, type, number, comment
+        /// A diff file's lines (`fileTokens`).
+        case added, removed
+
+        init(_ role: SyntaxScanner.Role) {
+            self = switch role {
+            case .plain: .plain
+            case .keyword: .keyword
+            case .call, .hunk: .call
+            case .string: .string
+            case .type: .type
+            case .number: .number
+            case .comment: .comment
+            case .added: .added
+            case .removed: .removed
+            }
+        }
 
         var uiColor: UIColor {
             switch self {
@@ -18,6 +34,8 @@ enum CodeSyntax {
             case .type: CodePalette.type
             case .number: CodePalette.number
             case .comment: CodePalette.comment
+            case .added: CodePalette.added
+            case .removed: CodePalette.removed
             }
         }
         var color: Color { Self.colors[self]! }
@@ -49,9 +67,25 @@ enum CodeSyntax {
     /// The tokens of `code`, in order and never overlapping; text between them is `.plain`.
     static func tokens(_ code: String, language hint: String) -> [Token] {
         SyntaxScanner.tokens(code, language: hint, profile: .mobile).map { token in
-            // The mobile profile emits only code roles; diff and Markdown keep their dedicated renderers.
-            Token(range: token.range, role: Role(rawValue: token.role.rawValue)!)
+            Token(range: token.range, role: Role(token.role))
         }
+    }
+
+    /// The language of a file by its name. The mobile profile leaves Markdown and diffs plain, as chat has renderers of
+    /// its own for them; in a file they are the text, and are read as the Mac reads them.
+    static func fileLanguage(_ name: String) -> String {
+        let language = language(name)
+        return language == "text" ? SyntaxScanner.language(name, profile: .desktop) : language
+    }
+
+    /// A file's tokens, in its preview and its editor alike (`language`: `fileLanguage`).
+    static func fileTokens(_ code: String, language: String) -> [Token] {
+        SyntaxScanner.tokens(code, language: language, profile: fileProfile(language))
+            .map { Token(range: $0.range, role: Role($0.role)) }
+    }
+
+    static func fileProfile(_ language: String) -> SyntaxScanner.Profile {
+        language == "markdown" || language == "diff" ? .desktop : .mobile
     }
 
     /// `code` as attributed text in the palette (no font).
@@ -65,8 +99,8 @@ enum CodeSyntax {
     }
 
     /// `code` cut into lines, each as attributed text in the palette (SwiftUI colours): one pass over the whole text, so
-    /// a string or comment that spans lines keeps its colour on every line.
-    static func lines(_ code: String, language: String, colors: Colors = .standard) -> [AttributedString] {
+    /// a string or comment that spans lines keeps its colour on every line. `file`: a file's (`fileTokens`).
+    static func lines(_ code: String, language: String, colors: Colors = .standard, file: Bool = false) -> [AttributedString] {
         let code = TextRendering.visible(code)
         let utf16 = code.utf16
         var lines: [AttributedString] = []
@@ -87,7 +121,7 @@ enum CodeSyntax {
             position = offset
             index = end
         }
-        for token in tokens(code, language: language) {
+        for token in file ? fileTokens(code, language: language) : tokens(code, language: language) {
             let lower = token.range.location, upper = NSMaxRange(token.range)
             guard lower >= position, upper > lower, upper <= utf16.count else { continue }
             let start = utf16.index(index, offsetBy: lower - position)

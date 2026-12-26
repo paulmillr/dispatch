@@ -137,7 +137,7 @@ final class FilePreview {
         if case .markdown = content {
             await show(.markdown(text, truncated: false), text: text, language: "markdown")
         } else {
-            let language = CodeSyntax.language(name)
+            let language = CodeSyntax.fileLanguage(name)
             await show(.text(text, language: language, truncated: false), text: text, language: language)
         }
     }
@@ -147,7 +147,7 @@ final class FilePreview {
         case .image: return .image
         case .binary: return .binary
         case .markdown: return .markdown
-        case .text: return .text(language: CodeSyntax.language(name))
+        case .text: return .text(language: CodeSyntax.fileLanguage(name))
         }
     }
 
@@ -325,7 +325,7 @@ final class FilePreview {
     /// text plain), tabs drawn as four spaces, and the longest line's length.
     nonisolated static func layout(_ text: String, language: String) -> ([AttributedString], Int) {
         let shown = text.replacingOccurrences(of: "\t", with: "    ")
-        var lines = CodeSyntax.lines(shown, language: language)
+        var lines = CodeSyntax.lines(shown, language: language, file: true)
         // A final newline ends the last line; it starts no empty one.
         if lines.count > 1, shown.hasSuffix("\n") { lines.removeLast() }
         return (lines, lines.reduce(0) { max($0, $1.characters.count) })

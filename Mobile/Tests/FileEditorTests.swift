@@ -109,6 +109,40 @@ final class FileEditorTests: RecordedCase {
         XCTAssertEqual(kept, "theirs\r\n")
     }
 
+    /// An empty last line has its number whole: the text is set before the view has its size, and grows as its lines wrap
+    /// into it.
+    func testTheEmptyLastLineHasItsRoom() async throws {
+        let scene = await TestSupport.windowScene()
+        let window = UIWindow(windowScene: try XCTUnwrap(scene))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.isHidden = false
+        defer { AppReplay.retire { window.isHidden = true } }
+        for lines in [2, 12] {
+            let view = FileEditTextView(), host = UIView()
+            host.addSubview(view)
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            window.addSubview(host)
+            view.style(size: 12, numbers: true)
+            view.show(String(repeating: "a line long enough to wrap onto a second row of the phone\n", count: lines), language: "text")
+            host.frame = window.bounds
+            try await TestSupport.eventually { view.contentSize.height > CGFloat(lines) * 2 * FileCodeView.Metrics(size: 12).row }
+            view.layoutIfNeeded()
+            let row = FileCodeView.Metrics(size: 12).row
+            XCTAssertEqual(view.lastLine.text, "\(lines + 1)")
+            XCTAssertEqual(view.lastLine.frame.minY, view.textContainerInset.top + CGFloat(lines) * 2 * row, accuracy: 0.5, "after every wrapped row")
+            XCTAssertEqual(view.lastLine.frame.height, row, accuracy: 0.5, "all of its row")
+            // Typed in, the line is text like the others, and its number is drawn with it.
+            view.selectedRange = NSRange(location: view.textStorage.length, length: 0)
+            type("x", in: view)
+            view.layoutIfNeeded()
+            XCTAssertTrue(view.lastLine.isHidden)
+            type("\n", in: view)
+            view.layoutIfNeeded()
+            XCTAssertEqual(view.lastLine.text, "\(lines + 2)")
+            host.removeFromSuperview()
+        }
+    }
+
     /// The colours follow the typing: as a new editor paints the same text.
     func testColoursFollowTheTyping() async throws {
         let files = try await files([path: source])

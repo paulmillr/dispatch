@@ -12,7 +12,7 @@ import UIKit
 
     init(_ edit: FileEdit) {
         self.edit = edit
-        language = SyntaxScanner.language(edit.name, profile: .mobile)
+        language = CodeSyntax.fileLanguage(edit.name)
         view.accessibilityLabel = "\(edit.name), editing"
         view.changed = { [edit] text in edit.edited(text) }
     }

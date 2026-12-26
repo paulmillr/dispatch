@@ -8,6 +8,10 @@ import UIKit
 /// (`FileTextTracking`), which undo knows nothing of. Lines wrap.
 final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDelegate {
     private let layout: FileEditLayoutManager
+    /// The number and wash of an empty last line. It has no text, and iOS draws the text in tiles: one that holds only a
+    /// part of that line is never drawn, so `FileEditLayoutManager` would leave half a number.
+    let lastLine = UILabel()
+    private let wash = UIView()
     private var marks = FileTextTracking("")
     private var language = "text"
     private var base: [NSAttributedString.Key: Any] = [:]
@@ -52,6 +56,12 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
         // The system's find bar (⌘F, the key row's glass).
         isFindInteractionEnabled = true
         accessibilityIdentifier = "file-editor"
+        lastLine.isAccessibilityElement = false
+        lastLine.textAlignment = .right
+        insertSubview(lastLine, at: 0)
+        wash.backgroundColor = FileEditLayoutManager.wash
+        wash.isUserInteractionEnabled = false
+        insertSubview(wash, at: 0)
         #if DEBUG
         // As `CodeTextView`: a pinned hardware keyboard brings no software one.
         if UserDefaults.standard.object(forKey: "DispatchHardwareKeyboard") != nil,
@@ -104,6 +114,30 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
         let left = metrics.edge + (layout.numbers ? metrics.gutter(lines: marks.lineStarts.count) + metrics.gap : 0)
         let inset = UIEdgeInsets(top: 8, left: left, bottom: 24, right: metrics.edge)
         if textContainerInset != inset { textContainerInset = inset }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeLastLine()
+    }
+
+    private func placeLastLine() {
+        let line = layout.extraLineFragmentRect
+        guard let metrics = layout.metrics, line.height > 0 else {
+            lastLine.isHidden = true
+            wash.isHidden = true
+            return
+        }
+        let number = marks.lineStarts.count, current = number == layout.currentLine
+        lastLine.isHidden = false
+        lastLine.font = layout.font
+        lastLine.textColor = current ? .label : CodePalette.gutter
+        lastLine.text = layout.numbers ? "\(number)" : nil
+        lastLine.frame = CGRect(x: 0, y: line.minY + textContainerInset.top,
+                                width: max(0, textContainerInset.left - metrics.gap), height: line.height)
+        // The wash runs across the view, the number ends where the others do.
+        wash.isHidden = !current
+        wash.frame = CGRect(x: 0, y: lastLine.frame.minY, width: bounds.width, height: line.height)
     }
 
     // MARK: Editing
@@ -184,7 +218,7 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
         guard language != "text", length <= SyntaxScanner.limit else { return paint([], whole: whole) }
         let code = textStorage.string
         if whole || length <= Self.quick {
-            return paint(SyntaxScanner.tokens(code, language: language, profile: .mobile), whole: whole)
+            return paint(Self.scanned(code, language: language), whole: whole)
         }
         scan = Task { [weak self, language] in
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
@@ -195,7 +229,12 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
     }
 
     @concurrent nonisolated private static func tokens(_ code: String, language: String) async -> [SyntaxScanner.Token] {
-        SyntaxScanner.tokens(code, language: language, profile: .mobile)
+        scanned(code, language: language)
+    }
+
+    /// Markdown and diffs by the Mac's rules, as `CodeSyntax.fileTokens`.
+    nonisolated private static func scanned(_ code: String, language: String) -> [SyntaxScanner.Token] {
+        SyntaxScanner.tokens(code, language: language, profile: CodeSyntax.fileProfile(language))
     }
 
     private func paint(_ tokens: [SyntaxScanner.Token], whole: Bool) {
@@ -204,9 +243,7 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
         textStorage.beginEditing()
         textStorage.addAttribute(.foregroundColor, value: CodePalette.ink, range: change.range)
         for token in change.tokens {
-            if let role = CodeSyntax.Role(rawValue: token.role.rawValue) {
-                textStorage.addAttribute(.foregroundColor, value: role.uiColor, range: token.range)
-            }
+            textStorage.addAttribute(.foregroundColor, value: CodeSyntax.Role(token.role).uiColor, range: token.range)
         }
         textStorage.endEditing()
     }
@@ -214,6 +251,7 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
     // MARK: The caret's line
 
     private func updateCurrentLine() {
+        setNeedsLayout()
         let line = marks.line(of: selectedRange.location)
         guard line != layout.currentLine || marks.lineStarts.count != layout.lineStarts.count else { return }
         layout.lineStarts = marks.lineStarts
@@ -224,8 +262,9 @@ final class FileEditTextView: UITextView, UITextViewDelegate, NSTextStorageDeleg
     }
 }
 
-/// Draws the line numbers beside the text and the caret's line behind it.
+/// Draws the line numbers beside the text and the caret's line behind it; an empty last line's are `FileEditTextView`'s.
 final class FileEditLayoutManager: NSLayoutManager {
+    static let wash = UIColor.label.withAlphaComponent(0.06)
     var lineStarts = [0]
     var currentLine = 1
     var numbers = true
@@ -242,18 +281,13 @@ final class FileEditLayoutManager: NSLayoutManager {
             self.draw(FileEditLayoutManager.line(of: character, in: self.lineStarts), row: rect.offsetBy(dx: origin.x, dy: origin.y),
                       numbered: first)
         }
-        // An empty last line (or an empty file) is the layout's extra fragment.
-        let extra = extraLineFragmentRect
-        if extra.height > 0, NSMaxRange(glyphsToShow) >= numberOfGlyphs {
-            draw(lineStarts.count, row: extra.offsetBy(dx: origin.x, dy: origin.y), numbered: true)
-        }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
     private func draw(_ line: Int, row: CGRect, numbered: Bool) {
         let current = line == currentLine
         if current {
-            UIColor.label.withAlphaComponent(0.06).setFill()
+            Self.wash.setFill()
             UIRectFillUsingBlendMode(CGRect(x: 0, y: row.minY, width: row.maxX + 100, height: row.height), .normal)
         }
         guard numbers, numbered, let metrics else { return }

@@ -428,6 +428,8 @@ The policies below are the ones a change must keep; the screens themselves are d
     ([architecture](architecture.md#files-and-commits)), in a `FileEditTextView` (TextKit 1). Lines always wrap there. ✕
     closes and asks about unsaved edits, ✓ (⌘S) saves; both are the rail's on a phone's side. A key row stands over the
     software keyboard; Find is the system's. Swiping back is off meanwhile (`tabsPushedScreen(swipeBack:)`).
+    A file is coloured as on the Mac, Markdown and diffs included (`CodeSyntax.fileTokens`); chat's code blocks leave
+    those two plain, having renderers of their own.
     `FileEditRecovery` keeps unsaved edits as the app goes to the background or the screen goes without asking (another
     tab on an iPad); the preview then offers Restore or Discard. The edited file's version is asked every 5 s while it
     shows, and as the app comes back.
