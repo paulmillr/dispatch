@@ -165,7 +165,7 @@ struct FileTextDocument: NSViewRepresentable {
 }
 
 /// The preview's text view: read-only, selectable, copying plain text, its line numbers in a gutter before the text.
-final class FileTextView: NSTextView {
+class FileTextView: NSTextView {
     /// Where each line starts in the text (UTF-16), for the numbers and `lineRect`.
     var lineStarts: [Int] = [0]
     var focusChanged: (Bool) -> Void = { _ in }
@@ -173,6 +173,9 @@ final class FileTextView: NSTextView {
     var numberColor = NSColor.secondaryLabelColor
     var separatorColor = NSColor.separatorColor
     var numberFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    /// The caret's line, whose number stands out while the text is edited (`FileEditorTextView`); nil in a preview.
+    var currentLine: Int?
+    var currentNumberColor = NSColor.labelColor
     /// The numbers' column width; nil without line numbers.
     private var digits: CGFloat?
     private(set) var rowHeight: CGFloat = 20
@@ -254,11 +257,13 @@ final class FileTextView: NSTextView {
         guard let digits, let layout = layoutManager, let container = textContainer else { return }
         separatorColor.setFill()
         NSRect(x: 14 + digits + 10, y: rect.minY, width: 1, height: rect.height).fill()
-        let attributes: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor]
+        let plain: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor]
+        let current: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: currentNumberColor]
         let string = string as NSString
         let origin = textContainerOrigin
         func draw(_ number: Int, top: CGFloat) {
             let label = String(number) as NSString
+            let attributes = number == currentLine ? current : plain
             let size = label.size(withAttributes: attributes)
             label.draw(at: NSPoint(x: 14 + digits - size.width, y: top + origin.y + (rowHeight - size.height) / 2),
                        withAttributes: attributes)

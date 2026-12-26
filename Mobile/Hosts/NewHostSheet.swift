@@ -29,7 +29,7 @@ struct NewHostSheet: View {
     @State private var importingKey = false
     @State private var creatingKey = false
     @State private var features: HostFeatureDraft
-    /// Edit host's Color: a picked colour, nil for Automatic (`HostColorPicker`).
+    /// Edit host's Color, once another is picked (`HostColorPicker`); nil: the host keeps its own.
     @State private var color: HostColor?
     @State private var confirmingRemoval = false
     /// Removal waits for the sheet to go, so the host sheet under it closes after it.
@@ -52,7 +52,6 @@ struct NewHostSheet: View {
         _port = State(initialValue: String(editing?.port ?? 22))
         _user = State(initialValue: editing?.user ?? "")
         _features = State(initialValue: HostFeatureDraft(editing))
-        _color = State(initialValue: editing.flatMap { $0.colorPicked ? $0.color : nil })
         switch editing?.auth {
         case .key(let key)?:
             _method = State(initialValue: .key)
@@ -92,7 +91,7 @@ struct NewHostSheet: View {
         record.user = trimmedUser
         record.auth = auth
         features.apply(to: &record)
-        if editing != nil { sessions.setColor(color, in: &record) }
+        if let color { record.color = color }
         return record
     }
 
@@ -178,9 +177,9 @@ struct NewHostSheet: View {
                                 } label: {
                                     LabeledContent("Color") {
                                         HStack(spacing: 8) {
-                                            Circle().fill(editing.tint.showing(color ?? sessions.automaticColor(of: editing.id)).color)
+                                            Circle().fill(editing.tint.showing(color ?? editing.shownColor).color)
                                                 .frame(width: 14, height: 14).accessibilityHidden(true)
-                                            Text(color?.title ?? "Automatic")
+                                            Text((color ?? editing.shownColor).title)
                                         }
                                     }
                                 }
@@ -267,7 +266,7 @@ struct NewHostSheet: View {
     /// or with the switch off what plain SSH does.
     static func statement(helper: Bool) -> String { helper ? helperSummary : plainStatement }
 
-    static let helperSummary = "Installs a helper in ~/.dispatch that runs as your user. It reads your sessions, agents and files, opens terminals, adds hooks to your agents, and records CPU, memory and disk use for a day after you disconnect."
+    static let helperSummary = "Installs a helper in ~/.dispatch that runs as your user. It reads your sessions, agents and files, saves the files you edit, opens terminals, adds hooks to your agents, and records CPU, memory and disk use for a day after you disconnect."
 
     /// With Helper off (docs/ios.md, Plain SSH): a shell over SSH, nothing installed.
     static var plainStatement: String {

@@ -379,27 +379,24 @@ struct HostConnectionDetails: View {
     }
 }
 
-/// Automatic, one fixed color for this machine in every theme, or no color, in one row.
+/// This machine's color in every theme, or no color, in one row. A new host comes with one its neighbours don't show
+/// (`HostRegistry.assignColors`), which is the one selected until another is chosen.
 struct HostColorPicker: View {
     let tint: HostTint
-    @State private var hovered: HostColor??
+    @State private var hovered: HostColor?
     var body: some View {
         HStack(spacing: 4) {
-            swatch(nil)
             ForEach(HostColor.allCases, id: \.self) { swatch($0) }
             swatch(.uncolored)
         }
     }
 
-    private func swatch(_ color: HostColor?) -> some View {
-        let selected = tint.choice == color, title = color?.title ?? "Automatic (\(tint.automatic.title))"
-        let pointed = hovered == .some(color)
+    private func swatch(_ color: HostColor) -> some View {
+        let selected = (tint.choice ?? tint.automatic) == color, pointed = hovered == color
         return Button { HostColorStore.shared.choose(color, for: tint.machine) } label: {
             Circle().fill(tint.showing(color).edge)
                 .frame(width: 14, height: 14)
                 .overlay {
-                    // The automatic swatch is marked so it never reads as a fixed color.
-                    if color == nil { Image(systemName: "wand.and.stars").font(.system(size: 7, weight: .bold)).foregroundStyle(.white) }
                     // A gray circle alone could pass for a color.
                     if color == .uncolored { Image(systemName: "line.diagonal").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
                 }
@@ -410,12 +407,12 @@ struct HostColorPicker: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            if inside { hovered = .some(color) } else if hovered == .some(color) { hovered = nil }
+            if inside { hovered = color } else if hovered == color { hovered = nil }
         }
-        .help(title)
-        .accessibilityLabel(color == .uncolored ? "No host color" : "\(title) host color")
+        .help(color.title)
+        .accessibilityLabel(color == .uncolored ? "No host color" : "\(color.title) host color")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("host-color-\(color?.rawValue ?? "automatic")")
+        .accessibilityIdentifier("host-color-\(color.rawValue)")
     }
 }
 

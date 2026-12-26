@@ -350,6 +350,8 @@ extension FilesCoordinator {
                 }
             }
         }
+        // So does the file being edited; unsaved edits stay, and the editor asks.
+        session.checkEdit()
         if offline {
             if session.staleSince == nil { session.staleSince = session.lastRefresh ?? now }
             watch.offline = ObjectIdentifier(source)

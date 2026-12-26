@@ -2,7 +2,7 @@
 use super::*;
 impl Files {
     pub(super) fn operation(&mut self,call:u64,command:u16,params:&[u8])->Result<bool,String> {
-        if !matches!(command,commands::FilesSummary::ID|commands::FilesWrite::ID|commands::FilesPack::ID|commands::FilesPackDrop::ID|commands::FilesUnpackOpen::ID|commands::FilesUnpackWrite::ID|commands::FilesUnpackClose::ID|commands::FilesMkdir::ID|commands::FilesMove::ID|commands::FilesRemove::ID) {return Ok(false)}
+        if !matches!(command,commands::FilesSummary::ID|commands::FilesWrite::ID|commands::FilesSave::ID|commands::FilesPack::ID|commands::FilesPackDrop::ID|commands::FilesUnpackOpen::ID|commands::FilesUnpackWrite::ID|commands::FilesUnpackClose::ID|commands::FilesMkdir::ID|commands::FilesMove::ID|commands::FilesRemove::ID) {return Ok(false)}
         let Some(api::Command::Files(value))=api::Command::read(PART,command,params) else {return Err("files operation params do not read".into())};
         let budget=match &value {
             api::command::Files::Pack(p)=>self.packs.pack(&p.transfer)?,

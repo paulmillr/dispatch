@@ -303,6 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminationGranted { return .terminateNow }
         if Self.systemQuit {
+            // The one thing a logout waits for: unsaved edits, which nothing keeps.
+            let edits = runtime.files.unsavedEdits(in: Array(workspace.allTabIDs))
+            if !edits.isEmpty, !Self.confirmClose(.quit, programs: nil, edits: edits, in: window) { return .terminateCancel }
             saveHostSession()
             ChatDraftRepository.shared.flush()
             AppLocalStores.checkpointAndClose()
@@ -404,12 +407,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return true
     }
 
-    /// Closing tabs (or quitting) asks first while a process runs in them or a copy in Files is still under way.
+    /// Closing tabs (or quitting) asks first while a process runs in them, a copy in Files is still under way or a file
+    /// edited there has unsaved edits.
     func confirmClosing(_ ids: [UUID], _ subject: CloseSubject, detaching: Bool = false) -> Bool {
         let programs = runningPrograms(ids, detaching: detaching)
         let copies = FileTransferEngine.shared.running(in: Set(ids))
-        guard programs != nil || copies > 0 else { return true }
-        return Self.confirmClose(subject, programs: programs, copies: copies, in: window)
+        let edits = runtime.files.unsavedEdits(in: ids)
+        guard programs != nil || copies > 0 || !edits.isEmpty else { return true }
+        return Self.confirmClose(subject, programs: programs, copies: copies, edits: edits, in: window)
     }
 
     /// What a close confirmation names: one tab, one space, or quitting (⌘Q and the window's close button).
@@ -421,9 +426,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Asks before ending running work, naming it and the action ("Close “api”?", "Quit Dispatch?"); true: go ahead. A
     /// sheet on `window` while it shows, else a modal alert; either way it returns once answered. `programs` nil: no
-    /// process runs, only `copies` in Files.
-    static func confirmClose(_ subject: CloseSubject, programs: [String]?, copies: Int = 0, in window: NSWindow?) -> Bool {
-        let text = closeConfirmation(subject, programs: programs, copies: copies)
+    /// process runs, only `copies` in Files or files with unsaved `edits`.
+    static func confirmClose(_ subject: CloseSubject, programs: [String]?, copies: Int = 0, edits: [String] = [],
+                             in window: NSWindow?) -> Bool {
+        let text = closeConfirmation(subject, programs: programs, copies: copies, edits: edits)
         let alert = NSAlert()
         alert.messageText = text.message
         alert.informativeText = text.information
@@ -434,8 +440,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// The close question's words for the processes still running (nil: none) and the copies in Files a close would
-    /// stop. A copy stopped keeps the files it already wrote (`FileTransferRow.cancelHelp`).
-    static func closeConfirmation(_ subject: CloseSubject, programs: [String]?, copies: Int)
+    /// stop, and the files whose unsaved edits it would lose. A copy stopped keeps the files it already wrote
+    /// (`FileTransferRow.cancelHelp`).
+    static func closeConfirmation(_ subject: CloseSubject, programs: [String]?, copies: Int, edits: [String] = [])
         -> (message: String, information: String, action: String) {
         let named = (programs ?? []).filter { !$0.isEmpty }.map { "“\($0)”" }
         let list = named.count > 3 ? named.prefix(3).joined(separator: ", ") + " and \(named.count - 3) more"
@@ -453,17 +460,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             (message, place, ending, action) = ("Quit Dispatch?", "Dispatch's tabs", "Quitting", "Quit")
         }
         let copyNote = copies == 1 ? "A copy in Files is still running" : "\(copiesText) in Files are still running"
-        let information: String
+        var information: String
         switch (programs != nil, copies > 0) {
         case (true, true):
             information = "\(running) in \(place), and \(copiesText) in Files. \(ending) ends \(them) and stops "
                 + "\(copies == 1 ? "the copy" : "the copies"). Files already copied stay."
         case (false, true):
             information = "\(copyNote). \(ending) stops \(copies == 1 ? "it" : "them"). Files already copied stay."
+        case (false, false) where !edits.isEmpty:
+            information = ""
         default:
             information = "\(running) in \(place). \(ending) ends \(them)."
         }
-        let tmux = subject.isQuit ? " tmux sessions keep running." : ""
+        if let file = edits.first {
+            let files = edits.count == 1 ? "“\(file)” has" : "\(edits.count) files have"
+            information += (information.isEmpty ? "" : " ") + "\(files) unsaved edits, which are lost."
+        }
+        let tmux = subject.isQuit && (programs != nil || copies > 0) ? " tmux sessions keep running." : ""
         return (message, information + tmux, action)
     }
 
@@ -754,6 +767,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               let files = runtime.files.existing(id), files.visible else { return }
         files.toggleViews()
     }
+    /// The active tab's files view, while it edits a file.
+    private var editingFiles: FilesSession? {
+        guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID, let files = runtime.files.existing(id),
+              files.visible, files.tab == .files, files.editor != nil else { return nil }
+        return files
+    }
+    /// ⌘S: the file being edited in the active tab (`FilesSession.saveEdit`).
+    @objc func saveEditedFile() { editingFiles?.saveEdit() }
     /// ⌃⌘1…4 from any mode: the terminal, chat (where an agent runs or ran), then files on its Files or Commits tab
     /// (`modeTab`).
     @objc func showMode(_ sender: NSMenuItem) {
@@ -955,6 +976,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let files = workspace.activeSurfaceID.flatMap { runtime.files.existing($0) }
             item.title = files?.splitNarrow == true ? "Show List and Detail" : "Show One View"
             return NSApp.keyWindow === window && files?.visible == true && files?.canShowBoth == true
+        case #selector(saveEditedFile):
+            return editingFiles.map { $0.editor?.edit.savable == true && $0.editConnected } == true
         case #selector(nextPane), #selector(previousPane):
             return (workspace.current?.layout.paneIDs.count ?? 0) > 1
         case #selector(moveTabToNextPane):

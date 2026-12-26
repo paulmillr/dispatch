@@ -148,8 +148,9 @@ final class FilesPresentationTests: RecordedCase {
         XCTAssertEqual(outline.selectedRowIndexes, IndexSet(integer: 2), "the selection follows its path through the filter")
     }
 
-    /// With Liquid Glass the bar is the app's other glass chrome: the search and pane toggle on one glass pill; the same
-    /// places as flat: the tab's name, where you are, the tools last.
+    /// With Liquid Glass the bar is the app's other glass chrome, the pane toggle on a glass pill; the same places as flat:
+    /// the tab's name, where you are, the toggle last. A list's own tools are with it: Files' eye and search in its column
+    /// header, before the sorts; Commits' search in its footer.
     func testHeaderIsGlassOnEveryTab() async throws {
         try XCTSkipUnless(LiquidGlassStore.supported, "Liquid Glass needs macOS 26")
         let original = LiquidGlassStore.shared.enabled
@@ -168,10 +169,11 @@ final class FilesPresentationTests: RecordedCase {
                 let search = PresentationTestSupport.accessibilityFrames("files-search", in: window).first
                 let pane = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
                 guard let title, let place, let search, let pane else { return false }
-                // The Files tab's hidden-files eye leads the pill; the other tabs have none.
+                // The Files list's hidden-files eye comes before its search; Commits has none.
                 let eye = PresentationTestSupport.accessibilityFrames("files-show-hidden", in: window).first
-                guard tab == .files ? eye.map({ place.maxX < $0.minX && $0.maxX <= search.minX }) == true : eye == nil else { return false }
-                return title.maxX < place.minX && place.maxX < search.minX && search.maxX <= pane.minX
+                guard tab == .files ? eye.map({ $0.maxX <= search.minX + 0.5 && abs($0.midY - search.midY) < 1 }) == true : eye == nil
+                else { return false }
+                return title.maxX < place.minX && place.maxX < pane.minX && search.maxY <= title.minY && search.maxX <= 414
                     && pane.maxX <= 1_180 - 12 + 0.5
             }
             _ = try await PresentationTestSupport.capture(window, named: "files-header-glass-\(tab)", in: "files-audit")
@@ -251,8 +253,8 @@ final class FilesPresentationTests: RecordedCase {
         let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
         XCTAssertLessThan(crumbs.maxX, follow.minX)
         XCTAssertLessThan(follow.maxX, crumbs.maxX + 40, "the link sits beside the path")
-        XCTAssertLessThan(follow.maxX, search.minX, "the link is not among the trailing controls")
-        // The same place on every tab: the name first, the search and the toggle at the trailing end.
+        XCTAssertLessThanOrEqual(search.maxY, follow.minY, "the search is the list's, under the header")
+        // The same place on every tab: the name first, the toggle at the trailing end, the search with the list under them.
         for (tab, name) in [(FilesTab.files, "Files"), (.commits, "Commits")] {
             session.tab = tab
             try await says(name, "files-tab-title", in: window)
@@ -261,7 +263,7 @@ final class FilesPresentationTests: RecordedCase {
                 let pane = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
                 let title = PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first
                 guard let search, let pane, let title else { return false }
-                return title.maxX < search.minX && search.maxX <= pane.minX && pane.maxX <= 1_180 - 12 + 0.5
+                return title.maxX < pane.minX && search.maxY <= title.minY && pane.maxX <= 1_180 - 12 + 0.5
             }
         }
         session.tab = .files
@@ -502,7 +504,7 @@ final class FilesPresentationTests: RecordedCase {
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).isEmpty,
                       "following the shell is the Files tab's")
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("files-search", in: window).isEmpty,
-                       "every tab searches from the same place")
+                       "Commits has a search of its own")
         _ = try await PresentationTestSupport.capture(window, named: "files-tab-commits", in: "files-audit")
         // ⌃⌘5 is no mode any more; ⌃⌘3: Files again, the list back.
         XCTAssertFalse(press(23, "5", [.control, .command]))
@@ -704,10 +706,10 @@ final class FilesPresentationTests: RecordedCase {
             self.divider(in: window) == nil && PresentationTestSupport.accessibilityFrames("file-preview", in: window).isEmpty
         }
         XCTAssertEqual(listWidth(outline), 1_180, accuracy: 1)
-        // The header keeps the toggle clear of the search and inside the view.
+        // The header keeps the toggle inside the view, the search in the list under it.
         let shown = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
         let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
-        XCTAssertLessThanOrEqual(search.maxX, shown.minX)
+        XCTAssertLessThanOrEqual(search.maxY, shown.minY)
         XCTAssertLessThanOrEqual(shown.maxX, 1_180 - 12 + 0.5)
 
         // A selection on one view sets the preview and reads nothing until both show.
@@ -759,17 +761,19 @@ final class FilesPresentationTests: RecordedCase {
         let toggle = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
         let follow = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).first)
         let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
-        XCTAssertLessThan(follow.maxX, search.minX)
-        XCTAssertLessThanOrEqual(search.maxX, toggle.minX)
+        XCTAssertLessThan(follow.maxX, toggle.minX)
+        XCTAssertLessThanOrEqual(search.maxY, toggle.minY)
+        XCTAssertLessThanOrEqual(search.maxX, 320.5, "inside the list")
         XCTAssertLessThanOrEqual(toggle.maxX, 900 - 12 - inset + 0.5, "the toggle stays out of the switch's room")
         try await read(["Files", "Name"], in: window, named: "files-header-narrow")
-        // Narrower the preview goes under the list, and the crumbs, then the filter, give the buttons their room.
+        // Narrower the preview goes under the list, and the crumbs give the toggle its room.
         for width: CGFloat in [560, 480] {
             window.setContentSize(NSSize(width: width, height: 740))
             try await TestSupport.eventually { self.divider(in: window) == nil }
             let toggle = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
             let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
-            XCTAssertLessThanOrEqual(search.maxX, toggle.minX, "at \(width) pt")
+            XCTAssertLessThanOrEqual(search.maxY, toggle.minY, "at \(width) pt")
+            XCTAssertLessThanOrEqual(search.maxX, width, "at \(width) pt")
             XCTAssertLessThanOrEqual(toggle.maxX, width - 12 - inset + 0.5, "at \(width) pt")
             XCTAssertGreaterThanOrEqual(search.minX, 11.5, "nothing spills past the leading edge at \(width) pt")
         }

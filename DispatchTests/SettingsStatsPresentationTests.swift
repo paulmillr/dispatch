@@ -268,12 +268,13 @@ final class SettingsStatsPresentationTests: RecordedCase {
         var swatches = 0, inSwatch = false
         for x in Int(color.maxX * CGFloat(card.bitmap.pixelsWide))..<card.bitmap.pixelsWide {
             let pixel = try XCTUnwrap(card.bitmap.colorAt(x: x, y: row)?.usingColorSpace(.sRGB))
-            let saturated = pixel.saturationComponent > 0.3 && pixel.brightnessComponent > 0.3
+            // The softest of the colors is near 0.3; the ring, the card and No color are gray.
+            let saturated = pixel.saturationComponent > 0.2 && pixel.brightnessComponent > 0.3
             if saturated, !inSwatch { swatches += 1 }
             inSwatch = saturated
         }
-        // The automatic swatch's wand can split its circle in two.
-        XCTAssertGreaterThanOrEqual(swatches, HostColor.allCases.count + 1, "Swatches beside the color label")
+        // No color's gray is not saturated.
+        XCTAssertEqual(swatches, HostColor.allCases.count, "Swatches beside the color label")
 
         var reconnects = 0, forgotten = 0
         window.contentView = NSHostingView(rootView: HostInformationView(host: host, state: .disconnected,

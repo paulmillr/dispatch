@@ -290,7 +290,7 @@ extension SSHDriverTests {
         let material = try await fixture.keys.material(for: key)
         let (retries, retry) = AsyncStream<Void>.makeStream()
         // Opt out of UDP for this carrier-loss check: the independent UDP connection may correctly survive SSH ending.
-        let context = HostSessionContext(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.udp },
+        let context = HostSessionContext(capabilities: TestSupport.reading.filter { $0 != Api.PermissionCapabilityNames.udp },
                                          verifyHostKey: { _ in true }, key: { material }, password: { nil }, retries: retries)
         let logins = Recorder<AppHelper.Host>()
         let driver = MobileHostSessionDriver(open: { host, context in

@@ -132,7 +132,7 @@ final class MainMockupPresentationTests: RecordedCase {
         for _ in 0..<3 { workspace.newTab() }
         for (index, tab) in workspace.currentTabs.enumerated() { workspace.updateTab(tab.id, customTitle: ["billing", "tests", "docs", "shell"][index]) }
         let flat = try await capture(window, "main-flat").text()
-        // Flat order's New Space is "+ space" under the list (tree's is the header's plus: NewSpacePresentationTests).
+        // Flat order's New Space is "+ space" under the list (tree's is a heading's + under the pointer: NewSpacePresentationTests).
         for label in ["api-refactor", "ci-fix", "scratch", "+ space"] { XCTAssertTrue(flat.contains(label), flat) }
         XCTAssertFalse(flat.contains("single"), "The default layout control is icon-only")
         controller.settings.values.spaceOrder = .tree

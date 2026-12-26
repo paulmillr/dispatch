@@ -47,7 +47,7 @@ public struct FilesSourceFailure: Sendable {
         case .notDirectory: return .notDirectory(path)
         case .isDirectory: return .isDirectory(path)
         case .changed: return .changed(path)
-        case .exists where !context.isMobile: return .exists(path)
+        case .exists: return .exists(path)
         case .limit: return .limit(detail("\(path) is larger than the helper copies at once"))
         case .busy: return .busy(detail(context.helper + " is busy with another copy"))
         case .unsupported: return .unsupported(detail(context.helper + " can’t do this yet"))

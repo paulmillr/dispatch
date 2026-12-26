@@ -149,7 +149,7 @@ struct FilesDragPayload: Equatable, Sendable {
     /// is refused, and so are rows dragged within their own list unless ⌥ is held.
     func validate(_ pasteboard: NSPasteboard, onto directory: String, in session: FilesSession) -> NSDragOperation {
         guard dragEnabled, let target = session.source else { return [] }
-        // A host without Copy files in takes nothing, and says so while the drag is over it.
+        // A host without Edit and copy in files takes nothing, and says so while the drag is over it.
         if target.readOnly {
             if FilesDragPayload.read(pasteboard) != nil || !Self.droppedFiles(pasteboard).isEmpty { refuse(session, target) }
             return []

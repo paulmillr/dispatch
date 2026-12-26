@@ -64,6 +64,8 @@ struct SpaceSidebar: View {
     @State private var harbourHost: HostID?
     /// The tree's heading under the pointer, which shows its + (`headingPlus`).
     @State private var hoveredHeading: HostID?
+    /// The open space under the pointer, its tabs included, which shows its + (`rowContent`).
+    @State private var hoveredTray: UUID?
 
     private func setSearchQuery(_ value: String) {
         // Filtering can remove hundreds of rows at once. Keep typing immediate
@@ -365,8 +367,8 @@ struct SpaceSidebar: View {
     private var overflowBar: Bool {
         if #available(macOS 26, *) { return glass } else { return false }
     }
-    /// "+ space" under the last space (in tree order under the last host's group), and "+ local" beside it while a remote
-    /// host is connected.
+    /// Flat order's "+ space" under the last space, and "+ local" beside it while a remote host is connected. In tree
+    /// order each host's heading has a + under the pointer instead (`headingPlus`).
     private var newSpaceButtons: some View {
         let remote = workspace.liveHosts.contains(where: { $0.id != .local })
         return HStack(spacing: glass ? 4 : 6) {
@@ -501,11 +503,11 @@ struct SpaceSidebar: View {
     /// Header buttons share one size in both sidebar modes.
     /// The flat header controls' size (the shortcuts button's too).
     private static let headerButtonSize: CGFloat = 24
-    private func headerButton<Label: View>(active: Bool = false, @ViewBuilder label: () -> Label) -> some View {
+    private func headerButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
         label()
             .font(typography.symbol(.body))
             .frame(width: Self.headerButtonSize, height: Self.headerButtonSize)
-            .modifier(FlatHeaderControl(active: active))
+            .modifier(FlatHeaderControl(active: false))
     }
 
     private var shortcutsButton: some View {
@@ -552,7 +554,7 @@ struct SpaceSidebar: View {
     }
 
     /// The header row after the sidebar toggle (or the full-screen slot), icons only: the grouping toggle, then at the
-    /// end the shortcuts button (New Space is "+ space" under the list, in either order); where the row is tight the
+    /// end the shortcuts button (New Space is "+ space" under the flat list, a heading's + in tree order); where the row is tight the
     /// shortcuts button goes (Help › Keyboard Shortcuts, ⌘/, still opens the sheet). Nautical's radar keeps its title
     /// instead.
     @ViewBuilder private var headerControls: some View {
@@ -578,15 +580,19 @@ struct SpaceSidebar: View {
         .padding(.trailing, max(0, listInset + metrics.shortcutInset - barTrailing))
     }
 
-    /// Tree groups spaces under their hosts; flat is one list.
+    /// Tree groups spaces under their hosts; flat is one list. The glyph is the order shown, never in the accent: neither
+    /// order is the one turned on.
     private var groupingToggle: some View {
         let tree = settings.values.spaceOrder == .tree
         return Button { saveOrder(tree ? .flat : .tree) } label: {
-            let glyph = HostTreeGlyph().frame(width: typography.size(offset: -0.5), height: typography.size(offset: -0.5))
+            let side = typography.size(offset: -0.5)
+            let glyph = Group {
+                if tree { HostTreeGlyph() } else { Image(systemName: "list.bullet").resizable().scaledToFit().fontWeight(.medium) }
+            }.frame(width: side, height: side)
             if glass {
-                glyph.modifier(GlassPanelControl(active: tree))
+                glyph.modifier(GlassPanelControl())
             } else {
-                headerButton(active: tree) { glyph }
+                headerButton { glyph }
             }
         }
         .help(tree ? "Grouped by host · click for one list" : "One list · click to group by host")
@@ -694,7 +700,6 @@ struct SpaceSidebar: View {
                         }
                     }
                 }
-                newSpaceButtons
             } else {
                 ForEach(listed) { space in
                     spaceGroup(space, pending: attention.contains(space.id), shortcut: shortcuts[space.id] ?? "")
@@ -734,16 +739,11 @@ struct SpaceSidebar: View {
     @ViewBuilder private func headingPlus(_ host: HostRecord) -> some View {
         if hoveredHeading == host.id, workspace.newSpaceMachine(on: host.id) != nil {
             let local = host.id == .local
-            let side = max(22, metrics.shortcutSize + 10)
-            Image(systemName: "plus").font(.system(size: metrics.shortcutSize, weight: .semibold))
-                .foregroundStyle(Chrome.palette.secondary.opacity(0.7))
-                .frame(width: side, height: side)
-                .allowsHitTesting(false)
+            HostHeadingPlus(host: host, metrics: metrics)
                 .overlay {
                     NewSpaceControl(workspace: workspace, host: host.id, identifier: "host-new-space-\(host.id.rawValue)",
                                     label: local ? "New local space" : "New space on \(host.name)")
                 }
-                .glassHover(AnyShape(Circle()))
                 .help((local ? "New local space (⇧⌘N)" : "New space on \(host.name)") + " · Right-click for tmux")
         }
     }
@@ -941,19 +941,24 @@ struct SpaceSidebar: View {
                 RoundedRectangle(cornerRadius: metrics.cornerRadius)
                     .fill(workspace.hosts.record(space.hostID).tint?.foreground.opacity(0.08) ?? RailTabsTray.wellTone)
                     .matchedGeometryEffect(id: "space-selection", in: selection)
+                // The rows' AppKit views take the pointer from SwiftUI's onHover.
+                PointerTracker { inside in
+                    if inside { hoveredTray = space.id } else if hoveredTray == space.id { hoveredTray = nil }
+                }
             }
         }
     }
 
     private func spaceRow(_ space: Space, pending: Bool, shortcut: String, open: Bool = false) -> some View {
         SpaceSidebarRow(sidebar: self, space: space, selected: workspace.selectedSpace == space.id, pending: pending,
-                        shortcut: shortcut, selection: selection, open: open).equatable()
+                        shortcut: shortcut, selection: selection, open: open,
+                        trayHovered: open && hoveredTray == space.id).equatable()
     }
 
     /// The body of `SpaceSidebarRow`. It reads selection only through its arguments,
     /// so a space switch re-renders the two rows whose selection changed, not every row.
     fileprivate func rowContent(_ space: Space, selected: Bool, pending: Bool, shortcut: String, selection: Namespace.ID,
-                                open: Bool, hovered: Bool, overPicker: Binding<Bool>, hovering: @escaping (Bool) -> Void) -> some View {
+                                open: Bool, trayHovered: Bool, hovered: Bool, overControls: Binding<Bool>, hovering: @escaping (Bool) -> Void) -> some View {
         let flat = settings.values.spaceOrder != .tree
         let hover = SpaceHoverDetails.make(space: space, host: workspace.hosts.record(space.hostID), runtime: .shared)
         return Button { workspace.selectSpace(space.id) } label: {
@@ -964,8 +969,7 @@ struct SpaceSidebar: View {
                              selected: selected, pending: pending, shortcut: shortcut,
                              connecting: surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
                              metrics: metrics, selection: selection, open: open,
-                             // With two tabs or more, as a strip shows it.
-                             layoutSlot: open && space.layoutTabCount > 1)
+                             controls: !open ? 0 : space.layoutTabCount > 1 ? 2 : 1)
         }
         .environment(\.pointerOver, hovered)
         .accessibilityHint(hover.summary)
@@ -974,23 +978,37 @@ struct SpaceSidebar: View {
         .sidebarCursor(keyboard.cursor == space.id, cornerRadius: metrics.cornerRadius)
         .overlay {
             LocalReorder(item: .space(space.id), edge: .vertical,
-                         reorderGroup: flat ? nil : space.hostID.rawValue, spaceHover: overPicker.wrappedValue ? nil : hover,
+                         reorderGroup: flat ? nil : space.hostID.rawValue, spaceHover: overControls.wrappedValue ? nil : hover,
                          hoverFontSize: metrics.nameSize, hovering: hovering,
                          select: { workspace.selectSpace(space.id) }, accepts: { accepts($0, on: space) }) { item, after in
                 drop(item, on: space, after: after)
             }
         }
-        // Over the reorder view, so its clicks are its own; the space's card waits while the pointer is on it.
-        .overlayPreferenceValue(SidebarSpaceTile.LayoutSlot.self) { slot in
+        // Over the reorder view, so their clicks are their own; the space's card waits while the pointer is on them.
+        .overlayPreferenceValue(SidebarSpaceTile.ControlSlot.self) { slot in
             GeometryReader { row in
                 if let slot {
-                    LayoutPicker(space: space, workspace: workspace, plainSide: SidebarSpaceTile.layoutSide)
-                        .background(PointerTracker { overPicker.wrappedValue = $0 })
-                        .position(x: row[slot].midX, y: row[slot].midY)
-                        .onDisappear { overPicker.wrappedValue = false }
+                    let side = SidebarSpaceTile.controlSide
+                    HStack(spacing: 0) {
+                        // New Tab while the pointer is over the space or its tabs, its room kept so nothing shifts.
+                        ZStack {
+                            if trayHovered {
+                                PlainNewTabButton(workspace: workspace, size: side, identifier: "sidebar-new-tab").transition(.opacity)
+                            }
+                        }
+                        .frame(width: side, height: side)
+                        .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: 0.1), value: trayHovered)
+                        // With two tabs or more, as a strip shows it.
+                        if space.layoutTabCount > 1 { LayoutPicker(space: space, workspace: workspace, plainSide: side) }
+                    }
+                    .background(PointerTracker { overControls.wrappedValue = $0 })
+                    .position(x: row[slot].midX, y: row[slot].midY)
+                    .onDisappear { overControls.wrappedValue = false }
                 }
             }
         }
+        // The + shows only under the pointer.
+        .accessibilityActions { if open { Button("New tab") { workspace.newTab() } } }
         .contextMenu { spaceMenu(space) }
         .id(space.id)
         .modifier(HostMoveRow(motion: workspace.hostMoveMotion, id: space.id))
@@ -1080,7 +1098,7 @@ struct SpaceSidebar: View {
                                    tabs: { id in
                                        guard listsTabs, workspace.selectedSpace == id, let space = workspace.current else { return nil }
                                        return AnyView(SpaceTabsList(space: space, workspace: workspace, settings: settings,
-                                                                    controller: controller, metrics: metrics, layoutPicker: true))
+                                                                    controller: controller, metrics: metrics, footer: true))
                                    })
                     .padding(.horizontal, glass ? Self.glassInset + Self.glassRowInset : 10).padding(.top, 10)
             }
@@ -1223,18 +1241,21 @@ private struct SpaceSidebarRow: View, Equatable {
     let selection: Namespace.ID
     /// Its tabs are open under it (Vertical tabs).
     let open: Bool
+    /// The pointer is over it or its open tabs.
+    let trayHovered: Bool
     @State private var hovered = false
-    @State private var overPicker = false
+    @State private var overControls = false
 
     var body: some View {
         // Live: its tabs' titles and directories re-render this row, not the sidebar.
         sidebar.rowContent(sidebar.workspace.liveSpace(space), selected: selected, pending: pending, shortcut: shortcut,
-                           selection: selection, open: open, hovered: hovered, overPicker: $overPicker) { hovered = $0 }
+                           selection: selection, open: open, trayHovered: trayHovered, hovered: hovered, overControls: $overControls) { hovered = $0 }
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.space == rhs.space && lhs.selected == rhs.selected && lhs.pending == rhs.pending
             && lhs.shortcut == rhs.shortcut && lhs.selection == rhs.selection && lhs.open == rhs.open
+            && lhs.trayHovered == rhs.trayHovered
     }
 }
 
@@ -1390,7 +1411,7 @@ struct RailTabsTray: View {
                     .accessibilityHidden(true)
                 LayoutPicker(space: space, workspace: workspace, plainSide: chip)
             }
-            RailNewTabButton(workspace: workspace, size: chip).frame(height: chip)
+            PlainNewTabButton(workspace: workspace, size: chip, identifier: "sidebar-rail-new-tab").frame(height: chip)
         }
         .padding(.bottom, typography.expanded(4).rounded())
         .accessibilityElement(children: .contain)
@@ -1498,10 +1519,11 @@ private struct SpaceRailTab: View {
     }
 }
 
-/// The tray's "+": New Tab (⌘T) in the shown space.
-private struct RailNewTabButton: View {
+/// A bare "+", the rail tray's and the open space's row's: New Tab (⌘T) in the shown space.
+private struct PlainNewTabButton: View {
     let workspace: Workspace
     let size: CGFloat
+    let identifier: String
     @Environment(\.appTypography) private var typography
     @State private var hovered = false
     var body: some View {
@@ -1516,7 +1538,7 @@ private struct RailNewTabButton: View {
         .onHover { hovered = $0 }
         .help("New Tab · ⌘T")
         .accessibilityLabel("New tab")
-        .accessibilityIdentifier("sidebar-rail-new-tab")
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -1582,7 +1604,7 @@ private struct FlatHeaderControl: ViewModifier {
     }
 }
 
-/// The group-by-host toggle: a parent with two child branches, drawn on a 20-point grid.
+/// The group-by-host toggle while grouped: a parent with two child branches, drawn on a 20-point grid.
 private struct HostTreeGlyph: View {
     var body: some View {
         Canvas { context, canvas in
@@ -2523,6 +2545,10 @@ struct PointerTracker: NSViewRepresentable {
         var changed: (Bool) -> Void = { _ in }
         private var area: NSTrackingArea?
 
+        // The visible rect, which the area follows, reaches past the bounds of a view that does not clip.
+        override init(frame: NSRect) { super.init(frame: frame); clipsToBounds = true }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func updateTrackingAreas() {
@@ -2531,10 +2557,28 @@ struct PointerTracker: NSViewRepresentable {
             let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
             addTrackingArea(area)
             self.area = area
+            // A view that appears, grows or scrolls under a still pointer hears of no entering.
+            guard let window, window.isKeyWindow else { return }
+            report(bounds.intersection(visibleRect).contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
         }
 
-        override func mouseEntered(with event: NSEvent) { changed(true) }
-        override func mouseExited(with event: NSEvent) { changed(false) }
+        /// Gone with the pointer on it: nothing else says it left.
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil { report(false) }
+        }
+
+        private(set) var inside = false
+        /// Outside the layout pass that asks.
+        private func report(_ now: Bool) {
+            guard now != inside else { return }
+            inside = now
+            let changed = changed
+            DispatchQueue.main.async { changed(now) }
+        }
+
+        override func mouseEntered(with event: NSEvent) { inside = true; changed(true) }
+        override func mouseExited(with event: NSEvent) { inside = false; changed(false) }
     }
 }
 

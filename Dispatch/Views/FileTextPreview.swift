@@ -55,6 +55,8 @@ import SwiftUI
 @MainActor final class FileTextLines {
     struct Key: Equatable {
         let owner: ObjectIdentifier
+        /// The version shown: a file read again in place may be as long as it was.
+        var revision: FileRevision?
         let count: Int
         let language: String
         let theme: ChatTheme
@@ -227,6 +229,7 @@ struct FileTextPreview: View {
 
     @Environment(\.chatTheme) private var theme
     let owner: ObjectIdentifier
+    var revision: FileRevision?
     let content: Content
     let wrap: Bool
     /// Text's line numbers (Settings › Files).
@@ -248,7 +251,7 @@ struct FileTextPreview: View {
         let metrics = FilePreviewMetrics.metrics(theme.typography)
         switch content {
         case .text(let text, let language):
-            model.prepare(.init(owner: owner, count: text.utf8.count, language: language, theme: theme)) { text }
+            model.prepare(.init(owner: owner, revision: revision, count: text.utf8.count, language: language, theme: theme)) { text }
         }
         let query = highlightsQuery ? (find?.query ?? "") : ""
         return FileTextDocument(document: model.document(theme: theme, metrics: metrics), theme: theme, metrics: metrics,

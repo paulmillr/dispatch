@@ -136,6 +136,8 @@ struct FilesListingBar: View {
                 Toggle(isOn: Binding(get: { browser.showsHidden }, set: { browser.showsHidden = $0 })) {
                     Label("Show hidden files", systemImage: "eye")
                 }
+                Button("New File…", systemImage: "doc.badge.plus") { browser.naming = true }
+                    .disabled(!browser.canCreate)
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await browser.refresh() } }
                 Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = browser.folder }
                     .disabled(browser.folder == nil)
@@ -245,6 +247,9 @@ struct FilesListingView: View {
     let preview: (String, FileEntry) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.filesZoom) private var zoom
+    @State private var name = ""
+    /// Why the file was not made; the name stays for another try.
+    @State private var problem: String?
 
     /// Pushes a file's preview, zooming out of its row (`FilesZoom`).
     private func open(_ path: String, _ entry: FileEntry) {
@@ -265,6 +270,31 @@ struct FilesListingView: View {
         // Off screen, no folder's count is read.
         .onDisappear { browser.cancelCounts() }
         .animation(nil, value: browser.folder)
+        .alert("New File", isPresented: Binding(get: { browser.naming }, set: { browser.naming = $0 })) {
+            TextField("Name", text: $name)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) { name = "" }
+            Button("Create", action: create)
+        } message: {
+            Text("In \(browser.folder.map(FilesPath.name) ?? "this folder")")
+        }
+        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) { browser.naming = true }
+        }
+    }
+
+    private func create() {
+        let name = name
+        Task {
+            do {
+                let path = try await browser.create(name)
+                self.name = ""
+                preview(path, FileEntry(name: name, kind: .file, size: 0))
+            } catch {
+                problem = FileEdit.message(error, name: name)
+            }
+        }
     }
 
     @ViewBuilder private func content(now: Date) -> some View {

@@ -4,6 +4,31 @@ import XCTest
 /// The desktop palette on the phone (M5d, M5e): which role each word of a sample gets.
 final class CodeSyntaxTests: RecordedCase {
     /// The role of each listed word (its first occurrence at or after the previous word).
+    /// A file the Mac colours is coloured here too, in the preview and the editor: every kind it knows, Markdown and diffs
+    /// among them, which chat's code blocks leave plain.
+    @MainActor func testEveryFileTheMacColoursIsColoured() {
+        let files = ["README.md": "# Title\n\n`code` and **bold**\n", "a.mdx": "## Title\n", "fix.patch": "@@ -1 +1 @@\n-old\n+new\n",
+                     "a.swift": "let a = 1\n", "a.ts": "const a = 1\n", "a.mts": "const a = 1\n", "a.js": "let a\n", "a.py": "def a():\n",
+                     "a.sh": "if true; then\n", "a.json": "{\"a\": 1}\n", "a.yml": "a: \"b\"\n", "a.rs": "fn a() {}\n", "a.go": "func a() {}\n",
+                     "a.css": "a { b: \"c\" }\n", "a.html": "<a b=\"c\">\n", "a.sql": "SELECT 1\n", "a.m": "return 1;\n"]
+        for (name, text) in files {
+            let language = CodeSyntax.fileLanguage(name)
+            XCTAssertFalse(CodeSyntax.fileTokens(text, language: language).isEmpty, name)
+            let preview = FilePreview.layout(text, language: language).0
+            XCTAssertTrue(preview.contains { $0.runs.contains { $0.foregroundColor != CodeSyntax.Role.plain.color } }, "\(name)'s preview")
+            let editor = FileEditTextView()
+            editor.style(size: 12, numbers: true)
+            editor.show(text, language: language)
+            var colours: Set<UIColor> = []
+            editor.textStorage.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: editor.textStorage.length)) { value, _, _ in
+                if let colour = value as? UIColor { colours.insert(colour) }
+            }
+            XCTAssertGreaterThan(colours.subtracting([CodePalette.ink]).count, 0, "\(name)'s editor")
+        }
+        XCTAssertEqual(CodeSyntax.fileTokens("+new\n-old", language: "diff").map(\.role), [.added, .removed])
+        XCTAssertTrue(CodeSyntax.tokens("# Title", language: "md").isEmpty, "chat's own Markdown is not touched")
+    }
+
     private func roles(_ code: String, _ language: String, _ words: [String]) -> [String: CodeSyntax.Role] {
         let tokens = CodeSyntax.tokens(code, language: language)
         let source = code as NSString

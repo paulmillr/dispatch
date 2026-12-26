@@ -137,7 +137,22 @@ final class VerticalTabsTests: RecordedCase {
         try PresentationTestSupport.click(window, at: docs.convert(NSPoint(x: docs.bounds.midX, y: docs.bounds.midY), to: nil))
         try await TestSupport.eventually(diagnostic: "\(rows())") { rows() == [spaces[0], spaces[1]] + tabs(spaces[1]) + [spaces[2]] }
         try await Task.sleep(for: .milliseconds(300))
-        let plus = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-new-tab", in: window).first)
+        // New Tab shows on the open space's row while the pointer is over the space or its tabs, moving nothing.
+        func plusFrame() -> NSRect? { PresentationTestSupport.accessibilityFrames("sidebar-new-tab", in: window).first }
+        XCTAssertNil(plusFrame(), "only under the pointer")
+        let lone = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-tab-\(tabs(spaces[1])[0])", in: window).first)
+        let open = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("space-\(spaces[1])", in: window).first)
+        let trackers = PresentationTestSupport.views(of: PointerTracker.TrackingView.self, in: root)
+        let tray = try XCTUnwrap(trackers.first {
+            let frame = $0.convert($0.bounds, to: nil)
+            return frame.contains(NSPoint(x: lone.midX, y: lone.midY)) && frame.contains(NSPoint(x: open.midX, y: open.midY))
+        }, "a tracker over the space and its tabs")
+        tray.changed(true)
+        try await TestSupport.eventually(diagnostic: "no + under the pointer") { plusFrame() != nil }
+        let plus = try XCTUnwrap(plusFrame())
+        XCTAssertEqual(plus.midY, open.midY, accuracy: 1.5)
+        XCTAssertEqual(PresentationTestSupport.accessibilityFrames("space-\(spaces[1])", in: window).first, open)
+        try await capture("column-tray-hover")
         try PresentationTestSupport.click(window, at: NSPoint(x: plus.midX, y: plus.midY))
         try await TestSupport.eventually(diagnostic: "\(rows())") {
             tabs(spaces[1]).count == 2 && rows() == [spaces[0], spaces[1]] + tabs(spaces[1]) + [spaces[2]]
@@ -163,6 +178,71 @@ final class VerticalTabsTests: RecordedCase {
         try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("space-\(spaces[2])", in: window).count == 1 }
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("sidebar-space-tabs", in: window).isEmpty, "Nautical too")
         try await capture("column-tray-nautical")
+    }
+
+    /// A host heading's + shows bare while the pointer is anywhere over the heading; only on the + itself does it stand on
+    /// glass, as the host's mark beside it does. With the real pointer, whose place decides both.
+    func testTheHeadingsPlusStandsOnGlassUnderThePointer() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let restore = TestSupport.preserveRuntime()
+        defer { restore() }
+        let controller = AppDelegate(), workspace = controller.workspace
+        controller.settings.values = Preferences()
+        workspace.newLocalSpace()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 264, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        SidebarThemeStore.shared.current = .light
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        let root = try XCTUnwrap(window.contentView)
+        func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+        func trackers() -> [PointerTracker.TrackingView] {
+            root.layoutSubtreeIfNeeded()
+            return PresentationTestSupport.views(of: PointerTracker.TrackingView.self, in: root)
+        }
+        try await TestSupport.eventually { !trackers().isEmpty }
+        NSApp.activate(ignoringOtherApps: true)
+        try await TestSupport.eventually { NSApp.isActive && window.isKeyWindow }
+        func point(_ to: NSPoint) throws {
+            let screen = window.convertPoint(toScreen: to), desktop = try XCTUnwrap(NSScreen.screens.first)
+            let cursor = CGPoint(x: screen.x, y: desktop.frame.maxY - screen.y)
+            XCTAssertEqual(CGWarpMouseCursorPosition(cursor), .success)
+            try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: cursor, mouseButton: .left)).postToPid(getpid())
+            window.sendEvent(try PresentationTestSupport.mouseEvent(.mouseMoved, in: window, at: to))
+        }
+        let heading = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("host-card-local", in: window).first)
+        func plus() -> PointerTracker.TrackingView? { trackers().first { frame($0).width < 40 } }
+        /// The tone inside the +'s circle, clear of its lines.
+        func ground(_ name: String) async throws -> CGFloat {
+            try await Task.sleep(for: .milliseconds(400))
+            let bitmap = try await PresentationTestSupport.capture(window, named: "heading-plus-\(name)", in: "sidebar-validation").bitmap
+            let scale = CGFloat(bitmap.pixelsWide) / root.bounds.width, circle = frame(try XCTUnwrap(plus()))
+            return try XCTUnwrap(bitmap.colorAt(x: Int((circle.midX + circle.width * 0.28) * scale),
+                                                y: Int((root.bounds.height - circle.midY - circle.height * 0.24) * scale))?.usingColorSpace(.sRGB)).brightnessComponent
+        }
+        // On the host's name: the + shows, bare.
+        try point(NSPoint(x: heading.minX + 14, y: heading.midY))
+        try await TestSupport.eventually { plus() != nil }
+        let rest = try await ground("rest")
+        XCTAssertEqual(plus()?.inside, false, "the pointer is on the name")
+        // Just beside the button, still off it.
+        let circle = frame(try XCTUnwrap(plus()))
+        try point(NSPoint(x: circle.minX - 5, y: circle.midY))
+        let beside = try await ground("beside")
+        XCTAssertEqual(plus()?.inside, false)
+        XCTAssertEqual(beside, rest, accuracy: 0.01)
+        // On it: glass.
+        try point(NSPoint(x: circle.midX, y: circle.midY))
+        try await TestSupport.eventually { plus()?.inside == true }
+        let hovered = try await ground("hover")
+        XCTAssertGreaterThan(abs(hovered - rest), 0.01, "\(rest) \(hovered)")
+        // Back on the name: bare again.
+        try point(NSPoint(x: heading.minX + 14, y: heading.midY))
+        try await TestSupport.eventually { plus()?.inside == false }
+        let left = try await ground("left")
+        XCTAssertEqual(left, rest, accuracy: 0.01)
     }
 
     /// A split has a row per pane, the tab it shows; the focused pane alone lists its other tabs, in order, and another's

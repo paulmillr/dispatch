@@ -1141,6 +1141,26 @@ extension Api.Commands {
         }
     }
 
+    /// files.save: Saves an edited file: replaces its contents only while it is still the expected revision (changed otherwise), or creates it (exists when something is there). A symlink's target is saved and the link stays; mode, owner, extended attributes and hard links stay as they were. A file the account may not write is refused (permission_denied), though its folder would let it be replaced.
+    public enum FilesSave: Api.Call {
+        public typealias Params = Api.FilesSaveParams
+        public typealias Result = Api.FilesRevision
+        public static let part: Swift.UInt16 = 4
+        public static let id: Swift.UInt16 = 17
+        public static let name = "files.save"
+        public static let key: [Swift.String]? = nil
+
+        public static func command(_ params: Params) -> Api.Command { .files(.save(params)) }
+
+        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
+            WireCursor.decode(bytes) { c in Api.FilesRevision.body(&c) }
+        }
+
+        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
+            v.write(&w)
+        }
+    }
+
     /// git.open: Starts sending the key's value as git.state under the object id and keeps it current until closed. Opening an object id already open replaces its key; a read of the old key still running is dropped. A key naming something git must not be asked about (a root that is not an absolute UTF-8 path, a hash that is not hex, a path that is absolute or climbs out, a filter holding a NUL, a variant this host does not know) is refused.
     public enum GitOpen: Api.Call {
         public typealias Params = Api.GitOpenParams

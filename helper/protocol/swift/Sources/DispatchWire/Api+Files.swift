@@ -890,6 +890,47 @@ extension Api {
         }
     }
 
+    /// files.save's: the file's absolute path and its whole new contents. expected is the revision the text was edited from; without it the file must not exist yet.
+    public struct FilesSaveParams: Hashable, Sendable, WireElement, WireWritable {
+        public var path: [Swift.UInt8]
+        public var bytes: [Swift.UInt8]
+        public var expected: Api.FilesRevision?
+
+        public init(path: [Swift.UInt8] = [], bytes: [Swift.UInt8] = [], expected: Api.FilesRevision? = nil) {
+            self.path = path
+            self.bytes = bytes
+            self.expected = expected
+        }
+
+        /// Its body, as a container holds it.
+        public func write(_ w: inout WireWriter) {
+            w.bytes(self.path)
+            w.bytes(self.bytes)
+            w.optional(self.expected) { w, v in w.sized { v.write(&$0) } }
+        }
+
+        public static func element(_ c: inout WireCursor) -> FilesSaveParams? {
+            c.nested(body)
+        }
+
+        public static func body(_ c: inout WireCursor) -> FilesSaveParams? {
+            var v = FilesSaveParams()
+            if c.more {
+                guard let x = (c.data()) else { return nil }
+                v.path = x
+            }
+            if c.more {
+                guard let x = (c.data()) else { return nil }
+                v.bytes = x
+            }
+            if c.more {
+                guard let x = (c.option { c in Api.FilesRevision.element(&c) }) else { return nil }
+                v.expected = x
+            }
+            return v
+        }
+    }
+
     public struct FilesStaged: Hashable, Sendable, WireElement, WireWritable {
         public var bytes: Swift.UInt64
 

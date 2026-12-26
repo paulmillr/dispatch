@@ -4,7 +4,7 @@ import SwiftUI
 /// in the tray the two share (`SpaceSidebar.spaceGroup`), as `RailTabsTray` does on the rail; every other space keeps
 /// its row. A split has a row per pane, the tab it shows, led by the layout with that pane filled; the focused pane opens to
 /// its other tabs, the rest count theirs ("+1", `PaneMark`). So does a tmux space whose windows are split side by side,
-/// a row per group; a window's panes are a line each. New Tab ends it; the layout picker is the space's row's. A row's
+/// a row per group; a window's panes are a line each. New Tab and the layout picker are the space's row's. A row's
 /// close button shows under the pointer. Rows are presentation only: they select, reorder and close what the strips did.
 struct SpaceTabsList: View {
     let space: Space
@@ -14,8 +14,8 @@ struct SpaceTabsList: View {
     let metrics: SidebarMetrics
     /// How far a tab's row starts past its own inset, so its kind's glyph stands under the space's name.
     var indent: CGFloat = 0
-    /// The picker beside New Tab: Nautical's, whose rows have no room for it.
-    var layoutPicker = false
+    /// New Tab and the layout picker on a line of their own at the end: Nautical's, whose rows have no room for them.
+    var footer = false
     @MotionReduced private var reduceMotion
     @State private var lead = PaneLead()
 
@@ -53,10 +53,12 @@ struct SpaceTabsList: View {
             } else {
                 ForEach(tabs) { row($0, in: space) }
             }
-            HStack(spacing: 4) {
-                SidebarNewTabButton(workspace: workspace, metrics: metrics, indent: indent)
-                if layoutPicker, space.layoutTabCount > 1 {
-                    LayoutPicker(space: space, workspace: workspace, plainSide: 24).padding(.trailing, 2)
+            if footer {
+                HStack(spacing: 4) {
+                    SidebarNewTabButton(workspace: workspace, metrics: metrics, indent: indent)
+                    if space.layoutTabCount > 1 {
+                        LayoutPicker(space: space, workspace: workspace, plainSide: 24).padding(.trailing, 2)
+                    }
                 }
             }
         }
@@ -183,7 +185,7 @@ struct SpaceTabsList: View {
     }
 }
 
-/// The tray's last line: New Tab (⌘T) in the shown space, its plus and words where the tabs' glyphs and titles are.
+/// Nautical's last line: New Tab (⌘T) in the shown space, its plus and words where the tabs' glyphs and titles are.
 private struct SidebarNewTabButton: View {
     let workspace: Workspace
     let metrics: SidebarMetrics

@@ -735,7 +735,7 @@ final class FilesModeTests: RecordedCase {
         XCTAssertEqual(restored.tab, .commits); XCTAssertEqual(restored.selectedCommit, "4f2a9c1")
         XCTAssertEqual(restored.commitFile, "README.md"); XCTAssertEqual(restored.pinnedRoot, "/work/app")
         XCTAssertEqual(restored.selection, ["/work/app/README.md"]); XCTAssertEqual(restored.logScope, .all)
-        XCTAssertEqual(restored.previewRendered, false, "The eye's choice for Markdown comes back with the tab")
+        XCTAssertEqual(restored.previewRendered, false, "The source button's choice for Markdown comes back with the tab")
         XCTAssertTrue(fixture.chat.session(for: id).manualViewChoice, "Discovery must not cover the restored files with chat")
         files.restoreViews(present: [id])
         XCTAssertTrue(files.existing(id) === restored, "A view is given back once")

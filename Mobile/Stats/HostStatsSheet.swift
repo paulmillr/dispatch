@@ -378,8 +378,8 @@ struct HostStatsConnectButton: View {
     }
 }
 
-/// Edit host's Color (docs/ios.md, Hosts and trust): Automatic (the colour it was given, the one the fewest hosts show)
-/// No color (gray) or one of the palette's eight, as `choice` (nil: Automatic), which Save puts in `HostRecord.color` (`setColor`).
+/// Edit host's Color (docs/ios.md, Hosts and trust): one of the palette's eight or No color (gray), as `choice`, which Save
+/// puts in `HostRecord.color`. Until one is chosen (nil) the colour the host shows is ticked: the one it was given.
 struct HostColorPicker: View {
     let host: HostRecord
     @Binding var choice: HostColor?
@@ -387,27 +387,19 @@ struct HostColorPicker: View {
 
     var body: some View {
         // Colours are drawn by machine: another host of the same machine earlier in the list sets this one's.
-        let owner = sessions.colorOwner(of: host.id)
+        let owner = sessions.colorOwner(of: host.id), shown = choice ?? host.shownColor
         List {
             Group {
                 Section {
-                    row("Automatic", swatch: host.tint.showing(sessions.automaticColor(of: host.id)).color, chosen: choice == nil) {
-                        choice = nil
-                    }
-                    row(HostColor.uncolored.title, swatch: host.tint.showing(.uncolored).color, chosen: choice == .uncolored) {
-                        choice = .uncolored
-                    }
-                }
-                Section {
-                    ForEach(HostColor.allCases, id: \.self) { color in
-                        row(color.title, swatch: host.tint.showing(color).color, chosen: choice == color) { choice = color }
+                    ForEach(HostColor.allCases + [.uncolored], id: \.self) { color in
+                        row(color.title, swatch: host.tint.showing(color).color, chosen: shown == color) { choice = color }
                     }
                 } footer: {
                     if let owner {
                         Text("\(host.name) is the same machine as \(owner.name), whose colour both show. Choose it when editing \(owner.name).")
                     } else {
                         Text("Spaces, Agents and this \(MobileDevice.name)'s tabs draw \(host.name) in "
-                             + (choice == .uncolored ? "gray." : "this colour."))
+                             + (shown == .uncolored ? "gray." : "this colour."))
                     }
                 }
             }
@@ -441,32 +433,12 @@ extension HostSessions {
         }
     }
 
-    /// The colour Automatic gives the host: the one it has while not picked, else the one the fewest other hosts show
-    /// (`HostStore.freeColor`, as a new host gets).
-    func automaticColor(of id: UUID) -> HostColor? {
-        guard let record = store.record(id) else { return nil }
-        if !record.colorPicked { return record.color }
-        return HostStore.freeColor(seed: record.tint.seed, among: store.hosts.filter { $0.id != id })
-    }
-
     /// The host whose colour this one shows: an earlier host of the same machine (`HostTint.machine`; the colours are
     /// published by machine, the first host's winning), nil when it is this one's own.
     func colorOwner(of id: UUID) -> HostRecord? {
         guard let record = store.record(id),
               let first = store.hosts.first(where: { $0.tint.machine == record.tint.machine }), first.id != id else { return nil }
         return first
-    }
-
-    /// The Color picker's choice put in `record`: a colour (`colorPicked`), or nil for Automatic, which gives the host
-    /// the colour the fewest other hosts show, as a new host gets (`HostStore.freeColor`).
-    func setColor(_ color: HostColor?, in record: inout HostRecord) {
-        if let color {
-            record.color = color
-            record.colorPicked = true
-        } else if record.colorPicked {
-            record.color = automaticColor(of: record.id)
-            record.colorPicked = false
-        }
     }
 }
 

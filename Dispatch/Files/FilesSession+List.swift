@@ -6,6 +6,8 @@ import Foundation
 struct FilesRow: Hashable, Identifiable, Sendable {
     enum Kind: Hashable, Sendable {
         case entry, loading, empty, error, truncated
+        /// A new file's name, being typed (`NewFileDraft`).
+        case naming
     }
 
     /// The entry's absolute path; a placeholder's folder with a suffix no path can contain.
@@ -21,6 +23,8 @@ struct FilesRow: Hashable, Identifiable, Sendable {
     let size: String
     /// A folder whose rows show below it.
     var expanded = false
+    /// The file has unsaved edits.
+    var edited = false
 
     var isEntry: Bool { kind == .entry }
     var isDirectory: Bool { entry?.isDirectory == true }
@@ -90,6 +94,7 @@ enum FilesOpenAction: Hashable, Sendable {
             return now.map { max($0, taken) } ?? taken
         }
         var seen: Set<String> = []
+        let edited = session.editor.flatMap { $0.edit.dirty ? $0.edit.path : nil }
         func level(_ folder: String, depth: Int) -> [FilesRow] {
             seen.insert(folder)
             func placeholder(_ kind: FilesRow.Kind, _ title: String) -> [FilesRow] {
@@ -107,8 +112,13 @@ enum FilesOpenAction: Hashable, Sendable {
                                depth: depth)
             var out: [FilesRow] = []
             out.reserveCapacity(base.count)
+            if session.newFile?.folder == folder {
+                out.append(FilesRow(id: FilesRow.placeholderID(.naming, in: folder), parent: folder, depth: depth, kind: .naming,
+                                    entry: nil, title: "", modified: "", size: ""))
+            }
             for var row in base {
                 row.expanded = row.isDirectory && session.expanded.contains(row.id)
+                row.edited = row.id == edited
                 let below = row.expanded ? level(row.id, depth: depth + 1) : []
                 if !query.isEmpty, !Self.matches(row.title, query), !below.contains(where: \.isEntry) { continue }
                 out.append(row)
@@ -287,7 +297,7 @@ extension FilesSession {
         let selected: Set<String> = selecting.map { [$0] } ?? []
         if selection != selected { selection = selected }
         anchor = selecting
-        if preview?.path != selecting { preview = nil }
+        if preview?.path != selecting { clearPreview() }
     }
 
     /// ↩: back to following the shell's directory.
@@ -307,7 +317,8 @@ extension FilesSession {
     }
 
     func showPreview(_ path: String, entry: FileEntry?) {
-        if preview?.path != path { preview = FilePreviewState(path: path, entry: entry) }
+        guard preview?.path != path else { return }
+        leaveEdit { [weak self] in self?.preview = FilePreviewState(path: path, entry: entry) }
     }
 
     /// The outline's selection changed under the user's hand. One entry previews; none clears the preview; several
@@ -321,7 +332,7 @@ extension FilesSession {
         if entries.count == 1, let row = entries.first {
             showPreview(row.id, entry: row.entry)
         } else if entries.isEmpty, preview != nil {
-            preview = nil
+            clearPreview()
         }
     }
 

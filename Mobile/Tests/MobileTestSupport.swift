@@ -61,7 +61,11 @@ enum TestSupport {
         return try XCTUnwrap(world, "A real-route case requires TEST_RUNNER_DISPATCH_LIVE_FIXTURE")
     }
 
-    static func open(client: UUID? = nil, capabilities: [String] = HelperGrant.capabilities) async throws -> AppHelper.Host {
+    /// What a test's own connection may do unless it says otherwise: the app's grant without saving files. The recordings
+    /// name the grant they were made with, so only the cases that save ask for all of it.
+    nonisolated static let reading = HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.fileWrite }
+
+    static func open(client: UUID? = nil, capabilities: [String] = TestSupport.reading) async throws -> AppHelper.Host {
         let world = try await Self.world()
         let live = world.live
         _ = try await AppReplay.call("test.known.write", world.known) {
