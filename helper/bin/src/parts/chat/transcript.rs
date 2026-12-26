@@ -465,7 +465,19 @@ fn project(key:&Key,page:&mut Page,stop:&AtomicBool,attachments:&Path,ancestry:&
         }
         "codex"|"nanocodex"=>codex::read(key,page,stop),
         "agy"=>{
-            let mut parsed=super::agy::transcript::read(page.lines.iter().map(|line|(line.start,line.bytes.as_slice())),stop)?;
+            use super::agy::transcript::{Context,Place};
+            // A page that starts inside a turn looks back for it, to CAP as Claude's: a page moving on with its file
+            // keeps its records in the turns they were in.
+            let mut place=Place::default();
+            if let Some(mut context)=Context::new(page.lines.iter().map(|line|line.bytes.as_slice())) {
+                let floor=page.floor(key);page.keeping=true;
+                loop {
+                    let Some(line)=page.older(stop)?.filter(|line|line.start>=floor) else {place=context.place();break};
+                    if let Some(found)=context.earlier(&line.bytes) {place=found;break}
+                }
+                page.keeping=false;
+            }
+            let mut parsed=super::agy::transcript::read(page.lines.iter().map(|line|(line.start,line.bytes.as_slice())),place,stop)?;
             parsed.value.key=key.harness.clone();
             parsed.value.harness="Antigravity".into();
             parsed.value.conversation=Some(key.session.clone());

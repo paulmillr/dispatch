@@ -997,10 +997,7 @@ struct SpacesHostDisc: View {
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle()
         .accessibilityLabel("\(host.name) stats")
         .accessibilityValue(host.state == .connected ? "Connected" : host.state == .connecting ? "Connecting" : "Offline")
         .accessibilityIdentifier("spaces-host-\(host.name)")

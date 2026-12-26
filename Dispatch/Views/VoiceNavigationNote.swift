@@ -5,35 +5,24 @@ import SwiftUI
 /// (or why it went nowhere) for a moment. Click to dismiss; a failure goes by itself after 10 s
 /// (`dictationErrorTimeout`).
 struct VoiceNavigationNote: View {
-    @Environment(\.appTypography) private var typography
-    @MotionReduced private var reduceMotion
     private var navigation: VoiceNavigation { .shared }
     private var dictation: Dictation { .shared }
 
     var body: some View {
         if let content {
-            Button {
+            WindowCapsuleNote(
+                symbol: content.symbol,
+                symbolColor: content.failed ? Chrome.accent : Chrome.palette.secondary,
+                text: content.text,
+                lineLimit: 1,
+                truncationMode: .head,
+                help: navigation.listening ? "Cancel" : "Dismiss",
+                accessibilityID: "voice-navigation-note"
+            ) {
                 if navigation.listening { return dictation.cancel() }
                 navigation.dismiss()
                 if dictation.error(for: VoiceNavigation.owner) != nil { dictation.dismissError() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: content.symbol).foregroundStyle(content.failed ? Chrome.accent : Chrome.palette.secondary)
-                    Text(content.text).lineLimit(1).truncationMode(.head)
-                }
-                .font(typography, .body).foregroundStyle(Chrome.ink)
-                .padding(.horizontal, 14).padding(.vertical, 7)
-                .liquidGlass(in: Capsule(), fallback: Chrome.sidebar, interactive: true)
-                .frame(maxWidth: 520)
             }
-            .buttonStyle(.plain)
-            .help(navigation.listening ? "Cancel" : "Dismiss")
-            .padding(.top, 10)
-            // The note comes and goes from model changes (listening, a command's result), never in an animated
-            // transaction: its fade carries its own animation. Not an .animation on `content`, which would animate
-            // every partial transcript.
-            .transition(.opacity.animation(InterfaceMotion.animation(reduce: reduceMotion)))
-            .accessibilityIdentifier("voice-navigation-note")
             .dictationErrorTimeout(dictation.error(for: VoiceNavigation.owner), owner: VoiceNavigation.owner)
         }
     }

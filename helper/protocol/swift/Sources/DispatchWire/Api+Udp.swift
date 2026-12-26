@@ -2,7 +2,7 @@
 
 extension Api {
     /// udp.close's params: the server, by the port udp.open gave.
-    public struct UdpCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct UdpCloseParams: Hashable, Sendable, WireNested, WireWritable {
         public var port: Swift.UInt16
         /// The discovery offer being cancelled; an established client or a newer offer is never stopped.
         public var epoch: Swift.UInt64?
@@ -26,34 +26,18 @@ extension Api {
             w.optional(self.key) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> UdpCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> UdpCloseParams? {
             var v = UdpCloseParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.port = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.epoch = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.client = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.port) else { return nil }
+            guard c.field(&v.epoch, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.client, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.key, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
 
     /// udp.open's params.
-    public struct UdpOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct UdpOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// Public client identity selecting an independent UDP server namespace on this authenticated account. Reconnecting that client reuses its server; absent preserves version 1 and 2 discovery.
         public var client: Swift.String?
         /// Seconds a server whose viewer was heard goes on without authenticated traffic before it ends (MOSH_SERVER_NETWORK_TMOUT, the app's setting, passed by its local helper). Each udp.open sets it; absent or 0: 24 h.
@@ -70,26 +54,16 @@ extension Api {
             w.optional(self.networkTimeout) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> UdpOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> UdpOpenParams? {
             var v = UdpOpenParams()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.client = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.networkTimeout = x
-            }
+            guard c.field(&v.client, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.networkTimeout, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// udp.open's server: the port it listens on and the session key (AES-128) it speaks. The viewer sends to the host its own ssh reached, never to an address the host names.
-    public struct UdpServer: Hashable, Sendable, WireElement, WireWritable {
+    public struct UdpServer: Hashable, Sendable, WireNested, WireWritable {
         public var port: Swift.UInt16
         /// 16 bytes
         public var key: [Swift.UInt8]
@@ -109,24 +83,11 @@ extension Api {
             w.optional(self.epoch) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> UdpServer? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> UdpServer? {
             var v = UdpServer()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.port = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.epoch = x
-            }
+            guard c.field(&v.port) else { return nil }
+            guard c.field(&v.key, { c in c.data() }) else { return nil }
+            guard c.field(&v.epoch, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }

@@ -438,7 +438,9 @@ struct TerminalDPadCluster: View {
     }
 }
 
+#if DEBUG
 #Preview("M6a") {
     TerminalSegmentView(feed: ScriptedTerminalFeed([.output(TerminalFixtures.viteDev), .attached],
                                                    options: .init(echo: true)))
-    }
+}
+#endif

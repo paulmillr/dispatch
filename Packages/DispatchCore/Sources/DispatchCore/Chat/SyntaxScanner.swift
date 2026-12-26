@@ -67,6 +67,41 @@ public enum SyntaxScanner {
         return result
     }
 
+    /// Splits `code` into lines of `(text, role)` runs in one pass over `tokens`, preserving multi-line strings and
+    /// comments across line breaks without whole-text index conversions.
+    public static func lineRuns(_ code: String, language hint: String, profile: Profile) -> [[(text: String, role: Role)]] {
+        let utf16 = code.utf16
+        var lines: [[(text: String, role: Role)]] = []
+        var line: [(text: String, role: Role)] = []
+        var position = 0, index = code.startIndex
+        func append(to end: String.Index, offset: Int, role: Role) {
+            let parts = code[index..<end].split(separator: "\n", omittingEmptySubsequences: false)
+            for (number, part) in parts.enumerated() {
+                if number > 0 {
+                    lines.append(line)
+                    line = []
+                }
+                if !part.isEmpty { line.append((String(part), role)) }
+            }
+            position = offset
+            index = end
+        }
+        let sorted = tokens(code, language: hint, profile: profile).sorted { $0.range.location < $1.range.location }
+        for token in sorted {
+            let lower = token.range.location, upper = NSMaxRange(token.range)
+            guard lower >= position, upper > lower, upper <= utf16.count else { continue }
+            let start = utf16.index(index, offsetBy: lower - position)
+            let end = utf16.index(start, offsetBy: upper - lower)
+            guard start.samePosition(in: code.unicodeScalars) != nil, end.samePosition(in: code.unicodeScalars) != nil
+            else { continue }
+            append(to: start, offset: lower, role: .plain)
+            append(to: end, offset: upper, role: token.role)
+        }
+        append(to: code.endIndex, offset: utf16.count, role: .plain)
+        lines.append(line)
+        return lines
+    }
+
     private static func diffTokens(_ code: String) -> [Token] {
         var offset = 0
         var result: [Token] = []

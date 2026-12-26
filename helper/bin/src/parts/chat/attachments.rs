@@ -151,50 +151,30 @@ pub fn stored<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'a str)> {
 /// Client-owned uploads use the same worker completion and raw native Tape boundary
 /// as settings publication. A cancelled write that already started still finishes.
 pub(super) struct Uploads {
-    root:PathBuf,
-    tape:crate::tape::Tape,
-    section:String,
-    work:Option<crate::parts::work::Worker<io::Result<ChatAttachment>>>,
-    pending:std::collections::BTreeMap<u64,messages::api::ChatAttachmentPutParams>,
-    closed:bool,
-    joined:bool,
-    failure:Option<io::Error>,
+    root: PathBuf,
+    tape: crate::tape::Tape,
+    section: String,
+    worker: crate::parts::work::LazyWorker<ChatAttachment>,
 }
 impl Uploads {
-    pub fn new(root:PathBuf,tape:crate::tape::Tape,section:String)->Self {
-        Self{root,tape,section,work:None,pending:Default::default(),closed:false,joined:false,failure:None}
+    pub fn new(root: PathBuf, tape: crate::tape::Tape, section: String) -> Self {
+        let worker = crate::parts::work::LazyWorker::new(COUNT, tape.clone(), section.clone());
+        Self { root, tape, section, worker }
     }
-    pub fn start(&mut self,id:u64,params:messages::api::ChatAttachmentPutParams)->io::Result<()> {
-        if self.closed{return Err(io::ErrorKind::BrokenPipe.into())}
-        if self.pending.len()>=COUNT{return Err(io::ErrorKind::WouldBlock.into())}
-        if self.work.is_none(){self.work=Some(crate::parts::work::Worker::new(1,COUNT,self.tape.clone(),format!("{}/worker",self.section))?);}
-        let root=self.root.clone();let tape=self.tape.clone();let section=format!("{}/{id}",self.section);
-        let request=params.clone();
-        self.work.as_mut().unwrap().submit(id,move||upload(&root,request,&tape,&section))?;
-        self.tape.call(&self.section,"start",params.encoded(),||Ok(Vec::new()))?;
-        self.pending.insert(id,params);Ok(())
+    pub fn start(&mut self, id: u64, params: messages::api::ChatAttachmentPutParams) -> io::Result<()> {
+        if self.worker.is_closed() { return Err(io::ErrorKind::BrokenPipe.into()) }
+        if self.worker.len() >= COUNT { return Err(io::ErrorKind::WouldBlock.into()) }
+        let (root, tape, section) = (self.root.clone(), self.tape.clone(), format!("{}/{id}", self.section));
+        let encoded = params.encoded();
+        self.worker.submit(id, move || upload(&root, params, &tape, &section))?;
+        self.tape.call(&self.section, "start", encoded, || Ok(Vec::new()))?;
+        Ok(())
     }
-    pub fn step(&mut self)->io::Result<Vec<(u64,io::Result<ChatAttachment>)>>{
-        if let Some(error)=self.failure.take(){return Err(error)}
-        if self.joined{return Ok(Vec::new())}
-        let mut results=Vec::new();
-        if let Some(work)=&mut self.work {work.drain_with(|done,_|results.push((done.id,done.value.unwrap_or_else(||Err(io::ErrorKind::Interrupted.into())))))?;}
-        for (id,_) in &results {if self.pending.remove(id).is_none(){return Err(io::ErrorKind::InvalidData.into())}}
-        Ok(results)
-    }
-    pub fn cancel(&mut self,id:u64){if let Some(work)=&mut self.work{if let Err(error)=work.cancel(id){self.failure.get_or_insert(error);}}}
-    pub fn descriptors(&self)->Vec<(crate::io::Descriptor,bool)>{self.work.as_ref().and_then(|work|work.descriptor()).into_iter().collect()}
-    pub fn close(&mut self){self.closed=true;if let Some(work)=&mut self.work{if let Err(error)=work.close(){self.failure.get_or_insert(error);}}}
-    pub fn finish(&mut self)->io::Result<bool>{
-        if let Some(error)=self.failure.take(){return Err(error)}
-        if self.joined{return Ok(true)}
-        if !self.closed{return Ok(false)}
-        let joined=match self.work.as_mut().map_or(Ok(true),|work|work.finish()) {
-            Ok(joined)=>joined,Err(error)=>{self.joined=true;return Err(error)},
-        };
-        if !self.pending.is_empty(){return Ok(false)}
-        self.joined=joined;Ok(joined)
-    }
+    pub fn step(&mut self) -> io::Result<Vec<(u64, io::Result<ChatAttachment>)>> { self.worker.step() }
+    pub fn cancel(&mut self, id: u64) { self.worker.cancel_any(id) }
+    pub fn descriptors(&self) -> Vec<(crate::io::Descriptor, bool)> { self.worker.descriptors() }
+    pub fn close(&mut self) { self.worker.close() }
+    pub fn finish(&mut self) -> io::Result<bool> { self.worker.finish() }
 }
 fn upload(root:&Path,params:messages::api::ChatAttachmentPutParams,tape:&crate::tape::Tape,section:&str)->io::Result<ChatAttachment> {
     use std::io::Read;

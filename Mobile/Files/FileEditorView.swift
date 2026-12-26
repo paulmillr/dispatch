@@ -157,18 +157,6 @@ struct FileEditDisc: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(tinted ? Color.onAccent : .primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(tinted ? .regular.tint(.dispatchPink).interactive() : .regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel(label)
+        TabsGlassDiscButton(symbol: symbol, label: label, tinted: tinted, action: action)
     }
 }

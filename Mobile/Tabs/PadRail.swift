@@ -85,10 +85,7 @@ struct PadSidebarButton: View {
             navigator.foldSidebar(!rail)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle()
         .disabled(!navigator.canToggleSidebar)
         .accessibilityLabel(rail ? "Expand sidebar" : "Compact sidebar")
         .accessibilityHint("Hold to hide it")
@@ -185,10 +182,7 @@ private struct PadRailButton: View {
 
     var body: some View {
         Button(action: action) { PadRailGlyph(symbol: symbol) }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .contentShape(.hoverEffect, Circle())
-            .hoverEffect(.highlight)
+            .tabsGlassCircle()
             .accessibilityLabel(label)
     }
 }
@@ -226,10 +220,7 @@ private struct PadRailHosts: View {
             }
             .menuOrder(.fixed)
             .menuStyle(.button)
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .contentShape(.hoverEffect, Circle())
-            .hoverEffect(.highlight)
+            .tabsGlassCircle()
             .accessibilityLabel("Host stats")
         }
     }

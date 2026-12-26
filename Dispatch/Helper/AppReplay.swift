@@ -1135,6 +1135,8 @@ enum AppReplay {
                     throw HelperFailure(code:"replay",message:"The application recorder exceeded its queued metadata budget.")
                 }
             }
+            // The recording's `test.resumed` is owed here too: the replay holds the case's close until it came.
+            resumed()
             // Old captures continue on this actor turn; newer ones also own the gap before the caller resumes.
             try await continued("step." + name)
             return

@@ -420,48 +420,39 @@ pub fn arguments(process:&SshProcess)->io::Result<Vec<String>> {
 
 use std::{ffi::{CStr,c_char},path::PathBuf,os::unix::ffi::OsStrExt,ffi::OsStr};
 #[repr(C)]
-struct Passwd {
-    name: *mut c_char,
-    password: *mut c_char,
-    uid: u32,
-    gid: u32,
+pub(crate) struct Passwd {
+    pub name: *mut c_char,
+    pub password: *mut c_char,
+    pub uid: u32,
+    pub gid: u32,
     #[cfg(target_os = "macos")]
-    change: i64,
+    pub change: i64,
     #[cfg(target_os = "macos")]
-    class: *mut c_char,
-    gecos: *mut c_char,
-    home: *mut c_char,
-    shell: *mut c_char,
+    pub class: *mut c_char,
+    pub gecos: *mut c_char,
+    pub home: *mut c_char,
+    pub shell: *mut c_char,
     #[cfg(target_os = "macos")]
-    expire: i64,
+    pub expire: i64,
 }
 
 unsafe extern "C" {fn getpwuid_r(uid:u32,entry:*mut Passwd,bytes:*mut c_char,length:usize,result:*mut *mut Passwd)->i32;fn gethostname(bytes:*mut u8,length:usize)->i32;}
-/// 0.1.9 core/dispatch/features.rs:431-438: only a distinct absolute UTF-8 login HOME, never root or NUL.
-pub(crate) fn login_home(passwd:&str,login:Option<&std::path::Path>)->Option<String> {
-    let login=login?.to_str()?;
-    let trim=|path:&str|path.trim_end_matches('/').to_owned();
-    (login.starts_with('/')&&!login.contains('\0')&&trim(login)!=trim(passwd)&&!trim(login).is_empty()).then(||login.to_owned())
-}
 
-fn account(length: usize) -> io::Result<messages::api::SshAccount> {
-    let uid = unsafe { getuid() };
+/// Look up `uid` via `getpwuid_r`, invoking `read` while the scratch buffer is live.
+pub(crate) fn lookup_passwd<T>(
+    uid: u32,
+    initial: usize,
+    retry_erange: bool,
+    read: impl FnOnce(&Passwd) -> io::Result<T>,
+) -> io::Result<T> {
     let mut entry = std::mem::MaybeUninit::zeroed();
-    let mut bytes = vec![0; length];
+    let mut bytes = vec![0 as c_char; initial];
     loop {
         let mut result = std::ptr::null_mut();
         // SAFETY: the passwd record and its terminated strings belong to our live scratch buffer.
-        let status = unsafe {
-            getpwuid_r(
-                uid,
-                entry.as_mut_ptr(),
-                bytes.as_mut_ptr(),
-                bytes.len(),
-                &mut result,
-            )
-        };
-        if status == 34 {
-            // helper2 system.rs:482: retry native ERANGE, bounded by its1MiB service limit.
+        let status = unsafe { getpwuid_r(uid, entry.as_mut_ptr(), bytes.as_mut_ptr(), bytes.len(), &mut result) };
+        if retry_erange && status == 34 {
+            // helper2 system.rs:482: retry native ERANGE, bounded by its 1 MiB service limit.
             let size = bytes
                 .len()
                 .checked_mul(2)
@@ -476,7 +467,20 @@ fn account(length: usize) -> io::Result<messages::api::SshAccount> {
         if result.is_null() {
             return Err(io::ErrorKind::NotFound.into());
         }
-        let entry = unsafe { entry.assume_init() };
+        return read(&unsafe { entry.assume_init() });
+    }
+}
+
+/// 0.1.9 core/dispatch/features.rs:431-438: only a distinct absolute UTF-8 login HOME, never root or NUL.
+pub(crate) fn login_home(passwd:&str,login:Option<&std::path::Path>)->Option<String> {
+    let login=login?.to_str()?;
+    let trim=|path:&str|path.trim_end_matches('/').to_owned();
+    (login.starts_with('/')&&!login.contains('\0')&&trim(login)!=trim(passwd)&&!trim(login).is_empty()).then(||login.to_owned())
+}
+
+fn account(length: usize) -> io::Result<messages::api::SshAccount> {
+    let uid = unsafe { getuid() };
+    lookup_passwd(uid, length, true, |entry| {
         if entry.name.is_null() || entry.home.is_null() {
             return Err(io::Error::other("passwd account lookup failed"));
         }
@@ -488,15 +492,17 @@ fn account(length: usize) -> io::Result<messages::api::SshAccount> {
         if !home.is_absolute() {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let home=if testing() {
-            let fixture=std::path::PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
-            if !fixture.is_absolute(){return Err(io::ErrorKind::InvalidInput.into())}let fixture=std::fs::canonicalize(fixture)?;
-            if !fixture.is_dir(){return Err(io::ErrorKind::NotADirectory.into())}fixture
-        }else{home};
-        let home=home.to_str().ok_or_else(invalid)?.to_owned();
-        let login_home=login_home(&home,std::env::var_os("HOME").as_deref().map(std::path::Path::new));
-        return Ok(messages::api::SshAccount {uid,home,login_home});
-    }
+        let home = if testing() {
+            let fixture = std::path::PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
+            if !fixture.is_absolute() { return Err(io::ErrorKind::InvalidInput.into()) }
+            let fixture = std::fs::canonicalize(fixture)?;
+            if !fixture.is_dir() { return Err(io::ErrorKind::NotADirectory.into()) }
+            fixture
+        } else { home };
+        let home = home.to_str().ok_or_else(invalid)?.to_owned();
+        let login_home = login_home(&home, std::env::var_os("HOME").as_deref().map(std::path::Path::new));
+        Ok(messages::api::SshAccount { uid, home, login_home })
+    })
 }
 
 #[cfg(target_os="macos")]
@@ -575,17 +581,13 @@ pub fn contained(path:&Path)->io::Result<()>{
 }
 
 /// The account's home as its passwd entry names it.
-fn passwd_home()->io::Result<PathBuf>{
-    let mut entry=std::mem::MaybeUninit::<Passwd>::zeroed();let mut bytes=vec![0 as c_char;65_536];let mut result=std::ptr::null_mut();
-    // SAFETY: the record and its strings live in our buffers, which outlive their use below.
-    let status=unsafe{getpwuid_r(getuid(),entry.as_mut_ptr(),bytes.as_mut_ptr(),bytes.len(),&mut result)};
-    if status!=0{return Err(io::Error::from_raw_os_error(status))}
-    if result.is_null(){return Err(io::ErrorKind::NotFound.into())}
-    let entry=unsafe{entry.assume_init()};
-    if entry.home.is_null(){return Err(invalid())}
-    let home=PathBuf::from(OsStr::from_bytes(unsafe{CStr::from_ptr(entry.home)}.to_bytes()));
-    if !home.is_absolute(){return Err(invalid())}
-    Ok(home)
+fn passwd_home() -> io::Result<PathBuf> {
+    lookup_passwd(unsafe { getuid() }, 65_536, false, |entry| {
+        if entry.home.is_null() { return Err(invalid()) }
+        let home = PathBuf::from(OsStr::from_bytes(unsafe { CStr::from_ptr(entry.home) }.to_bytes()));
+        if !home.is_absolute() { return Err(invalid()) }
+        Ok(home)
+    })
 }
 pub fn host()->io::Result<messages::api::SshHost> {
     let testing=testing();

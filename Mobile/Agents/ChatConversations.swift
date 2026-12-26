@@ -914,9 +914,10 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
             + pendingSince.values.map { $0.addingTimeInterval(Self.seconds(pendingLimit)) }
         guard let next = deadlines.min() else { return }
         let wait = max(0, next.timeIntervalSince(now()))
+        let epoch = AppReplay.epoch
         deadlineTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, AppReplay.epoch == epoch else { return }
             self?.tick()
         }
     }
@@ -1044,9 +1045,11 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     private func scheduleRebuild() {
         guard !rebuildPending else { return }
         rebuildPending = true
+        // XCTest keeps a finished test's objects: its last rebuild must not run (and read the clock) in the next case.
+        let epoch = AppReplay.epoch
         Task { [weak self] in
             try? await Task.sleep(for: Self.rebuildDelay)
-            guard let self else { return }
+            guard let self, AppReplay.epoch == epoch else { return }
             self.rebuildPending = false
             self.rebuild()
         }

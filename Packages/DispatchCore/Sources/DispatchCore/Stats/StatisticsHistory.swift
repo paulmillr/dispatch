@@ -30,4 +30,43 @@ public enum StatisticsHistory {
         }
         return zip(bars, held).map { $0 ?? $1 }
     }
+
+    /// Clamps a finite percentage into `0...100`; returns nil for nil or non-finite values.
+    public static func clampedPercent(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
+    }
+
+    /// Used share of a total in percent (`0...100`), nil when inputs are missing, empty, or inconsistent.
+    public static func percent(used: UInt64?, total: UInt64?) -> Double? {
+        guard let used, let total, total > 0, used <= total else { return nil }
+        return Double(used) / Double(total) * 100
+    }
+
+    /// Used disk share in percent (`0...100`) from free and total bytes.
+    public static func diskPercent(free: UInt64?, total: UInt64?) -> Double? {
+        guard let free, let total, total > 0, free <= total else { return nil }
+        return Double(total - free) / Double(total) * 100
+    }
+
+    /// Top `count` processes by memory or finite CPU, tie-broken by lowest process id.
+    public static func topProcesses<P>(
+        _ processes: [P],
+        byMemory: Bool,
+        count: Int,
+        cpu: (P) -> Double?,
+        memory: (P) -> UInt64,
+        id: (P) -> Int64
+    ) -> [P] {
+        guard count > 0 else { return [] }
+        if byMemory {
+            return Array(processes.sorted {
+                let m0 = memory($0), m1 = memory($1)
+                return m0 != m1 ? m0 > m1 : id($0) < id($1)
+            }.prefix(count))
+        }
+        return Array(processes.filter { cpu($0)?.isFinite == true }.sorted {
+            let c0 = cpu($0) ?? 0, c1 = cpu($1) ?? 0
+            return c0 != c1 ? c0 > c1 : id($0) < id($1)
+        }.prefix(count))
+    }
 }

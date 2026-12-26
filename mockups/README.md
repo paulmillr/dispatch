@@ -1,20 +1,20 @@
 # Design mockups
 
-Static SwiftUI screens of the iPhone (the Duo too), iPad and Apple Watch apps as they are meant to become, shot in the
+Static SwiftUI screens of the iPhone, iPad and Apple Watch apps as they are meant to become, shot in the
 simulator so the chrome (Liquid Glass, bars, sheets) is the real thing. Every screen is fictional data in a throwaway
 app; none of it ships, and nothing here is compiled into Dispatch. The screenshots are not tracked (`.gitignore`):
 render them.
 
-    python3 mockups/shoot.py build phone        # XcodeGen, xcodebuild, install (phone | ipad | duo | watch)
+    python3 mockups/shoot.py build phone        # XcodeGen, xcodebuild, install (phone | ipad | watch)
     python3 mockups/shoot.py H3-commits         # one screen, dark and light → mockups/shots/
     python3 mockups/shoot.py all ipad           # every screen of a platform, then its contact sheets → mockups/sheets/
     python3 mockups/shoot.py list               # the screen ids by group
 
 `build` needs the pinned XcodeGen (`scripts/setup-build-tools.py` fetches it) and a booted simulator whose name fits
-the platform (iPhone, iPad, iPhone Duo, Apple Watch); without one it boots the newest available. `MOCKUPS_DEVICE`
+the platform (iPhone, iPad, Apple Watch); without one it boots the newest available. `MOCKUPS_DEVICE`
 names another. The iPad screens are landscape: `shoot.py rotate` runs the `MockupsRotate` UI test once per simulator
-boot, because `simctl` cannot rotate and iPadOS refuses `requestGeometryUpdate`; `shoot.py rotate landscape` turns an
-iPhone the same way. Contact sheets come from `contact.swift`.
+boot, because `simctl` cannot rotate and iPadOS refuses `requestGeometryUpdate`. Contact
+sheets come from `contact.swift`.
 
 The Mac's screens are a Swift package of their own, drawn offscreen with no simulator (Mac, below).
 
@@ -78,17 +78,12 @@ FilesPresentationTests GitCommitsPresentationTests` (more in `DispatchTests/*Pre
 the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-group-validation`, `chat-footer-validation`,
 `files-audit`, …). Check a capture's date against the app's commits before trusting it.
 
-**Groups** (`shoot.py mac list` prints each screen's title). `kit` is the reference. `files`, `onboarding`,
-`minimal-sidebar`, `sidebar-tone` and `updates` draw what the app ships, except X3 (the strip following the sidebar's
-colour) and U2, which were not built. `ladder` and `limits` are explorations of the model picker
-and of plan limits. What ships is specified in [mac_ui](../docs/mac_ui.md), not here.
+**Groups** (`shoot.py mac list` prints each screen's title): `kit` is the reference, `files` draws what the app ships,
+`landing` the landing page. What ships is specified in [mac_ui](../docs/mac_ui.md), not here.
 
 - `landing`, K3, J1 and J3 are the landing page's shots (dispatch.yachts, the `gh-pages` branch): L1 is rendered once per
   scheme for the theme picker, L6 is the app's own `ThemeMakerView`, and shots are cropped 80 pixels on each side to the
   window.
-- Render `sidebar-tone` with `--scheme Nord` or another coloured scheme: dispatch-black is near the glass's own tone.
-- A stroked `Capsule` comes out offscreen with a flat nub at each end: `PillStroke` (`Screens/ModelLadder.swift`) draws
-  the outline in a canvas instead.
 
 ## Screens
 
@@ -97,22 +92,12 @@ and of plan limits. What ships is specified in [mac_ui](../docs/mac_ui.md), not 
 
 | Platform | Ids | Notes |
 | --- | --- | --- |
-| iPhone | H, F, C, P, A, W, S, G, T, Q, N, Y, M, B | Every tab screen draws the app's header (`Sources/TitleCapsule.swift`). |
+| iPhone | H, F, C, P, A, W, S, G, T, B | Every tab screen draws the app's header (`Sources/TitleCapsule.swift`). |
 | iPhone | H3, C2b | The uncommitted changes are Commits' first row and open as a commit does. |
-| iPhone, iPad | F3–F8, I11 | Proposal: editing a file (`Sources/FileEditor.swift`); the Mac's are J4–J9, group `editor`. |
 | iPhone | W0–W7 | W1a–c the small stats sheet, W1–W3 the large one, W5–W7 disconnected, plain SSH, Low Power Mode. |
-| iPhone | N4a–e | Plan limits in the unfolded working row; c and e an account with a 5-hour window, d and e under 80%. |
-| iPhone | Z0–Z3 | Night themes darker than true black, on one chat screen: today, outline, dim fills, red. |
-| iPhone | P4, P5 | Exploration: Spaces and Agents switched by the tab bar (P4), or by chips under the app's name (P5). |
-| iPhone | L12–L15, L19 | On its side (`Sources/FullHeight.swift`, `Landscape.swift`, `HostStatsLandscape.swift`): `shoot.py rotate landscape`, then `shoot.py all landscape`. |
-| iPad | I1–I9 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack. |
-| iPad | I10a–e | The sidebar folded to a rail of icons, as the Mac's: c shipped (`PadRail`), the others are explorations. a–c name the spaces three ways, d is touch and hold, e the rail with names beside four panes. |
-| iPhone Duo | V1–V8 | `shoot.py all duo`. V4–V6 are the cover screen. |
+| iPad | I1–I8 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack. |
+| iPad | I10c | The sidebar folded to a rail of icons, as the Mac's (`PadRail`). |
 | Apple Watch | K1–K7 | `Watch/`. K7 is the complication layouts as a note. |
-
-`simctl` has no hinge, so `shoot.py` folds and unfolds the Duo simulator through DeviceHub's hinge buttons
-(`hinge.swift`, the accessibility API: the shell running it needs Accessibility access) and shoots the inner screen as
-display 3, the cover as the primary display.
 
 ## Decisions these screens carry
 
@@ -134,5 +119,5 @@ display 3, the cover as the primary display.
 `Mac/` (the Mac screens: a Swift package, built into `build/mac`), `project.yml` (three targets: `Mockups` for iPhone
 and iPad, `MockupsRotate`, `MockupsWatch`; the `.xcodeproj` is generated and ignored), `Sources/` (the iOS screens;
 `Chrome.swift` holds the shared pieces, `Data.swift` the fictional repo and hosts), `Rotate/`, `Watch/`, `shoot.py`,
-`contact.swift`, `hinge.swift` (the Duo's hinge). Fictional data only: hosts `mba2`, `studio`, `ai`; authors Alex
+`contact.swift`. Fictional data only: hosts `mba2`, `studio`, `ai`; authors Alex
 Rivera, Sam Example, Priya Example.

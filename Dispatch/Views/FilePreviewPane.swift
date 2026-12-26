@@ -228,8 +228,8 @@ private struct FilePreviewDetail: View {
         .padding(.leading, bar ? 12 : 14).padding(.trailing, bar ? 12 : 14)
         // The list's column header beside it is as tall (FilesColumns.headerHeight); as the bar, the files header is.
         .frame(height: bar ? FilesHeader.height(typography) : FilesColumns.headerHeight(typography))
-        .background { if bar && !LiquidGlassStore.shared.active { Chrome.window } }
-        .overlay(alignment: .bottom) { if bar && !LiquidGlassStore.shared.active { Chrome.palette.separator.frame(height: 1) } }
+        .flatBackground(Chrome.window, when: bar)
+        .flatHairline(.bottom, when: bar)
         .background {
             // Edit › Find reaches the preview through `findRequest`; this keeps ⌘F working while the preview has
             // focus even where the menu routes it elsewhere. Opening twice is harmless.
@@ -683,7 +683,7 @@ struct FilePreviewButtonStyle: ButtonStyle {
                 .fixedSize()
                 .padding(.horizontal, 10)
                 .frame(height: 22)
-                .hoverFill(LiquidGlassStore.shared.active ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: 5)))
+                .hoverFill(Self.glassChipShape(corner: 5))
                 .modifier(Ground(prominent: prominent, pressed: configuration.isPressed))
                 .opacity(enabled ? 1 : 0.5)
         }
@@ -729,10 +729,7 @@ private struct FilePreviewOptions: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(minWidth: 22, minHeight: 22)
-        .background {
-            let fill = hovering ? theme.ink.opacity(0.08) : Color.clear
-            if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }
-        }
+        .glassChipBackground(hovering ? theme.ink.opacity(0.08) : Color.clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help("Wrap lines, line numbers")
@@ -752,7 +749,7 @@ struct FileSaveButtonStyle: ButtonStyle {
         let configuration: Configuration
 
         var body: some View {
-            let shape = LiquidGlassStore.shared.active ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: 5))
+            let shape = Self.glassChipShape(corner: 5)
             configuration.label
                 .font(typography, .body, weight: .semibold)
                 .foregroundStyle(enabled ? Chrome.window : theme.ink.opacity(0.4))
@@ -787,11 +784,8 @@ struct FilePreviewIconButtonStyle: ButtonStyle {
                 .fixedSize()
                 .padding(.horizontal, 5)
                 .frame(minWidth: 22, minHeight: 22)
-                .hoverFill(LiquidGlassStore.shared.active ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: 4)))
-                .background {
-                    let fill = on || configuration.isPressed ? theme.ink.opacity(0.08) : Color.clear
-                    if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }
-                }
+                .hoverFill(Self.glassChipShape(corner: 4))
+                .glassChipBackground(on || configuration.isPressed ? theme.ink.opacity(0.08) : Color.clear)
                 .contentShape(Capsule())
         }
     }

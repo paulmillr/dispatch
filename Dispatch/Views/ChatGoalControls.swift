@@ -75,7 +75,7 @@ struct ChatGoalControls: View {
         .font(theme.typography.detail).foregroundStyle(theme.ink)
         .lineLimit(nil).padding(14).frame(width: 320 * theme.typography.sizeScale)
         // On glass the popover's own system glass shows through instead of the terminal fill.
-        .background(LiquidGlassStore.shared.active ? Color.clear : theme.terminal)
+        .flatBackground(theme.terminal)
         .preferredColorScheme(theme.isDark ? .dark : .light)
         .accessibilityIdentifier("chat-goal-controls")
         .focusable().focusEffectDisabled().focused($keyboardFocus)

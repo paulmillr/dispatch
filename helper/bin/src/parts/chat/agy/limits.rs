@@ -131,14 +131,7 @@ fn real(value: &Json) -> Option<f64> {
     match value { Json::Number(n) => Some(*n as f64), Json::Decimal(text) => text.parse().ok(), _ => None }.filter(|n: &f64| n.is_finite())
 }
 
-/// No control, line-separator or bidi characters, trimmed, at most `limit` characters; none when nothing is left.
-fn plain(text: &str, limit: usize) -> Option<String> {
-    let kept = text.chars()
-        .filter(|c| !c.is_control() && !matches!(*c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        .take(limit)
-        .collect::<String>();
-    Some(kept.trim().to_owned()).filter(|text| !text.is_empty())
-}
+use chat_core::limits::plain;
 
 #[cfg(test)]
 #[path = "limits.test.rs"]

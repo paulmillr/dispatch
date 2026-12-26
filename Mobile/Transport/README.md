@@ -38,7 +38,7 @@ file. The policy, with what bars a key for the run, is in `docs/ios.md`, Connect
 ## Building the helper
 
 ```sh
-python3 scripts/setup-ssh-rust.py                 # the pinned Rust 1.100.1 with the iOS targets
+python3 scripts/setup-ssh-rust.py                 # the pinned Rust 1.101.0 with the iOS targets
 python3 scripts/build-mobile-ssh.py               # offline: build/mobile-ssh/DispatchHelper.xcframework
 ```
 

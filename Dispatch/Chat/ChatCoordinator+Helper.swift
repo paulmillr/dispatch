@@ -1144,27 +1144,19 @@ extension ChatCoordinator {
         guard enabled, let helper = session.helper, session.active, session.showChat,
               session.sessionID == question.threadID, session.questions.contains(where: { $0 === question }),
               question.canSubmit(skip: skip) else { return }
-        let answers = question.wireAnswers(skip: skip)
-        question.submitted = true
+        let answers = question.beginSubmit(skip: skip)
         let id = System.uuid()
         session.nativeInputs.insert(id)
         operations.run(for: session.id) { [weak self, weak session] in
             guard let session else { return }
             defer { self?.finishNativeInput(id, session: session) }
-            do {
-                try Task.checkCancellation()
-                guard session.helper === helper else { return }
-                let sent = try await helper.linked().answer(question.id, answers: answers, session: helper.route.session)
-                try sent.confirmed()
-                guard session.helper === helper else { return }
-                question.clearAnswers()
-            } catch {
-                session.log(.answerFailed, code: ChatLog.reason(error))
-                guard session.helper === helper else { return }
-                question.submitted = false
-                question.submissionUncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
-                question.submissionError = error.localizedDescription
-                session.submissionFailure = error.localizedDescription
+            if let failure = await question.submit(
+                answers: answers,
+                send: { try await helper.linked().answer(question.id, answers: $0, session: helper.route.session) },
+                stillActive: { session.helper === helper },
+                onError: { session.log(.answerFailed, code: ChatLog.reason($0)) }
+            ) {
+                session.submissionFailure = failure
             }
         }
     }

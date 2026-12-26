@@ -2,7 +2,7 @@
 
 extension Api {
     /// A capacity and how much of it is used, in bytes.
-    public struct StatsAmount: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsAmount: Hashable, Sendable, WireNested, WireWritable {
         /// bytes
         public var total: Swift.UInt64
         /// bytes
@@ -19,26 +19,16 @@ extension Api {
             w.varint(Swift.UInt64(self.used))
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsAmount? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsAmount? {
             var v = StatsAmount()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.total = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.used = x
-            }
+            guard c.field(&v.total) else { return nil }
+            guard c.field(&v.used) else { return nil }
             return v
         }
     }
 
     /// The filesystem the app shows (home's: the first the helper reads). What the app's stats view draws (Dispatch/Views/HostStatsView.swift), nothing more.
-    public struct StatsDisk: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsDisk: Hashable, Sendable, WireNested, WireWritable {
         /// bytes
         public var total: Swift.UInt64
         /// Bytes an unprivileged user may still write.
@@ -59,40 +49,23 @@ extension Api {
             w.optional(self.volumes) { w, v in w.list(v) { w, v in w.sized { v.write(&$0) } } }
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsDisk? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsDisk? {
             var v = StatsDisk()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.total = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.available = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in Api.StatsVolume.element(&c) } }) else { return nil }
-                v.volumes = x
-            }
+            guard c.field(&v.total) else { return nil }
+            guard c.field(&v.available) else { return nil }
+            guard c.field(&v.volumes, { c in c.option { c in c.list { c in Api.StatsVolume.element(&c) } } }) else { return nil }
             return v
         }
     }
 
     /// stats.get's params: none.
-    public struct StatsGetParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsGetParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> StatsGetParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> StatsGetParams? {
@@ -102,7 +75,7 @@ extension Api {
     }
 
     /// A host's last 15 minutes, oldest first, a point every 15 s. Empty when nothing recorded yet, or the host lets nothing run on after a login.
-    public struct StatsHistory: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsHistory: Hashable, Sendable, WireNested, WireWritable {
         public var points: [Api.StatsPoint]
 
         public init(points: [Api.StatsPoint] = []) {
@@ -114,32 +87,21 @@ extension Api {
             w.list(self.points) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsHistory? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsHistory? {
             var v = StatsHistory()
-            if c.more {
-                guard let x = (c.list { c in Api.StatsPoint.element(&c) }) else { return nil }
-                v.points = x
-            }
+            guard c.field(&v.points, { c in c.list { c in Api.StatsPoint.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// stats.history's params: none.
-    public struct StatsHistoryParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsHistoryParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> StatsHistoryParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> StatsHistoryParams? {
@@ -149,7 +111,7 @@ extension Api {
     }
 
     /// One moment of a host's history. A number it could not read is absent.
-    public struct StatsPoint: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsPoint: Hashable, Sendable, WireNested, WireWritable {
         /// Milliseconds before this answer, time asleep included: the host's clock may differ from the reader's.
         public var age: Swift.UInt32
         /// Percent busy since the point before, the host as a whole.
@@ -174,34 +136,18 @@ extension Api {
             w.optional(self.disk) { w, v in w.float(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsPoint? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsPoint? {
             var v = StatsPoint()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.age = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.cpu = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.memory = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.disk = x
-            }
+            guard c.field(&v.age) else { return nil }
+            guard c.field(&v.cpu, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.memory, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.disk, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// One process. What the app's stats view draws (Dispatch/Views/HostStatsView.swift), nothing more.
-    public struct StatsProcess: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsProcess: Hashable, Sendable, WireNested, WireWritable {
         /// It names the process across reads; the lower first among equals.
         public var pid: Swift.UInt32
         /// Its name, control characters replaced.
@@ -226,34 +172,18 @@ extension Api {
             w.optional(self.rss) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsProcess? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsProcess? {
             var v = StatsProcess()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.pid = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.cpu = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.rss = x
-            }
+            guard c.field(&v.pid) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.cpu, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.rss, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The host's processes.
-    public struct StatsProcesses: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsProcesses: Hashable, Sendable, WireNested, WireWritable {
         public var rows: [Api.StatsProcess]
         /// The helper stopped at its budget (rows or time) reading them: the busiest may be missing. Processes that exited or deny access are left out without it.
         public var truncated: Swift.Bool
@@ -269,26 +199,16 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsProcesses? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsProcesses? {
             var v = StatsProcesses()
-            if c.more {
-                guard let x = (c.list { c in Api.StatsProcess.element(&c) }) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.rows, { c in c.list { c in Api.StatsProcess.element(&c) } }) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
     /// The host as a whole. Rates need two reads: the first has none, but native per-core slots are present at once.
-    public struct StatsSample: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsSample: Hashable, Sendable, WireNested, WireWritable {
         /// Percent busy over the interval since the previous read, the host as a whole.
         public var cpu: Swift.Double?
         /// The 1-minute load average.
@@ -345,66 +265,26 @@ extension Api {
             w.optional(self.memoryUsed) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsSample? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsSample? {
             var v = StatsSample()
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.cpu = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.load = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.StatsAmount.element(&c) }) else { return nil }
-                v.memory = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Swift.Double.element(&c) }) else { return nil }
-                v.cores = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.received = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.sent = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in Swift.Double.element(&c) } }) else { return nil }
-                v.loads = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.swapTotal = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.swapUsed = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.uptime = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.memoryTotal = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.memoryUsed = x
-            }
+            guard c.field(&v.cpu, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.load, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.memory, { c in c.option { c in Api.StatsAmount.element(&c) } }) else { return nil }
+            guard c.field(&v.cores, { c in c.list { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.received, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.sent, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.loads, { c in c.option { c in c.list { c in Swift.Double.element(&c) } } }) else { return nil }
+            guard c.field(&v.swapTotal, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.swapUsed, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.uptime, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.memoryTotal, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.memoryUsed, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// One measured filesystem, preserving its paths and identity.
-    public struct StatsVolume: Hashable, Sendable, WireElement, WireWritable {
+    public struct StatsVolume: Hashable, Sendable, WireNested, WireWritable {
         public var paths: [Swift.String]
         public var identity: Swift.String
         public var total: Swift.UInt64
@@ -425,28 +305,12 @@ extension Api {
             w.varint(Swift.UInt64(self.available))
         }
 
-        public static func element(_ c: inout WireCursor) -> StatsVolume? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StatsVolume? {
             var v = StatsVolume()
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.paths = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.identity = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.total = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.available = x
-            }
+            guard c.field(&v.paths, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.identity, { c in c.text() }) else { return nil }
+            guard c.field(&v.total) else { return nil }
+            guard c.field(&v.available) else { return nil }
             return v
         }
     }

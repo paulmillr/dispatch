@@ -95,6 +95,7 @@ extension HostSessions {
     }
     #endif
 
+    #if DEBUG
     /// How the demo's "studio" (and any host added in the demo) connects: as the mockups show it, asking about its
     /// host key, offering a key that differs from the trusted one, or without tmux.
     enum DemoStudio: String { case connects, trust, mismatch, nomux }
@@ -171,4 +172,5 @@ extension HostSessions {
     0GA1htOwBKDaEFcv5SofAAAAD3ZlY3RvckBkaXNwYXRjaAECAwQFBg==
     -----END OPENSSH PRIVATE KEY-----
     """
+    #endif
 }

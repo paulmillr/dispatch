@@ -11,7 +11,8 @@ There are two sets of definitions:
 - **The older frame definitions** (`helper/protocol/messages/versions/1.json`): frames and the types they reach, still
   used inside the helper and by captures. The app gets none of them.
 
-`prototype` is a third, smaller generator for the frames of `helper/udp` (`udp/src/frames`, `udp/build.rs`).
+The frames of `helper/udp` are written by hand (`udp/src/frame.rs`), so nothing checks a change to them against
+older helpers.
 
 ## Use
 

@@ -148,7 +148,8 @@ struct TabCommands: Sendable {
         do {
             let checked = try await Mux.send(Api.Commands.MuxDismiss.self,
                                             .init(node: try Mux.node(node), check: true), route: route)
-            return !checked.closed && !checked.confirmation
+            // `confirmation` alone says it: a tmux check answers an idle tab `closed`, the native backend's does not.
+            return !checked.confirmation
         } catch is CancellationError {
             throw CancellationError()
         } catch {

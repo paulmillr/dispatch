@@ -796,27 +796,48 @@ struct SpaceSidebar: View {
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 Rectangle().fill(Chrome.border).frame(height: 1).padding(.horizontal, 8).padding(.vertical, 6)
-                HStack(spacing: 6) {
-                    Button { flatDetachedExpanded.toggle() } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: flatDetachedExpanded ? "chevron.down" : "chevron.right")
-                                .font(AppFont.ui(size: metrics.detailSize - 2)).frame(width: metrics.activitySize)
-                            Text("Detached")
-                            Text("\(entries.count)").foregroundStyle(Chrome.palette.detailText)
-                        }.contentShape(Rectangle())
-                    }.accessibilityIdentifier("detached-section-flat")
-                    Spacer(minLength: 4)
-                    Button("Restore all") { workspace.restoreDetached(Set(entries.map(\.id))) }
-                        .disabled(entries.allSatisfy { workspace.isRestoringDetached($0.id) })
-                        .help("Restore detached work using its existing processes")
-                        .accessibilityIdentifier("restore-all-detached-flat")
-                }.interfaceFont(size: metrics.detailSize).foregroundStyle(Chrome.muted)
-                    .padding(.horizontal, 8).padding(.vertical, 5)
+                detachedHeader(entries: entries, expanded: flatDetachedExpanded,
+                               identifier: "detached-section-flat", restoreIdentifier: "restore-all-detached-flat",
+                               restoreHelp: "Restore detached work using its existing processes", flat: true) {
+                    flatDetachedExpanded.toggle()
+                }
+                .interfaceFont(size: metrics.detailSize).foregroundStyle(Chrome.muted)
+                .padding(.horizontal, 8).padding(.vertical, 5)
                 if flatDetachedExpanded || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ForEach(entries) { entry in flatDetachedRow(entry) }
                 }
             }.buttonStyle(.plain)
         }
+    }
+
+    private func detachedHeader(entries: [DetachedEntry], expanded: Bool, identifier: String,
+                                restoreIdentifier: String? = nil, restoreHelp: String, flat: Bool,
+                                toggle: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button(action: toggle) {
+                HStack(spacing: flat ? 6 : 5) {
+                    if flat {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(AppFont.ui(size: metrics.detailSize - 2))
+                            .frame(width: metrics.activitySize)
+                    } else {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    }
+                    Text("Detached")
+                    Text("\(entries.count)").foregroundStyle(Chrome.palette.detailText)
+                }.contentShape(Rectangle())
+            }.accessibilityIdentifier(identifier)
+            Spacer(minLength: 4)
+            let restore = Button("Restore all") { workspace.restoreDetached(Set(entries.map(\.id))) }
+                .disabled(entries.allSatisfy { workspace.isRestoringDetached($0.id) })
+                .help(restoreHelp)
+            if let restoreIdentifier { restore.accessibilityIdentifier(restoreIdentifier) } else { restore }
+        }
+    }
+
+    @ViewBuilder private func detachedContextMenu(_ entry: DetachedEntry, restoring: Bool) -> some View {
+        Button("Restore") { workspace.restoreDetached([entry.id]) }.disabled(restoring)
+        Button("Remove from List") { workspace.forgetDetached(entry.id) }
     }
 
     private func flatDetachedRow(_ entry: DetachedEntry) -> some View {
@@ -853,10 +874,7 @@ struct SpaceSidebar: View {
                     .allowsHitTesting(false)
             }
         }
-        .contextMenu {
-            Button("Restore") { workspace.restoreDetached([entry.id]) }.disabled(restoring)
-            Button("Remove from List") { workspace.forgetDetached(entry.id) }
-        }
+        .contextMenu { detachedContextMenu(entry, restoring: restoring) }
     }
 
     private func removeDetachedButton(_ entry: DetachedEntry) -> some View {
@@ -878,41 +896,28 @@ struct SpaceSidebar: View {
         let entries = detachedEntries(host)
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Button {
-                        if !expandedDetached.insert(host).inserted { expandedDetached.remove(host) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: expandedDetached.contains(host) ? "chevron.down" : "chevron.right")
-                            Text("Detached")
-                            Text("\(entries.count)").foregroundStyle(Chrome.palette.detailText)
-                        }
-                    }.accessibilityIdentifier("detached-section-\(host.rawValue)")
-                    Spacer(minLength: 4)
-                    Button("Restore all") { workspace.restoreDetached(Set(entries.map(\.id))) }
-                        .disabled(entries.allSatisfy { workspace.isRestoringDetached($0.id) })
-                        .help("Restore these detached views; keep their existing processes")
+                detachedHeader(entries: entries, expanded: expandedDetached.contains(host),
+                               identifier: "detached-section-\(host.rawValue)",
+                               restoreHelp: "Restore these detached views; keep their existing processes", flat: false) {
+                    if !expandedDetached.insert(host).inserted { expandedDetached.remove(host) }
                 }
                 if expandedDetached.contains(host) || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ForEach(entries) { entry in
+                        let restoring = workspace.isRestoringDetached(entry.id)
                         HStack(spacing: 6) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.name).interfaceFont(size: metrics.nameSize).lineLimit(1)
                                 Text(entry.kind).foregroundStyle(Chrome.muted).interfaceFont(size: metrics.detailSize)
                             }
                             Spacer(minLength: 4)
-                            Button(workspace.isRestoringDetached(entry.id) ? "Restoring…" : "Restore") { workspace.restoreDetached([entry.id]) }
+                            Button(restoring ? "Restoring…" : "Restore") { workspace.restoreDetached([entry.id]) }
                                 .fixedSize(horizontal: true, vertical: false)
-                                .disabled(workspace.isRestoringDetached(entry.id))
+                                .disabled(restoring)
                                 .accessibilityLabel("Restore \(entry.name)")
                                 .accessibilityIdentifier("restore-detached-\(entry.id)")
                             removeDetachedButton(entry)
                         }.padding(.leading, 12)
-                            .contextMenu {
-                                Button("Restore") { workspace.restoreDetached([entry.id]) }
-                                    .disabled(workspace.isRestoringDetached(entry.id))
-                                Button("Remove from List") { workspace.forgetDetached(entry.id) }
-                            }
+                            .contextMenu { detachedContextMenu(entry, restoring: restoring) }
                     }
                 }
             }.interfaceFont(size: metrics.detailSize).foregroundStyle(Chrome.muted)

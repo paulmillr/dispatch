@@ -21,7 +21,7 @@ workspace, target, report = (p.resolve() for p in (args.workspace, args.target, 
 report.mkdir(exist_ok=False)
 path = str(workspace.parent / 'build/test-tools/bin') + ':' + os.environ['PATH']
 env = dict(os.environ, PATH=path, CARGO_TARGET_DIR=str(target), RUSTC_BOOTSTRAP='1')
-cargo = ['cargo', '+1.100.1', 'test', '--all', '--locked', '--offline']
+cargo = ['cargo', '+1.101.0', 'test', '--all', '--locked', '--offline']
 # Overlap measured bottlenecks in private namespaces, keeping one libtest thread per case:
 # for example, bin/tests/process.rs mutates process-global HOME. Mosh cases each launch
 # peers, so at most two of those. Predictor cases replay recordings without shared state.
@@ -30,7 +30,7 @@ case_targets = {('bin', 'dispatch_helper'): 4, ('bin', 'mux'): 4, ('bin', 'proce
                 ('predict', 'dispatch_protocol_predict'): 4}
 runner = ['-Z', 'unstable-options', '--format', 'json', '--report-time']
 # Cargo's test environment includes the selected sysroot's shared Rust libraries. Do not copy a host LD_LIBRARY_PATH.
-runtime_libdir = sp.check_output(['rustc', '+1.100.1', '--print', 'target-libdir'], cwd=workspace, env=env, text=True).strip()
+runtime_libdir = sp.check_output(['rustc', '+1.101.0', '--print', 'target-libdir'], cwd=workspace, env=env, text=True).strip()
 assert Path(runtime_libdir).is_dir()
 
 
@@ -217,7 +217,7 @@ with tempfile.TemporaryDirectory(prefix='rust-tests-', dir=report.parent) as scr
             homes = ['HOME', 'TMPDIR', 'CARGO_TARGET_DIR', 'DISPATCH_FILE_TEST_ROOT',
                      'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']
             settings = [item for name in homes for item in ('--config', f'env.{name}.force=false')]
-            toolchain = sp.check_output(['rustup', 'which', '--toolchain', '1.100.1', 'cargo'], text=True).strip()
+            toolchain = sp.check_output(['rustup', 'which', '--toolchain', '1.101.0', 'cargo'], text=True).strip()
             tool_path = str(Path(toolchain).parent) + ':' + path
             local = f'/tmp/t2643-{os.getpid()}'
             registry = Path(os.environ.get('CARGO_HOME', str(Path.home() / '.cargo'))) / 'registry'

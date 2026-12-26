@@ -53,10 +53,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> Envelope? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> Envelope? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> Envelope? in
                 switch tag {
@@ -70,7 +66,7 @@ extension Api {
         }
     }
 
-    public struct EnvelopeCall: Hashable, Sendable, WireElement, WireWritable {
+    public struct EnvelopeCall: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         public var call: Swift.UInt64
         public var part: Swift.UInt16
@@ -95,37 +91,18 @@ extension Api {
             w.bytes(self.params)
         }
 
-        public static func element(_ c: inout WireCursor) -> EnvelopeCall? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> EnvelopeCall? {
             var v = EnvelopeCall()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.call = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.part = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.params = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.call) else { return nil }
+            guard c.field(&v.part) else { return nil }
+            guard c.field(&v.command) else { return nil }
+            guard c.field(&v.params, { c in c.data() }) else { return nil }
             return v
         }
     }
 
-    public struct EnvelopeCancel: Hashable, Sendable, WireElement, WireWritable {
+    public struct EnvelopeCancel: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         public var call: Swift.UInt64
 
@@ -140,25 +117,15 @@ extension Api {
             w.varint(Swift.UInt64(self.call))
         }
 
-        public static func element(_ c: inout WireCursor) -> EnvelopeCancel? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> EnvelopeCancel? {
             var v = EnvelopeCancel()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.call = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.call) else { return nil }
             return v
         }
     }
 
-    public struct EnvelopeResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct EnvelopeResult: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         public var call: Swift.UInt64
         public var outcome: Api.Outcome
@@ -176,29 +143,16 @@ extension Api {
             self.outcome.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> EnvelopeResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> EnvelopeResult? {
             var v = EnvelopeResult()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.call = x
-            }
-            if c.more {
-                guard let x = (Api.Outcome.element(&c)) else { return nil }
-                v.outcome = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.call) else { return nil }
+            guard c.field(&v.outcome) else { return nil }
             return v
         }
     }
 
-    public struct EnvelopeNotify: Hashable, Sendable, WireElement, WireWritable {
+    public struct EnvelopeNotify: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         public var part: Swift.UInt16
         /// The notification's id within its part.
@@ -220,35 +174,19 @@ extension Api {
             w.bytes(self.data)
         }
 
-        public static func element(_ c: inout WireCursor) -> EnvelopeNotify? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> EnvelopeNotify? {
             var v = EnvelopeNotify()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.part = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.notify = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.part) else { return nil }
+            guard c.field(&v.notify) else { return nil }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// The host link's actual carrier, after negotiation; independent of which SSH implementation opened it.
     /// Open: a number this version does not name is kept.
-    public struct HostTransport: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct HostTransport: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -265,14 +203,6 @@ extension Api {
             case 1: "udp"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> HostTransport? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 
@@ -307,10 +237,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> Outcome? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> Outcome? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> Outcome? in
                 switch tag {
@@ -325,7 +251,7 @@ extension Api {
     }
 
     /// A receiver's cancel of a state (protocol/state; a part's own command carries it): stream nothing more of the object's state until asked again.
-    public struct StateCancelParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateCancelParams: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
 
@@ -338,22 +264,15 @@ extension Api {
             w.varint(Swift.UInt64(self.object))
         }
 
-        public static func element(_ c: inout WireCursor) -> StateCancelParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateCancelParams? {
             var v = StateCancelParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
+            guard c.field(&v.object) else { return nil }
             return v
         }
     }
 
     /// One chunk of a state (protocol/state; a part's own notification carries it): one fills one datagram at most. Pushed after its state's root or streamed for a have set; never acked. A receiver keeps one that comes before its root.
-    public struct StateChunk: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateChunk: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// Its position in the state.
@@ -374,30 +293,17 @@ extension Api {
             w.bytes(self.data)
         }
 
-        public static func element(_ c: inout WireCursor) -> StateChunk? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateChunk? {
             var v = StateChunk()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.index = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.index) else { return nil }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// A receiver's request for the hashes one level below a node of the tree, to find which chunks differ (protocol/state; a part's own command carries it). Answered with the node's hashes; about another root, or a node the tree lacks, with the root.
-    public struct StateGetHashesParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateGetHashesParams: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// The 8-byte root of the tree asked about.
@@ -422,34 +328,18 @@ extension Api {
             w.varint(Swift.UInt64(self.index))
         }
 
-        public static func element(_ c: inout WireCursor) -> StateGetHashesParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateGetHashesParams? {
             var v = StateGetHashesParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.root = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt8.element(&c)) else { return nil }
-                v.level = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.index = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.root, { c in c.data() }) else { return nil }
+            guard c.field(&v.level) else { return nil }
+            guard c.field(&v.index) else { return nil }
             return v
         }
     }
 
     /// No state at the object (a deleted file, a closed chat; protocol/state, a part's own notification carries it): the receiver stops asking until a newer root.
-    public struct StateGone: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateGone: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// On the same counter as the state's roots: past every root sent for the object before, as a root after it is.
@@ -466,26 +356,16 @@ extension Api {
             w.varint(Swift.UInt64(self.version))
         }
 
-        public static func element(_ c: inout WireCursor) -> StateGone? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateGone? {
             var v = StateGone()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
             return v
         }
     }
 
     /// A node's children's hashes, answering a get_hashes (protocol/state; a part's own notification carries it).
-    public struct StateHashes: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateHashes: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// The node's level.
@@ -510,34 +390,18 @@ extension Api {
             w.bytes(self.hashes)
         }
 
-        public static func element(_ c: inout WireCursor) -> StateHashes? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateHashes? {
             var v = StateHashes()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt8.element(&c)) else { return nil }
-                v.level = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.index = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.hashes = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.level) else { return nil }
+            guard c.field(&v.index) else { return nil }
+            guard c.field(&v.hashes, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// A receiver's have/need set (protocol/state; a part's own command carries it): the chunks it holds of the state it syncs to, the ack and the retransmit request in one. The current root with every chunk is the ack, answered with nothing. Otherwise answered with the state's root, then the chunks the set lacks of the current state (positions past its count ignored), whatever state the set was about: opening a state (nothing held) takes one round trip; to an object with nothing at it, its gone.
-    public struct StateHaveParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateHaveParams: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// The 8-byte root of what the receiver holds (the sender's once complete); empty while it holds no root of the sender's (fresh or gone).
@@ -562,34 +426,18 @@ extension Api {
             w.ranges(self.held, Swift.UInt64(self.count))
         }
 
-        public static func element(_ c: inout WireCursor) -> StateHaveParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateHaveParams? {
             var v = StateHaveParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.root = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.count = x
-            }
-            if c.more {
-                guard let x = (WireRanges.read(&c, Swift.UInt64(v.count))) else { return nil }
-                v.held = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.root, { c in c.data() }) else { return nil }
+            guard c.field(&v.count) else { return nil }
+            guard c.field(&v.held, { WireRanges.read(&$0, Swift.UInt64(v.count)) }) else { return nil }
             return v
         }
     }
 
     /// Chunks held of a state being synced (protocol/state; a part's own notification carries it): a download's progress bar.
-    public struct StateProgress: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateProgress: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// Chunks held.
@@ -610,30 +458,17 @@ extension Api {
             w.varint(Swift.UInt64(self.count))
         }
 
-        public static func element(_ c: inout WireCursor) -> StateProgress? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateProgress? {
             var v = StateProgress()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.held = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.count = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.held) else { return nil }
+            guard c.field(&v.count) else { return nil }
             return v
         }
     }
 
     /// A state's version, chunk count and root (protocol/state; a part's own notification carries it): pushed on a change and before any chunks streamed. A receiver takes only a newer version; a late, older one changes nothing.
-    public struct StateRoot: Hashable, Sendable, WireElement, WireWritable {
+    public struct StateRoot: Hashable, Sendable, WireNested, WireWritable {
         /// The state's object id on this connection: the one the app picked when it opened the state with its part's command.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection: a sender that builds a state again takes it from one counter of its own. 0 is a state never set.
@@ -658,28 +493,12 @@ extension Api {
             w.bytes(self.root)
         }
 
-        public static func element(_ c: inout WireCursor) -> StateRoot? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> StateRoot? {
             var v = StateRoot()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.count = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.root = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.count) else { return nil }
+            guard c.field(&v.root, { c in c.data() }) else { return nil }
             return v
         }
     }
@@ -1541,6 +1360,28 @@ extension Api {
         }
     }
 
+}
+
+extension Api.Call {
+    @inlinable public static var key: [Swift.String]? { nil }
+}
+
+extension Api.Call where Result == Swift.Void {
+    @inlinable public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Swift.Void? {
+        bytes.isEmpty ? () : nil
+    }
+
+    @inlinable public static func writeResult(_ v: Swift.Void, _ w: inout WireWriter) {}
+}
+
+extension Api.Call where Result: WireElement & WireWritable {
+    @inlinable public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
+        Result.decode(bytes)
+    }
+
+    @inlinable public static func writeResult(_ v: Result, _ w: inout WireWriter) {
+        v.write(&w)
+    }
 }
 
 extension Api {

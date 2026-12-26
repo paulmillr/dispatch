@@ -5,30 +5,6 @@ import DispatchCore
 /// Connect commits the draft; closing the sheet never implies an installation grant.
 @MainActor
 enum SSHIntegrationConsent {
-    static func presentHooks(_ agent: HostHookAgent, scope: HostIntegrationScope) async -> Bool? {
-        guard !Task.isCancelled, let window = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
-        let alert = NSAlert()
-        alert.messageText = "Set up \(agent.rawValue) Chat on \(scope.destination)?"
-        alert.informativeText = "\(agent.rawValue) is installed. Dispatch can add its Chat hooks to this remote account’s agent configuration before it starts. Your choice is remembered for this agent and SSH configuration."
-        alert.addButton(withTitle: "Install hooks")
-        alert.addButton(withTitle: "Don’t install")
-        alert.addButton(withTitle: "Cancel")
-        let response = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-                if Task.isCancelled { window.endSheet(alert.window, returnCode: .cancel) }
-            }
-        } onCancel: {
-            Task { @MainActor in window.endSheet(alert.window, returnCode: .cancel) }
-        }
-        guard !Task.isCancelled else { return nil }
-        switch response {
-        case .alertFirstButtonReturn: return true
-        case .alertSecondButtonReturn: return false
-        default: return nil
-        }
-    }
-
     struct ConnectionState: Equatable {
         var grants: [HostGrant] = []
         var requirements: Set<HostIntegrationFeature> = []

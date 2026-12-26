@@ -27,6 +27,7 @@ mod mosh;
 mod system;
 mod local;
 pub(crate) mod permission;
+pub(crate) mod sync;
 #[path = "parts/files/work.rs"]
 pub(crate) mod work;
 /// The longest working directory a pane is told with (mux.rs `DIRECTORY`).

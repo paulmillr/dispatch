@@ -46,7 +46,6 @@ dependencies = [
 name = "dispatch-helper-udp"
 version = "0.1.0"
 dependencies = [
- "dispatch-protocol-codegen",
  "dispatch-protocol-messages",
  "dispatch-protocol-ssp",
  "dispatch-protocol-zstd",

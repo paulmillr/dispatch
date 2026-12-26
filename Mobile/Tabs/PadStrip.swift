@@ -333,8 +333,7 @@ struct PadHostStatsButton: View {
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
+        .tabsGlassCircle()
         .overlay(alignment: .bottomTrailing) {
             Circle()
                 .fill(host.state == .connected ? Color.stateConnected : Color.secondary)
@@ -342,8 +341,6 @@ struct PadHostStatsButton: View {
                 .offset(x: 1, y: 1)
                 .accessibilityHidden(true)
         }
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
         .popover(isPresented: $shown, arrowEdge: .leading) {
             HostStatsPopoverContent(hostID: host.id)
                 .presentationCompactAdaptation(.popover)
@@ -644,10 +641,7 @@ struct PadNewTabButton: View {
         }
         .menuOrder(.fixed)
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle()
         .disabled(!connected)
         .accessibilityLabel("New tab")
         .accessibilityValue(starting.map { "Starting \($0)" } ?? "")

@@ -287,4 +287,95 @@ impl<T:Send+'static> Worker<T> {
     }
 }
 impl<T> Drop for Worker<T>{fn drop(&mut self){if let Some(worker)=&mut self.live{worker.jobs.take();for token in worker.pending.values(){token.store(true,Ordering::Release);}}}}
+
+/// Lazily-started `Worker<io::Result<T>>` with pending-id tracking and deferred close/cancel failure reporting.
+pub struct LazyWorker<T> {
+    tape: crate::tape::Tape,
+    section: String,
+    capacity: usize,
+    work: Option<Worker<io::Result<T>>>,
+    pending: std::collections::BTreeSet<u64>,
+    closed: bool,
+    joined: bool,
+    failure: Option<io::Error>,
+}
+
+impl<T: Send + 'static> LazyWorker<T> {
+    pub fn new(capacity: usize, tape: crate::tape::Tape, section: String) -> Self {
+        Self { tape, section, capacity, work: None, pending: Default::default(), closed: false, joined: false, failure: None }
+    }
+
+    pub fn is_closed(&self) -> bool { self.closed }
+    pub fn contains(&self, id: u64) -> bool { self.pending.contains(&id) }
+    pub fn len(&self) -> usize { self.pending.len() }
+
+    fn worker(&mut self) -> io::Result<&mut Worker<io::Result<T>>> {
+        if self.closed { return Err(io::ErrorKind::BrokenPipe.into()) }
+        if self.work.is_none() {
+            self.work = Some(Worker::new(1, self.capacity, self.tape.clone(), format!("{}/worker", self.section))?);
+        }
+        Ok(self.work.as_mut().unwrap())
+    }
+
+    pub fn submit(&mut self, id: u64, run: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<()> {
+        if self.pending.contains(&id) { return Err(io::ErrorKind::AlreadyExists.into()) }
+        self.worker()?.submit(id, run)?;
+        self.pending.insert(id);
+        Ok(())
+    }
+
+    pub fn submit_cancellable(&mut self, id: u64, run: impl FnOnce(Arc<AtomicBool>) -> io::Result<T> + Send + 'static) -> io::Result<()> {
+        if self.pending.contains(&id) { return Err(io::ErrorKind::AlreadyExists.into()) }
+        self.worker()?.submit_cancellable(id, run)?;
+        self.pending.insert(id);
+        Ok(())
+    }
+
+    pub fn step(&mut self) -> io::Result<Vec<(u64, io::Result<T>)>> {
+        if let Some(error) = self.failure.take() { return Err(error) }
+        if self.joined { return Ok(Vec::new()) }
+        let mut results = Vec::new();
+        if let Some(work) = &mut self.work {
+            work.drain_with(|done, _| results.push((done.id, done.value.unwrap_or_else(|| Err(io::ErrorKind::Interrupted.into())))))?;
+        }
+        for (id, _) in &results {
+            if !self.pending.remove(id) { return Err(io::ErrorKind::InvalidData.into()) }
+        }
+        Ok(results)
+    }
+
+    pub fn descriptors(&self) -> Vec<(crate::io::Descriptor, bool)> {
+        self.work.as_ref().and_then(|work| work.descriptor()).into_iter().collect()
+    }
+
+    pub fn cancel(&mut self, id: u64) -> bool {
+        if !self.pending.contains(&id) { return false }
+        if let Some(work) = &mut self.work && let Err(error) = work.cancel(id) { self.failure.get_or_insert(error); }
+        true
+    }
+
+    pub fn cancel_any(&mut self, id: u64) {
+        if let Some(work) = &mut self.work && let Err(error) = work.cancel(id) { self.failure.get_or_insert(error); }
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+        if let Some(work) = &mut self.work && let Err(error) = work.close() { self.failure.get_or_insert(error); }
+    }
+
+    pub fn finish(&mut self) -> io::Result<bool> {
+        if let Some(error) = self.failure.take() { return Err(error) }
+        if self.joined { return Ok(true) }
+        if !self.closed { return Ok(false) }
+        // A panicked worker has no logical completion; reap it before waiting on that completion.
+        let joined = match self.work.as_mut().map_or(Ok(true), |work| work.finish()) {
+            Ok(joined) => joined,
+            Err(error) => { self.joined = true; return Err(error) }
+        };
+        if !self.pending.is_empty() { return Ok(false) }
+        self.joined = joined;
+        Ok(joined)
+    }
+}
+
 fn unit(bytes:&[u8])->io::Result<()>{if bytes.is_empty(){Ok(())}else{Err(io::ErrorKind::InvalidData.into())}}

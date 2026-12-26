@@ -14,30 +14,34 @@ enum GitLink {
   /// Commits per page of a history, counted from the oldest (helper/plugins/git `Page`).
   static let page = 200
 
-  /// A key's value, read once; nil: none (a page past the history's end). A failure is git's words as GitError.
-  static func read(_ route: UInt64, root: String, item: Api.GitItem) async throws -> Api.GitState? {
-    let (values, more) = AsyncStream<Api.GitUpdate?>.makeStream()
+  /// Opens a `git.open` stream, runs `consume`, notifies `beforeRelease` (if provided), and releases the helper object
+  /// if opened or numbered before cancel.
+  private static func withOpen(
+    _ route: UInt64,
+    root: String,
+    item: Api.GitItem,
+    beforeRelease: ((Result<Void, any Error>) -> Void)? = nil,
+    _ consume: (AsyncStream<Api.GitUpdate?>) async throws -> Void
+  ) async throws {
+    let (updates, more) = AsyncStream<Api.GitUpdate?>.makeStream()
     let object = AppHelper.objects.open(route: route) { _, value in
       if case .git(.state(let update))? = value { more.yield(update) } else if value == nil { more.yield(nil) }
     }
-    var result: Result<Api.GitState?, any Error> = .failure(LinkError.lost)
+    var outcome: Result<Void, any Error> = .success(())
     var opened = false, cancelled = false
     let sent = OSAllocatedUnfairLock(initialState: false)
     do {
       try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(root.utf8), item: item)),
                                route: route, epoch: object.epoch, numbered: { _ in sent.withLock { $0 = true } })
       opened = true
-      for await update in values {
-        guard let update else { throw LinkError.lost }
-        result = .success(try value(update))
-        break
-      }
+      try await consume(updates)
     } catch is CancellationError {
       cancelled = true
-      result = .failure(CancellationError())
+      outcome = .failure(CancellationError())
     } catch {
-      result = .failure(error)
+      outcome = .failure(error)
     }
+    beforeRelease?(outcome)
     // The request includes its actual close, also on cancellation after `git.open` was numbered on the wire.
     if opened || (cancelled && sent.withLock { $0 }) {
       await AppHelper.release(object, Api.Commands.GitClose.self, .init(object: object.id), route: route)?.value
@@ -45,7 +49,23 @@ enum GitLink {
       // Like Mux and Chat, a rejected open retires locally: the host never owned this object.
       AppHelper.objects.close(object)
     }
-    return try result.get()
+    if beforeRelease == nil { try outcome.get() }
+  }
+
+  /// A key's value, read once; nil: none (a page past the history's end). A failure is git's words as GitError.
+  static func read(_ route: UInt64, root: String, item: Api.GitItem) async throws -> Api.GitState? {
+    var result: Api.GitState?
+    var received = false
+    try await withOpen(route, root: root, item: item) { updates in
+      for await update in updates {
+        guard let update else { throw LinkError.lost }
+        result = try value(update)
+        received = true
+        break
+      }
+    }
+    guard received else { throw LinkError.lost }
+    return result
   }
 
   /// A key's values pushed as the helper's git part re-reads it (`git.open` stays alive until cancelled or the link
@@ -53,32 +73,17 @@ enum GitLink {
   static func watch(_ item: Api.GitItem, route: UInt64, path: String) -> AsyncThrowingStream<Api.GitState?, any Error> {
     let (stream, continuation) = AsyncThrowingStream<Api.GitState?, any Error>.makeStream()
     let task = Task {
-      let (updates, more) = AsyncStream<Api.GitUpdate?>.makeStream()
-      let object = AppHelper.objects.open(route: route) { _, value in
-        if case .git(.state(let update))? = value { more.yield(update) } else if value == nil { more.yield(nil) }
-      }
-      var opened = false, cancelled = false
-      let sent = OSAllocatedUnfairLock(initialState: false)
-      do {
-        try await AppHelper.call(Api.Commands.GitOpen.self, .init(object: object.id, key: .init(root: Array(path.utf8), item: item)),
-                                 route: route, epoch: object.epoch, numbered: { _ in sent.withLock { $0 = true } })
-        opened = true
+      try? await withOpen(route, root: path, item: item, beforeRelease: { outcome in
+        switch outcome {
+        case .success, .failure(is CancellationError): continuation.finish()
+        case .failure(let error): continuation.finish(throwing: error)
+        }
+      }) { updates in
         for await update in updates {
           guard !Task.isCancelled else { break }
           guard let update else { throw LinkError.lost }
           continuation.yield(try value(update))
         }
-        continuation.finish()
-      } catch is CancellationError {
-        cancelled = true
-        continuation.finish()
-      } catch {
-        continuation.finish(throwing: error)
-      }
-      if opened || (cancelled && sent.withLock { $0 }) {
-        await AppHelper.release(object, Api.Commands.GitClose.self, .init(object: object.id), route: route)?.value
-      } else {
-        AppHelper.objects.close(object)
       }
     }
     continuation.onTermination = { _ in task.cancel() }

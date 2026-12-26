@@ -484,18 +484,12 @@ struct FileNode {
     var modified = ""
     var size = ""
     var selected = false
-    /// Unsaved edits (FileEditor.swift): a dot after the name.
-    var edited = false
-    /// A new file's row, its name being typed (FileEditor.swift).
-    var naming = false
 }
 
 struct FilesTab: View {
     /// ~/src/app with Sources and Sources/Theme open; ages as FilesFormatting.age ("6m", "2h", "13d"), sizes as
     /// FilesFormatting.size, folders "—".
     var nodes = Self.tree
-    /// In the preview's place (FileEditor.swift).
-    var detail: AnyView?
     var transferring = true
     static let tree = [
         FileNode(name: "Sources", folder: true, open: true, modified: "6m", size: "—"),
@@ -618,7 +612,7 @@ struct FilesTab: View {
                 .overlay(alignment: .top) { p.separator.frame(height: 1) }
             }
         } detail: {
-            if let detail { detail } else { VStack(spacing: 0) {
+            VStack(spacing: 0) {
                 // FilePreviewDetail.header: one line, 10 apart: the name, Copy path, the meta (FilesFormatting.meta),
                 // then wrap (off: Settings › Files › Wrap lines); a `border` rule under it.
                 HStack(spacing: 10) {
@@ -632,7 +626,7 @@ struct FilesTab: View {
                 .frame(height: Self.headerHeight)
                 theme.border.frame(height: 1)
                 SourcePreview(lines: Self.palette)
-            } }
+            }
         }
     }
 
@@ -658,13 +652,8 @@ struct FilesTab: View {
                 HStack(spacing: 0) {
                     Image(systemName: node.folder ? "folder" : "doc").font(.system(size: iconSize * 0.86))
                         .foregroundStyle(p.muted).frame(width: iconSize, height: iconSize)
-                    if node.naming {
-                        FileNameField(name: node.name).padding(.leading, 7 - 3)
-                    } else {
-                        Text(node.name).font(t.font(.content)).foregroundStyle(node.selected ? p.ink : p.secondary)
-                            .lineLimit(1).padding(.leading, 7 + 2)
-                    }
-                    if node.edited { Circle().fill(p.accent).frame(width: 6, height: 6).padding(.leading, 8) }
+                    Text(node.name).font(t.font(.content)).foregroundStyle(node.selected ? p.ink : p.secondary)
+                        .lineLimit(1).padding(.leading, 7 + 2)
                 }
                 .padding(.leading, 14 + level * indent + indent - 3)
             }

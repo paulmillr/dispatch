@@ -864,10 +864,11 @@ Found while building the thread and its animations; each cost a debugging sessio
   the Mac's test root (`/tmp/dt-journal`): the installed app is seen through one link there, so what it sends names the
   same path in every run. A case with a recording replays it, one without runs live. `--capture` records the live cases
   in `build/ios-captures/` and stores the passed ones scrubbed (`test/scrub.py store`), `--replay` replays only that
-  capture's cases, `--live` ignores the corpus. Not every passing case replays: a chat on a scripted host that does not
-  push its list reads its rows again on every topology change, and how many reads one in flight absorbs depends on
-  timing, so its replay stalls ("phase opening"). Leave such recordings out of the corpus, and check a new capture with
-  a full replay run before keeping it.
+  capture's cases, `--live` ignores the corpus. Not every passing case replays: one that ends or
+  closes a connection while calls on it are still in flight depends on timing, so its replay stalls ("coordinator
+  stalled on an admitted request"), some runs only. Leave such recordings out of the corpus: replay a new capture twice
+  before keeping it (`--corpus <folder>` captures into, and replays from, a folder outside `replays/`; it is not
+  scrubbed there).
 - **Remote helpers' captures.** The live fixture keeps its remote helpers' raw captures under
   `<captures>/remote-helper/fixture-<pid>/<case-folder-hash>/` before deleting `/tmp/sim-<pid>` (`<captures>` defaults
   to `build/ios-captures`). They stay byte-for-byte, unscrubbed, including failed and cut recordings, beside the app

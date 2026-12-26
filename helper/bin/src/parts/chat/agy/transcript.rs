@@ -25,6 +25,13 @@
 //!   canceled in /agents, 'Subagent "<id>" has been explicitly canceled by the user' (written only with the next
 //!   turn's steps); agy then starts a turn by itself. Those started and not yet ended are `Parsed::agents`; the
 //!   screen's panel tells which run now (`screen::subagents`).
+//! - The turn agy starts by itself has no USER_INPUT: its steps follow the reply that ended the last turn, after the
+//!   SYSTEM_MESSAGE that woke it. It is a turn of its own here, opened by a notice of what woke it (`report`), as
+//!   Claude's are: added to the ended turn, its steps opened that turn's folded thinking again.
+//! - A message sent into a running turn (alt+m) is a USER_INPUT right after the tool's step, with no word of the turn
+//!   it goes on with: it joins that turn, as Pi's. Whatever stops a turn says so first (1.6.2: Escape while a reply
+//!   streams an ERROR reply, Escape or No at a tool a CANCELED result). Sent while a reply streams, it follows the whole
+//!   reply, and is the next turn.
 use super::super::{claude::Launched, date, tool::text};
 use crate::chat::Parsed;
 use json::Json;
@@ -65,6 +72,95 @@ fn ended(step: &Step) -> bool {
         ("PLANNER_RESPONSE" | "GENERIC", "CANCELED") => true,
         ("PLANNER_RESPONSE", "ERROR") => true,
         _ => false,
+    }
+}
+
+/// A final reply: what agy does after it, unasked, is another turn.
+fn replied(step: &Step) -> bool {
+    step.status == "DONE" && ended(step)
+}
+
+/// The turn the steps so far are in: what a page's first step goes on from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub turn: Option<String>,
+    /// It ended on a reply: what agy does next, unasked, is another turn.
+    pub over: bool,
+    /// Its last reply went on with a tool call: a message sent now joins it.
+    pub open: bool,
+}
+
+impl Place {
+    /// Moves on past `step`; whether that one opens a turn.
+    fn step(&mut self, step: &Step) -> bool {
+        let reply = step.kind == "PLANNER_RESPONSE";
+        let opens = if reply { self.over } else { step.kind == "USER_INPUT" && (!self.open || self.turn.is_none()) };
+        if opens {
+            *self = Self { turn: Some(format!("s{}", step.index)), over: false, open: false };
+        }
+        if ended(step) {
+            (self.over, self.open) = (replied(step), false);
+        } else if reply {
+            self.open = !step.calls.is_empty();
+        }
+        opens
+    }
+}
+
+/// Looks for a page's `Place` back through the lines before it, newest first.
+pub struct Context {
+    /// The lowest step index seen: a step before it at or past that one was rewound.
+    lowest: u64,
+    /// The page begins with a message.
+    message: bool,
+    /// The steps seen that say something about turns, newest first.
+    steps: Vec<Step>,
+    /// The oldest of them is known to open a turn.
+    opens: bool,
+}
+
+impl Context {
+    /// None for a page without steps.
+    pub fn new<'a>(lines: impl DoubleEndedIterator<Item = &'a [u8]>) -> Option<Self> {
+        let mut first = None::<Step>;
+        for step in lines.rev().filter_map(parse) {
+            if first.as_ref().is_none_or(|first| step.index < first.index) {
+                first = Some(step);
+            }
+        }
+        first.map(|step| Self { lowest: step.index, message: step.kind == "USER_INPUT", steps: Vec::new(), opens: false })
+    }
+
+    /// The place, once a step that surely opened a turn was seen: a message or a reply after the end of another turn.
+    pub fn earlier(&mut self, line: &[u8]) -> Option<Place> {
+        let step = parse(line).filter(|step| step.index < self.lowest)?;
+        self.lowest = step.index;
+        let end = ended(&step);
+        if !end && !matches!(step.kind.as_str(), "USER_INPUT" | "PLANNER_RESPONSE") {
+            return None;
+        }
+        let opened = match self.steps.last() {
+            // The page's own first message opens a turn.
+            None => end && self.message,
+            Some(next) => if next.kind == "USER_INPUT" { end } else { next.kind == "PLANNER_RESPONSE" && replied(&step) },
+        };
+        if opened {
+            self.opens = true;
+            return Some(self.place());
+        }
+        self.steps.push(step);
+        None
+    }
+
+    /// The place as far as the lines went: the file's start, or as far back as is looked.
+    pub fn place(&self) -> Place {
+        let mut steps = self.steps.iter().rev().peekable();
+        // A reply opens a turn only after another's (`Place::over`).
+        let mut place = Place { over: self.opens && steps.peek().is_some_and(|step| step.kind == "PLANNER_RESPONSE"), ..Default::default() };
+        for step in steps {
+            place.step(step);
+        }
+        place
     }
 }
 
@@ -206,13 +302,39 @@ fn ended_agent(content: &str) -> Option<String> {
         .then(|| id.to_owned())
 }
 
+/// What woke agy once its turn was over, in the words of Claude's own reports (HelperChat.swift `taskReport`): a
+/// background task or a subagent that ended.
+fn report(step: &Step, tasks: &[Task], agents: &[Launched]) -> Option<String> {
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let last = |id: &str| id.rsplit('/').next().unwrap_or(id).to_owned();
+    if let Some(id) = finished_task(&step.content) {
+        let name = tasks.iter().find(|task| task.id == id).and_then(|task| task.command.as_deref()).map(line);
+        let outcome = if step.content.contains("was cancel") {
+            "canceled".into()
+        } else {
+            match step.content.lines().find_map(|line| line.strip_prefix("Command exited with code ")?.trim_end_matches('.').parse::<i32>().ok()) {
+                Some(0) => "completed (exit code 0)".into(),
+                Some(code) => format!("failed with exit code {code}"),
+                None => "completed".to_owned(),
+            }
+        };
+        return Some(format!("Background command \"{}\" {outcome}", name.unwrap_or_else(|| last(&id))));
+    }
+    let id = ended_agent(&step.content)?;
+    let kind = agents.iter().find(|agent| agent.agent.as_deref() == Some(id.as_str())).map(|agent| agent.kind.clone());
+    let outcome = if step.content.contains("explicitly canceled") { "canceled" } else { "finished" };
+    Some(format!("Agent \"{}\" {outcome}", kind.unwrap_or_else(|| "agent".into())))
+}
+
 /// Most subagents the transcript keeps running at once; the oldest goes past it.
 const AGENTS: usize = 64;
 
 /// A rewind appends a replacement suffix. Resolve the visible steps before matching
 /// results to calls, so discarded calls cannot consume results from the new branch.
+/// `place`: where the first of them stands (`Context`).
 pub fn read<'a>(
     lines: impl Iterator<Item = (u64, &'a [u8])>,
+    mut place: Place,
     stop: &AtomicBool,
 ) -> std::io::Result<Parsed> {
     let mut steps = Vec::new();
@@ -235,14 +357,13 @@ pub fn read<'a>(
     let mut tasks = Vec::<Task>::new();
     let mut clocks = Vec::<(String, String)>::new();
     let mut agents = Vec::<Launched>::new();
-    let mut turn = None;
+    let mut woken = Vec::<(String, Option<i64>, String)>::new();
     for (offset, step) in steps {
         let id = format!("s{}", step.index);
-        if step.kind == "USER_INPUT" {
-            turn = Some(id.clone());
-        }
+        let opens = place.step(&step);
+        let own = opens && step.kind == "PLANNER_RESPONSE";
         let record = Record {
-            turn: turn.clone(),
+            turn: place.turn.clone(),
             time_ms: step.time_ms,
             ..Default::default()
         };
@@ -252,9 +373,28 @@ pub fn read<'a>(
         if let Some(model) = &step.model {
             out.value.model = Some(model.clone());
         }
+        if own {
+            out.value.busy = true;
+            shown.push(Record {
+                id: format!("{id}:started"),
+                kind: RecordKind::TURN_STARTED,
+                time_ms: woken.first().and_then(|(_, time, _)| *time).or(step.time_ms),
+                ..record.clone()
+            });
+            shown.extend(woken.drain(..).map(|(id, time_ms, text)| Record {
+                id: format!("notice-{id}"),
+                kind: RecordKind::NOTICE,
+                text,
+                time_ms,
+                ..record.clone()
+            }));
+        }
         match step.kind.as_str() {
             "USER_INPUT" => {
-                pending.clear();
+                if opens {
+                    pending.clear();
+                    woken.clear();
+                }
                 let text = request(&step.content);
                 // The conversation's first message, not the first of a page that starts later in the file.
                 if out.value.title.is_none() && whole {
@@ -262,11 +402,13 @@ pub fn read<'a>(
                     out.value.title = Some(line.chars().take(100).collect());
                 }
                 out.value.busy = true;
-                shown.push(Record {
-                    id: format!("{id}:started"),
-                    kind: RecordKind::TURN_STARTED,
-                    ..record.clone()
-                });
+                if opens {
+                    shown.push(Record {
+                        id: format!("{id}:started"),
+                        kind: RecordKind::TURN_STARTED,
+                        ..record.clone()
+                    });
+                }
                 shown.push(Record {
                     id: format!("user-{id}"),
                     kind: RecordKind::USER,
@@ -369,6 +511,9 @@ pub fn read<'a>(
                 }
             }
             "SYSTEM_MESSAGE" => {
+                if place.over && let Some(text) = report(&step, &tasks, &agents) {
+                    woken.push((id.clone(), step.time_ms, text));
+                }
                 if let Some(id) = finished_task(&step.content) {
                     tasks.retain(|task| task.id != id);
                 }

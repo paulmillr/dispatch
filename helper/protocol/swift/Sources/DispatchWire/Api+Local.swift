@@ -2,7 +2,7 @@
 
 extension Api {
     /// A link snapshot. RTT/RTO are milliseconds; loss is the fraction of the last up to 64 resolved ordinary ack-eliciting transmissions declared lost (local send failures, ACK loss and reordering can affect it). Delivery is observed acknowledged bytes/second; application gaps and ACK timing affect it. It is not path capacity; bandwidth is unknown until an honest capacity estimate exists. MTU probes are excluded from application loss and delivery. Queue counts waiting envelopes and ordered fragments, estimated as datagrams before compression. UDP totals count successful socket sends and all raw socket receives, including probes and rejected datagrams. On a pipe only byte totals are meaningful. lost_unreliable counts declared losses containing only notifications, which the link never retransmits; it does not prove their state was superseded.
-    public struct LocalLink: Hashable, Sendable, WireElement, WireWritable {
+    public struct LocalLink: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         public var udp: Swift.Bool
         public var rtt: Swift.UInt32?
@@ -69,93 +69,32 @@ extension Api {
             w.varint(Swift.UInt64(self.expired))
         }
 
-        public static func element(_ c: inout WireCursor) -> LocalLink? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> LocalLink? {
             var v = LocalLink()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.udp = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.rtt = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.rto = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.loss = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.delivery = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.bandwidth = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.queue = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.queueBytes = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.inflight = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.sent = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.sentBytes = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.received = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.receivedBytes = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.lost = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.lostUnreliable = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.mtu = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.mtuProbes = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.expired = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.udp) else { return nil }
+            guard c.field(&v.rtt, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.rto, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.loss, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.delivery, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.bandwidth, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.queue) else { return nil }
+            guard c.field(&v.queueBytes) else { return nil }
+            guard c.field(&v.inflight) else { return nil }
+            guard c.field(&v.sent) else { return nil }
+            guard c.field(&v.sentBytes) else { return nil }
+            guard c.field(&v.received) else { return nil }
+            guard c.field(&v.receivedBytes) else { return nil }
+            guard c.field(&v.lost) else { return nil }
+            guard c.field(&v.lostUnreliable) else { return nil }
+            guard c.field(&v.mtu) else { return nil }
+            guard c.field(&v.mtuProbes) else { return nil }
+            guard c.field(&v.expired) else { return nil }
             return v
         }
     }
 
-    public struct LocalLinks: Hashable, Sendable, WireElement, WireWritable {
+    public struct LocalLinks: Hashable, Sendable, WireNested, WireWritable {
         public var links: [Api.LocalLink]
 
         public init(links: [Api.LocalLink] = []) {
@@ -167,21 +106,14 @@ extension Api {
             w.list(self.links) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> LocalLinks? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> LocalLinks? {
             var v = LocalLinks()
-            if c.more {
-                guard let x = (c.list { c in Api.LocalLink.element(&c) }) else { return nil }
-                v.links = x
-            }
+            guard c.field(&v.links, { c in c.list { c in Api.LocalLink.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct LocalLinksParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct LocalLinksParams: Hashable, Sendable, WireNested, WireWritable {
         public var debug: Swift.Bool
 
         public init(debug: Swift.Bool = false) {
@@ -193,22 +125,15 @@ extension Api {
             w.boolean(self.debug)
         }
 
-        public static func element(_ c: inout WireCursor) -> LocalLinksParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> LocalLinksParams? {
             var v = LocalLinksParams()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.debug = x
-            }
+            guard c.field(&v.debug) else { return nil }
             return v
         }
     }
 
     /// Slow connection mode (Settings › Experimental).
-    public struct LocalOutputParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct LocalOutputParams: Hashable, Sendable, WireNested, WireWritable {
         public var window: Swift.Bool
 
         public init(window: Swift.Bool = false) {
@@ -220,21 +145,14 @@ extension Api {
             w.boolean(self.window)
         }
 
-        public static func element(_ c: inout WireCursor) -> LocalOutputParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> LocalOutputParams? {
             var v = LocalOutputParams()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.window = x
-            }
+            guard c.field(&v.window) else { return nil }
             return v
         }
     }
 
-    public struct LocalPowerParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct LocalPowerParams: Hashable, Sendable, WireNested, WireWritable {
         public var enabled: Swift.Bool
 
         public init(enabled: Swift.Bool = false) {
@@ -246,16 +164,9 @@ extension Api {
             w.boolean(self.enabled)
         }
 
-        public static func element(_ c: inout WireCursor) -> LocalPowerParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> LocalPowerParams? {
             var v = LocalPowerParams()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.enabled = x
-            }
+            guard c.field(&v.enabled) else { return nil }
             return v
         }
     }

@@ -1,3 +1,4 @@
+#if DEBUG
 import DispatchWire
 import Foundation
 import Synchronization
@@ -40,10 +41,8 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
         let steps = script(host)
         let (stream, continuation) = AsyncStream<HostSessionEvent>.makeStream()
         let task = Task {
-            #if DEBUG
             var peers: [UInt64] = []
             defer { for route in peers { AppHelper.closeScriptedRoute(route) } }
-            #endif
             var retries = context.retries.makeAsyncIterator()
             var latency: Duration?
             for step in steps {
@@ -61,12 +60,10 @@ final class ScriptedHostSessionDriver: HostSessionDriver {
                     }
                 case .ready(let machine, let backends, let topology, let named):
                     var route = named ?? UInt64(self.state.withLock { $0.runs[host.id] ?? 0 })
-                    #if DEBUG
                     if named == nil, self.silent {
                         route = AppHelper.openScriptedRoute()
                         peers.append(route)
                     }
-                    #endif
                     continuation.yield(.ready(route: route, machine: machine, backends: backends, topology: topology))
                 case .plain(let reason, let shells):
                     continuation.yield(.plain(reason: reason, shells: shells))
@@ -191,3 +188,4 @@ final class ScriptedShellOpener: ShellOpener, @unchecked Sendable {
 
     func close(_ pane: UInt16) async { state.withLock { $0.closed.append(pane) } }
 }
+#endif

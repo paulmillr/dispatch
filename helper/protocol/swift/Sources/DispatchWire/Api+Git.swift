@@ -2,7 +2,7 @@
 
 extension Api {
     /// Local branches, remotes and tags, plus HEAD's commit (absent before the first commit).
-    public struct GitBranches: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitBranches: Hashable, Sendable, WireNested, WireWritable {
         public var refs: [Api.GitRefRecord]
         public var head: Swift.String?
         public var truncated: Swift.Bool
@@ -20,30 +20,17 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitBranches? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitBranches? {
             var v = GitBranches()
-            if c.more {
-                guard let x = (c.list { c in Api.GitRefRecord.element(&c) }) else { return nil }
-                v.refs = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.head = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.refs, { c in c.list { c in Api.GitRefRecord.element(&c) } }) else { return nil }
+            guard c.field(&v.head, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
     /// A repository-relative change. Counts are absent for a binary or when not read; representable says whether its names can be used for a diff.
-    public struct GitChange: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitChange: Hashable, Sendable, WireNested, WireWritable {
         public var path: Swift.String
         public var oldPath: Swift.String?
         public var kind: Api.GitChangeKind
@@ -76,51 +63,23 @@ extension Api {
             w.boolean(self.representable)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitChange? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitChange? {
             var v = GitChange()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.oldPath = x
-            }
-            if c.more {
-                guard let x = (Api.GitChangeKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Api.GitChangeArea.element(&c)) else { return nil }
-                v.area = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.additions = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.deletions = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.binary = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.representable = x
-            }
+            guard c.field(&v.path, { c in c.text() }) else { return nil }
+            guard c.field(&v.oldPath, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.area) else { return nil }
+            guard c.field(&v.additions, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.deletions, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.binary) else { return nil }
+            guard c.field(&v.representable) else { return nil }
             return v
         }
     }
 
     /// The index against HEAD, work tree against index, or a file not tracked.
     /// Open: a number this version does not name is kept.
-    public struct GitChangeArea: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct GitChangeArea: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -140,19 +99,11 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitChangeArea? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// The change's kind, already read from git's letters.
     /// Open: a number this version does not name is kept.
-    public struct GitChangeKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct GitChangeKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -184,18 +135,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitChangeKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// git.close's params.
-    public struct GitCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitCloseParams: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
 
         public init(object: Swift.UInt32 = 0) {
@@ -207,22 +150,15 @@ extension Api {
             w.varint(Swift.UInt64(self.object))
         }
 
-        public static func element(_ c: inout WireCursor) -> GitCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitCloseParams? {
             var v = GitCloseParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
+            guard c.field(&v.object) else { return nil }
             return v
         }
     }
 
     /// A commit by its hash.
-    public struct GitCommit: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitCommit: Hashable, Sendable, WireNested, WireWritable {
         /// Hex, as git prints it.
         public var hash: Swift.String
         /// A merge's first parent: its diffs are against it, as its counts are.
@@ -243,30 +179,17 @@ extension Api {
             w.boolean(self.requireLetters)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitCommit? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitCommit? {
             var v = GitCommit()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.hash = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.merge = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.requireLetters = x
-            }
+            guard c.field(&v.hash, { c in c.text() }) else { return nil }
+            guard c.field(&v.merge, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.requireLetters) else { return nil }
             return v
         }
     }
 
     /// The commit and files with counts and letters; a merge's letters are against its first parent.
-    public struct GitCommitDetail: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitCommitDetail: Hashable, Sendable, WireNested, WireWritable {
         public var commit: Api.GitLogCommit
         public var files: [Api.GitChange]
         public var truncated: Swift.Bool
@@ -284,30 +207,17 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitCommitDetail? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitCommitDetail? {
             var v = GitCommitDetail()
-            if c.more {
-                guard let x = (Api.GitLogCommit.element(&c)) else { return nil }
-                v.commit = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.GitChange.element(&c) }) else { return nil }
-                v.files = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.commit) else { return nil }
+            guard c.field(&v.files, { c in c.list { c in Api.GitChange.element(&c) } }) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
     /// One file of a commit.
-    public struct GitCommitFile: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitCommitFile: Hashable, Sendable, WireNested, WireWritable {
         public var commit: Api.GitCommit
         public var paths: Api.GitPaths
 
@@ -322,26 +232,16 @@ extension Api {
             w.sized { self.paths.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitCommitFile? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitCommitFile? {
             var v = GitCommitFile()
-            if c.more {
-                guard let x = (Api.GitCommit.element(&c)) else { return nil }
-                v.commit = x
-            }
-            if c.more {
-                guard let x = (Api.GitPaths.element(&c)) else { return nil }
-                v.paths = x
-            }
+            guard c.field(&v.commit) else { return nil }
+            guard c.field(&v.paths) else { return nil }
             return v
         }
     }
 
     /// One file's unified diff or binary sizes, with its paths already decoded.
-    public struct GitDiff: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitDiff: Hashable, Sendable, WireNested, WireWritable {
         public var path: Swift.String
         public var oldPath: Swift.String?
         public var text: Swift.String
@@ -371,46 +271,21 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitDiff? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitDiff? {
             var v = GitDiff()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.oldPath = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.binary = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.oldSize = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.newSize = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.path, { c in c.text() }) else { return nil }
+            guard c.field(&v.oldPath, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.binary) else { return nil }
+            guard c.field(&v.oldSize, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.newSize, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
     /// A failed query, with git's own words.
-    public struct GitFailure: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitFailure: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.GitFailureKind
         public var message: Swift.String
         /// The helper's typed refusal code when git could not run; absent for git's own failed exit and for older peers. The message stays human-readable.
@@ -429,31 +304,18 @@ extension Api {
             w.optional(self.code) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitFailure? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitFailure? {
             var v = GitFailure()
-            if c.more {
-                guard let x = (Api.GitFailureKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.message = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.code = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.message, { c in c.text() }) else { return nil }
+            guard c.field(&v.code, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A git answer that gives no value; stopped runs are retried without replacing state.
     /// Open: a number this version does not name is kept.
-    public struct GitFailureKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct GitFailureKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -470,14 +332,6 @@ extension Api {
             case 1: "not_repository"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitFailureKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 
@@ -508,10 +362,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> GitFilter? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> GitFilter? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> GitFilter? in
                 switch tag {
@@ -524,7 +374,7 @@ extension Api {
         }
     }
 
-    public struct GitFilterMessage: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitFilterMessage: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
 
         public init(text: Swift.String = "") {
@@ -534,23 +384,16 @@ extension Api {
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
             w.text(self.text)
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitFilterMessage? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> GitFilterMessage? {
             var v = GitFilterMessage()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct GitFilterAuthor: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitFilterAuthor: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
 
         public init(text: Swift.String = "") {
@@ -562,22 +405,15 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitFilterAuthor? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitFilterAuthor? {
             var v = GitFilterAuthor()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// A history: HEAD's commits, or every ref's.
-    public struct GitHistory: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitHistory: Hashable, Sendable, WireNested, WireWritable {
         /// Every ref's commits (--all), else HEAD's.
         public var all: Swift.Bool
         public var filter: Api.GitFilter
@@ -601,28 +437,12 @@ extension Api {
             w.optional(self.tip) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitHistory? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitHistory? {
             var v = GitHistory()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.all = x
-            }
-            if c.more {
-                guard let x = (Api.GitFilter.element(&c)) else { return nil }
-                v.filter = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.tagged = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text(64) }) else { return nil }
-                v.tip = x
-            }
+            guard c.field(&v.all) else { return nil }
+            guard c.field(&v.filter) else { return nil }
+            guard c.field(&v.tagged) else { return nil }
+            guard c.field(&v.tip, { c in c.option { c in c.text(64) } }) else { return nil }
             return v
         }
     }
@@ -686,10 +506,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> GitItem? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> GitItem? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> GitItem? in
                 switch tag {
@@ -710,7 +526,7 @@ extension Api {
         }
     }
 
-    public struct GitItemPage: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitItemPage: Hashable, Sendable, WireNested, WireWritable {
         public var history: Api.GitHistory
         /// Counted from the oldest commit, 200 commits each: a new commit changes the newest page only.
         public var index: Swift.UInt32
@@ -726,25 +542,15 @@ extension Api {
             w.varint(Swift.UInt64(self.index))
         }
 
-        public static func element(_ c: inout WireCursor) -> GitItemPage? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitItemPage? {
             var v = GitItemPage()
-            if c.more {
-                guard let x = (Api.GitHistory.element(&c)) else { return nil }
-                v.history = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.index = x
-            }
+            guard c.field(&v.history) else { return nil }
+            guard c.field(&v.index) else { return nil }
             return v
         }
     }
 
-    public struct GitItemChange: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitItemChange: Hashable, Sendable, WireNested, WireWritable {
         /// The staged side (the index against HEAD), else the work tree against the index.
         public var cached: Swift.Bool
         public var paths: Api.GitPaths
@@ -760,25 +566,15 @@ extension Api {
             w.sized { self.paths.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitItemChange? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitItemChange? {
             var v = GitItemChange()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.cached = x
-            }
-            if c.more {
-                guard let x = (Api.GitPaths.element(&c)) else { return nil }
-                v.paths = x
-            }
+            guard c.field(&v.cached) else { return nil }
+            guard c.field(&v.paths) else { return nil }
             return v
         }
     }
 
-    public struct GitItemSignature: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitItemSignature: Hashable, Sendable, WireNested, WireWritable {
         public var hash: Swift.String
 
         public init(hash: Swift.String = "") {
@@ -790,22 +586,15 @@ extension Api {
             w.text(self.hash)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitItemSignature? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitItemSignature? {
             var v = GitItemSignature()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.hash = x
-            }
+            guard c.field(&v.hash, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// One git state: what it is, in the repository whose top folder is root.
-    public struct GitKey: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitKey: Hashable, Sendable, WireNested, WireWritable {
         /// The repository's top folder, raw native path bytes; for a repository, the folder asked about.
         public var root: [Swift.UInt8]
         public var item: Api.GitItem
@@ -821,26 +610,16 @@ extension Api {
             self.item.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitKey? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitKey? {
             var v = GitKey()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.root = x
-            }
-            if c.more {
-                guard let x = (Api.GitItem.element(&c)) else { return nil }
-                v.item = x
-            }
+            guard c.field(&v.root, { c in c.data() }) else { return nil }
+            guard c.field(&v.item) else { return nil }
             return v
         }
     }
 
     /// A commit as git recorded it. date is the author's Unix date, intrinsic commit data rather than a protocol event clock. Refs are those at the read; the branches value gives live refs.
-    public struct GitLogCommit: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitLogCommit: Hashable, Sendable, WireNested, WireWritable {
         public var hash: Swift.String
         public var parents: [Swift.String]
         public var subject: Swift.String
@@ -884,62 +663,25 @@ extension Api {
             w.optional(self.committer) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitLogCommit? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitLogCommit? {
             var v = GitLogCommit()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.hash = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.parents = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.subject = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.body = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.author = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.email = x
-            }
-            if c.more {
-                guard let x = (Swift.Int64.element(&c)) else { return nil }
-                v.date = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.GitRef.element(&c) }) else { return nil }
-                v.refs = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.GitSignatureKind.element(&c) }) else { return nil }
-                v.signature = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.zone = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.GitPerson.element(&c) }) else { return nil }
-                v.committer = x
-            }
+            guard c.field(&v.hash, { c in c.text() }) else { return nil }
+            guard c.field(&v.parents, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.subject, { c in c.text() }) else { return nil }
+            guard c.field(&v.body, { c in c.text() }) else { return nil }
+            guard c.field(&v.author, { c in c.text() }) else { return nil }
+            guard c.field(&v.email, { c in c.text() }) else { return nil }
+            guard c.field(&v.date) else { return nil }
+            guard c.field(&v.refs, { c in c.list { c in Api.GitRef.element(&c) } }) else { return nil }
+            guard c.field(&v.signature, { c in c.option { c in Api.GitSignatureKind.element(&c) } }) else { return nil }
+            guard c.field(&v.zone, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.committer, { c in c.option { c in Api.GitPerson.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A history page, newest commit first, with signature kinds from its headers.
-    public struct GitLogPage: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitLogPage: Hashable, Sendable, WireNested, WireWritable {
         public var commits: [Api.GitLogCommit]
         public var truncated: Swift.Bool
 
@@ -954,26 +696,16 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitLogPage? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitLogPage? {
             var v = GitLogPage()
-            if c.more {
-                guard let x = (c.list { c in Api.GitLogCommit.element(&c) }) else { return nil }
-                v.commits = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.commits, { c in c.list { c in Api.GitLogCommit.element(&c) } }) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
     /// git.open's params.
-    public struct GitOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// The object id on this connection, the app's pick: git.state names the key by it.
         public var object: Swift.UInt32
         public var key: Api.GitKey
@@ -989,26 +721,16 @@ extension Api {
             w.sized { self.key.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitOpenParams? {
             var v = GitOpenParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Api.GitKey.element(&c)) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.key) else { return nil }
             return v
         }
     }
 
     /// A path in the repository, relative to its top, and a rename's or copy's old path. Never absolute, never climbing out.
-    public struct GitPaths: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitPaths: Hashable, Sendable, WireNested, WireWritable {
         public var path: Swift.String
         public var old: Swift.String?
 
@@ -1023,26 +745,16 @@ extension Api {
             w.optional(self.old) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitPaths? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitPaths? {
             var v = GitPaths()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.old = x
-            }
+            guard c.field(&v.path, { c in c.text() }) else { return nil }
+            guard c.field(&v.old, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A person and intrinsic Unix date from a Git commit header, including its original UTC offset.
-    public struct GitPerson: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitPerson: Hashable, Sendable, WireNested, WireWritable {
         public var name: Swift.String
         public var email: Swift.String
         public var date: Swift.Int64
@@ -1063,34 +775,18 @@ extension Api {
             w.text(self.zone)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitPerson? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitPerson? {
             var v = GitPerson()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.email = x
-            }
-            if c.more {
-                guard let x = (Swift.Int64.element(&c)) else { return nil }
-                v.date = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.zone = x
-            }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.email, { c in c.text() }) else { return nil }
+            guard c.field(&v.date) else { return nil }
+            guard c.field(&v.zone, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// A named ref on a commit.
-    public struct GitRef: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitRef: Hashable, Sendable, WireNested, WireWritable {
         public var name: Swift.String
         public var kind: Api.GitRefKind
         public var current: Swift.Bool
@@ -1108,31 +804,18 @@ extension Api {
             w.boolean(self.current)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitRef? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitRef? {
             var v = GitRef()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (Api.GitRefKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.current = x
-            }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.current) else { return nil }
             return v
         }
     }
 
     /// What a ref names.
     /// Open: a number this version does not name is kept.
-    public struct GitRefKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct GitRefKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1154,18 +837,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitRefKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A ref's full name and peeled commit. A remote symbolic HEAD has no display reference.
-    public struct GitRefRecord: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitRefRecord: Hashable, Sendable, WireNested, WireWritable {
         public var refname: Swift.String
         public var hash: Swift.String
         public var head: Swift.Bool
@@ -1186,34 +861,18 @@ extension Api {
             w.optional(self.reference) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitRefRecord? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitRefRecord? {
             var v = GitRefRecord()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.refname = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.hash = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.head = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.GitRef.element(&c) }) else { return nil }
-                v.reference = x
-            }
+            guard c.field(&v.refname, { c in c.text() }) else { return nil }
+            guard c.field(&v.hash, { c in c.text() }) else { return nil }
+            guard c.field(&v.head) else { return nil }
+            guard c.field(&v.reference, { c in c.option { c in Api.GitRef.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The signature check with the host user's keys and signers; an unchecked verdict carries its reason.
-    public struct GitSignatureCheck: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitSignatureCheck: Hashable, Sendable, WireNested, WireWritable {
         public var verdict: Api.GitVerdict
         public var certified: Swift.Bool
         public var kind: Api.GitSignatureKind?
@@ -1240,43 +899,21 @@ extension Api {
             w.optional(self.message) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitSignatureCheck? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitSignatureCheck? {
             var v = GitSignatureCheck()
-            if c.more {
-                guard let x = (Api.GitVerdict.element(&c)) else { return nil }
-                v.verdict = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.certified = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.GitSignatureKind.element(&c) }) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.signer = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.message = x
-            }
+            guard c.field(&v.verdict) else { return nil }
+            guard c.field(&v.certified) else { return nil }
+            guard c.field(&v.kind, { c in c.option { c in Api.GitSignatureKind.element(&c) } }) else { return nil }
+            guard c.field(&v.signer, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.key, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.message, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// The signature header's armor, without checking it.
     /// Open: a number this version does not name is kept.
-    public struct GitSignatureKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct GitSignatureKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1295,14 +932,6 @@ extension Api {
             case 2: "x509"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitSignatureKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 
@@ -1365,10 +994,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> GitState? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> GitState? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> GitState? in
                 switch tag {
@@ -1389,7 +1014,7 @@ extension Api {
         }
     }
 
-    public struct GitStateRepository: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitStateRepository: Hashable, Sendable, WireNested, WireWritable {
         public var root: [Swift.UInt8]?
 
         public init(root: [Swift.UInt8]? = nil) {
@@ -1401,21 +1026,14 @@ extension Api {
             w.optional(self.root) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitStateRepository? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitStateRepository? {
             var v = GitStateRepository()
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.root = x
-            }
+            guard c.field(&v.root, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
 
-    public struct GitStateCount: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitStateCount: Hashable, Sendable, WireNested, WireWritable {
         public var count: Swift.UInt32
         public var truncated: Swift.Bool
 
@@ -1430,25 +1048,15 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitStateCount? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitStateCount? {
             var v = GitStateCount()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.count = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.count) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
-    public struct GitStateSource: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitStateSource: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
 
         public init(text: Swift.String = "") {
@@ -1460,21 +1068,14 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> GitStateSource? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitStateSource? {
             var v = GitStateSource()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct GitStateBranch: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitStateBranch: Hashable, Sendable, WireNested, WireWritable {
         public var branch: Swift.String?
 
         public init(branch: Swift.String? = nil) {
@@ -1486,22 +1087,15 @@ extension Api {
             w.optional(self.branch) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitStateBranch? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitStateBranch? {
             var v = GitStateBranch()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.branch = x
-            }
+            guard c.field(&v.branch, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// Status with staged and unstaged numstat counts folded into its changes; a path changed on both sides appears twice. Ignored folders retain their slash. `unscanned`: folders the status left out, relative to the top (the local macOS helper's home repository: the folders macOS guards with a consent prompt), whose untracked files are not in `changes`.
-    public struct GitStatus: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitStatus: Hashable, Sendable, WireNested, WireWritable {
         public var branch: Swift.String?
         public var head: Swift.String?
         public var upstream: Swift.String?
@@ -1537,54 +1131,23 @@ extension Api {
             w.list(self.unscanned) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitStatus? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitStatus? {
             var v = GitStatus()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.branch = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.head = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.upstream = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.ahead = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.behind = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.GitChange.element(&c) }) else { return nil }
-                v.changes = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.ignored = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.unscanned = x
-            }
+            guard c.field(&v.branch, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.head, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.upstream, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.ahead) else { return nil }
+            guard c.field(&v.behind) else { return nil }
+            guard c.field(&v.changes, { c in c.list { c in Api.GitChange.element(&c) } }) else { return nil }
+            guard c.field(&v.ignored, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
+            guard c.field(&v.unscanned, { c in c.list { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// An open key's newest value.
-    public struct GitUpdate: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitUpdate: Hashable, Sendable, WireNested, WireWritable {
         /// The key's object id on this connection: the one the app picked in git.open.
         public var object: Swift.UInt32
         /// Larger is newer, for this object.
@@ -1609,34 +1172,18 @@ extension Api {
             w.optional(self.error) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitUpdate? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitUpdate? {
             var v = GitUpdate()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.GitState.element(&c) }) else { return nil }
-                v.state = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.error = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.state, { c in c.option { c in Api.GitState.element(&c) } }) else { return nil }
+            guard c.field(&v.error, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// One UDP value split by protocol/state. The key binds its update to the current open, so late chunks for an old key cannot be shown. The receiving helper passes only the update to the app.
-    public struct GitValue: Hashable, Sendable, WireElement, WireWritable {
+    public struct GitValue: Hashable, Sendable, WireNested, WireWritable {
         public var key: Api.GitKey
         public var update: Api.GitUpdate
 
@@ -1651,27 +1198,17 @@ extension Api {
             w.sized { self.update.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> GitValue? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> GitValue? {
             var v = GitValue()
-            if c.more {
-                guard let x = (Api.GitKey.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (Api.GitUpdate.element(&c)) else { return nil }
-                v.update = x
-            }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.update) else { return nil }
             return v
         }
     }
 
     /// What the host's signature verifier concluded.
     /// Open: a number this version does not name is kept.
-    public struct GitVerdict: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct GitVerdict: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1700,14 +1237,6 @@ extension Api {
             case 7: "unchecked"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> GitVerdict? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 

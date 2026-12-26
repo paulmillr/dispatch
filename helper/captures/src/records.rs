@@ -43,6 +43,11 @@ pub fn shape(section: &str, op: &str, output: bool) -> Shape {
     if !output && op == "started" && section.strip_prefix("chat/codex/").is_some_and(|id| id.parse::<u64>().is_ok()) {
         return Shape::Named("ssh_process")
     }
+    // The conversation an Antigravity process has open, asked before its terminal is written (chat/backend.rs `write`):
+    // its name as it is, empty before the first one.
+    if op == "presence" && section.strip_prefix("chat/agy/").is_some_and(|id| id.parse::<u64>().is_ok()) {
+        return if output { Shape::Text } else { Shape::Named("ssh_process") }
+    }
     // An unnamed Pi session's transcript head: the file's first bytes as they are (chat/pi.rs `first`).
     if output && op == "read" && section == "chat/pi/first" { return Shape::Bytes }
     if output && op == "session" && section.starts_with("chat/claude/") && section.ends_with("/side") { return Shape::Fixed(16) }

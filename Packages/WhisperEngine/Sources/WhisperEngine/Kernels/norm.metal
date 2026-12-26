@@ -82,28 +82,11 @@ kernel void kernel_norm_fuse_impl(
 
     const float scale = 1.0f/sqrt(variance + args.eps);
     for (int i00 = tpitg.x; i00 < args.ne00_t; i00 += ntg.x) {
-        if (F == 1) {
-            y[i00] = (y[i00]*scale);
-        }
-        if (F == 2) {
-            if (FC_norm_use_scale) {
-                y[i00] = (y[i00]*scale) * args.scale;
-            } else {
-                y[i00] = (y[i00]*scale)*f0[i00];
-            }
-        }
-        if (F == 3) {
-            y[i00] = (y[i00]*scale)*f0[i00] + f1[i00];
-        }
+        y[i00] = (y[i00]*scale)*f0[i00] + f1[i00];
     }
 }
 
-typedef decltype(kernel_norm_fuse_impl<float4, 1>) kernel_norm_fuse_t;
+typedef decltype(kernel_norm_fuse_impl<float4, 3>) kernel_norm_fuse_t;
 
-template [[host_name("kernel_norm_f32")]]         kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float, 1>;
-template [[host_name("kernel_norm_mul_f32")]]     kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float, 2>;
-template [[host_name("kernel_norm_mul_add_f32")]] kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float, 3>;
-
-template [[host_name("kernel_norm_f32_4")]]         kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float4, 1>;
-template [[host_name("kernel_norm_mul_f32_4")]]     kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float4, 2>;
+template [[host_name("kernel_norm_mul_add_f32")]]   kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float,  3>;
 template [[host_name("kernel_norm_mul_add_f32_4")]] kernel kernel_norm_fuse_t kernel_norm_fuse_impl<float4, 3>;

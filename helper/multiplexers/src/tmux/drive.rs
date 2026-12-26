@@ -287,36 +287,8 @@ impl<T> Driver<T> {
                                 bindings: text[2]
                                     .lines()
                                     .filter_map(|line| {
-                                        let mut rest = line;
-                                        let mut word = || {
-                                            rest = rest.trim_start_matches([' ', '\t']);
-                                            let end = rest.find([' ', '\t']).unwrap_or(rest.len());
-                                            let (word, next) = rest.split_at(end);
-                                            rest = next;
-                                            (!word.is_empty()).then_some(word)
-                                        };
-                                        if word()? != "bind-key" {
-                                            return None;
-                                        }
-                                        let (mut repeat, mut table, mut key) = (false, None, None);
-                                        for _ in 0..line.len() {
-                                            match word()? {
-                                                "-r" => repeat = true,
-                                                "-T" => table = word(),
-                                                other => {
-                                                    key = Some(other);
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        let (key, command) = (key?, rest.trim_matches([' ', '\t']));
-                                        (table == Some("prefix") && !command.is_empty()).then(
-                                            || Binding {
-                                                key: key.into(),
-                                                command: command.into(),
-                                                repeat,
-                                            },
-                                        )
+                                        let (key, command, repeat) = parse_prefix_binding(line)?;
+                                        Some(Binding { key: key.into(), command: command.into(), repeat })
                                     })
                                     .collect(),
                             }
@@ -451,4 +423,29 @@ impl<T> Driver<T> {
             self.writes.cancel();
         }
     }
+}
+
+/// Parses one `tmux list-keys` line (`bind-key [-r] [-T table] key command`) for the `prefix` table.
+pub fn parse_prefix_binding(line: &str) -> Option<(&str, &str, bool)> {
+    let mut rest = line;
+    let mut word = || {
+        rest = rest.trim_start_matches([' ', '\t']);
+        let end = rest.find([' ', '\t']).unwrap_or(rest.len());
+        let (word, next) = rest.split_at(end);
+        rest = next;
+        (!word.is_empty()).then_some(word)
+    };
+    if word()? != "bind-key" {
+        return None;
+    }
+    let (mut repeat, mut table, mut key) = (false, None, None);
+    while key.is_none() {
+        match word()? {
+            "-r" => repeat = true,
+            "-T" => table = word(),
+            other => key = Some(other),
+        }
+    }
+    let (key, command) = (key?, rest.trim_matches([' ', '\t']));
+    (table == Some("prefix") && !command.is_empty()).then_some((key, command, repeat))
 }

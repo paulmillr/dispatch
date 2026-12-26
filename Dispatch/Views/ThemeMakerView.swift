@@ -62,8 +62,7 @@ struct ThemeMakerView: View {
             footer(theme)
         }
         // As tall as the controls at the user's text size, so the footer never falls off the bottom.
-        .frame(width: 620)
-        .fixedSize(horizontal: false, vertical: true)
+        .themeSheetChrome(typography: typography)
         .onChange(of: recipe.seed) { _, seed in
             // Something other than the wheel and Lightness chose the seed: they follow it.
             if let target, ThemeColor(oklch: target, displayP3: recipe.displayP3) != seed { self.target = nil }
@@ -74,13 +73,6 @@ struct ThemeMakerView: View {
             recipe.seed = ThemeColor(oklch: held, displayP3: wide)
             target = held
         }
-        .background(Chrome.window)
-        .foregroundStyle(Chrome.ink)
-        .font(typography.font(.content))
-        .environment(\.appTypography, typography)
-        .controlSize(.small)
-        .tint(Chrome.accent)
-        .preferredColorScheme(Chrome.colorScheme)
         .accessibilityIdentifier("theme-maker")
     }
 
@@ -96,11 +88,7 @@ struct ThemeMakerView: View {
             }
             Spacer()
             ModeSwitch(light: $recipe.light)
-            // "P3" fits beside Dark and Light; the help and VoiceOver say Display P3 in full.
-            Toggle(isOn: $recipe.displayP3) { Text("P3").font(typography, .label) }
-                .toggleStyle(.checkbox)
-                .help("Display P3: colors beyond sRGB for wide-color displays. Ghostty and other apps get the nearest sRGB colors.")
-                .accessibilityLabel("Display P3")
+            ThemeDisplayP3Toggle(displayP3: $recipe.displayP3)
                 .accessibilityIdentifier("theme-maker-display-p3")
             Button(action: surprise) {
                 Label("Random", systemImage: "dice")
@@ -143,8 +131,7 @@ struct ThemeMakerView: View {
             HarmonyWheel(recipe: recipe, seed: seed, theme: theme, pick: setSeed)
                 .frame(width: HarmonyWheel.size, height: HarmonyWheel.size)
                 .frame(maxWidth: .infinity)
-            GradientSlider(title: "Lightness", value: Binding(get: { seed.l }, set: { setSeed(OKLCH(l: $0, c: seed.c, h: seed.h)) }),
-                           colors: lightnessRamp)
+            ThemeLightnessSlider(color: seed, displayP3: recipe.displayP3, pick: setSeed)
                 .help("The seed's lightness: the cursor is the seed, moved only as far as it must to read")
             HStack(spacing: 8) {
                 ColorPicker("Seed", selection: seedColor, supportsOpacity: false).labelsHidden()
@@ -193,23 +180,15 @@ struct ThemeMakerView: View {
     }
 
     private func footer(_ theme: TerminalTheme) -> some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Chrome.palette.separator).frame(height: 1)
-            HStack(spacing: 10) {
-                Text("Name").font(typography, .label).foregroundStyle(Chrome.muted)
-                TextField(automaticName, text: Binding(get: { name }, set: { typedName = $0.isEmpty ? nil : $0 }))
-                    .textFieldStyle(.roundedBorder).font(typography, .label)
-                    .frame(width: 200)
-                    .disabled(nameFixed)
-                    .onSubmit(commit)
-                    .accessibilityIdentifier("theme-maker-name")
-                Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Save", action: commit).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .accessibilityIdentifier("theme-maker-save")
-            }.padding(.horizontal, 18).padding(.vertical, 12)
-        }.background(Chrome.sidebar)
+        ThemeSheetFooter(
+            placeholder: automaticName,
+            name: Binding(get: { name }, set: { typedName = $0.isEmpty ? nil : $0 }),
+            nameFixed: nameFixed,
+            canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty,
+            identifierPrefix: "theme-maker",
+            cancel: cancel,
+            commit: commit
+        )
     }
 
     // MARK: - Actions and ramps
@@ -243,13 +222,6 @@ struct ThemeMakerView: View {
     private func setSeed(_ lch: OKLCH) {
         target = lch
         recipe.seed = ThemeColor(oklch: lch, displayP3: recipe.displayP3)
-    }
-
-    /// The seed's hue and chroma from dark to light, each step as colorful as it can be.
-    private var lightnessRamp: [Color] {
-        stride(from: 0.0, through: 1, by: 0.1).map {
-            ThemeColor(oklch: OKLCH(l: $0, c: seed.c, h: seed.h), displayP3: recipe.displayP3).swiftUI
-        }
     }
 
     private var seedColor: Binding<Color> {
@@ -287,6 +259,111 @@ extension ThemeColor {
     var swiftUI: Color {
         if let p3 = displayP3 { return Color(.displayP3, red: Double(p3.r) / 255, green: Double(p3.g) / 255, blue: Double(p3.b) / 255) }
         return Color(.sRGB, red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255)
+    }
+}
+
+extension View {
+    func themeSheetChrome(typography: AppTypography) -> some View {
+        frame(width: 620)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Chrome.window)
+            .foregroundStyle(Chrome.ink)
+            .font(typography.font(.content))
+            .environment(\.appTypography, typography)
+            .controlSize(.small)
+            .tint(Chrome.accent)
+            .preferredColorScheme(Chrome.colorScheme)
+    }
+}
+
+struct ThemeSheetFooter: View {
+    let placeholder: String
+    @Binding var name: String
+    let nameFixed: Bool
+    let canSave: Bool
+    let identifierPrefix: String
+    let cancel: () -> Void
+    let commit: () -> Void
+    @Environment(\.appTypography) private var typography
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Chrome.palette.separator).frame(height: 1)
+            HStack(spacing: 10) {
+                Text("Name").font(typography, .label).foregroundStyle(Chrome.muted)
+                TextField(placeholder, text: $name)
+                    .textFieldStyle(.roundedBorder).font(typography, .label)
+                    .frame(width: 200)
+                    .disabled(nameFixed)
+                    .onSubmit(commit)
+                    .accessibilityIdentifier("\(identifierPrefix)-name")
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Save", action: commit).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("\(identifierPrefix)-save")
+            }.padding(.horizontal, 18).padding(.vertical, 12)
+        }.background(Chrome.sidebar)
+    }
+}
+
+/// "P3" fits beside Dark and Light / hex field; help and VoiceOver say Display P3 in full.
+struct ThemeDisplayP3Toggle: View {
+    @Binding var displayP3: Bool
+    @Environment(\.appTypography) private var typography
+
+    var body: some View {
+        Toggle(isOn: $displayP3) { Text("P3").font(typography, .label) }
+            .toggleStyle(.checkbox)
+            .help("Display P3: colors beyond sRGB for wide-color displays. Ghostty and other apps get the nearest sRGB colors.")
+            .accessibilityLabel("Display P3")
+    }
+}
+
+/// The color's hue and chroma from dark to light, each step as colorful as it can be.
+struct ThemeLightnessSlider: View {
+    let color: OKLCH
+    let displayP3: Bool
+    let pick: (OKLCH) -> Void
+
+    var body: some View {
+        GradientSlider(
+            title: "Lightness",
+            value: Binding(get: { color.l }, set: { pick(OKLCH(l: $0, c: color.c, h: color.h)) }),
+            colors: stride(from: 0.0, through: 1, by: 0.1).map {
+                ThemeColor(oklch: OKLCH(l: $0, c: color.c, h: color.h), displayP3: displayP3).swiftUI
+            }
+        )
+    }
+}
+
+/// Shared OKLCH disc canvas drawing helpers (field, P3 sRGB ring, knob) used by `HarmonyWheel` and `ColorDisc`.
+enum OKLCHDiscCanvas {
+    static func circle(_ at: CGPoint, _ radius: CGFloat) -> Path {
+        Path(ellipseIn: CGRect(x: at.x - radius, y: at.y - radius, width: radius * 2, height: radius * 2))
+    }
+
+    static func drawField(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, image: CGImage?,
+                          scale: CGFloat, displayP3: Bool, border: Color) {
+        let field = circle(center, radius * (displayP3 ? 1 : OKLCHDisc.core))
+        if let image {
+            var clipped = context
+            clipped.clip(to: field)
+            clipped.draw(Image(decorative: image, scale: scale),
+                         in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        }
+        context.stroke(field, with: .color(border), lineWidth: 1)
+        if displayP3 {
+            context.stroke(circle(center, radius * OKLCHDisc.core), with: .color(.black.opacity(0.45)),
+                           style: StrokeStyle(lineWidth: 1, dash: [1, 2.5]))
+        }
+    }
+
+    static func drawKnob(in context: inout GraphicsContext, at knob: CGPoint, swatch: Color) {
+        var shadow = context
+        shadow.addFilter(.shadow(color: .black.opacity(0.5), radius: 3, y: 1))
+        shadow.fill(circle(knob, 8), with: .color(.white))
+        context.fill(circle(knob, 6), with: .color(swatch))
     }
 }
 
@@ -461,28 +538,15 @@ private struct HarmonyWheel: View {
             func point(_ hue: Double, _ fraction: Double, _ radius: CGFloat = disc) -> CGPoint {
                 OKLCHDisc.point(center: center, radius: radius, hue: hue, fraction: fraction)
             }
-            func circle(_ at: CGPoint, _ radius: CGFloat) -> Path {
-                Path(ellipseIn: CGRect(x: at.x - radius, y: at.y - radius, width: radius * 2, height: radius * 2))
-            }
+            func circle(_ at: CGPoint, _ radius: CGFloat) -> Path { OKLCHDiscCanvas.circle(at, radius) }
             // Hue ring.
             var ring = Path()
             ring.addArc(center: center, radius: Self.outer - Self.ringWidth / 2, startAngle: .zero, endAngle: .degrees(360), clockwise: false)
             context.stroke(ring, with: .conicGradient(Gradient(stops: ringStops), center: center, angle: .degrees(-90)),
                            lineWidth: Self.ringWidth)
             // The disc: the sRGB core, and with P3 the band around it.
-            let field = circle(center, disc * (p3 ? 1 : OKLCHDisc.core))
-            if let image {
-                var clipped = context
-                clipped.clip(to: field)
-                clipped.draw(Image(decorative: image, scale: scale), in: CGRect(x: center.x - disc, y: center.y - disc,
-                                                                                width: disc * 2, height: disc * 2))
-            }
-            context.stroke(field, with: .color(background.opacity(0.35)), lineWidth: 1)
-            if p3 {
-                // sRGB's edge: beyond it other apps get the nearest sRGB color.
-                context.stroke(circle(center, disc * OKLCHDisc.core), with: .color(.black.opacity(0.45)),
-                               style: StrokeStyle(lineWidth: 1, dash: [1, 2.5]))
-            }
+            OKLCHDiscCanvas.drawField(in: &context, center: center, radius: disc, image: image, scale: scale,
+                                      displayP3: p3, border: background.opacity(0.35))
             // The harmony's shape, inside the core so turning P3 on doesn't move it.
             let shapeAt = OKLCHDisc.core * 0.9
             if attractors.count > 1 {
@@ -509,11 +573,7 @@ private struct HarmonyWheel: View {
                 context.fill(circle(at, 5), with: .color(accent.color))
             }
             // The seed.
-            let knob = point(seed.h, fraction)
-            var shadow = context
-            shadow.addFilter(.shadow(color: .black.opacity(0.5), radius: 3, y: 1))
-            shadow.fill(circle(knob, 8), with: .color(.white))
-            context.fill(circle(knob, 6), with: .color(seedColor))
+            OKLCHDiscCanvas.drawKnob(in: &context, at: point(seed.h, fraction), swatch: seedColor)
         }
         .contentShape(Circle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in

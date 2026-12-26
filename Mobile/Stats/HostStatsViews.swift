@@ -265,26 +265,6 @@ struct HostProcessRow: View {
     }
 }
 
-/// A connection fact: the label in grey, the value monospaced (W4, W1c).
-struct FactRow: View {
-    let label: String
-    let value: String
-    var chevron = false
-    var warning = false
-
-    var body: some View {
-        HStack {
-            Text(label).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).font(.system(.subheadline, design: .monospaced))
-                .foregroundStyle(warning ? Color.caution : .primary).lineLimit(1).truncationMode(.middle)
-            if chevron { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
-        }
-        .padding(.vertical, 7)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// A row of the sheet's connection list: label, value in grey, an optional chevron.
 struct HostStatsListRow: View {
     let label: String

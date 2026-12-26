@@ -256,13 +256,7 @@ struct FilesOfflineAccessory: View {
 
     /// "2m ago", "just now", "3h ago", "2d ago".
     static func ago(_ date: Date, now: Date) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
-        switch seconds {
-        case ..<60: return "just now"
-        case ..<3600: return "\(Int(seconds / 60))m ago"
-        case ..<86_400: return "\(Int(seconds / 3600))h ago"
-        default: return "\(Int(seconds / 86_400))d ago"
-        }
+        FilesFormatting.ago(date, at: now, compact: true)
     }
 }
 

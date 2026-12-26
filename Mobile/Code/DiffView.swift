@@ -142,16 +142,8 @@ struct DiffView: View {
     @ViewBuilder private func row(_ entry: Entry) -> some View {
         switch entry {
         case .header(let file): header(file)
-        case .hunk(_, _, let text):
-            Text(TextRendering.visible(text))
-                .font(.system(size: metrics.hunk, design: .monospaced))
-                .foregroundStyle(Color(uiColor: CodePalette.hunk))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: metrics.hunkHeight, alignment: .leading)
-                .background(Color(uiColor: CodePalette.hunkRow))
-        case .line(_, _, let kind, let number, let text): line(kind: kind, number: number, text: text)
+        case .hunk(_, _, let text): DiffHunkRow(text: text, metrics: metrics)
+        case .line(_, _, let kind, let number, let text): DiffLineRow(kind: kind, number: number, text: text, metrics: metrics)
         case .status(_, let text, let loading):
             HStack(spacing: 8) {
                 if loading { ProgressView().controlSize(.small) }
@@ -194,11 +186,61 @@ struct DiffView: View {
         .accessibilityHint(open ? "Hides the changes" : "Shows the changes")
     }
 
-    private func line(kind: DiffLine.Kind, number: Int?, text: AttributedString) -> some View {
+    /// The mockup's code metrics at 12 points (20 pt rows, 10.5 pt numbers in a 34 pt column, 14 pt sign column, 11 pt
+    /// hunk headers in 24 pt rows), scaled with the pinch.
+    private var metrics: DiffMetrics { DiffMetrics(size: model.fontSize) }
+
+    private var pinch: some Gesture {
+        CodePinchGesture.make(fontSize: $model.fontSize, pinchBase: $pinchBase) { model.commitFontSize() }
+    }
+}
+
+/// Shared pinch-to-zoom gesture for code and diff views.
+@MainActor
+enum CodePinchGesture {
+    static func make(fontSize: Binding<Double>, pinchBase: Binding<Double?>, onCommit: @escaping @MainActor () -> Void) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let base = pinchBase.wrappedValue ?? fontSize.wrappedValue
+                if pinchBase.wrappedValue == nil { pinchBase.wrappedValue = base }
+                let size = CodeFontSize.pinched(base: base, scale: value.magnification)
+                if size != fontSize.wrappedValue { fontSize.wrappedValue = size }
+            }
+            .onEnded { _ in
+                pinchBase.wrappedValue = nil
+                onCommit()
+            }
+    }
+}
+
+/// Shared hunk header row for unified diff views.
+struct DiffHunkRow: View {
+    let text: String
+    let metrics: DiffMetrics
+
+    var body: some View {
+        Text(TextRendering.visible(text))
+            .font(.system(size: metrics.hunk, design: .monospaced))
+            .foregroundStyle(Color(uiColor: CodePalette.hunk))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: metrics.hunkHeight, alignment: .leading)
+            .background(Color(uiColor: CodePalette.hunkRow))
+    }
+}
+
+/// Shared numbered/signed diff code line row.
+struct DiffLineRow: View {
+    let kind: DiffLine.Kind
+    let number: Int?
+    let text: AttributedString
+    let metrics: DiffMetrics
+
+    var body: some View {
         let sign = kind == .added ? "+" : kind == .removed ? "-" : ""
         let tint: Color = kind == .added ? Color(uiColor: CodePalette.added) : Color(uiColor: CodePalette.removed)
-        let metrics = metrics
-        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(number.map(String.init) ?? "")
                 .font(.system(size: metrics.number, design: .monospaced))
                 .monospacedDigit()
@@ -223,24 +265,6 @@ struct DiffView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([number.map { "Line \($0)" }, kind == .added ? "added" : kind == .removed ? "removed" : nil,
                              String(text.characters)].compactMap { $0 }.joined(separator: ", "))
-    }
-
-    /// The mockup's code metrics at 12 points (20 pt rows, 10.5 pt numbers in a 34 pt column, 14 pt sign column, 11 pt
-    /// hunk headers in 24 pt rows), scaled with the pinch.
-    private var metrics: DiffMetrics { DiffMetrics(size: model.fontSize) }
-
-    private var pinch: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let base = pinchBase ?? model.fontSize
-                if pinchBase == nil { pinchBase = base }
-                let size = CodeFontSize.pinched(base: base, scale: value.magnification)
-                if size != model.fontSize { model.fontSize = size }
-            }
-            .onEnded { _ in
-                pinchBase = nil
-                model.commitFontSize()
-            }
     }
 }
 

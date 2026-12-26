@@ -1,8 +1,7 @@
 //! The protocol's generator: one model of the per-version definitions (`model`, with the append-only rule) and its
-//! outputs, Rust (`rust`) and Swift (`swift`), which read and write the same bytes, and the app's
-//! `Command`/`Notify` over them (`surface`); `api`: the parts' definitions (one JSON file per version)
-//! and their own `Command`/`Notify`; `schema`: a definition set as data (`messages::schema`). Build scripts call it (`helper/protocol/messages/build.rs`); it has no dependencies.
-//! `prototype`: sync's earlier definitions, until it moves.
+//! outputs, Rust (`rust`) and Swift (`swift`), which read and write the same bytes; `api`: the parts' definitions
+//! (one JSON file per version) and their own `Command`/`Notify`; `schema`: a definition set as data
+//! (`messages::schema`). Build scripts call it (`helper/protocol/messages/build.rs`); it has no dependencies.
 
 pub mod api;
 mod calls;
@@ -11,9 +10,7 @@ pub use json;
 pub mod model;
 pub mod rust;
 pub mod schema;
-pub mod surface;
 pub mod swift;
-pub mod prototype;
 pub use sha256::hash;
 
 /// Writes `text` to `path` when what is there differs (a temporary file renamed over it, so builds running at once
