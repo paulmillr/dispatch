@@ -105,6 +105,20 @@ final class VerticalTabsTests: RecordedCase {
         }
         try await TestSupport.eventually(diagnostic: "\(rows())") { rows() == [spaces[0]] + tabs(spaces[0]) + spaces[1...] }
         try await capture("column-tray")
+        // The layout picker is on the space's row, before its shortcut, and takes its own click.
+        let picker = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("layout-picker", in: window).first)
+        let api = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("space-\(spaces[0])", in: window).first)
+        XCTAssertEqual(PresentationTestSupport.accessibilityFrames("layout-picker", in: window).count, 1)
+        XCTAssertEqual(picker.midY, api.midY, accuracy: 1.5)
+        XCTAssertGreaterThan(picker.minX, api.midX); XCTAssertLessThan(picker.maxX, api.maxX - 20, "before the shortcut")
+        func menu() -> NSWindow? {
+            (window.childWindows ?? []).first { !PresentationTestSupport.accessibilityFrames("layout-option-\(LayoutPreset.columns.rawValue)", in: $0).isEmpty }
+        }
+        try PresentationTestSupport.click(window, at: NSPoint(x: picker.midX, y: picker.midY))
+        try await TestSupport.eventually(diagnostic: "no layout menu") { menu() != nil }
+        XCTAssertEqual(workspace.selectedSpace, spaces[0])
+        try PresentationTestSupport.click(window, at: NSPoint(x: picker.midX, y: picker.midY))
+        try await TestSupport.eventually(diagnostic: "the menu stayed") { menu() == nil }
         /// The heights of the first space's tab rows; one says its folder on a second line.
         func heights() -> [CGFloat] {
             root.layoutSubtreeIfNeeded()
@@ -179,7 +193,11 @@ final class VerticalTabsTests: RecordedCase {
         let index = try XCTUnwrap(try panes().firstIndex { $0.tabs.count > 1 })
         let many = try panes()[index], other = try panes()[1 - index]
         workspace.selectPane(at: index)
-        XCTAssertEqual(try rows(panes()[index]).tabs.map(\.id), many.tabs.map(\.id), "The focused pane lists its tabs, in order")
+        // The focused pane lists its tabs from the shown one round, so its row is first and ⌘] still steps down.
+        let ids = many.tabs.map(\.id), start = try XCTUnwrap(ids.firstIndex(of: XCTUnwrap(workspace.activeTab?.id)))
+        XCTAssertGreaterThan(start, 0, "The shown tab is not the pane's first")
+        let opened = Array(ids[start...] + ids[..<start])
+        XCTAssertEqual(try rows(panes()[index]).tabs.map(\.id), opened)
         XCTAssertTrue(try rows(panes()[index]).hidden.isEmpty)
         workspace.selectPane(at: 1 - index)
         let folded = try rows(panes()[index])
@@ -216,8 +234,31 @@ final class VerticalTabsTests: RecordedCase {
         // A click on a folded pane's row focuses it.
         workspace.selectPane(at: 1 - index)
         let row = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-tab-\(try XCTUnwrap(folded.shown))", in: window).first)
+        let listing = try XCTUnwrap(window.contentView)
+        func listed() -> [(id: UUID, y: CGFloat)] {
+            listing.layoutSubtreeIfNeeded()
+            return PresentationTestSupport.views(of: ReorderTrackingView.self, in: listing).compactMap { view -> (UUID, CGFloat)? in
+                if case .tab(let id) = view.configuration.item { return (id, -view.convert(view.bounds, to: nil).midY) } else { return nil }
+            }.sorted { $0.1 < $1.1 }
+        }
+        let shown = try XCTUnwrap(folded.shown), place = try XCTUnwrap(listed().first { $0.id == shown }).y
         try PresentationTestSupport.click(window, at: NSPoint(x: row.midX, y: row.midY))
         try await TestSupport.eventually { workspace.current?.focusedPane == many.id }
+        // Its row never moves while the pane opens under it.
+        for _ in 0..<20 {
+            XCTAssertEqual(try XCTUnwrap(listed().first { $0.id == shown }).y, place, accuracy: 0.5)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        func pane() -> [UUID] { listed().map(\.id).filter(ids.contains) }
+        try await TestSupport.eventually(diagnostic: "\(pane()) for \(opened)") { pane() == opened }
+        // Another tab chosen in the open pane: nothing is reordered; coming back to the pane starts from that one.
+        workspace.selectTab(opened[1])
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(pane(), opened)
+        workspace.selectPane(at: 1 - index)
+        try await TestSupport.eventually(diagnostic: "\(pane())") { pane() == [opened[1]] }
+        workspace.selectPane(at: index)
+        try await TestSupport.eventually(diagnostic: "\(pane())") { pane() == [opened[1], opened[2], opened[0]] }
     }
 
     /// A space's tabs list in its panes' reading order, each pane's in order; the listed tab that is active is the

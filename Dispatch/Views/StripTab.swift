@@ -394,6 +394,8 @@ struct HostHeadingText: View {
             .interfaceFont(size: size, weight: weight).tracking(size * 0.08)
             .foregroundStyle(host.tint?.foreground ?? Chrome.palette.sidebarHostLabel)
             .lineLimit(1).truncationMode(.middle)
+            // The name as written: VoiceOver can spell capitals out.
+            .accessibilityLabel(host.id == .local ? "Local" : host.name)
     }
 }
 

@@ -177,6 +177,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         windowState.spaceSearchFocusRequest = System.uuid()
     }
 
+    /// The keyboard to the sidebar's list (`SidebarKeyboard`), or back from it.
+    @objc func focusSidebar() {
+        let keyboard = windowState.sidebarKeyboard
+        if keyboard.holdsKeyboard {
+            keyboard.leave()
+            DispatchQueue.main.async { [runtime] in runtime.focusActive() }
+            return
+        }
+        windowState.sidebarVisibilityOverride = true
+        // The rail's discs have no names to move through: the column opens for it.
+        windowState.sidebarRail = false
+        keyboard.focus()
+    }
+
     lazy var attention = AttentionCoordinator(controller: self)
 
     @objc func nextAttention() { attention.navigate(1) }
@@ -894,7 +908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let native = workspace.current?.structured == true
             item.title = native && isSpace ? "Detach Space" : (isSpace ? "Close Space" : "Close Tab")
             return workspace.current != nil
-        case #selector(focusSpaceSearch), #selector(showKeyboardShortcuts):
+        case #selector(focusSpaceSearch), #selector(focusSidebar), #selector(showKeyboardShortcuts):
             return NSApp.keyWindow === window
         case #selector(nextAttention), #selector(previousAttention):
             return attention.navigable

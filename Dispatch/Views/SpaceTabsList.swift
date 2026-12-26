@@ -4,7 +4,7 @@ import SwiftUI
 /// in the tray the two share (`SpaceSidebar.spaceGroup`), as `RailTabsTray` does on the rail; every other space keeps
 /// its row. A split has a row per pane, the tab it shows, led by the layout with that pane filled; the focused pane opens to
 /// its other tabs, the rest count theirs ("+1", `PaneMark`). So does a tmux space whose windows are split side by side,
-/// a row per group; a window's panes are a line each. New Tab and the layout picker end it. A row's
+/// a row per group; a window's panes are a line each. New Tab ends it; the layout picker is the space's row's. A row's
 /// close button shows under the pointer. Rows are presentation only: they select, reorder and close what the strips did.
 struct SpaceTabsList: View {
     let space: Space
@@ -14,7 +14,10 @@ struct SpaceTabsList: View {
     let metrics: SidebarMetrics
     /// How far a tab's row starts past its own inset, so its kind's glyph stands under the space's name.
     var indent: CGFloat = 0
+    /// The picker beside New Tab: Nautical's, whose rows have no room for it.
+    var layoutPicker = false
     @MotionReduced private var reduceMotion
+    @State private var lead = PaneLead()
 
     /// The tray's margin around the tabs' rows.
     static let margin: CGFloat = 3
@@ -22,16 +25,24 @@ struct SpaceTabsList: View {
     var body: some View {
         let space = workspace.liveSpace(space)
         let tabs = workspace.sidebarTabs(in: space)
+        let panes = space.usesPaneShortcuts ? Self.panes(of: space, tabs: tabs) : []
+        // The keyboard steps through the rows as they stand.
+        let _ = controller.windowState.sidebarKeyboard.tabs = (space.id, panes.isEmpty ? tabs.map(\.id) : panes.flatMap { pane in
+            Self.rows(of: pane, in: space, lead: pane.focused ? lead.tab(of: pane, in: space) : nil).tabs.map(\.id)
+        })
         VStack(spacing: 2) {
             if space.usesPaneShortcuts {
-                let panes = Self.panes(of: space, tabs: tabs)
                 ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
-                    let rows = Self.rows(of: pane, in: space)
+                    let rows = Self.rows(of: pane, in: space, lead: pane.focused ? lead.tab(of: pane, in: space) : nil)
                     VStack(spacing: 0) {
                         ForEach(rows.tabs) { tab in
                             row(tab, in: space, pane: tab.id != rows.shown ? nil : PaneMark(
                                 cells: panes.map(\.cell), index: index, focused: pane.focused,
                                 key: settings.values.keyGroups.shortcut(\.tabs, String(index + 1)) ?? "", hidden: rows.hidden))
+                            // The panes below make room, then the opened tabs show; folding, they go at once: no text
+                            // crosses another's.
+                            .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.1).delay(reduceMotion ? 0 : 0.08)),
+                                                    removal: .identity))
                         }
                     }
                     // The open pane's tabs read as one group.
@@ -44,8 +55,7 @@ struct SpaceTabsList: View {
             }
             HStack(spacing: 4) {
                 SidebarNewTabButton(workspace: workspace, metrics: metrics, indent: indent)
-                // With two tabs or more, as a strip shows it.
-                if space.layoutTabCount > 1 {
+                if layoutPicker, space.layoutTabCount > 1 {
                     LayoutPicker(space: space, workspace: workspace, plainSide: 24).padding(.trailing, 2)
                 }
             }
@@ -114,11 +124,33 @@ struct SpaceTabsList: View {
         }
     }
 
-    /// A pane's rows: every tab of the focused pane, in order; of another the one it shows, the rest counted on it.
-    static func rows(of pane: SplitPane, in space: Space) -> (tabs: [SidebarTab], shown: UUID?, hidden: [SidebarTab]) {
-        guard let shown = pane.tabs.first(where: { selection($0, in: space) != .none }) ?? pane.tabs.first else { return ([], nil, []) }
-        if pane.focused { return (pane.tabs, shown.id, []) }
-        return ([shown], shown.id, pane.tabs.filter { $0.id != shown.id })
+    /// A pane's rows: every tab of the focused pane, from `lead` on and round to the one before it (as ⌘[ and ⌘] step);
+    /// of another pane the one it shows, the rest counted on it.
+    static func rows(of pane: SplitPane, in space: Space, lead: UUID? = nil) -> (tabs: [SidebarTab], shown: UUID?, hidden: [SidebarTab]) {
+        guard let shown = shown(in: pane, of: space) else { return ([], nil, []) }
+        guard pane.focused else { return ([shown], shown.id, pane.tabs.filter { $0.id != shown.id }) }
+        let start = pane.tabs.firstIndex { $0.id == lead ?? shown.id } ?? 0
+        return (Array(pane.tabs[start...] + pane.tabs[..<start]), shown.id, [])
+    }
+
+    private static func shown(in pane: SplitPane, of space: Space) -> SidebarTab? {
+        pane.tabs.first { selection($0, in: space) != .none } ?? pane.tabs.first
+    }
+
+    /// The tab the focused pane's rows start from: the one it showed as it took focus, whose row so stays where it was as
+    /// the others open under it. Choosing among them moves nothing; focus leaving and coming back starts anew. Read and
+    /// set in the list's body, unobserved, so the first frame of a switch has the order already.
+    @MainActor final class PaneLead {
+        private var pane: UUID?
+        private var tab: UUID?
+
+        func tab(of focused: SplitPane, in space: Space) -> UUID? {
+            if pane != focused.id || !focused.tabs.contains(where: { $0.id == tab }) {
+                pane = focused.id
+                tab = SpaceTabsList.shown(in: focused, of: space)?.id
+            }
+            return tab
+        }
     }
 
     /// What the row of a pane's shown tab says of the pane: where it sits, its ⌘ digit, the tabs it holds unlisted.
@@ -296,6 +328,7 @@ struct SpaceTabRow: View {
             let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius)
             shape.fill(selection == .focused ? Chrome.ink.opacity(0.1) : hovered ? Chrome.palette.hover : .clear)
         }
+        .sidebarCursor(controller.windowState.sidebarKeyboard.cursor == tab.id, cornerRadius: metrics.cornerRadius)
         .modifier(AttentionMotion(pending: SpaceSidebar.needsAttention(tab.surfaceIDs + (pane?.hidden ?? []).flatMap(\.surfaceIDs)),
                                   cornerRadius: metrics.cornerRadius))
         .onHover { hovered = $0 }

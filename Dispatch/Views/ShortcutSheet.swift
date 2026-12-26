@@ -71,6 +71,7 @@ struct ShortcutRow: Identifiable {
             .init("⌃⇥", "next tab"),
             .init("⌃⇧⇥", "previous tab"),
             .init("⌘P", "search spaces"),
+            .init("⌥⌘S", "move through the sidebar"),
             .init("⌘J", "next attention"),
             .init("⇧⌘J", "previous attention"),
         ],

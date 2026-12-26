@@ -849,6 +849,28 @@ final class FilesModeTests: RecordedCase {
 }
 
 extension FilesModeTests {
+    /// Selecting a file only previews it: the tab stays named by its folder. The file names the tab while it is open in
+    /// the list's place, and no more once back at the list or beside it.
+    func testOnlyAFileOpenedAloneNamesTheTab() {
+        let runtime = TerminalRuntime.shared, id = System.uuid()
+        let tab = TerminalTab(id: id, directory: "/work/api")
+        let session = runtime.files.session(for: id)
+        defer { session.visible = false }
+        session.visible = true
+        func name() -> String { runtime.label(for: tab, automatic: true) }
+        session.preview = FilePreviewState(path: "/work/api/src/auth/token.ts", entry: nil)
+        XCTAssertEqual(name(), "api", "selected, its preview beside the list")
+        session.splitNarrow = true
+        XCTAssertEqual(name(), "api", "selected on one view: the list shows")
+        session.narrowDetail = true
+        XCTAssertEqual(name(), "auth/token.ts", "open in the list's place")
+        session.goBack()
+        XCTAssertEqual(name(), "api")
+        session.narrowDetail = true
+        session.splitNarrow = false
+        XCTAssertEqual(name(), "api", "room for both: the list shows beside it again")
+    }
+
     func testAnExitedAgentLeavesTheClickToTheTerminal() {
         let fixture = fixture(agent: true), files = fixture.files, id = fixture.id, chat = fixture.chat
         files.switchMode(id, to: .chat)

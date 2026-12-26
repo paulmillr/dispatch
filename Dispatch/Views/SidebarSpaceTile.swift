@@ -133,6 +133,9 @@ struct SidebarSpaceTile: View {
     var selection: Namespace.ID?
     /// Vertical tabs: its tabs are open under it. They carry the activity, and the tray they share the selection's fill.
     var open = false
+    /// Leaves room before the shortcut for the layout picker, which the row lays over it (`SpaceSidebar.rowContent`): the
+    /// row's own click and drag would take the picker's.
+    var layoutSlot = false
     @State private var hovered = false
     @Environment(\.pointerOver) private var pointerOver
 
@@ -180,8 +183,19 @@ struct SidebarSpaceTile: View {
             if !metrics.hostInHeader, !open {
                 activity
             }
+            if layoutSlot {
+                Color.clear.frame(width: Self.layoutSide, height: Self.layoutSide)
+                    .anchorPreference(key: LayoutSlot.self, value: .bounds) { $0 }
+            }
             shortcutLabel.fixedSize()
         }
+    }
+
+    static let layoutSide: CGFloat = 24
+    /// Where the row's layout picker goes.
+    struct LayoutSlot: PreferenceKey {
+        static let defaultValue: Anchor<CGRect>? = nil
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
     }
 
     private var activity: some View {

@@ -163,6 +163,7 @@ struct SpaceSidebar: View {
                     else { spaceList(listed: listed, attention: attention) }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
+                .background { keyArea(listed: listed) }
             }
             .layoutPriority(1)
             VStack(spacing: 0) {
@@ -406,6 +407,42 @@ struct SpaceSidebar: View {
         rowsHeight = height
     }
 
+    private var keyboard: SidebarKeyboard { controller.windowState.sidebarKeyboard }
+
+    private func keyArea(listed: [Space]) -> some View {
+        SidebarKeyArea(keyboard: keyboard, rows: { keyRows(listed) }, shown: {
+            let tab = listsTabs ? workspace.selectedSidebarTab : nil
+            return tab.flatMap { keyRows(listed).contains($0) ? $0 : nil } ?? selectedRow
+        }, space: { id in
+            workspace.spaces.contains { $0.id == id } ? nil : keyboard.tabs?.space
+        }, label: { id in
+            if let space = workspace.spaces.first(where: { $0.id == id }) {
+                return workspace.liveName(space) + ", space" + (id == selectedRow ? ", selected" : "")
+            }
+            let tab = workspace.sidebarTabs.first { $0.id == id }
+            return (tab.map(label) ?? "Terminal") + ", tab" + (id == workspace.selectedSidebarTab ? ", selected" : "")
+        }, open: { id, staying in
+            let isSpace = workspace.spaces.contains { $0.id == id }
+            if !staying { leaveList() }
+            if isSpace { workspace.selectSpace(id) } else { workspace.selectSidebarTab(id) }
+        }, cancel: leaveList)
+    }
+
+    /// The list's rows from the top as the keyboard steps through them: the spaces, the open one's tabs under it.
+    private func keyRows(_ listed: [Space]) -> [UUID] {
+        let shown = Set(listed.map(\.id)), open = listsTabs ? workspace.selectedSpace : nil
+        return workspace.presentationSpaces.map(\.id).filter(shown.contains).flatMap { id in
+            [id] + (id == open && keyboard.tabs?.space == id ? keyboard.tabs?.ids ?? [] : [])
+        }
+    }
+
+    /// The keyboard back to the terminal, chat or files, the search it may have come from closed.
+    private func leaveList() {
+        keyboard.leave()
+        if !searchQuery.isEmpty { setSearchQuery("") }
+        closeSearch()
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(typography.symbol(.caption))
@@ -423,6 +460,14 @@ struct SpaceSidebar: View {
                 // Escape clears the query first, then closes search.
                 .onExitCommand {
                     if searchQuery.isEmpty { closeSearch() } else { setSearchQuery("") }
+                }
+                // Down into what it found, or from the shown space without a query.
+                .onKeyPress(.downArrow) {
+                    let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let found = Set(workspace.spaces(matching: query).map(\.id))
+                    guard let first = workspace.presentationSpaces.first(where: { found.contains($0.id) }) else { return .handled }
+                    keyboard.focus(from: query.isEmpty ? nil : first.id)
+                    return .handled
                 }
                 .onAppear { if searchOpen { searchFocused = true } }
             if !searchQuery.isEmpty {
@@ -587,6 +632,9 @@ struct SpaceSidebar: View {
             .onChange(of: arrangement) { _, _ in
                 if let id = selectedRow { DispatchQueue.main.async { scroll.scrollTo(id) } }
             }
+            .onChange(of: keyboard.cursor) { _, id in
+                if let id { scroll.scrollTo(id) }
+            }
             // With Vertical tabs, the shown tab stays in view as ⌘1…9 or ⌘[ / ⌘] move it.
             .onChange(of: listsTabs ? workspace.selectedSidebarTab : nil) { _, id in
                 if let id { DispatchQueue.main.async { scroll.scrollTo(id) } }
@@ -705,6 +753,7 @@ struct SpaceSidebar: View {
         LazyVStack(spacing: metrics.rowSpacing) {
             HStack(spacing: 8) {
                 hostHeader(host) { hostHeading(host) }
+                    .accessibilityAddTraits(.isHeader)
                     .help(host.id == .local ? "Local" : host.details)
                     .accessibilityIdentifier("host-card-\(host.id.rawValue)")
                 // Before the host's mark, which still opens its widget.
@@ -902,7 +951,7 @@ struct SpaceSidebar: View {
     /// The body of `SpaceSidebarRow`. It reads selection only through its arguments,
     /// so a space switch re-renders the two rows whose selection changed, not every row.
     fileprivate func rowContent(_ space: Space, selected: Bool, pending: Bool, shortcut: String, selection: Namespace.ID,
-                                open: Bool, hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
+                                open: Bool, hovered: Bool, overPicker: Binding<Bool>, hovering: @escaping (Bool) -> Void) -> some View {
         let flat = settings.values.spaceOrder != .tree
         let hover = SpaceHoverDetails.make(space: space, host: workspace.hosts.record(space.hostID), runtime: .shared)
         return Button { workspace.selectSpace(space.id) } label: {
@@ -912,17 +961,32 @@ struct SpaceSidebar: View {
                              mixedHost: workspace.hosts.ordered(mixed).first(where: { $0.id != .local }),
                              selected: selected, pending: pending, shortcut: shortcut,
                              connecting: surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
-                             metrics: metrics, selection: selection, open: open)
+                             metrics: metrics, selection: selection, open: open,
+                             // With two tabs or more, as a strip shows it.
+                             layoutSlot: open && space.layoutTabCount > 1)
         }
         .environment(\.pointerOver, hovered)
         .accessibilityHint(hover.summary)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("space-\(space.id)")
+        .sidebarCursor(keyboard.cursor == space.id, cornerRadius: metrics.cornerRadius)
         .overlay {
             LocalReorder(item: .space(space.id), edge: .vertical,
-                         reorderGroup: flat ? nil : space.hostID.rawValue, spaceHover: hover,
+                         reorderGroup: flat ? nil : space.hostID.rawValue, spaceHover: overPicker.wrappedValue ? nil : hover,
                          hoverFontSize: metrics.nameSize, hovering: hovering,
                          select: { workspace.selectSpace(space.id) }, accepts: { accepts($0, on: space) }) { item, after in
                 drop(item, on: space, after: after)
+            }
+        }
+        // Over the reorder view, so its clicks are its own; the space's card waits while the pointer is on it.
+        .overlayPreferenceValue(SidebarSpaceTile.LayoutSlot.self) { slot in
+            GeometryReader { row in
+                if let slot {
+                    LayoutPicker(space: space, workspace: workspace, plainSide: SidebarSpaceTile.layoutSide)
+                        .background(PointerTracker { overPicker.wrappedValue = $0 })
+                        .position(x: row[slot].midX, y: row[slot].midY)
+                        .onDisappear { overPicker.wrappedValue = false }
+                }
             }
         }
         .contextMenu { spaceMenu(space) }
@@ -1006,6 +1070,7 @@ struct SpaceSidebar: View {
                     .padding(.top, 4)
                 HarbourTrafficList(vessels: shown, typography: typography, sector: sector?.host,
                                    clearSector: { harbourHost = nil },
+                                   cursor: keyboard.cursor,
                                    select: { select($0) },
                                    menu: { id in AnyView(Group {
                                        if let space = listed.first(where: { $0.id == id }) { spaceMenu(space) }
@@ -1013,7 +1078,7 @@ struct SpaceSidebar: View {
                                    tabs: { id in
                                        guard listsTabs, workspace.selectedSpace == id, let space = workspace.current else { return nil }
                                        return AnyView(SpaceTabsList(space: space, workspace: workspace, settings: settings,
-                                                                    controller: controller, metrics: metrics))
+                                                                    controller: controller, metrics: metrics, layoutPicker: true))
                                    })
                     .padding(.horizontal, glass ? Self.glassInset + Self.glassRowInset : 10).padding(.top, 10)
             }
@@ -1157,11 +1222,12 @@ private struct SpaceSidebarRow: View, Equatable {
     /// Its tabs are open under it (Vertical tabs).
     let open: Bool
     @State private var hovered = false
+    @State private var overPicker = false
 
     var body: some View {
         // Live: its tabs' titles and directories re-render this row, not the sidebar.
         sidebar.rowContent(sidebar.workspace.liveSpace(space), selected: selected, pending: pending, shortcut: shortcut,
-                           selection: selection, open: open, hovered: hovered) { hovered = $0 }
+                           selection: selection, open: open, hovered: hovered, overPicker: $overPicker) { hovered = $0 }
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -2098,6 +2164,8 @@ private struct HarbourTrafficList: View {
     let typography: AppTypography
     var sector: String? = nil
     var clearSector: () -> Void = {}
+    /// The keyboard's row.
+    var cursor: UUID?
     let select: (UUID) -> Void
     let menu: (UUID) -> AnyView
     /// Vertical tabs: the shown space's, under its row.
@@ -2178,6 +2246,7 @@ private struct HarbourTrafficList: View {
             .font(font)
             .padding(.vertical, 6)
             .background(vessel.selected ? Chrome.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .sidebarCursor(cursor == vessel.id, cornerRadius: 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
