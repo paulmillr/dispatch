@@ -147,7 +147,7 @@ final class FileEditorTests: RecordedCase {
         XCTAssertNil(again.notice == .changed ? nil : again.notice, "\(String(describing: again.notice))")
         XCTAssertEqual(again.notice, .changed, "the file moved on since: asked before anything is written")
 
-        recovery.save(.init(path: path, text: "", format: .init(), edited: nil, date: Date(timeIntervalSinceNow: -FileEditRecovery.lifetime - 1)),
+        recovery.save(.init(path: path, text: "", format: .init(), edited: nil, date: System.date().addingTimeInterval(-FileEditRecovery.lifetime - 1)),
                       host: host)
         XCTAssertNil(recovery.load(host: host, path: path), "old ones go")
         recovery.save(unsaved, host: host)
@@ -186,10 +186,13 @@ final class FileEditorTests: RecordedCase {
         }
         let (window, view) = try show(screen())
         defer { AppReplay.retire { window.isHidden = true } }
-        try await TestSupport.eventually { self.labels(view).contains("Edit") }
+        // The text too, not the button alone: the tap reads the file again.
+        try await TestSupport.eventually { self.labels(view).contains("Edit") && self.labels(view).contains { $0.hasPrefix("Line 3") } }
         try snapshot(window, "preview")
         try tap("Edit", in: view)
-        try await TestSupport.eventually { self.editorView(in: view) != nil }
+        try await TestSupport.eventually(diagnostic: "shows \(self.labels(view)), over it \(view.window?.rootViewController?.presentedViewController.map { self.labels($0.view) } ?? [])") {
+            self.editorView(in: view) != nil
+        }
         let text = try XCTUnwrap(editorView(in: view))
         try await TestSupport.eventually { self.labels(view).contains("Close editor") }
         XCTAssertFalse(labels(view).contains("Edit"))
