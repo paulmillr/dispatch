@@ -1,8 +1,8 @@
 import DispatchCore
 import SwiftUI
 
-/// Settings (G1): light or dark, then a screen each for Appearance, Text, Chat, Notifications and Privacy & data
-/// (`SettingsScreens.swift`); a host's own choices are in Edit host. Opened from Spaces' edit mode, in the bar before
+/// Settings (G1): light or dark, the colour scheme, the terminal's font (G2) and its size, then a screen each for the rest
+/// of Appearance, Chat, Notifications and Privacy & data (`SettingsScreens.swift`); a host's own choices are in Edit host. Opened from Spaces' edit mode, in the bar before
 /// Done.
 struct SettingsView: View {
     let composition: MobileComposition
@@ -14,7 +14,7 @@ struct SettingsView: View {
 
     /// Settings' pushed screens.
     enum Route: Hashable {
-        case appearance, terminalScheme, text, terminalFont, chatFont, chat, notifications, privacy
+        case terminalScheme, terminalFont, appearance, chatFont, chat, notifications, privacy
     }
 
     init(composition: MobileComposition) {
@@ -23,16 +23,15 @@ struct SettingsView: View {
         _path = State(initialValue: Self.initialPath)
     }
 
-    /// Screenshot launches (Debug): `-DispatchSettingsShow appearance|scheme|text|G2|G3|chat|G5|privacy` opens that
+    /// Screenshot launches (Debug): `-DispatchSettingsShow scheme|appearance|G2|G3|chat|G5|privacy` opens that
     /// screen (G1: Settings itself).
     private static var initialPath: [Route] {
         #if DEBUG
         switch UserDefaults.standard.string(forKey: "DispatchSettingsShow") {
         case "appearance": return [.appearance]
-        case "scheme": return [.appearance, .terminalScheme]
-        case "text": return [.text]
-        case "G2": return [.text, .terminalFont]
-        case "G3": return [.text, .chatFont]
+        case "scheme": return [.terminalScheme]
+        case "G2": return [.terminalFont]
+        case "G3": return [.appearance, .chatFont]
         case "chat": return [.chat]
         case "G5": return [.notifications]
         case "privacy": return [.privacy]
@@ -53,12 +52,26 @@ struct SettingsView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        NavigationLink(value: Route.terminalScheme) {
+                            LabeledContent("Color scheme") { Text(TerminalSchemes.title(settings[schemeDark: colorScheme == .dark])) }
+                        }
+                        NavigationLink(value: Route.terminalFont) {
+                            LabeledContent("Terminal font") { Text(settings.terminalFont) }
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            LabeledContent("Font size") { Text(MobileSettings.fontSizeLabel(settings.terminalFontSize)).monospacedDigit() }
+                            Slider(value: $settings.terminalFontSize, in: MobileSettings.fontSizeRange, step: 1) {
+                                Text("Terminal font size")
+                            } minimumValueLabel: {
+                                Image(systemName: "textformat.size.smaller")
+                            } maximumValueLabel: {
+                                Image(systemName: "textformat.size.larger")
+                            }
+                            .accessibilityValue(MobileSettings.fontSizeLabel(settings.terminalFontSize))
+                        }
                     }
                     Section {
-                        NavigationLink(value: Route.appearance) {
-                            LabeledContent("Appearance") { Text(TerminalSchemes.title(settings[schemeDark: colorScheme == .dark])) }
-                        }
-                        NavigationLink("Text", value: Route.text)
+                        NavigationLink("Appearance", value: Route.appearance)
                         NavigationLink("Chat", value: Route.chat)
                         NavigationLink(value: Route.notifications) {
                             LabeledContent("Notifications") { Text(settings.notificationSummary) }
@@ -77,7 +90,6 @@ struct SettingsView: View {
                 switch route {
                 case .appearance: LooksSettingsView(settings: settings)
                 case .terminalScheme: TerminalSchemeSettingsView(settings: settings)
-                case .text: TextSettingsView(settings: settings)
                 case .terminalFont: TerminalFontSettingsView(settings: settings)
                 case .chatFont: ChatFontSettingsView(settings: settings)
                 case .chat: ChatSettingsView(settings: settings)

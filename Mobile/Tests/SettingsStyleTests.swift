@@ -467,11 +467,11 @@ final class SettingsStyleTests: RecordedCase {
             try await labels(NavigationStack { screen }.environment(composition.hosts), height: 1800, expected: expected)
         }
         _ = try await labels(SettingsView(composition: composition).environment(composition.hosts),
-                             expected: ["Appearance, Dispatch", "Text", "Chat", "Notifications, Sound", "Privacy & data"])
+                             expected: ["Color scheme, Dispatch", "Terminal font, Fira Code", "Terminal font size", "Appearance", "Chat",
+                                        "Notifications, Sound", "Privacy & data"])
         _ = try await rows(LooksSettingsView(settings: settings),
-                           ["Color scheme, Dispatch", "Color blindness, Off", "Color-code hosts", "Show git branches", "Agent rows, 2 lines"])
-        _ = try await rows(TextSettingsView(settings: settings),
-                           ["Font, Fira Code", "Improve text contrast, Light themes", "Font, Comic Sans", "Line spacing, Normal"])
+                           ["Chat font, Comic Sans", "Line spacing, Normal", "Improve terminal contrast, Light themes", "Color blindness, Off",
+                            "Color-code hosts", "Show git branches", "Agent rows, 2 lines"])
         _ = try await rows(ChatSettingsView(settings: settings), ["Show code keys in chat", "Dictation, Apple"])
         let privacy = try await rows(PrivacySettingsView(composition: composition, settings: settings, removed: {}),
                                      ["Ask before unsafe pastes", "Plain SSH programs can copy", "Keep a chat log", "Safety overview",

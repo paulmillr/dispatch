@@ -35,29 +35,25 @@ final class SettingsUITests: XCTestCase {
     private func reset(_ app: XCUIApplication) {
         // Not a launch argument, which would win over the choice made below.
         tap(app.segmentedControls.buttons["Dark"].firstMatch)
-        if app.buttons["Appearance, Ice"].waitForExistence(timeout: 2) { scheme("Dispatch", from: "Ice", in: app) }
-        tap(app.buttons["Text"])
-        if app.buttons["Font, Fira Code"].waitForExistence(timeout: 2) { font("Source Code Pro", from: "Fira Code", in: app) }
-        back(app, from: "Text")
+        if app.buttons["Color scheme, Ice"].waitForExistence(timeout: 2) { scheme("Dispatch", from: "Ice", in: app) }
+        if app.buttons["Terminal font, Fira Code"].exists { font("Source Code Pro", from: "Fira Code", in: app) }
     }
 
-    /// Settings › Appearance › Color scheme: `name`, and back to Settings.
+    /// Settings › Color scheme: `name`, and back to Settings.
     private func scheme(_ name: String, from old: String, in app: XCUIApplication) {
-        tap(app.buttons["Appearance, \(old)"])
         tap(app.buttons["Color scheme, \(old)"])
         tap(app.collectionViews.buttons[name].firstMatch)
         back(app, from: "Color scheme")
-        back(app, from: "Appearance")
     }
 
-    /// On Text: the terminal's font becomes `name`, and back to Text.
+    /// Settings › Terminal font: `name`, and back to Settings.
     private func font(_ name: String, from old: String, in app: XCUIApplication) {
-        tap(app.buttons["Font, \(old)"])
+        tap(app.buttons["Terminal font, \(old)"])
         XCTAssertTrue(app.navigationBars["Terminal font"].waitForExistence(timeout: 5))
         tap(app.buttons[name])
         XCTAssertTrue(app.buttons[name].isSelected)
         back(app, from: "Terminal font")
-        XCTAssertTrue(app.buttons["Font, \(name)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Terminal font, \(name)"].waitForExistence(timeout: 5))
     }
 
     func testChoicesShowOnTheirRows() throws {
@@ -65,12 +61,9 @@ final class SettingsUITests: XCTestCase {
         openSettings(app)
         reset(app)
 
-        tap(app.buttons["Text"])
         font("Fira Code", from: "Source Code Pro", in: app)
-        back(app, from: "Text")
 
         // The app takes the scheme's colours with Settings open (`SchemeColors`): the screens stay where they are.
-        tap(app.buttons["Appearance, Dispatch"])
         tap(app.buttons["Color scheme, Dispatch"])
         tap(app.collectionViews.buttons["Ice"].firstMatch)
         XCTAssertTrue(app.collectionViews.buttons["Ice"].firstMatch.isSelected)
@@ -86,8 +79,6 @@ final class SettingsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Use Dark Now"].waitForNonExistence(timeout: 5))
         back(app, from: "Color scheme")
         XCTAssertTrue(app.buttons["Color scheme, Ice"].waitForExistence(timeout: 5))
-        back(app, from: "Appearance")
-        XCTAssertTrue(app.buttons["Appearance, Ice"].waitForExistence(timeout: 5))
 
         tap(app.buttons["Notifications, Sound"])
         XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 5))
@@ -105,9 +96,7 @@ final class SettingsUITests: XCTestCase {
         app.switches["Show message text"].switches.firstMatch.tap()
         back(app, from: "Notifications")
         scheme("Dispatch", from: "Ice", in: app)
-        tap(app.buttons["Text"])
         font("Source Code Pro", from: "Fira Code", in: app)
-        back(app, from: "Text")
 
         // Remove all data asks once, offering to keep the SSH keys; nothing is removed here.
         tap(app.buttons["Privacy & data"])

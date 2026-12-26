@@ -2,7 +2,7 @@ import DispatchCore
 import Dictation
 import SwiftUI
 
-// Settings' screens (`SettingsView.Route`): Appearance, Text, Chat, Privacy & data; Notifications has its own file.
+// Settings' screens (`SettingsView.Route`): Appearance, Chat, Privacy & data; Notifications has its own file.
 
 /// A pushed Settings screen: its cards (`Color.groupedRow`, also in a sheet, whose own rows are a shade lighter) on the
 /// canvas, under an inline title.
@@ -21,25 +21,36 @@ struct SettingsScreen<Content: View>: View {
     }
 }
 
-/// Settings › Appearance: the colour scheme, colours for colour blindness, and how the lists look.
+/// Settings › Appearance: what the main page leaves (`SettingsView`): chat's font (G3), the line spacing it shares with
+/// the terminal, contrast, colours for colour blindness, and how the lists look.
 struct LooksSettingsView: View {
     @Bindable var settings: MobileSettings
     @Environment(HostSessions.self) private var sessions
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(MobileSettings.gitBranchesKey) private var showGitBranches = false
     @AppStorage(MobileSettings.agentRowLinesKey) private var agentRowLines = 2
 
     var body: some View {
         SettingsScreen(title: "Appearance") {
-            Section {
-                NavigationLink(value: SettingsView.Route.terminalScheme) {
-                    LabeledContent("Color scheme") { Text(TerminalSchemes.title(settings[schemeDark: colorScheme == .dark])) }
+            Section("Text") {
+                NavigationLink(value: SettingsView.Route.chatFont) {
+                    LabeledContent("Chat font") { Text(settings.chatFont.rawValue) }
                 }
+                // The terminal's rows and chat's lines together, as on the Mac.
+                Picker("Line spacing", selection: $settings.lineSpacing) {
+                    ForEach(LineSpacing.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Improve terminal contrast", selection: $settings.textContrast) {
+                    ForEach(TextContrast.allCases) { Text($0.title).tag($0) }
+                }
+            }
+            Section {
                 Picker("Color blindness", selection: $settings.colorVision) {
                     Text("Off").tag(ColorVision.typical)
                     ForEach([ColorVision.redGreen, .blueYellow]) { Text($0.title).tag($0) }
                 }
                 .accessibilityIdentifier("settings-color-vision")
+            } header: {
+                Text("Colors")
             } footer: {
                 if settings.colorVision != .typical {
                     Text("Changes host colors, diffs and the color schemes listed (\(settings.colorVision.detail)).")
@@ -56,52 +67,6 @@ struct LooksSettingsView: View {
                     Text("3 lines").tag(3)
                 }
                 .accessibilityIdentifier("settings-agent-row-lines")
-            }
-        }
-    }
-}
-
-/// Settings › Text: the terminal's font (G2), size and contrast, chat's font (G3), and the line spacing both have.
-struct TextSettingsView: View {
-    @Bindable var settings: MobileSettings
-
-    var body: some View {
-        SettingsScreen(title: "Text") {
-            Section {
-                NavigationLink(value: SettingsView.Route.terminalFont) {
-                    LabeledContent("Font") { Text(settings.terminalFont) }
-                }
-                .accessibilityIdentifier("settings-terminal-font")
-                VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent("Font size") { Text(MobileSettings.fontSizeLabel(settings.terminalFontSize)).monospacedDigit() }
-                    Slider(value: $settings.terminalFontSize, in: MobileSettings.fontSizeRange, step: 1) {
-                        Text("Font size")
-                    } minimumValueLabel: {
-                        Image(systemName: "textformat.size.smaller")
-                    } maximumValueLabel: {
-                        Image(systemName: "textformat.size.larger")
-                    }
-                    .accessibilityValue(MobileSettings.fontSizeLabel(settings.terminalFontSize))
-                }
-                Picker("Improve text contrast", selection: $settings.textContrast) {
-                    ForEach(TextContrast.allCases) { Text($0.title).tag($0) }
-                }
-            } header: {
-                Text("Terminal")
-            } footer: {
-                Text("Pinching a terminal changes the size too.")
-            }
-            Section("Chat") {
-                NavigationLink(value: SettingsView.Route.chatFont) {
-                    LabeledContent("Font") { Text(settings.chatFont.rawValue) }
-                }
-                .accessibilityIdentifier("settings-chat-font")
-            }
-            // The terminal's rows and chat's lines together, as on the Mac.
-            Section("Terminal and chat") {
-                Picker("Line spacing", selection: $settings.lineSpacing) {
-                    ForEach(LineSpacing.allCases) { Text($0.title).tag($0) }
-                }
             }
         }
     }

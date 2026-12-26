@@ -1,7 +1,7 @@
 import DispatchCore
 import SwiftUI
 
-/// Settings › Text › Terminal's Font (G2): the Mac's terminal fonts in the Mac's order (the default and the system's, then
+/// Settings › Terminal font (G2): the Mac's terminal fonts in the Mac's order (the default and the system's, then
 /// Dispatch's own after its separator), each with a sample line in it, then Ligatures, bold colours and the cursor.
 /// Every choice reaches the open terminals at once (`TerminalStyle.changed`).
 struct TerminalFontSettingsView: View {
@@ -71,7 +71,7 @@ struct TerminalFontSettingsView: View {
     }
 }
 
-/// Settings › Appearance › Color scheme: one scheme for the app's dark side and one for its light, as the Mac's Settings.
+/// Settings › Color scheme: one scheme for the app's dark side and one for its light, as the Mac's Settings.
 /// Each side lists Dispatch's and Ghostty's bundled themes with that background by `SchemeGroup`, each with a swatch of
 /// its background, text and colours. Dispatch's lead Dark · OLED: Dispatch (true black), Dispatch Night (dimmed) and
 /// Dispatch Darkroom (dim red); the light side leads with Dispatch, whose terminal stays black.
@@ -203,7 +203,7 @@ struct TerminalSchemeSwatch: View {
     private func color(_ rgb: TerminalSchemes.RGB) -> Color { Color(red: rgb.red, green: rgb.green, blue: rgb.blue) }
 }
 
-/// Settings › Text › Chat's Font (G3): the Mac's three fonts, each with a sample bubble in it, and the text size relative to
+/// Settings › Appearance › Chat font (G3): the Mac's three fonts, each with a sample bubble in it, and the text size relative to
 /// Dynamic Type. Code blocks and paths keep the terminal's font.
 struct ChatFontSettingsView: View {
     @Bindable var settings: MobileSettings

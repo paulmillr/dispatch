@@ -654,8 +654,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   background refresh), a terminal the user closed from the phone in the last minute, or a stop the agent recovers from
   within 10 s. Permission is asked once a run. There is no Allow or Deny in a banner: an approval belongs to a live
   subscription.
-- **Settings.** Light or dark, then a screen each: Appearance, Text, Chat, Notifications (with background refresh and the
-  Apple Watch) and Privacy & data (`SettingsScreens.swift`). Everything is `MobileSettings` in UserDefaults. The Settings app's Dispatch page
+- **Settings.** Light or dark, the color scheme, the terminal's font and its size, then a screen each: Appearance, Chat,
+  Notifications (with background refresh and the Apple Watch) and Privacy & data (`SettingsScreens.swift`). Everything is `MobileSettings` in UserDefaults. The Settings app's Dispatch page
   (`Mobile/App/Settings.bundle`) mirrors the fixed choices on the same keys, not those that need live lists or a
   permission prompt. What it changes arrives as `UserDefaults.didChangeNotification` when the app is back and goes
   through the setters (`MobileSettings.reload`); `SettingsTests` keeps the page's values and defaults equal to the
@@ -696,7 +696,7 @@ The policies below are the ones a change must keep; the screens themselves are d
 `DISPATCH_MOBILE_AUTHORIZE_KEYS`, `DISPATCH_MOBILE_HOST_ENV`. Launch arguments open screens and pin state for tests and
 screenshots, among them `-DispatchTabsSample`, `-DispatchTabsShow …` (`SpacesRoot`), `-DispatchTabsScript`,
 `-DispatchTabsFilesRoute` (`commits:<revision>[:<path>]`, `commits:uncommitted[:<path>]`), `-DispatchHostStats`,
-`-DispatchHostEdit`, `-DispatchSettingsShow G1|appearance|scheme|text|G2|G3|chat|G5|privacy`,
+`-DispatchHostEdit`, `-DispatchSettingsShow G1|scheme|appearance|G2|G3|chat|G5|privacy`,
 `-DispatchHardwareKeyboard YES|NO` and `-DispatchLowPower YES`;
 `grep -rn 'forKey: "Dispatch' Mobile` lists them with their parsers. The demo (`Mobile/Demo`) runs the app's own code
 against an in-process `DemoHelper` on the real wire codec; `test/mobile-demo-fixtures.py` regenerates its fixtures, all
