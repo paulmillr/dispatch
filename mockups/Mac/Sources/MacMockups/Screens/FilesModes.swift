@@ -484,12 +484,20 @@ struct FileNode {
     var modified = ""
     var size = ""
     var selected = false
+    /// Unsaved edits (FileEditor.swift): a dot after the name.
+    var edited = false
+    /// A new file's row, its name being typed (FileEditor.swift).
+    var naming = false
 }
 
 struct FilesTab: View {
     /// ~/src/app with Sources and Sources/Theme open; ages as FilesFormatting.age ("6m", "2h", "13d"), sizes as
     /// FilesFormatting.size, folders "—".
-    let nodes = [
+    var nodes = Self.tree
+    /// In the preview's place (FileEditor.swift).
+    var detail: AnyView?
+    var transferring = true
+    static let tree = [
         FileNode(name: "Sources", folder: true, open: true, modified: "6m", size: "—"),
         FileNode(name: "Billing", depth: 1, folder: true, modified: "2d", size: "—"),
         FileNode(name: "Theme", depth: 1, folder: true, open: true, modified: "6m", size: "—"),
@@ -596,7 +604,7 @@ struct FilesTab: View {
                 .overlay(alignment: .bottom) { p.separator.frame(height: 1) }
                 ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in row(node) }
                 Spacer(minLength: 0)
-                transfer
+                if transferring { transfer }
                 // FilesFooter: the root level's entries and the selected rows, expanded(24) tall.
                 HStack(spacing: 0) {
                     Text("7 items · 1 selected")
@@ -610,7 +618,7 @@ struct FilesTab: View {
                 .overlay(alignment: .top) { p.separator.frame(height: 1) }
             }
         } detail: {
-            VStack(spacing: 0) {
+            if let detail { detail } else { VStack(spacing: 0) {
                 // FilePreviewDetail.header: one line, 10 apart: the name, Copy path, the meta (FilesFormatting.meta),
                 // then wrap (off: Settings › Files › Wrap lines); a `border` rule under it.
                 HStack(spacing: 10) {
@@ -624,7 +632,7 @@ struct FilesTab: View {
                 .frame(height: Self.headerHeight)
                 theme.border.frame(height: 1)
                 SourcePreview(lines: Self.palette)
-            }
+            } }
         }
     }
 
@@ -650,8 +658,13 @@ struct FilesTab: View {
                 HStack(spacing: 0) {
                     Image(systemName: node.folder ? "folder" : "doc").font(.system(size: iconSize * 0.86))
                         .foregroundStyle(p.muted).frame(width: iconSize, height: iconSize)
-                    Text(node.name).font(t.font(.content)).foregroundStyle(node.selected ? p.ink : p.secondary)
-                        .lineLimit(1).padding(.leading, 7 + 2)
+                    if node.naming {
+                        FileNameField(name: node.name).padding(.leading, 7 - 3)
+                    } else {
+                        Text(node.name).font(t.font(.content)).foregroundStyle(node.selected ? p.ink : p.secondary)
+                            .lineLimit(1).padding(.leading, 7 + 2)
+                    }
+                    if node.edited { Circle().fill(p.accent).frame(width: 6, height: 6).padding(.leading, 8) }
                 }
                 .padding(.leading, 14 + level * indent + indent - 3)
             }

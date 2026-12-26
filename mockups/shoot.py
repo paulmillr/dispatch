@@ -29,6 +29,7 @@ GROUPS = {
     'phone': {
         'tab': ['H0-terminal', 'H1-files', 'H3-commits', 'B8c-title-capsule-menu', 'B8d-title-capsule-long'],
         'pushed': ['F2-file', 'C2-commit', 'C2b-uncommitted'],
+        'editor': ['F3-edit-button', 'F4-editing', 'F5-edit-changed', 'F6-edit-unsaved', 'F7-edit-recovered', 'F8-new-file'],
         'spaces': ['P1-spaces', 'P1b-spaces-needs-you', 'P2-space', 'P2b-space-swipe', 'P2c-space-menu', 'P2d-space-edit',
                    'P2e-space-new-tab', 'P3-space-switcher'],
         'agents': ['A1-agents', 'A1b-agents-needs-you', 'A1c-agents-menu', 'A1d-agents-scrolled', 'A1e-agents-by-host',
@@ -50,6 +51,7 @@ GROUPS = {
     },
     'ipad': {
         'ipad': ['I1-split-files', 'I3-split-commits', 'I3b-split-commits-empty', 'I4-split-chat', 'I5-host-popover', 'I7-full-width-terminal', 'I8-sidebar-hidden', 'I9-grid-agents'],
+        'ipad-editor': ['I11-split-editing'],
         'ipad-rail': ['I10a-rail-discs', 'I10b-rail-letters', 'I10c-rail-names', 'I10d-rail-card', 'I10e-rail-grid'],
         'ipad-half': ['I6-half-width', 'I6b-half-width-spaces'],
     },
@@ -150,7 +152,9 @@ def build(platform):
     result = run('xcodebuild', '-project', 'Mockups.xcodeproj', '-scheme', p['scheme'], '-configuration', 'Debug', '-sdk', p['sdk'],
                  '-destination', f'id={udid}', '-derivedDataPath', 'build', '-quiet', 'build', cwd=ROOT, check=False,
                  capture_output=True)
-    errors = [line for line in result.stdout.splitlines() + result.stderr.splitlines() if 'error:' in line]
+    # -quiet prints "error: the following command failed with exit code 0" for a tool that did not fail.
+    errors = [line for line in result.stdout.splitlines() + result.stderr.splitlines()
+              if 'error:' in line and 'failed with exit code 0 ' not in line]
     if result.returncode or errors:
         sys.exit('\n'.join(errors) or result.stderr)
     run('xcrun', 'simctl', 'install', udid, str(ROOT / 'build/Build/Products' / p['product']))

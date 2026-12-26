@@ -4,6 +4,8 @@ struct LayoutPicker: View {
     @Environment(\.appTypography) private var typography
     let space: Space
     let workspace: Workspace
+    /// On the rail, a square of this side as plain as the tray's New Tab, its choices opening beside the rail.
+    var railSide: CGFloat?
     @State private var presented = false
     @State private var hovered = false
     private static let iconInset: CGFloat = 7
@@ -12,13 +14,20 @@ struct LayoutPicker: View {
     var body: some View {
         Button { presented.toggle() } label: {
             // The icon alone names the layout; its title is in the tooltip and accessibility value.
-            LayoutIcon(preset: paneCount == 1 ? .grid : preset, size: typography.tabSize)
-                .foregroundStyle(paneCount > 1 ? ChatThemeStore.shared.current.accent : Chrome.muted)
-                .padding(.horizontal, Self.iconInset).frame(minHeight: typography.expanded(22))
-                .background(hovered && !LiquidGlassStore.shared.active ? Chrome.palette.hover : .clear, in: RoundedRectangle(cornerRadius: 5))
-                // On glass, a glass button matching the new-tab button, in the strip's glass group.
-                .stripGlassButton()
-                .contentShape(Rectangle())
+            let icon = LayoutIcon(preset: paneCount == 1 ? .grid : preset, size: typography.tabSize)
+            if let railSide {
+                icon.foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
+                    .frame(width: railSide, height: railSide)
+                    .background { if hovered { Circle().fill(Chrome.palette.hover) } }
+                    .contentShape(Rectangle())
+            } else {
+                icon.foregroundStyle(paneCount > 1 ? ChatThemeStore.shared.current.accent : Chrome.muted)
+                    .padding(.horizontal, Self.iconInset).frame(minHeight: typography.expanded(22))
+                    .background(hovered && !LiquidGlassStore.shared.active ? Chrome.palette.hover : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    // On glass, a glass button matching the new-tab button, in the strip's glass group.
+                    .stripGlassButton()
+                    .contentShape(Rectangle())
+            }
         }
         // Its own style: floating beside the mode switch nothing around it sets one, and the default bezel showed.
         .buttonStyle(.plain)
@@ -28,7 +37,7 @@ struct LayoutPicker: View {
         .accessibilityLabel("Choose layout")
         .accessibilityIdentifier("layout-picker")
         .accessibilityValue(shortLabel)
-        .popover(isPresented: $presented, arrowEdge: .bottom) {
+        .popover(isPresented: $presented, arrowEdge: railSide == nil ? .bottom : .trailing) {
             LayoutOptions(space: space, workspace: workspace) { presented = false }
         }
     }

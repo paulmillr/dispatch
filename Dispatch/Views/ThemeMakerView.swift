@@ -29,7 +29,7 @@ struct ThemeMakerView: View {
     /// Who the scheme is for: Settings' colorblind mode, or the vision of the scheme being changed.
     private let vision: ColorVision
     /// Scheme names in use, which a suggested name steps around.
-    private let taken = SurpriseScheme.takenNames()
+    private let taken = CustomThemes.takenNames()
 
     /// `name`: the name to start from, a copy's or the scheme's own (`nameFixed` while changing it in place).
     init(initial: ThemeRecipe? = nil, vision: ColorVision = .typical, title: String = "New color scheme", name: String? = nil,

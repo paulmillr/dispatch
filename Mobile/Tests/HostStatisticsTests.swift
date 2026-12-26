@@ -226,14 +226,11 @@ final class HostStatisticsTests: RecordedCase {
         XCTAssertFalse(back.colorPicked)
         XCTAssertEqual(back.color, automatic, "the colour the Automatic row showed")
 
-        // No color: gray wherever the host is drawn, the watch included, and Automatic never gives it.
+        // No color is a choice like a colour (gray where it is drawn: HostStoreTests), and Automatic never gives it.
         sessions.setColor(.uncolored, in: &back)
         sessions.update(back)
         back = try XCTUnwrap(sessions.store.record(record.id))
         XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(back)).color, .uncolored)
-        let gray = try XCTUnwrap(WatchTint.components(WatchSnapshotBuilder.tint(back.tint)))
-        XCTAssertEqual(gray.red, gray.green, accuracy: 0.005)
-        XCTAssertEqual(gray.green, gray.blue, accuracy: 0.005)
         XCTAssertNotEqual(sessions.automaticColor(of: record.id), .uncolored)
 
         // A second host of the same machine shows the first's colour: its picker names it.

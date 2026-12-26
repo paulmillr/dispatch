@@ -27,6 +27,13 @@ enum Screens {
         case "H3-commits": HybridCommitsScreen()
         // Pushed from them.
         case "F2-file": FilePreviewScreen()
+        // Proposal: editing a file (FileEditor.swift).
+        case "F3-edit-button": FilePreviewScreen(edit: true)
+        case "F4-editing": FileEditorScreen()
+        case "F5-edit-changed": FileEditorScreen(state: .changed)
+        case "F6-edit-unsaved": FileEditorScreen(state: .unsaved)
+        case "F7-edit-recovered": FileEditorScreen(state: .recovered)
+        case "F8-new-file": NewFileScreen()
         case "C2-commit": CommitDetailScreen()
         case "C2b-uncommitted": UncommittedDetailScreen()
         // States the Mac has.
@@ -114,6 +121,7 @@ enum Screens {
         case "W7-host-lowpower": HostSheetHost(mode: .cpu, state: .lowPower)
         // iPad.
         case "I1-split-files": PadStripScreen(detail: .files)
+        case "I11-split-editing": PadStripEditor()
         case "I3-split-commits": PadStripScreen(detail: .commits)
         case "I3b-split-commits-empty": PadStripScreen(detail: .commits, empty: true)
         case "I4-split-chat": PadStripScreen(detail: .chat)

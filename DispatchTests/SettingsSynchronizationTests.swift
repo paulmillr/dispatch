@@ -1365,6 +1365,39 @@ final class SettingsSynchronizationTests: RecordedCase {
         }
     }
 
+    /// Surprise me uses another of the schemes there are for the side shown, and makes none.
+    func testSurpriseMeUsesAnExistingScheme() async throws {
+        let restoreRuntime = TestSupport.preserveRuntime()
+        defer { AppReplay.retire { restoreRuntime() } }
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let directory = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        defer { AppReplay.retire { try? FileManager.default.removeItem(at: directory) } }
+        let store = SettingsStore(file: directory.appendingPathComponent("settings.json"))
+        var values = store.values
+        values.appTheme = .dark
+        try store.save(values)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 760),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: SettingsView(store: store, workspace: Workspace()))
+        window.makeKeyAndOrderFront(nil)
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
+        try await PresentationTestSupport.selectSettingsTab("Theme", in: window)
+        var button = NSRect.zero
+        try await TestSupport.eventually(diagnostic: "no settled Surprise me") {
+            guard let frame = PresentationTestSupport.accessibilityFrames("settings-surprise-scheme-dark", in: window).first else { return false }
+            defer { button = frame }
+            return frame == button
+        }
+        _ = try await PresentationTestSupport.capture(window, named: "settings-surprise-me", in: "settings-validation")
+        let before = store.values, made = CustomThemes.list().map(\.name)
+        try PresentationTestSupport.click(window, at: NSPoint(x: button.midX, y: button.midY))
+        try await TestSupport.eventually { store.values.theme != before.theme }
+        XCTAssertTrue(BundledThemes.names.contains(store.values.theme) || made.contains(store.values.theme), store.values.theme)
+        XCTAssertEqual(store.values.lightTheme, before.lightTheme, "The other side keeps its scheme")
+        XCTAssertEqual(CustomThemes.list().map(\.name), made, "None is made")
+    }
+
     func testFontShortcutsSaveAndApplyConfiguredSize() throws {
         let restoreRuntime = TestSupport.preserveRuntime()
         defer { AppReplay.retire { restoreRuntime() } }

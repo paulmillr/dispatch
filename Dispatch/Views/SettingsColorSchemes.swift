@@ -2,48 +2,11 @@ import DispatchCore
 import AppKit
 import SwiftUI
 
-/// Surprise me: a made scheme marked in its file, so the next surprise for its side replaces it instead of piling up. Keep
-/// (or saving it from the maker) drops the mark and it stays.
-enum SurpriseScheme {
-    static let marker = "# dispatch-surprise"
-
-    static func isSurprise(_ name: String) -> Bool {
-        CustomThemes.theme(named: name)?.extra.contains(marker) ?? false
-    }
-
-    /// Every scheme name in use, the user's and the bundled ones.
-    static func takenNames() -> Set<String> {
-        BundledThemes.names.union(CustomThemes.list().map(\.name))
-    }
-
-    /// A new random scheme on the `light` side for `vision`, saved in place of that side's last surprise (the other
-    /// side's may be in use); its name.
-    static func make(light: Bool, vision: ColorVision, seed: UInt64) throws -> String {
-        for entry in CustomThemes.list() where !entry.ghostty && entry.light != !light && isSurprise(entry.name) {
-            try CustomThemes.delete(named: entry.name)
-        }
-        var recipe = ThemeRecipe.random(seed: seed).with(vision: vision)
-        recipe.light = light
-        let name = ThemeGenerator.suggestedName(for: recipe, taken: takenNames())
-        var theme = ThemeGenerator.make(recipe)
-        theme.extra.append(marker)
-        try CustomThemes.save(theme, named: name)
-        return name
-    }
-
-    /// The surprise stays: the next one no longer replaces it.
-    static func keep(_ name: String) throws {
-        guard var theme = CustomThemes.theme(named: name) else { return }
-        theme.extra.removeAll { $0 == marker }
-        try CustomThemes.save(theme, named: name)
-    }
-}
-
 /// Settings › Theme's color schemes: every scheme for one side, the one the Dark | Light switch picks, each drawn as a
 /// demo in its own colors, a click choosing it for that side. The switch and Surprise me stay at the top of Settings
 /// while the tiles scroll (PinnedHeader). Yours lead, then the bundled
-/// ones under their `SchemeGroup` headers (Dispatch first in OLED or White), then those that read as either side. Your own can be kept
-/// (a surprise), changed in the maker or put in the Trash; New…, Add File…, Import… and each side's Surprise me add more.
+/// ones under their `SchemeGroup` headers (Dispatch first in OLED or White), then those that read as either side. Your own can be
+/// changed in the maker or put in the Trash; New…, Add File… and Import… add more. Surprise me chooses one of those listed.
 /// Any scheme can be duplicated and edited (its hover button or context menu): a made one's copy in the maker, any
 /// other's color by color in the editor; yours can be edited in place the same way.
 struct ColorSchemeGallery: View {
@@ -66,8 +29,6 @@ struct ColorSchemeGallery: View {
     let schemesChanged: () -> Void
     /// Opens Extra, whose imports bring schemes from other terminals.
     let importSchemes: () -> Void
-    /// Surprise me: a random scheme for the light (true) or dark side, used at once.
-    let surprise: (Bool) -> Void
     /// Use now: stop following the system and use the light (true) or dark side.
     let useNow: (Bool) -> Void
     /// The user's schemes in any vision, for the count of those hidden in this one.
@@ -155,8 +116,14 @@ struct ColorSchemeGallery: View {
                         .accessibilityIdentifier("settings-scheme-in-use-\(light ? "light" : "dark")")
                 }
                 Spacer(minLength: 8)
-                Button { surprise(light) } label: { Label("Surprise me", systemImage: "dice") }
-                    .help("Make a random \(light ? "light" : "dark") scheme and use it; the next one replaces it unless you keep it")
+                Button { surprise(light) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "dice").font(.system(size: 11, weight: .medium))
+                        Text("Surprise me").font(typography, .body).fixedSize()
+                    }.modifier(SettingsQuietButton(ink: Chrome.palette.muted))
+                }
+                .buttonStyle(.plain)
+                    .help("Use one of these schemes at random")
                     .accessibilityIdentifier("settings-surprise-scheme-\(light ? "light" : "dark")")
             }.padding(.vertical, 9)
             // Following the system, the other side's scheme shows only once macOS changes: say so, and offer it now.
@@ -173,6 +140,21 @@ struct ColorSchemeGallery: View {
             }
             SettingsSeparator()
         }
+    }
+
+    /// Surprise me: another of the schemes listed for the side, yours included, chosen as a click on its tile would.
+    private func surprise(_ light: Bool) {
+        // From System, so a replayed test sees the same surprise.
+        let bytes = System.uuid().uuid
+        let random = [bytes.0, bytes.1, bytes.2, bytes.3].reduce(0) { $0 << 8 | Int($1) }
+        guard let name = Self.surprise(among: sections(light).flatMap(\.names), besides: selection(light).wrappedValue, random: random) else { return }
+        selection(light).wrappedValue = name
+    }
+
+    /// One of `names` other than the `current` one; nil when there is no other.
+    static func surprise(among names: [String], besides current: String, random: Int) -> String? {
+        let others = names.filter { $0 != current }
+        return others.isEmpty ? nil : others[abs(random % others.count)]
     }
 
     /// The side's tiles under their headers.
@@ -285,15 +267,10 @@ struct ColorSchemeGallery: View {
         .accessibilityIdentifier("settings-scheme-\(light ? "light" : "dark")-\(name)")
     }
 
-    /// Your scheme's own buttons on its tile: Keep for a surprise, Edit (the maker for a made one, else the color
+    /// Your scheme's own buttons on its tile: Edit (the maker for a made one, else the color
     /// editor), Duplicate and Edit, and the Trash. Ghostty's own schemes are only read, so they can only be duplicated.
     private func actions(_ entry: CustomThemes.Entry, light: Bool) -> some View {
         HStack(spacing: 8) {
-            if !entry.ghostty && SurpriseScheme.isSurprise(entry.name) {
-                Button("Keep") { keep(entry) }.buttonStyle(.plain).font(typography, .caption).fontWeight(.semibold)
-                    .help("Keep this scheme when the next random one comes").accessibilityLabel("Keep \(entry.name)")
-                    .accessibilityIdentifier("settings-theme-keep-\(entry.name)")
-            }
             if !entry.ghostty {
                 let made = ThemeRecipe(theme: schemes.themes[entry.name] ?? TerminalTheme()) != nil
                 Button { edit(entry, colors: false) } label: { Image(systemName: made ? "slider.horizontal.3" : "paintpalette") }
@@ -331,7 +308,7 @@ struct ColorSchemeGallery: View {
     private func duplicate(_ name: String, light: Bool) {
         guard let theme = theme(of: name, light: light) else { return }
         let title = name == "Default" ? "Dispatch" : SchemeGroup.title(name)
-        let copy = CustomThemes.uniqueName("\(title) copy", taken: SurpriseScheme.takenNames())
+        let copy = CustomThemes.uniqueName("\(title) copy", taken: CustomThemes.takenNames())
         let kind: SchemeSheet.Kind = ThemeRecipe(theme: theme).map { .maker($0) } ?? .colors(theme)
         sheet = SchemeSheet(kind: kind, title: "Copy of \(title)", name: copy, selects: (following ? [false, true] : [light]).filter { selection($0).wrappedValue == name })
     }
@@ -360,11 +337,6 @@ struct ColorSchemeGallery: View {
             }
         }
         sheet = nil
-    }
-
-    private func keep(_ entry: CustomThemes.Entry) {
-        do { try SurpriseScheme.keep(entry.name) } catch { message = "Could not keep “\(entry.name)”: \(error.localizedDescription)" }
-        schemesChanged()
     }
 
     @discardableResult

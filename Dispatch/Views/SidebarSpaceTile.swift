@@ -166,7 +166,8 @@ struct SidebarSpaceTile: View {
     private var iconsRow: some View {
         HStack(spacing: metrics.hostInHeader ? 8 : 9) {
             if metrics.hostInHeader {
-                Group { if !open { activity } }.frame(width: metrics.markColumn)
+                // A stack keeps the empty column's width, so the name stays where it was as the tabs open.
+                ZStack { if !open { activity } }.frame(width: metrics.markColumn)
             } else {
                 disc
             }

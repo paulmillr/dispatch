@@ -617,7 +617,7 @@ struct SettingsView: View {
                                }),
                                switchable: !nautical, following: following, systemLight: !systemDark,
                                matching: matchingScheme(light:), schemesChanged: reloadSchemes,
-                               importSchemes: { open(.importExport) }, surprise: surpriseScheme(light:),
+                               importSchemes: { open(.importExport) },
                                useNow: { draft.appTheme = $0 ? .light : .dark },
                                allCustom: schemes.custom.count)
         }
@@ -630,20 +630,6 @@ struct SettingsView: View {
     }
 
     private static let dispatchBlack = BundledThemes.texts["dispatch-black"] ?? ""
-
-    /// Surprise me: a new random scheme for the `light` or dark side (and the colorblind mode), in place of that side's last
-    /// surprise, used at once.
-    private func surpriseScheme(light: Bool) {
-        let dark = !light
-        // Seeded from System so a replayed test sees the same surprise.
-        let bytes = System.uuid().uuid
-        let seed = [bytes.0, bytes.1, bytes.2, bytes.3, bytes.4, bytes.5, bytes.6, bytes.7].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        do {
-            let name = try SurpriseScheme.make(light: !dark, vision: draft.colorVision, seed: seed)
-            reloadSchemes()
-            if dark { draft.theme = name } else { draft.lightTheme = name }
-        } catch { self.error = "Could not make a random scheme: \(error.localizedDescription)" }
-    }
 
     /// The schemes on disk changed (made, edited, added, imported, deleted): list them again, and let terminals and chat
     /// read the scheme in use again, which may be the one that changed under the same name.
@@ -1254,11 +1240,7 @@ struct SettingsView: View {
                 Image(systemName: "slider.horizontal.3").font(.system(size: 11, weight: .medium))
                 if fold.changed > 0 { Text("\(fold.changed)").font(typography, .caption).monospacedDigit() }
             }
-            .foregroundStyle(open ? Chrome.ink : SettingsControlStyle.detail)
-            .padding(.horizontal, 8).frame(height: 24)
-            .background(open ? SettingsControlStyle.selected : SettingsControlStyle.fill, in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(SettingsControlStyle.border, lineWidth: 0.5) }
-            .contentShape(Rectangle())
+            .modifier(SettingsQuietButton(selected: open))
         }
         .buttonStyle(.plain).help(fold.title)
         .accessibilityLabel(fold.title).accessibilityValue(fold.changed > 0 ? "\(fold.changed) changed" : "")
@@ -1837,6 +1819,24 @@ private struct SettingsPageHeights: PreferenceKey {
     static var border: Color { Chrome.palette.controlBorder }
     static var selected: Color { Chrome.palette.selectedControl }
     static var selectedText: Color { Chrome.ink }
+}
+
+/// The look of a button beside a setting (a fold's options, Surprise me): neutral, as the controls it stands with.
+struct SettingsQuietButton: ViewModifier {
+    var selected = false
+    /// At rest: the details' tone for a glyph, a stronger one for words.
+    var ink = SettingsControlStyle.detail
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        content.foregroundStyle(selected || hovered ? Chrome.ink : ink)
+            .padding(.horizontal, 8).frame(minHeight: 24)
+            .background(selected ? SettingsControlStyle.selected : SettingsControlStyle.fill, in: shape)
+            .overlay { shape.strokeBorder(SettingsControlStyle.border, lineWidth: 0.5) }
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+    }
 }
 
 /// Keep native slider input and accessibility with the mockup’s thin track and knob. Values snap to `step`; with

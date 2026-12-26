@@ -1090,8 +1090,8 @@ extension ChatRedesignTests {
         try await TestSupport.eventually(diagnostic: "\(labels())") {
             labels().contains { $0.contains(" is working") } && labels().contains("2 shells running")
         }
-        // The turn left open in 2000 does not lend them its start.
-        XCTAssertFalse(labels().contains { $0.contains(" is working") && $0.contains("hour") }, "\(labels())")
+        // One clock with the request whose turn left them running (`ChatRequestClock`).
+        XCTAssertEqual(chat.clockStart, try XCTUnwrap(chat.transcript.openTurn).started)
         XCTAssertEqual(chat.indicator.label, "working")
         XCTAssertFalse(chat.agentWorks, "A running shell takes no turn: a message goes at once")
         chat.showingShells = true

@@ -99,6 +99,7 @@ and of plan limits. What ships is specified in [mac_ui](../docs/mac_ui.md), not 
 | --- | --- | --- |
 | iPhone | H, F, C, P, A, W, S, G, T, Q, N, Y, M, B | Every tab screen draws the app's header (`Sources/TitleCapsule.swift`). |
 | iPhone | H3, C2b | The uncommitted changes are Commits' first row and open as a commit does. |
+| iPhone, iPad | F3–F8, I11 | Proposal: editing a file (`Sources/FileEditor.swift`); the Mac's are J4–J9, group `editor`. |
 | iPhone | W0–W7 | W1a–c the small stats sheet, W1–W3 the large one, W5–W7 disconnected, plain SSH, Low Power Mode. |
 | iPhone | N4a–e | Plan limits in the unfolded working row; c and e an account with a 5-hour window, d and e under 80%. |
 | iPhone | Z0–Z3 | Night themes darker than true black, on one chat screen: today, outline, dim fills, red. |

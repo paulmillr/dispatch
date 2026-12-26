@@ -29,6 +29,28 @@ final class HostStoreTests: RecordedCase {
         XCTAssertEqual(name("admin", [host("ai")]), "studio")
     }
 
+    /// A host with No color draws gray, on the phone and the watch, also once the list is read again; others keep theirs.
+    func testAHostWithNoColorDrawsGray() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("hosts.json")
+        var plain = host("studio"), colored = host("ai")
+        plain.color = .uncolored; plain.colorPicked = true
+        colored.color = .red; colored.colorPicked = true
+        let store = HostStore(url: url)
+        store.add(plain); store.add(colored)
+        for hosts in [store.hosts, HostStore(url: url).hosts] {
+            XCTAssertEqual(hosts.map(\.color), [.uncolored, .red])
+            let drawn = try hosts.map { try XCTUnwrap(WatchTint.components(WatchSnapshotBuilder.tint($0.tint))) }
+            XCTAssertEqual(drawn[0].red, drawn[0].green, accuracy: 0.005)
+            XCTAssertEqual(drawn[0].green, drawn[0].blue, accuracy: 0.005)
+            XCTAssertGreaterThan(drawn[1].red - drawn[1].blue, 0.2)
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+            UIColor(hosts[0].tint.color).getRed(&red, green: &green, blue: &blue, alpha: nil)
+            XCTAssertEqual(red, green, accuracy: 0.005)
+            XCTAssertEqual(green, blue, accuracy: 0.005)
+        }
+    }
+
     /// A hosts file this build cannot read is moved aside, never written over by the next save (Remove all data deletes
     /// it); a multiplexer preference this build does not know reads as Automatic instead of making the file unreadable.
     func testAnUnreadableFileIsKeptAsideAndAnUnknownPreferenceIsAutomatic() throws {

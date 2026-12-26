@@ -53,11 +53,11 @@ struct PaneView: View {
         guard let window else { return !showTabs }
         return !inTitlebar && window.arrangement.panes.count == 1 && !WindowTabBar.showsTabs(space: space, verticalTabs: false)
     }
-    /// Vertical tabs with the sidebar hidden (its bar holds the picker otherwise): the top-right pane's floating switch
+    /// Vertical tabs with the sidebar hidden (its tabs' tray holds the picker otherwise): the top-right pane's floating switch
     /// has the layout picker beside it, as its strip would. In a server window, the window's top-right pane, in the
     /// top-right window group when the windows are split.
     private var floatingLayout: Space? {
-        guard workspace.verticalTabs, !controller.sidebarExpanded, space.layoutTabCount > 1 else { return nil }
+        guard workspace.verticalTabs, !controller.sidebarVisible, space.layoutTabCount > 1 else { return nil }
         guard let window else { return pane.id == space.layout.topRightPaneID ? space : nil }
         guard window.arrangement.layout.topRightPaneID == pane.id else { return nil }
         if let presentation = space.windowPresentation, presentation.groups.count > 1,

@@ -320,7 +320,7 @@ extension ChatThreadUpdatesTests {
         let asked: Int64 = 1_796_347_000_000
         func state(busy: Bool, shell: Bool) -> HelperChat.State {
             HelperChat.State(busy: busy, activity: busy ? "working" : "idle", compacting: false,
-                             shells: shell ? [HelperChat.Shell(id: "b1", command: "make test", started_ms: asked + 60_000)] : nil)
+                             shells: shell ? [HelperChat.Shell(id: "b1", command: "make test", started_ms: UInt64(asked) + 60_000)] : nil)
         }
         func receive(_ id: String, _ kind: String, turn: String, text: String = "", after: Int64) throws {
             let record = ChatFixture.record(id, kind, turn: turn, text: text, time: asked + after)

@@ -229,14 +229,25 @@ struct SpaceSidebar: View {
                         ForEach(workspace.presentationSpaces) { space in
                             let selected = workspace.selectedSpace == space.id
                             let tray = selected && workspace.verticalTabs
-                            SpaceRailRow(sidebar: self, space: space, selected: selected, tray: tray,
-                                         shortcut: shortcuts[space.id] ?? "", disc: disc, pitch: pitch).equatable()
-                            if tray {
-                                RailTabsTray(space: space, workspace: workspace, settings: settings, controller: controller,
-                                             fontSize: metrics.nameSize)
-                                    .padding(.bottom, typography.expanded(6).rounded())
-                                    .transition(.opacity)
+                            VStack(spacing: 0) {
+                                SpaceRailRow(sidebar: self, space: space, selected: selected, tray: tray,
+                                             shortcut: shortcuts[space.id] ?? "", disc: disc, pitch: pitch).equatable()
+                                if tray {
+                                    RailTabsTray(space: space, workspace: workspace, settings: settings, controller: controller,
+                                                 fontSize: metrics.nameSize)
+                                        .transition(.opacity)
+                                }
                             }
+                            // The shown space and its tabs stand on one ground, in the host's colour.
+                            .background {
+                                if tray {
+                                    RoundedRectangle(cornerRadius: typography.expanded(16).rounded(), style: .continuous)
+                                        .fill(RailTabsTray.ground(workspace.hosts.record(space.hostID)))
+                                        .padding(.horizontal, typography.expanded(3).rounded())
+                                        .transition(.opacity)
+                                }
+                            }
+                            .padding(.bottom, tray ? typography.expanded(6).rounded() : 0)
                         }
                         railNewSpace(disc: disc).frame(height: pitch)
                     }
@@ -295,7 +306,7 @@ struct SpaceSidebar: View {
             // With its tray showing, the tabs' chips carry the activity: the disc shows no badge of its own.
             SpaceRailDisc(host: host, surfaceIDs: tray ? [] : surfaces, muted: space.muted,
                           connecting: !tray && surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
-                          selected: selected, hovered: hovered, size: disc, iconSize: typography.hostIconSize)
+                          selected: selected, open: tray, hovered: hovered, size: disc, iconSize: typography.hostIconSize)
                 .frame(maxWidth: .infinity).frame(height: pitch)
                 .contentShape(Rectangle())
         }
@@ -869,6 +880,8 @@ struct SpaceSidebar: View {
                 SpaceTabsList(space: space, workspace: workspace, settings: settings, controller: controller,
                               metrics: metrics.nested(cornerRadius: max(4, metrics.cornerRadius - SpaceTabsList.margin)),
                               indent: max(0, SidebarSpaceTile.nameInset(metrics) - SpaceTabsList.margin - (SpaceTabRow.titleInset - 18 - 7)))
+                    // Its own height: a flat list's stack would share out the viewport's, squeezing two-line rows.
+                    .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
         }
@@ -1181,7 +1194,8 @@ private struct SpaceRailRow: View, Equatable {
 }
 
 /// A space on the rail: its host's icon on a disc (glass on Liquid Glass), the selected one 4 points larger on a
-/// lighter circle (in the host's wash), the hovered one on the hover tone; its activity, when it has any, a badge on
+/// lighter circle (in the host's wash), plain while its tabs are open under it (`RailTabsTray`, whose ground it stands
+/// on), the hovered one on the hover tone; its activity, when it has any, a badge on
 /// the lower trailing corner, cut out of the sidebar's colour.
 struct SpaceRailDisc: View {
     let host: HostRecord
@@ -1189,6 +1203,7 @@ struct SpaceRailDisc: View {
     var muted = false
     let connecting: Bool
     let selected: Bool
+    var open = false
     let hovered: Bool
     let size: CGFloat
     let iconSize: CGFloat
@@ -1201,7 +1216,9 @@ struct SpaceRailDisc: View {
             .foregroundStyle(host.tint?.foreground ?? (selected ? Chrome.ink : Chrome.palette.secondary))
             .frame(width: side, height: side)
             .background {
-                if selected {
+                if open {
+                    EmptyView()
+                } else if selected {
                     Circle().fill(host.tint?.glassWash ?? .clear).background(Circle().fill(Chrome.ink.opacity(0.16)))
                 } else if hovered {
                     Circle().fill(Chrome.palette.hover)
@@ -1217,14 +1234,14 @@ struct SpaceRailDisc: View {
     }
 }
 
-/// A rail disc's or chip's activity, when it has any to show: its glyph on a circle of what it stands on (`well`: a
-/// tray's tone over the rail), so it reads cut out of the disc or chip. A muted space's is its struck bell while nothing
+/// A rail disc's or chip's activity, when it has any to show: its glyph on a circle of what it stands on (`over`: a
+/// tray's tones over the rail), so it reads cut out of the disc or chip. A muted space's is its struck bell while nothing
 /// waits for the user.
 struct RailActivityBadge: View {
     let surfaceIDs: [UUID]
     let connecting: Bool
     let size: CGFloat
-    var well = false
+    var over: [Color] = []
     var muted = false
 
     /// The rail's own colour, which a badge's circle repeats.
@@ -1245,21 +1262,21 @@ struct RailActivityBadge: View {
                 .frame(width: size + 4, height: size + 4)
                 .background {
                     Circle().fill(Self.railColor)
-                        .overlay { if well { Circle().fill(RailTabsTray.wellTone) } }
+                    ForEach(Array(over.enumerated()), id: \.offset) { Circle().fill($0.element) }
                 }
                 .accessibilityHidden(true)
         }
     }
 }
 
-/// Vertical tabs on the rail (mockups/Mac R2): the selected space's tabs as chips in a tray under its disc, in the
-/// column's order (a split's under a heading per pane: the layout with that pane filled, in the accent while focused;
-/// a click focuses it), then "+" (New Tab). A chip is the tab's kind (the chat bubble for an agent, the terminal for a
-/// shell) on a rounded square, where spaces are circles: focused, the selection's fill; shown in another pane, the
-/// hover tone; its activity a badge cut out of the tray. It has no ⌘ digit: its card says it, with the title, place
-/// and program (`SpaceHoverDetails.Rail`), and closes the tab by its ✕. A chip does what a column row does: click to
-/// show, drag among the tabs or onto a space's disc, the tab's menu on a right-click (Close among it). A space with one
-/// tab still has its tray.
+/// Vertical tabs on the rail (mockups/Mac R5, 3A): the selected space's tabs as chips under its disc, in the column's
+/// order, on the ground the two share, then the layout picker and "+" (New Tab). A split's panes are a card each: the focused one lifted, the
+/// others flat; a click beside a card's chips focuses its pane. A chip is the tab's kind (the chat bubble for an agent,
+/// the terminal for a shell) on a rounded square, where spaces are circles: the focused tab's alone is filled, in the
+/// accent; the one another pane shows is outlined; its activity a badge cut out of the card. It has no ⌘ digit: its
+/// hover card says it, with the title, place and program (`SpaceHoverDetails.Rail`), and closes the tab by its ✕. A chip
+/// does what a column row does: click to show, drag among the tabs or onto a space's disc, the tab's menu on a
+/// right-click (Close among it). A space with one tab still has its tray.
 struct RailTabsTray: View {
     let space: Space
     let workspace: Workspace
@@ -1269,58 +1286,80 @@ struct RailTabsTray: View {
     let fontSize: CGFloat
     @Environment(\.appTypography) private var typography
 
-    /// The tray's well over the rail.
+    /// The column's tray over the sidebar.
     static var wellTone: Color { Chrome.ink.opacity(0.06) }
+    /// What the shown space's disc and tabs stand on.
+    static func ground(_ host: HostRecord) -> Color {
+        host.tint?.foreground.opacity(0.2) ?? Chrome.ink.opacity(Chrome.palette.isDark ? 0.13 : 0.1)
+    }
+    /// A pane's card: the focused one's reads as lifted, by its brightness where a shadow would not show.
+    static func card(lifted: Bool) -> Color {
+        guard Chrome.palette.isDark else { return lifted ? .white : .black.opacity(0.04) }
+        return .white.opacity(lifted ? 0.12 : 0.03)
+    }
     static func chip(_ typography: AppTypography) -> CGFloat { typography.expanded(24).rounded() }
 
     var body: some View {
         let space = workspace.liveSpace(space)
         let tabs = workspace.sidebarTabs(in: space)
         let chip = Self.chip(typography), pitch = chip + typography.expanded(6).rounded()
-        VStack(spacing: 0) {
+        let ground = Self.ground(workspace.hosts.record(space.hostID))
+        VStack(spacing: typography.expanded(4).rounded()) {
             if space.usesPaneShortcuts {
                 let panes = SpaceTabsList.panes(of: space, tabs: tabs)
                 ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
-                    if index > 0 {
-                        Rectangle().fill(Chrome.ink.opacity(0.12)).frame(width: chip - 4, height: 1).padding(.vertical, 3)
-                    }
-                    paneHeading(pane, cells: panes.map(\.cell), index: index)
-                    ForEach(pane.tabs) { chipRow($0, in: space, size: chip, pitch: pitch) }
+                    card(pane.tabs, in: space, lifted: pane.focused, ground: ground, size: chip, pitch: pitch)
+                        .background { paneButton(pane, cells: panes.map(\.cell), index: index) }
                 }
             } else {
-                ForEach(tabs) { chipRow($0, in: space, size: chip, pitch: pitch) }
+                card(tabs, in: space, lifted: true, ground: ground, size: chip, pitch: pitch)
             }
-            RailNewTabButton(workspace: workspace, size: chip).frame(height: pitch)
+            // With two tabs or more, as a strip shows it.
+            if space.layoutTabCount > 1 {
+                // Sets the tabs apart from what acts on them.
+                Rectangle().fill(Chrome.ink.opacity(0.18)).frame(width: chip - 4, height: 1)
+                    .padding(.top, typography.expanded(3).rounded())
+                    .accessibilityHidden(true)
+                LayoutPicker(space: space, workspace: workspace, railSide: chip)
+            }
+            RailNewTabButton(workspace: workspace, size: chip).frame(height: chip)
         }
-        .padding(.top, typography.expanded(4).rounded())
-        .frame(width: chip + typography.expanded(12).rounded())
-        .background(RoundedRectangle(cornerRadius: typography.expanded(12).rounded(), style: .continuous).fill(Self.wellTone))
+        .padding(.bottom, typography.expanded(4).rounded())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-rail-tabs")
     }
 
-    private func chipRow(_ tab: SidebarTab, in space: Space, size: CGFloat, pitch: CGFloat) -> some View {
-        SpaceRailTab(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
-                     selection: SpaceTabsList.selection(tab, in: space),
-                     shortcut: SpaceTabsList.shortcut(tab, in: space, keys: settings.values.keyGroups),
-                     size: size, fontSize: fontSize)
-            .frame(height: pitch)
-            .id(tab.id)
+    private func card(_ tabs: [SidebarTab], in space: Space, lifted: Bool, ground: Color, size: CGFloat, pitch: CGFloat) -> some View {
+        let tone = Self.card(lifted: lifted), dark = Chrome.palette.isDark
+        let shape = RoundedRectangle(cornerRadius: typography.expanded(10).rounded(), style: .continuous)
+        return VStack(spacing: 0) {
+            ForEach(tabs) { tab in
+                SpaceRailTab(tab: tab, space: space, workspace: workspace, settings: settings, controller: controller,
+                             selection: SpaceTabsList.selection(tab, in: space),
+                             shortcut: SpaceTabsList.shortcut(tab, in: space, keys: settings.values.keyGroups),
+                             size: size, fontSize: fontSize, over: [ground, tone])
+                    .frame(height: pitch)
+                    .id(tab.id)
+            }
+        }
+        .padding(.vertical, 2)
+        .frame(width: size + typography.expanded(9).rounded())
+        .background {
+            shape.fill(tone).shadow(color: .black.opacity(lifted && !dark ? 0.28 : 0), radius: 3, y: 1.5)
+                .overlay { if lifted, dark { shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75) } }
+                .allowsHitTesting(false)
+        }
     }
 
-    /// A pane's heading: the layout with it filled, a click focusing it, its place and ⌘ digit in its help.
-    private func paneHeading(_ pane: SpaceTabsList.SplitPane, cells: [CGRect], index: Int) -> some View {
+    /// Behind a pane's card: a click beside its chips focuses the pane, its place and ⌘ digit in the help.
+    private func paneButton(_ pane: SpaceTabsList.SplitPane, cells: [CGRect], index: Int) -> some View {
         let key = settings.values.keyGroups.shortcut(\.tabs, String(index + 1)) ?? ""
         let place = SpaceTabsList.place(cells[index], among: cells, index: index)
-        return Button { workspace.selectPane(at: index) } label: {
-            SidebarPaneGlyph(cells: cells, cell: index, lit: pane.focused, size: typography.size(.label))
-                .frame(maxWidth: .infinity).frame(height: typography.expanded(18).rounded())
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Focus the \(place.lowercased()) pane" + (key.isEmpty ? "" : " · \(key)"))
-        .accessibilityLabel("Focus \(place) pane")
-        .accessibilityIdentifier("sidebar-rail-pane-\(index + 1)")
+        return Button { workspace.selectPane(at: index) } label: { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .help("Focus the \(place.lowercased()) pane" + (key.isEmpty ? "" : " · \(key)"))
+            .accessibilityLabel("Focus \(place) pane")
+            .accessibilityIdentifier("sidebar-rail-pane-\(index + 1)")
     }
 }
 
@@ -1335,6 +1374,8 @@ private struct SpaceRailTab: View {
     let shortcut: String
     let size: CGFloat
     let fontSize: CGFloat
+    /// The tones under the chip, which its badge is cut out of.
+    let over: [Color]
     @Environment(\.appTypography) private var typography
     @State private var hovered = false
 
@@ -1345,14 +1386,16 @@ private struct SpaceRailTab: View {
         let shape = RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous)
         let connecting = tab.surfaceIDs.contains { workspace.hostMoveMotion.connecting.contains($0) }
         SpaceTabLabel.kind(tab, in: workspace)
+            .symbolVariant(focused ? .fill : .none)
             .font(.system(size: typography.size(.label), weight: focused ? .semibold : .regular))
-            .foregroundStyle(focused ? Chrome.ink : Chrome.palette.secondary)
+            .foregroundStyle(focused ? (Chrome.palette.isDark ? Color.black : .white) : selection == .shown ? Chrome.ink : Chrome.palette.secondary)
             .frame(width: size, height: size)
             .background {
-                shape.fill(focused ? Chrome.palette.selection : selection == .shown || hovered ? Chrome.palette.hover : .clear)
+                shape.fill(focused ? Chrome.accent : hovered ? Chrome.palette.selection : .clear)
             }
+            .overlay { if selection == .shown { shape.strokeBorder(Chrome.ink.opacity(0.4), lineWidth: 1.25) } }
             .overlay {
-                RailActivityBadge(surfaceIDs: tab.surfaceIDs, connecting: connecting, size: typography.size(.label) - 2, well: true)
+                RailActivityBadge(surfaceIDs: tab.surfaceIDs, connecting: connecting, size: typography.size(.label) - 2, over: over)
                     .offset(x: 3, y: 2).frame(width: size, height: size, alignment: .bottomTrailing)
             }
             .modifier(AttentionMotion(pending: SpaceSidebar.needsAttention(tab.surfaceIDs), cornerRadius: (size * 0.3).rounded()))

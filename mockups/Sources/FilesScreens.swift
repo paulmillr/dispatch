@@ -66,6 +66,8 @@ struct FileRow: View {
 
 /// F2: a file, pushed from the listing.
 struct FilePreviewScreen: View {
+    /// Proposal: Edit beside Find (FileEditor.swift).
+    var edit = false
     var body: some View {
         PushedShell(back: "Files", title: "theme.ts") {
             Text("src · 1.8 KB · 25m ago · TypeScript")
@@ -90,6 +92,7 @@ struct FilePreviewScreen: View {
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 10) {
                     Spacer()
+                    if edit { EditorDisc(symbol: "pencil") }
                     Image(systemName: "magnifyingglass").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                         .glassEffect(.regular.interactive(), in: Circle())
                 }

@@ -1,4 +1,5 @@
 import AppKit
+import DispatchCore
 import SwiftUI
 import XCTest
 @testable import DispatchApp
@@ -104,6 +105,16 @@ final class VerticalTabsTests: RecordedCase {
         }
         try await TestSupport.eventually(diagnostic: "\(rows())") { rows() == [spaces[0]] + tabs(spaces[0]) + spaces[1...] }
         try await capture("column-tray")
+        /// The heights of the first space's tab rows; one says its folder on a second line.
+        func heights() -> [CGFloat] {
+            root.layoutSubtreeIfNeeded()
+            return tabs(spaces[0]).compactMap { id in
+                PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).first { $0.configuration.item == .tab(id) }?.bounds.height
+            }
+        }
+        // The folder's line comes with the shell's first report.
+        try await TestSupport.eventually(diagnostic: "no two-line row: \(heights())") { heights().max() ?? 0 > heights().min() ?? 0 }
+        let grouped = heights()
 
         // A click on another space's row opens its tabs there; the first keeps its row.
         let docs = try XCTUnwrap(PresentationTestSupport.views(of: ReorderTrackingView.self, in: root).first {
@@ -133,6 +144,7 @@ final class VerticalTabsTests: RecordedCase {
         try await TestSupport.eventually { workspace.spaceOrder == .flat && rows() == spaces + tabs(spaces[2]) }
         try await capture("column-tray-flat")
         workspace.selectSpace(spaces[0])
+        try await TestSupport.eventually(diagnostic: "rows \(heights()), grouped \(grouped)") { heights() == grouped }
         let themes = SidebarThemeStore.shared, theme = themes.current
         defer { themes.current = theme }
         themes.current = .light
@@ -457,5 +469,72 @@ final class VerticalTabsTests: RecordedCase {
                 && chipIDs().count == 2
         }
         _ = try await PresentationTestSupport.capture(window, named: "rail-tabs-split", in: "sidebar-validation")
+    }
+
+    /// The rail tells its tabs apart: the focused one is filled in the accent, well clear of its card, and a split's
+    /// focused pane's card is lifted off the other's, in light and dark, on a host's colour and on none.
+    func testTheRailsFocusedTabAndPaneStandOut() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let restore = TestSupport.preserveRuntime()
+        defer { restore() }
+        let controller = AppDelegate(), workspace = controller.workspace
+        controller.settings.values = Preferences()
+        controller.settings.values.verticalTabs = true
+        controller.settings.values.spaceOrder = .flat
+        workspace.verticalTabs = true
+        let host = HostID.authenticated("rail-fixture", uid: 501)
+        workspace.hosts.restore([HostRecord(id: host, name: "build", system: HostSystem(os: "Linux", distribution: "debian"),
+                                            destinations: ["build"], order: 1, colorName: HostColor.green.rawValue)])
+        for _ in 0..<2 {
+            workspace.newLocalSpace()
+            for _ in 0..<3 { workspace.newTab() }
+            workspace.split(.columns)
+        }
+        workspace.newLocalSpace(); workspace.newTab()
+        workspace.spaces[0].hostID = host
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 56, height: 460),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil); window.contentView = nil }
+        for theme in [SidebarTheme.light, .dark] {
+            SidebarThemeStore.shared.current = theme
+            window.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
+            for (space, name) in zip(workspace.spaces, ["host-split", "local-split", "local"]) {
+                workspace.selectSpace(space.id)
+                window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings,
+                                                                          controller: controller, rail: true))
+                window.orderFront(nil)
+                let live = workspace.liveSpace(space)
+                let focused = try XCTUnwrap(workspace.selectedSidebarTab)
+                var chip = NSRect.zero
+                try await TestSupport.eventually(diagnostic: "no chip for \(name)") {
+                    chip = PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(focused)", in: window).first ?? .zero
+                    return !chip.isEmpty
+                }
+                try await Task.sleep(for: .milliseconds(250))
+                let snapshot = try await PresentationTestSupport.capture(window, named: "rail-cards-\(name)-\(theme.rawValue)", in: "sidebar-validation")
+                let bitmap = snapshot.bitmap, scale = CGFloat(bitmap.pixelsWide) / window.contentView!.bounds.width
+                func color(_ x: CGFloat, _ y: CGFloat) throws -> ThemeColor {
+                    let c = try XCTUnwrap(bitmap.colorAt(x: Int(x * scale), y: Int((window.contentView!.bounds.height - y) * scale))?.usingColorSpace(.sRGB))
+                    return ThemeColor(red: c.redComponent, green: c.greenComponent, blue: c.blueComponent)
+                }
+                // Inside the chip's corner, clear of its glyph; and in the card's margin beside it.
+                let middle = window.contentView!.bounds.midX, side = SpaceSidebar.railDisc(AppTypography(contentSize: 14))
+                let fill = try color(middle - side * 0.36, chip.midY), card = try color(middle - side * 0.36 - 5, chip.midY)
+                // The layout picker under the tabs, over New Tab, inside the rail.
+                let picker = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("layout-picker", in: window).first)
+                let plus = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-rail-new-tab", in: window).first)
+                XCTAssertLessThan(picker.maxY, chip.minY, name)
+                XCTAssertGreaterThanOrEqual(picker.minY, plus.maxY, name)
+                XCTAssertTrue(picker.minX >= 0 && picker.maxX <= window.contentView!.bounds.maxX, name)
+                XCTAssertGreaterThan(fill.contrast(with: card), 3, "\(name) \(theme): the focused tab on its card")
+                if name != "local" {
+                    let other = try XCTUnwrap(workspace.sidebarTabs(in: live).first { SpaceTabsList.selection($0, in: live) == .shown })
+                    let frame = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("sidebar-rail-tab-\(other.id)", in: window).first)
+                    let flat = try color(middle - side * 0.36 - 5, frame.midY)
+                    XCTAssertGreaterThan(card.contrast(with: flat), 1.2, "\(name) \(theme): the lifted card and the flat one")
+                }
+            }
+        }
     }
 }

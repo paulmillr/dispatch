@@ -69,8 +69,10 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   meanwhile (`WindowState.sidebarRail`). ⌘\ hides and shows either.
   - A disc keeps a column row's ways: click, drag, drop, the space menu. Its activity is a badge, at the same place
     whether the space is selected or not (`SpaceRailDisc`).
-  - With Vertical tabs the selected space's tabs are chips in a tray under its disc (`RailTabsTray`), which then carry
-    the badges.
+  - With Vertical tabs the selected space's tabs are chips under its disc (`RailTabsTray`), which then carry the badges.
+    Disc and chips stand on one ground in the host's colour, a card per pane, the focused pane's lifted. The accent
+    fills the focused tab alone; a tab another pane shows is outlined. Under a hairline the layout picker (two tabs or
+    more), then New Tab, end them; with the sidebar hidden the picker floats beside the top-right pane's mode switch.
   - Under the pointer a card names the space or tab (`SpaceHoverDetails.rail`), with a ✕ that closes it or detaches a
     server's session. A card's panel never becomes key, and stays while the pointer crosses the gap to it.
   - At the foot one disc stands for the hosts (`RailHostsButton`), with a dot while one is disconnected. Hovering or a
