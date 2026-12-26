@@ -2,7 +2,7 @@
 
 extension Api {
     /// The answer to one question.
-    public struct ChatAnswer: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatAnswer: Hashable, Sendable, WireNested, WireWritable {
         public var question: Swift.String
         public var reply: Api.ChatReply
 
@@ -17,26 +17,16 @@ extension Api {
             self.reply.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatAnswer? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatAnswer? {
             var v = ChatAnswer()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.question = x
-            }
-            if c.more {
-                guard let x = (Api.ChatReply.element(&c)) else { return nil }
-                v.reply = x
-            }
+            guard c.field(&v.question, { c in c.text() }) else { return nil }
+            guard c.field(&v.reply) else { return nil }
             return v
         }
     }
 
     /// chat.answer's params.
-    public struct ChatAnswerParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatAnswerParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var interaction: Swift.String
@@ -55,30 +45,17 @@ extension Api {
             w.list(self.answers) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatAnswerParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatAnswerParams? {
             var v = ChatAnswerParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.interaction = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatAnswer.element(&c) }) else { return nil }
-                v.answers = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.interaction, { c in c.text() }) else { return nil }
+            guard c.field(&v.answers, { c in c.list { c in Api.ChatAnswer.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A stored attachment: its host copy.
-    public struct ChatAttachment: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatAttachment: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         /// The name shown for it.
         public var name: Swift.String
@@ -100,34 +77,18 @@ extension Api {
             w.varint(Swift.UInt64(self.size))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatAttachment? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatAttachment? {
             var v = ChatAttachment()
-            if c.more {
-                guard let x = (c.data(4096)) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.image = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.size = x
-            }
+            guard c.field(&v.path, { c in c.data(4096) }) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.image) else { return nil }
+            guard c.field(&v.size) else { return nil }
             return v
         }
     }
 
     /// chat.attachment.put's params.
-    public struct ChatAttachmentPutParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatAttachmentPutParams: Hashable, Sendable, WireNested, WireWritable {
         /// The file's name, as the user had it (the helper cleans it).
         public var name: Swift.String
         public var bytes: [Swift.UInt8]
@@ -143,26 +104,16 @@ extension Api {
             w.bytes(self.bytes)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatAttachmentPutParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatAttachmentPutParams? {
             var v = ChatAttachmentPutParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.bytes = x
-            }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.bytes, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// chat.background's params.
-    public struct ChatBackgroundParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatBackgroundParams: Hashable, Sendable, WireNested, WireWritable {
         /// A chat object open on this connection.
         public var object: Swift.UInt32
         /// No view shows it: while pacing is on its listing and records are lazy.
@@ -179,26 +130,16 @@ extension Api {
             w.boolean(self.background)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatBackgroundParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatBackgroundParams? {
             var v = ChatBackgroundParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.background = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.background) else { return nil }
             return v
         }
     }
 
     /// A running background shell, oldest first, until the harness reports its task ended.
-    public struct ChatBackgroundShell: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatBackgroundShell: Hashable, Sendable, WireNested, WireWritable {
         /// The harness task id (Claude backgroundTaskId).
         public var id: Swift.String
         /// The Bash call's description, when known.
@@ -223,34 +164,18 @@ extension Api {
             w.optional(self.startedMs) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatBackgroundShell? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatBackgroundShell? {
             var v = ChatBackgroundShell()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.startedMs = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.name, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.command, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.startedMs, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A sealed block as the helper keeps it: its chat_records (16 KiB at most, or one longer record alone) compressed with zstd. The app gets its records (chat.records).
-    public struct ChatBlock: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatBlock: Hashable, Sendable, WireNested, WireWritable {
         /// Their length before compression.
         public var length: Swift.UInt64
         public var data: [Swift.UInt8]
@@ -266,26 +191,16 @@ extension Api {
             w.bytes(self.data)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatBlock? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatBlock? {
             var v = ChatBlock()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.length = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
+            guard c.field(&v.length) else { return nil }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// One requested native menu. The catalog key determines whether models or efforts are populated; reading a menu never applies a choice.
-    public struct ChatCatalog: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatCatalog: Hashable, Sendable, WireNested, WireWritable {
         public var models: [Api.ChatModel]
         /// The requested menu's default choice, distinct from its current choice.
         public var `default`: Swift.String?
@@ -313,38 +228,19 @@ extension Api {
             w.optional(self.error) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatCatalog? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatCatalog? {
             var v = ChatCatalog()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatModel.element(&c) }) else { return nil }
-                v.models = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.`default` = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.current = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatChoice.element(&c) }) else { return nil }
-                v.efforts = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.error = x
-            }
+            guard c.field(&v.models, { c in c.list { c in Api.ChatModel.element(&c) } }) else { return nil }
+            guard c.field(&v.`default`, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.current, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.efforts, { c in c.list { c in Api.ChatChoice.element(&c) } }) else { return nil }
+            guard c.field(&v.error, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// chat.catalog's value: what is open under an object id, as it is now.
-    public struct ChatCatalogState: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatCatalogState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id chat.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -365,31 +261,18 @@ extension Api {
             w.optional(self.catalog) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatCatalogState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatCatalogState? {
             var v = ChatCatalogState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatCatalog.element(&c) }) else { return nil }
-                v.catalog = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.catalog, { c in c.option { c in Api.ChatCatalog.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// What a patch does to a file.
     /// Open: a number this version does not name is kept.
-    public struct ChatChange: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatChange: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -408,14 +291,6 @@ extension Api {
             case 2: "update"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatChange? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 
@@ -454,10 +329,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatChild? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatChild? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatChild? in
                 switch tag {
@@ -472,7 +343,7 @@ extension Api {
         }
     }
 
-    public struct ChatChildBlock: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatChildBlock: Hashable, Sendable, WireNested, WireWritable {
         /// Counted from the oldest block in this page's listing.
         public var index: Swift.UInt32
 
@@ -485,21 +356,14 @@ extension Api {
             w.varint(Swift.UInt64(self.index))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatChildBlock? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatChildBlock? {
             var v = ChatChildBlock()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.index = x
-            }
+            guard c.field(&v.index) else { return nil }
             return v
         }
     }
 
-    public struct ChatChildOutput: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatChildOutput: Hashable, Sendable, WireNested, WireWritable {
         public var record: Swift.String
 
         public init(record: Swift.String = "") {
@@ -511,21 +375,14 @@ extension Api {
             w.text(self.record)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatChildOutput? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatChildOutput? {
             var v = ChatChildOutput()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.record = x
-            }
+            guard c.field(&v.record, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatChildDiff: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatChildDiff: Hashable, Sendable, WireNested, WireWritable {
         public var record: Swift.String
         public var document: Swift.UInt32
 
@@ -540,26 +397,16 @@ extension Api {
             w.varint(Swift.UInt64(self.document))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatChildDiff? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatChildDiff? {
             var v = ChatChildDiff()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.record = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.document = x
-            }
+            guard c.field(&v.record, { c in c.text() }) else { return nil }
+            guard c.field(&v.document) else { return nil }
             return v
         }
     }
 
     /// A choice: a question's option, a model, an effort.
-    public struct ChatChoice: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatChoice: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.String
         public var label: Swift.String
         public var detail: Swift.String?
@@ -577,30 +424,17 @@ extension Api {
             w.optional(self.detail) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatChoice? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatChoice? {
             var v = ChatChoice()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.label = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.detail = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.label, { c in c.text() }) else { return nil }
+            guard c.field(&v.detail, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// chat.close's params.
-    public struct ChatCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatCloseParams: Hashable, Sendable, WireNested, WireWritable {
         /// The object id on this connection, the app's pick: its notifications name it by it.
         public var object: Swift.UInt32
 
@@ -613,22 +447,15 @@ extension Api {
             w.varint(Swift.UInt64(self.object))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatCloseParams? {
             var v = ChatCloseParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
+            guard c.field(&v.object) else { return nil }
             return v
         }
     }
 
     /// chat.command's params.
-    public struct ChatCommandParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatCommandParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var text: Swift.String
@@ -644,20 +471,10 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatCommandParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatCommandParams? {
             var v = ChatCommandParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
@@ -697,10 +514,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatContent? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatContent? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatContent? in
                 switch tag {
@@ -715,7 +528,7 @@ extension Api {
         }
     }
 
-    public struct ChatContentCode: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatContentCode: Hashable, Sendable, WireNested, WireWritable {
         public var language: Swift.String
         public var text: Swift.String
 
@@ -730,25 +543,15 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatContentCode? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatContentCode? {
             var v = ChatContentCode()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.language = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.language, { c in c.text() }) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatContentMarkdown: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatContentMarkdown: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
 
         public init(text: Swift.String = "") {
@@ -760,21 +563,14 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatContentMarkdown? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatContentMarkdown? {
             var v = ChatContentMarkdown()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatContentAttachment: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatContentAttachment: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
 
         public init(path: [Swift.UInt8] = []) {
@@ -786,21 +582,14 @@ extension Api {
             w.bytes(self.path)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatContentAttachment? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatContentAttachment? {
             var v = ChatContentAttachment()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatContentOutput: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatContentOutput: Hashable, Sendable, WireNested, WireWritable {
         public var language: Swift.String
 
         public init(language: Swift.String = "") {
@@ -812,21 +601,14 @@ extension Api {
             w.text(self.language)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatContentOutput? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatContentOutput? {
             var v = ChatContentOutput()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.language = x
-            }
+            guard c.field(&v.language, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatContentFile: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatContentFile: Hashable, Sendable, WireNested, WireWritable {
         public var image: Swift.Bool
         public var path: [Swift.UInt8]?
         public var name: Swift.String?
@@ -844,30 +626,17 @@ extension Api {
             w.optional(self.name) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatContentFile? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatContentFile? {
             var v = ChatContentFile()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.image = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data(4096) }) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.name = x
-            }
+            guard c.field(&v.image) else { return nil }
+            guard c.field(&v.path, { c in c.option { c in c.data(4096) } }) else { return nil }
+            guard c.field(&v.name, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A file a patch changes.
-    public struct ChatDocument: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatDocument: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var change: Api.ChatChange?
         /// Its diff (the diff key opens it).
@@ -889,34 +658,18 @@ extension Api {
             w.optional(self.workdir) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatDocument? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatDocument? {
             var v = ChatDocument()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatChange.element(&c) }) else { return nil }
-                v.change = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatFile.element(&c) }) else { return nil }
-                v.diff = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.workdir = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.change, { c in c.option { c in Api.ChatChange.element(&c) } }) else { return nil }
+            guard c.field(&v.diff, { c in c.option { c in Api.ChatFile.element(&c) } }) else { return nil }
+            guard c.field(&v.workdir, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
 
     /// A change the hooks' installation makes to one file of the harness's settings.
-    public struct ChatEdit: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatEdit: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         /// Its content before; none: it did not exist.
         public var before: [Swift.UInt8]?
@@ -940,34 +693,18 @@ extension Api {
             w.optional(self.backup) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatEdit? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatEdit? {
             var v = ChatEdit()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.before = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.after = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.backup = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.before, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.after, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.backup, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
 
     /// chat.fast's params.
-    public struct ChatFastParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatFastParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var on: Swift.Bool
@@ -983,26 +720,16 @@ extension Api {
             w.boolean(self.on)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatFastParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatFastParams? {
             var v = ChatFastParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.on = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.on) else { return nil }
             return v
         }
     }
 
     /// A record's text carried as a state of its own (keys output and diff): its length and that state's root.
-    public struct ChatFile: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatFile: Hashable, Sendable, WireNested, WireWritable {
         public var length: Swift.UInt64
         public var root: [Swift.UInt8]
 
@@ -1017,26 +744,16 @@ extension Api {
             w.bytes(self.root)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatFile? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatFile? {
             var v = ChatFile()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.length = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.root = x
-            }
+            guard c.field(&v.length) else { return nil }
+            guard c.field(&v.root, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// The harness's goal.
-    public struct ChatGoal: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatGoal: Hashable, Sendable, WireNested, WireWritable {
         public var objective: Swift.String
         public var status: Swift.String
         public var tokens: Swift.UInt64?
@@ -1060,32 +777,13 @@ extension Api {
             w.optional(self.budget) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatGoal? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatGoal? {
             var v = ChatGoal()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.objective = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.status = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.tokens = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.seconds = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.budget = x
-            }
+            guard c.field(&v.objective, { c in c.text() }) else { return nil }
+            guard c.field(&v.status, { c in c.text() }) else { return nil }
+            guard c.field(&v.tokens, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.seconds, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.budget, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
@@ -1117,10 +815,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatHook? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatHook? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatHook? in
                 switch tag {
@@ -1133,7 +827,7 @@ extension Api {
         }
     }
 
-    public struct ChatHookObserved: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatHookObserved: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.ChatHookKind
         public var activity: Swift.String?
         public var agentId: Swift.String?
@@ -1154,33 +848,17 @@ extension Api {
             w.optional(self.agentType) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatHookObserved? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatHookObserved? {
             var v = ChatHookObserved()
-            if c.more {
-                guard let x = (Api.ChatHookKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.activity = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.agentId = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.agentType = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.activity, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.agentId, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.agentType, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
-    public struct ChatHookQuestion: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatHookQuestion: Hashable, Sendable, WireNested, WireWritable {
         public var interaction: Api.ChatInteraction
 
         public init(interaction: Api.ChatInteraction = Api.ChatInteraction()) {
@@ -1192,21 +870,14 @@ extension Api {
             w.sized { self.interaction.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatHookQuestion? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatHookQuestion? {
             var v = ChatHookQuestion()
-            if c.more {
-                guard let x = (Api.ChatInteraction.element(&c)) else { return nil }
-                v.interaction = x
-            }
+            guard c.field(&v.interaction) else { return nil }
             return v
         }
     }
 
-    public struct ChatHookLimits: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatHookLimits: Hashable, Sendable, WireNested, WireWritable {
         public var windows: [Api.ChatLimitWindow]
 
         public init(windows: [Api.ChatLimitWindow] = []) {
@@ -1218,16 +889,9 @@ extension Api {
             w.list(self.windows) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatHookLimits? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatHookLimits? {
             var v = ChatHookLimits()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatLimitWindow.element(&c) }) else { return nil }
-                v.windows = x
-            }
+            guard c.field(&v.windows, { c in c.list { c in Api.ChatLimitWindow.element(&c) } }) else { return nil }
             return v
         }
     }
@@ -1295,10 +959,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatHookKind? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatHookKind? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatHookKind? in
                 switch tag {
@@ -1321,7 +981,7 @@ extension Api {
     }
 
     /// Native hook submission over the same helper protocol. The receiving Native endpoint authenticates the kernel peer, full pane/process ancestry and pane capability before dispatch.
-    public struct ChatIngestParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatIngestParams: Hashable, Sendable, WireNested, WireWritable {
         public var capability: [Swift.UInt8]
         public var source: Api.SshProcess
         public var agent: Api.SshProcess?
@@ -1354,50 +1014,22 @@ extension Api {
             self.event.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatIngestParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatIngestParams? {
             var v = ChatIngestParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.capability = x
-            }
-            if c.more {
-                guard let x = (Api.SshProcess.element(&c)) else { return nil }
-                v.source = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshProcess.element(&c) }) else { return nil }
-                v.agent = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.harness = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.conversation = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.directory = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.transcript = x
-            }
-            if c.more {
-                guard let x = (Api.ChatHook.element(&c)) else { return nil }
-                v.event = x
-            }
+            guard c.field(&v.capability, { c in c.data() }) else { return nil }
+            guard c.field(&v.source) else { return nil }
+            guard c.field(&v.agent, { c in c.option { c in Api.SshProcess.element(&c) } }) else { return nil }
+            guard c.field(&v.harness, { c in c.text() }) else { return nil }
+            guard c.field(&v.conversation, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.directory, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.transcript, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.event) else { return nil }
             return v
         }
     }
 
     /// The native question result. Absent answers retain the harness native fallback. Observations complete without answers.
-    public struct ChatIngested: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatIngested: Hashable, Sendable, WireNested, WireWritable {
         public var answers: [Api.ChatAnswer]?
 
         public init(answers: [Api.ChatAnswer]? = nil) {
@@ -1409,22 +1041,15 @@ extension Api {
             w.optional(self.answers) { w, v in w.list(v) { w, v in w.sized { v.write(&$0) } } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatIngested? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatIngested? {
             var v = ChatIngested()
-            if c.more {
-                guard let x = (c.option { c in c.list { c in Api.ChatAnswer.element(&c) } }) else { return nil }
-                v.answers = x
-            }
+            guard c.field(&v.answers, { c in c.option { c in c.list { c in Api.ChatAnswer.element(&c) } } }) else { return nil }
             return v
         }
     }
 
     /// An approval or a group of questions the agent waits on (not blocking: an async question).
-    public struct ChatInteraction: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatInteraction: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.String
         /// The approval's identity when it differs from its id.
         public var key: Swift.String?
@@ -1457,40 +1082,15 @@ extension Api {
             w.optional(self.record) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatInteraction? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatInteraction? {
             var v = ChatInteraction()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.approval = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.blocking = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatQuestion.element(&c) }) else { return nil }
-                v.questions = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.turn = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.record = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.key, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.approval) else { return nil }
+            guard c.field(&v.blocking) else { return nil }
+            guard c.field(&v.questions, { c in c.list { c in Api.ChatQuestion.element(&c) } }) else { return nil }
+            guard c.field(&v.turn, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.record, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
@@ -1542,10 +1142,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatKey? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatKey? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatKey? in
                 switch tag {
@@ -1563,7 +1159,7 @@ extension Api {
         }
     }
 
-    public struct ChatKeyChat: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyChat: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
 
@@ -1574,23 +1170,16 @@ extension Api {
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
             w.varint(Swift.UInt64(self.chat))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatKeyChat? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> ChatKeyChat? {
             var v = ChatKeyChat()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
+            guard c.field(&v.chat) else { return nil }
             return v
         }
     }
 
-    public struct ChatKeyOpen: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyOpen: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
 
@@ -1603,21 +1192,14 @@ extension Api {
             w.varint(Swift.UInt64(self.chat))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatKeyOpen? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatKeyOpen? {
             var v = ChatKeyOpen()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
+            guard c.field(&v.chat) else { return nil }
             return v
         }
     }
 
-    public struct ChatKeyBlock: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyBlock: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         /// Counted from the oldest block.
@@ -1634,25 +1216,15 @@ extension Api {
             w.varint(Swift.UInt64(self.index))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatKeyBlock? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatKeyBlock? {
             var v = ChatKeyBlock()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.index = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.index) else { return nil }
             return v
         }
     }
 
-    public struct ChatKeyCatalog: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyCatalog: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         /// An opaque model choice whose efforts to read; absent reads only models.
@@ -1669,25 +1241,15 @@ extension Api {
             w.optional(self.model) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatKeyCatalog? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatKeyCatalog? {
             var v = ChatKeyCatalog()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.model = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.model, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
-    public struct ChatKeyOutput: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyOutput: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         /// The record's id.
@@ -1704,25 +1266,15 @@ extension Api {
             w.text(self.record)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatKeyOutput? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatKeyOutput? {
             var v = ChatKeyOutput()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.record = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.record, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatKeyDiff: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyDiff: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         /// The record's id.
@@ -1743,29 +1295,16 @@ extension Api {
             w.varint(Swift.UInt64(self.document))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatKeyDiff? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatKeyDiff? {
             var v = ChatKeyDiff()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.record = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.document = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.record, { c in c.text() }) else { return nil }
+            guard c.field(&v.document) else { return nil }
             return v
         }
     }
 
-    public struct ChatKeyTranscript: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKeyTranscript: Hashable, Sendable, WireNested, WireWritable {
         /// The archive selector's key, unchanged.
         public var key: Swift.String
         /// The archive selector's raw path, unchanged.
@@ -1793,39 +1332,20 @@ extension Api {
             self.child.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatKeyTranscript? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatKeyTranscript? {
             var v = ChatKeyTranscript()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.session = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.earlier = x
-            }
-            if c.more {
-                guard let x = (Api.ChatChild.element(&c)) else { return nil }
-                v.child = x
-            }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.session, { c in c.text() }) else { return nil }
+            guard c.field(&v.earlier, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.child) else { return nil }
             return v
         }
     }
 
     /// What a record is; turn_started and turn_ended mark a turn's edges.
     /// Open: a number this version does not name is kept.
-    public struct ChatKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1855,18 +1375,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A harness available on this host; its key names chat.setup's harness.
-    public struct ChatLaunch: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLaunch: Hashable, Sendable, WireNested, WireWritable {
         public var key: Swift.String
         public var label: Swift.String
         public var program: Swift.String?
@@ -1884,30 +1396,17 @@ extension Api {
             w.optional(self.program) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLaunch? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLaunch? {
             var v = ChatLaunch()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.label = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.program = x
-            }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
+            guard c.field(&v.label, { c in c.text() }) else { return nil }
+            guard c.field(&v.program, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// The harnesses this helper serves.
-    public struct ChatLaunches: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLaunches: Hashable, Sendable, WireNested, WireWritable {
         public var launches: [Api.ChatLaunch]
 
         public init(launches: [Api.ChatLaunch] = []) {
@@ -1919,32 +1418,21 @@ extension Api {
             w.list(self.launches) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLaunches? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLaunches? {
             var v = ChatLaunches()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatLaunch.element(&c) }) else { return nil }
-                v.launches = x
-            }
+            guard c.field(&v.launches, { c in c.list { c in Api.ChatLaunch.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// chat.launches has no arguments.
-    public struct ChatLaunchesParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLaunchesParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatLaunchesParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> ChatLaunchesParams? {
@@ -1954,7 +1442,7 @@ extension Api {
     }
 
     /// One row a limits extension reports; without used, no bar.
-    public struct ChatLimitRow: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLimitRow: Hashable, Sendable, WireNested, WireWritable {
         public var label: Swift.String
         public var detail: Swift.String
         public var value: Swift.String
@@ -1976,34 +1464,18 @@ extension Api {
             w.optional(self.used) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLimitRow? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLimitRow? {
             var v = ChatLimitRow()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.label = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.detail = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.value = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.used = x
-            }
+            guard c.field(&v.label, { c in c.text() }) else { return nil }
+            guard c.field(&v.detail, { c in c.text() }) else { return nil }
+            guard c.field(&v.value, { c in c.text() }) else { return nil }
+            guard c.field(&v.used, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The extension reporting limits for this session, if any, and its rows.
-    public struct ChatLimitRows: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLimitRows: Hashable, Sendable, WireNested, WireWritable {
         public var source: Swift.String?
         public var rows: [Api.ChatLimitRow]
 
@@ -2018,26 +1490,16 @@ extension Api {
             w.list(self.rows) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLimitRows? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLimitRows? {
             var v = ChatLimitRows()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.source = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatLimitRow.element(&c) }) else { return nil }
-                v.rows = x
-            }
+            guard c.field(&v.source, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.rows, { c in c.list { c in Api.ChatLimitRow.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A Pi chat's limits extension: which one reports its provider, and with read naming it, its rows.
-    public struct ChatLimitRowsParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLimitRowsParams: Hashable, Sendable, WireNested, WireWritable {
         public var chat: Swift.UInt32
         public var read: Swift.String?
 
@@ -2052,26 +1514,16 @@ extension Api {
             w.optional(self.read) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLimitRowsParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLimitRowsParams? {
             var v = ChatLimitRowsParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.read = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.read, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// One usage window an agent reports.
-    public struct ChatLimitWindow: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLimitWindow: Hashable, Sendable, WireNested, WireWritable {
         /// five_hour, seven_day, or window_<minutes> for another length; or the agent's own short name for a window of a length it does not state.
         public var name: Swift.String
         /// A whole percent.
@@ -2096,34 +1548,18 @@ extension Api {
             w.optional(self.group) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLimitWindow? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLimitWindow? {
             var v = ChatLimitWindow()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.used = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.resetsAt = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.group = x
-            }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.used, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.resetsAt, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
+            guard c.field(&v.group, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// The usage windows the agent reports now; empty when it reports none.
-    public struct ChatLimits: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLimits: Hashable, Sendable, WireNested, WireWritable {
         public var windows: [Api.ChatLimitWindow]
 
         public init(windows: [Api.ChatLimitWindow] = []) {
@@ -2135,22 +1571,15 @@ extension Api {
             w.list(self.windows) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLimits? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLimits? {
             var v = ChatLimits()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatLimitWindow.element(&c) }) else { return nil }
-                v.windows = x
-            }
+            guard c.field(&v.windows, { c in c.list { c in Api.ChatLimitWindow.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The chat whose agent reports its plan limits.
-    public struct ChatLimitsParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatLimitsParams: Hashable, Sendable, WireNested, WireWritable {
         public var chat: Swift.UInt32
 
         public init(chat: Swift.UInt32 = 0) {
@@ -2162,22 +1591,15 @@ extension Api {
             w.varint(Swift.UInt64(self.chat))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatLimitsParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatLimitsParams? {
             var v = ChatLimitsParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
+            guard c.field(&v.chat) else { return nil }
             return v
         }
     }
 
     /// Every chat of the host.
-    public struct ChatList: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatList: Hashable, Sendable, WireNested, WireWritable {
         public var chats: [Api.ChatRow]
 
         public init(chats: [Api.ChatRow] = []) {
@@ -2189,22 +1611,15 @@ extension Api {
             w.list(self.chats) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatList? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatList? {
             var v = ChatList()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatRow.element(&c) }) else { return nil }
-                v.chats = x
-            }
+            guard c.field(&v.chats, { c in c.list { c in Api.ChatRow.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// chat.list's value: what is open under an object id, as it is now.
-    public struct ChatListState: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatListState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id chat.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -2225,30 +1640,17 @@ extension Api {
             w.optional(self.list) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatListState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatListState? {
             var v = ChatListState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatList.element(&c) }) else { return nil }
-                v.list = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.list, { c in c.option { c in Api.ChatList.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A chat's top state: its history blocks' roots, its open records' root and its value. The app shows the chat once its open records (and the blocks it shows) have the roots named here.
-    public struct ChatListing: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatListing: Hashable, Sendable, WireNested, WireWritable {
         /// Each sealed block's root, oldest first.
         public var blocks: [[Swift.UInt8]]
         /// The open records' root.
@@ -2288,50 +1690,22 @@ extension Api {
             w.optional(self.error) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatListing? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatListing? {
             var v = ChatListing()
-            if c.more {
-                guard let x = (c.list { c in c.data() }) else { return nil }
-                v.blocks = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.`open` = x
-            }
-            if c.more {
-                guard let x = (Api.ChatValue.element(&c)) else { return nil }
-                v.value = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.earlier = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.generation = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.pending = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.invalidated = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.error = x
-            }
+            guard c.field(&v.blocks, { c in c.list { c in c.data() } }) else { return nil }
+            guard c.field(&v.`open`, { c in c.data() }) else { return nil }
+            guard c.field(&v.value) else { return nil }
+            guard c.field(&v.earlier, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.generation, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.pending) else { return nil }
+            guard c.field(&v.invalidated) else { return nil }
+            guard c.field(&v.error, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// chat.listing's value: what is open under an object id, as it is now.
-    public struct ChatListingState: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatListingState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id chat.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -2352,31 +1726,18 @@ extension Api {
             w.optional(self.listing) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatListingState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatListingState? {
             var v = ChatListingState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatListing.element(&c) }) else { return nil }
-                v.listing = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.listing, { c in c.option { c in Api.ChatListing.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// How input reaches the agent.
     /// Open: a number this version does not name is kept.
-    public struct ChatMode: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatMode: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -2396,18 +1757,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatMode? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A model and every effort it takes.
-    public struct ChatModel: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatModel: Hashable, Sendable, WireNested, WireWritable {
         public var choice: Api.ChatChoice
         public var efforts: [Api.ChatChoice]
         /// Its default effort, if the harness declares one.
@@ -2426,30 +1779,17 @@ extension Api {
             w.optional(self.`default`) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatModel? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatModel? {
             var v = ChatModel()
-            if c.more {
-                guard let x = (Api.ChatChoice.element(&c)) else { return nil }
-                v.choice = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatChoice.element(&c) }) else { return nil }
-                v.efforts = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.`default` = x
-            }
+            guard c.field(&v.choice) else { return nil }
+            guard c.field(&v.efforts, { c in c.list { c in Api.ChatChoice.element(&c) } }) else { return nil }
+            guard c.field(&v.`default`, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// chat.model's params.
-    public struct ChatModelParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatModelParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var model: Swift.String
@@ -2469,30 +1809,17 @@ extension Api {
             w.optional(self.effort) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatModelParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatModelParams? {
             var v = ChatModelParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.model = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.effort = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.model, { c in c.text() }) else { return nil }
+            guard c.field(&v.effort, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// chat.open's params.
-    public struct ChatOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// The object id on this connection, the app's pick: its notifications name it by it.
         public var object: Swift.UInt32
         public var key: Api.ChatKey
@@ -2508,20 +1835,10 @@ extension Api {
             self.key.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatOpenParams? {
             var v = ChatOpenParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Api.ChatKey.element(&c)) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.key) else { return nil }
             return v
         }
     }
@@ -2557,10 +1874,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatOutcome? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatOutcome? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatOutcome? in
                 switch tag {
@@ -2574,7 +1887,7 @@ extension Api {
         }
     }
 
-    public struct ChatOutcomeShell: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatOutcomeShell: Hashable, Sendable, WireNested, WireWritable {
         public var command: Swift.String
         public var output: Swift.String
         public var exitCode: Swift.Int32?
@@ -2592,29 +1905,16 @@ extension Api {
             w.optional(self.exitCode) { w, v in w.signed(Swift.Int64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatOutcomeShell? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatOutcomeShell? {
             var v = ChatOutcomeShell()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.output = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int32.element(&c) }) else { return nil }
-                v.exitCode = x
-            }
+            guard c.field(&v.command, { c in c.text() }) else { return nil }
+            guard c.field(&v.output, { c in c.text() }) else { return nil }
+            guard c.field(&v.exitCode, { c in c.option { c in Swift.Int32.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct ChatOutcomeResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatOutcomeResult: Hashable, Sendable, WireNested, WireWritable {
         public var title: Swift.String
         public var text: Swift.String
         /// The input was refused before running anything. Show the result, retain the draft, and start no work. False for existing accepted command results.
@@ -2633,30 +1933,17 @@ extension Api {
             w.boolean(self.rejected)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatOutcomeResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatOutcomeResult? {
             var v = ChatOutcomeResult()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.rejected = x
-            }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.rejected) else { return nil }
             return v
         }
     }
 
     /// chat.pace's params.
-    public struct ChatPaceParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatPaceParams: Hashable, Sendable, WireNested, WireWritable {
         /// How long the helper may hold this connection's lazy notifications, at most 600000; 0 sends what is held and turns pacing off.
         public var ms: Swift.UInt64
 
@@ -2669,23 +1956,16 @@ extension Api {
             w.varint(Swift.UInt64(self.ms))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatPaceParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatPaceParams? {
             var v = ChatPaceParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.ms = x
-            }
+            guard c.field(&v.ms) else { return nil }
             return v
         }
     }
 
     /// A patch's state.
     /// Open: a number this version does not name is kept.
-    public struct ChatPatch: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatPatch: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -2711,19 +1991,11 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatPatch? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Why a queued item waits (chat.queue.resume clears stopped only).
     /// Open: a number this version does not name is kept.
-    public struct ChatPause: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatPause: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -2744,14 +2016,6 @@ extension Api {
             case 3: "needs_edit"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatPause? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 
@@ -2777,10 +2041,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatPreview? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatPreview? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatPreview? in
                 switch tag {
@@ -2792,7 +2052,7 @@ extension Api {
         }
     }
 
-    public struct ChatPreviewText: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatPreviewText: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
 
         public init(text: Swift.String = "") {
@@ -2804,21 +2064,14 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatPreviewText? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatPreviewText? {
             var v = ChatPreviewText()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct ChatPreviewAttachment: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatPreviewAttachment: Hashable, Sendable, WireNested, WireWritable {
         /// The attachment's kind; the app labels it.
         public var kind: Swift.String
 
@@ -2831,22 +2084,15 @@ extension Api {
             w.text(self.kind)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatPreviewAttachment? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatPreviewAttachment? {
             var v = ChatPreviewAttachment()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.kind = x
-            }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// The process a chat's agent runs as on its host: its binding's identity, as the old helper's chat history named it. For the app's checks of that process and for diagnostics; owner is the opaque identity.
-    public struct ChatProcess: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatProcess: Hashable, Sendable, WireNested, WireWritable {
         public var pid: Swift.UInt32
         /// Its start as the host reports it (macOS: seconds and microseconds; Linux: clock ticks since boot, then 0).
         public var start: [Swift.UInt64]
@@ -2866,30 +2112,17 @@ extension Api {
             w.text(self.executable)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatProcess? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatProcess? {
             var v = ChatProcess()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.pid = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.start = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.executable = x
-            }
+            guard c.field(&v.pid) else { return nil }
+            guard c.field(&v.start, { c in c.list { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.executable, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// A folder an agent worked in: its path as the session store names it, when an agent last worked there (the newest session file's modification, Unix ms), which agents (claude, codex, pi; in the order found), and whether the folder exists now.
-    public struct ChatProject: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatProject: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var timeMs: Swift.Int64
         public var agents: [Swift.String]
@@ -2910,34 +2143,18 @@ extension Api {
             w.boolean(self.exists)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatProject? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatProject? {
             var v = ChatProject()
-            if c.more {
-                guard let x = (c.data(4096)) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (Swift.Int64.element(&c)) else { return nil }
-                v.timeMs = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.agents = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.exists = x
-            }
+            guard c.field(&v.path, { c in c.data(4096) }) else { return nil }
+            guard c.field(&v.timeMs) else { return nil }
+            guard c.field(&v.agents, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.exists) else { return nil }
             return v
         }
     }
 
     /// chat.projects' folders, newest first.
-    public struct ChatProjects: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatProjects: Hashable, Sendable, WireNested, WireWritable {
         public var projects: [Api.ChatProject]
 
         public init(projects: [Api.ChatProject] = []) {
@@ -2949,22 +2166,15 @@ extension Api {
             w.list(self.projects) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatProjects? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatProjects? {
             var v = ChatProjects()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatProject.element(&c) }) else { return nil }
-                v.projects = x
-            }
+            guard c.field(&v.projects, { c in c.list { c in Api.ChatProject.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// How many folders at most (1..200); 0 asks for the default, 30.
-    public struct ChatProjectsParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatProjectsParams: Hashable, Sendable, WireNested, WireWritable {
         public var limit: Swift.UInt16
 
         public init(limit: Swift.UInt16 = 0) {
@@ -2976,22 +2186,15 @@ extension Api {
             w.varint(Swift.UInt64(self.limit))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatProjectsParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatProjectsParams? {
             var v = ChatProjectsParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.limit = x
-            }
+            guard c.field(&v.limit) else { return nil }
             return v
         }
     }
 
     /// One question.
-    public struct ChatQuestion: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQuestion: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.String
         public var header: Swift.String
         public var text: Swift.String
@@ -3026,50 +2229,22 @@ extension Api {
             w.list(self.content) { w, v in v.write(&w) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQuestion? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQuestion? {
             var v = ChatQuestion()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.header = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.secret = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatChoice.element(&c) }) else { return nil }
-                v.options = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.multiple = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.custom = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatContent.element(&c) }) else { return nil }
-                v.content = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.header, { c in c.text() }) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.secret) else { return nil }
+            guard c.field(&v.options, { c in c.list { c in Api.ChatChoice.element(&c) } }) else { return nil }
+            guard c.field(&v.multiple) else { return nil }
+            guard c.field(&v.custom) else { return nil }
+            guard c.field(&v.content, { c in c.list { c in Api.ChatContent.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// chat.queue.add's params.
-    public struct ChatQueueAddParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueueAddParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var text: Swift.String
@@ -3096,38 +2271,19 @@ extension Api {
             w.list(self.attachments) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueueAddParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueueAddParams? {
             var v = ChatQueueAddParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Api.ChatMode.element(&c)) else { return nil }
-                v.mode = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data(4096) }) else { return nil }
-                v.attachments = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.mode) else { return nil }
+            guard c.field(&v.command) else { return nil }
+            guard c.field(&v.attachments, { c in c.list { c in c.data(4096) } }) else { return nil }
             return v
         }
     }
 
     /// chat.queue.edit's params.
-    public struct ChatQueueEditParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueueEditParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var item: Swift.String
@@ -3152,38 +2308,19 @@ extension Api {
             w.boolean(self.command)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueueEditParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueueEditParams? {
             var v = ChatQueueEditParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.item = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.revision = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.command = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.item, { c in c.text() }) else { return nil }
+            guard c.field(&v.revision) else { return nil }
+            guard c.field(&v.text, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.command) else { return nil }
             return v
         }
     }
 
     /// chat.queue.editing's params.
-    public struct ChatQueueEditingParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueueEditingParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var item: Swift.String
@@ -3205,34 +2342,18 @@ extension Api {
             w.boolean(self.editing)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueueEditingParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueueEditingParams? {
             var v = ChatQueueEditingParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.item = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.revision = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.editing = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.item, { c in c.text() }) else { return nil }
+            guard c.field(&v.revision) else { return nil }
+            guard c.field(&v.editing) else { return nil }
             return v
         }
     }
 
     /// chat.queue.hold's params.
-    public struct ChatQueueHoldParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueueHoldParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var held: Swift.Bool
@@ -3248,26 +2369,16 @@ extension Api {
             w.boolean(self.held)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueueHoldParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueueHoldParams? {
             var v = ChatQueueHoldParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.held = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.held) else { return nil }
             return v
         }
     }
 
     /// chat.queue.order's params.
-    public struct ChatQueueOrderParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueueOrderParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var items: [Swift.String]
@@ -3283,26 +2394,16 @@ extension Api {
             w.list(self.items) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueueOrderParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueueOrderParams? {
             var v = ChatQueueOrderParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.items = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.items, { c in c.list { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// chat.queue.send's params.
-    public struct ChatQueueSendParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueueSendParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var item: Swift.String
@@ -3324,34 +2425,18 @@ extension Api {
             self.mode.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueueSendParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueueSendParams? {
             var v = ChatQueueSendParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.item = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.revision = x
-            }
-            if c.more {
-                guard let x = (Api.ChatMode.element(&c)) else { return nil }
-                v.mode = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.item, { c in c.text() }) else { return nil }
+            guard c.field(&v.revision) else { return nil }
+            guard c.field(&v.mode) else { return nil }
             return v
         }
     }
 
     /// A queued input; its revision is the queue owner's.
-    public struct ChatQueued: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatQueued: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.String
         public var mode: Api.ChatMode
         public var revision: Swift.UInt64
@@ -3385,50 +2470,22 @@ extension Api {
             w.optional(self.error) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatQueued? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatQueued? {
             var v = ChatQueued()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (Api.ChatMode.element(&c)) else { return nil }
-                v.mode = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.revision = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatPreview.element(&c) }) else { return nil }
-                v.preview = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.editable = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.editing = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatPause.element(&c) }) else { return nil }
-                v.paused = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.error = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.mode) else { return nil }
+            guard c.field(&v.revision) else { return nil }
+            guard c.field(&v.preview, { c in c.list { c in Api.ChatPreview.element(&c) } }) else { return nil }
+            guard c.field(&v.editable) else { return nil }
+            guard c.field(&v.editing) else { return nil }
+            guard c.field(&v.paused, { c in c.option { c in Api.ChatPause.element(&c) } }) else { return nil }
+            guard c.field(&v.error, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A file read: its path, which lines, whether its output is the file's source.
-    public struct ChatRead: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatRead: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var selection: Api.ChatSelection
         public var source: Swift.Bool
@@ -3446,30 +2503,17 @@ extension Api {
             w.boolean(self.source)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatRead? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatRead? {
             var v = ChatRead()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (Api.ChatSelection.element(&c)) else { return nil }
-                v.selection = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.source = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.selection) else { return nil }
+            guard c.field(&v.source) else { return nil }
             return v
         }
     }
 
     /// One item of a chat, the same for every harness: the harness's records merged into it.
-    public struct ChatRecord: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatRecord: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.String
         public var turn: Swift.String?
         public var kind: Api.ChatKind
@@ -3529,78 +2573,29 @@ extension Api {
             w.optional(self.activityMs) { w, v in w.signed(Swift.Int64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatRecord? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatRecord? {
             var v = ChatRecord()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.turn = x
-            }
-            if c.more {
-                guard let x = (Api.ChatKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatFile.element(&c) }) else { return nil }
-                v.output = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatContent.element(&c) }) else { return nil }
-                v.content = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.completed = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int32.element(&c) }) else { return nil }
-                v.exitCode = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatPatch.element(&c) }) else { return nil }
-                v.patch = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatDocument.element(&c) }) else { return nil }
-                v.documents = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatTool.element(&c) }) else { return nil }
-                v.tool = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.inlineReasoning = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.timeMs = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.activityMs = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.turn, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.output, { c in c.option { c in Api.ChatFile.element(&c) } }) else { return nil }
+            guard c.field(&v.content, { c in c.list { c in Api.ChatContent.element(&c) } }) else { return nil }
+            guard c.field(&v.completed) else { return nil }
+            guard c.field(&v.exitCode, { c in c.option { c in Swift.Int32.element(&c) } }) else { return nil }
+            guard c.field(&v.patch, { c in c.option { c in Api.ChatPatch.element(&c) } }) else { return nil }
+            guard c.field(&v.documents, { c in c.list { c in Api.ChatDocument.element(&c) } }) else { return nil }
+            guard c.field(&v.tool, { c in c.option { c in Api.ChatTool.element(&c) } }) else { return nil }
+            guard c.field(&v.inlineReasoning) else { return nil }
+            guard c.field(&v.timeMs, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
+            guard c.field(&v.activityMs, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Records in order: the open records (the history not yet in a block, then those still changing: replaced whole on each change) or a block's.
-    public struct ChatRecords: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatRecords: Hashable, Sendable, WireNested, WireWritable {
         public var records: [Api.ChatRecord]
 
         public init(records: [Api.ChatRecord] = []) {
@@ -3612,22 +2607,15 @@ extension Api {
             w.list(self.records) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatRecords? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatRecords? {
             var v = ChatRecords()
-            if c.more {
-                guard let x = (c.list { c in Api.ChatRecord.element(&c) }) else { return nil }
-                v.records = x
-            }
+            guard c.field(&v.records, { c in c.list { c in Api.ChatRecord.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// chat.records's value: what is open under an object id, as it is now.
-    public struct ChatRecordsState: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatRecordsState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id chat.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -3648,30 +2636,17 @@ extension Api {
             w.optional(self.records) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatRecordsState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatRecordsState? {
             var v = ChatRecordsState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatRecords.element(&c) }) else { return nil }
-                v.records = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.records, { c in c.option { c in Api.ChatRecords.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A chat.
-    public struct ChatRef: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatRef: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
 
@@ -3684,16 +2659,9 @@ extension Api {
             w.varint(Swift.UInt64(self.chat))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatRef? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatRef? {
             var v = ChatRef()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
+            guard c.field(&v.chat) else { return nil }
             return v
         }
     }
@@ -3724,10 +2692,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatReply? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatReply? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatReply? in
                 switch tag {
@@ -3740,7 +2704,7 @@ extension Api {
         }
     }
 
-    public struct ChatReplyOptions: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatReplyOptions: Hashable, Sendable, WireNested, WireWritable {
         public var indices: [Swift.UInt16]
 
         public init(indices: [Swift.UInt16] = []) {
@@ -3752,21 +2716,14 @@ extension Api {
             w.list(self.indices) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatReplyOptions? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatReplyOptions? {
             var v = ChatReplyOptions()
-            if c.more {
-                guard let x = (c.list { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.indices = x
-            }
+            guard c.field(&v.indices, { c in c.list { c in Swift.UInt16.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct ChatReplyText: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatReplyText: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
 
         public init(text: Swift.String = "") {
@@ -3778,22 +2735,15 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatReplyText? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatReplyText? {
             var v = ChatReplyText()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// One chat of the host.
-    public struct ChatRow: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatRow: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         /// The pane it is bound to (mux's pane id).
@@ -3853,74 +2803,28 @@ extension Api {
             w.optional(self.historyError) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatRow? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatRow? {
             var v = ChatRow()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.terminal = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.harness = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.cwd = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.busy = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.attention = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.preview = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.timeMs = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.activity = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.waiting = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.replyMs = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.stateError = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.historyError = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.terminal, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.harness, { c in c.text() }) else { return nil }
+            guard c.field(&v.title, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.cwd, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.busy) else { return nil }
+            guard c.field(&v.attention, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.preview, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.timeMs, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
+            guard c.field(&v.activity, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.waiting) else { return nil }
+            guard c.field(&v.replyMs, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
+            guard c.field(&v.stateError, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.historyError, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A search: its pattern, where, its filters.
-    public struct ChatSearch: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSearch: Hashable, Sendable, WireNested, WireWritable {
         public var pattern: Swift.String
         public var paths: [Swift.String]
         public var filters: [Swift.String]
@@ -3941,28 +2845,12 @@ extension Api {
             w.boolean(self.standardInput)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSearch? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSearch? {
             var v = ChatSearch()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.pattern = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.paths = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.filters = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.standardInput = x
-            }
+            guard c.field(&v.pattern, { c in c.text() }) else { return nil }
+            guard c.field(&v.paths, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.filters, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.standardInput) else { return nil }
             return v
         }
     }
@@ -3997,10 +2885,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatSelection? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatSelection? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatSelection? in
                 switch tag {
@@ -4014,7 +2898,7 @@ extension Api {
         }
     }
 
-    public struct ChatSelectionLines: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSelectionLines: Hashable, Sendable, WireNested, WireWritable {
         public var start: Swift.UInt64
         public var end: Swift.UInt64
 
@@ -4029,25 +2913,15 @@ extension Api {
             w.varint(Swift.UInt64(self.end))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSelectionLines? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSelectionLines? {
             var v = ChatSelectionLines()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.start = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.end = x
-            }
+            guard c.field(&v.start) else { return nil }
+            guard c.field(&v.end) else { return nil }
             return v
         }
     }
 
-    public struct ChatSelectionFirst: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSelectionFirst: Hashable, Sendable, WireNested, WireWritable {
         public var count: Swift.UInt64
 
         public init(count: Swift.UInt64 = 0) {
@@ -4057,23 +2931,16 @@ extension Api {
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
             w.varint(Swift.UInt64(self.count))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatSelectionFirst? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> ChatSelectionFirst? {
             var v = ChatSelectionFirst()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.count = x
-            }
+            guard c.field(&v.count) else { return nil }
             return v
         }
     }
 
-    public struct ChatSelectionLast: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSelectionLast: Hashable, Sendable, WireNested, WireWritable {
         public var count: Swift.UInt64
 
         public init(count: Swift.UInt64 = 0) {
@@ -4085,22 +2952,15 @@ extension Api {
             w.varint(Swift.UInt64(self.count))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSelectionLast? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSelectionLast? {
             var v = ChatSelectionLast()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.count = x
-            }
+            guard c.field(&v.count) else { return nil }
             return v
         }
     }
 
     /// chat.send's params.
-    public struct ChatSendParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSendParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var text: Swift.String
@@ -4123,34 +2983,18 @@ extension Api {
             w.list(self.attachments) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSendParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSendParams? {
             var v = ChatSendParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Api.ChatMode.element(&c)) else { return nil }
-                v.mode = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data(4096) }) else { return nil }
-                v.attachments = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.mode) else { return nil }
+            guard c.field(&v.attachments, { c in c.list { c in c.data(4096) } }) else { return nil }
             return v
         }
     }
 
     /// Whether input reached the agent.
-    public struct ChatSent: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSent: Hashable, Sendable, WireNested, WireWritable {
         public var written: Swift.Bool
         /// It may have been sent, unconfirmed.
         public var uncertain: Swift.Bool
@@ -4169,30 +3013,17 @@ extension Api {
             w.optional(self.reason) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSent? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSent? {
             var v = ChatSent()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.written = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.uncertain = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.reason = x
-            }
+            guard c.field(&v.written) else { return nil }
+            guard c.field(&v.uncertain) else { return nil }
+            guard c.field(&v.reason, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A harness's hooks (Dispatch's integration), as its setup leaves them.
-    public struct ChatSetup: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSetup: Hashable, Sendable, WireNested, WireWritable {
         public var status: Api.ChatSetupStatus
         public var installed: Swift.Bool
         /// They can be turned off; else the harness needs them.
@@ -4227,46 +3058,21 @@ extension Api {
             w.list(self.edits) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSetup? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSetup? {
             var v = ChatSetup()
-            if c.more {
-                guard let x = (Api.ChatSetupStatus.element(&c)) else { return nil }
-                v.status = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.installed = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.optional = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.restart = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.reload = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.trust = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatEdit.element(&c) }) else { return nil }
-                v.edits = x
-            }
+            guard c.field(&v.status) else { return nil }
+            guard c.field(&v.installed) else { return nil }
+            guard c.field(&v.optional) else { return nil }
+            guard c.field(&v.restart) else { return nil }
+            guard c.field(&v.reload, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.trust, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.edits, { c in c.list { c in Api.ChatEdit.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// chat.setup's params.
-    public struct ChatSetupParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSetupParams: Hashable, Sendable, WireNested, WireWritable {
         /// The harness, by its key (claude, codex, pi, nanocodex).
         public var harness: Swift.String
         public var enabled: Swift.Bool?
@@ -4290,35 +3096,19 @@ extension Api {
             w.optional(self.terminal) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSetupParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSetupParams? {
             var v = ChatSetupParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.harness = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.enabled = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.terminal = x
-            }
+            guard c.field(&v.harness, { c in c.text() }) else { return nil }
+            guard c.field(&v.enabled, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
+            guard c.field(&v.chat, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.terminal, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A harness's hooks: off, on but an agent running predates them (restart it), or ready.
     /// Open: a number this version does not name is kept.
-    public struct ChatSetupStatus: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSetupStatus: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -4338,18 +3128,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ChatSetupStatus? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A shell command and its display category (build, test, search, wait ...).
-    public struct ChatShell: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatShell: Hashable, Sendable, WireNested, WireWritable {
         public var command: Swift.String
         public var kind: Swift.String
         public var swiftTests: Swift.Bool
@@ -4367,30 +3149,17 @@ extension Api {
             w.boolean(self.swiftTests)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatShell? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatShell? {
             var v = ChatShell()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.swiftTests = x
-            }
+            guard c.field(&v.command, { c in c.text() }) else { return nil }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
+            guard c.field(&v.swiftTests) else { return nil }
             return v
         }
     }
 
     /// chat.side's params.
-    public struct ChatSideParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatSideParams: Hashable, Sendable, WireNested, WireWritable {
         /// The chat, by the id the host's chat list gives it (never reused).
         public var chat: Swift.UInt32
         public var question: Swift.String
@@ -4409,30 +3178,17 @@ extension Api {
             w.boolean(self.readOnly)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatSideParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatSideParams? {
             var v = ChatSideParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.question = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.readOnly = x
-            }
+            guard c.field(&v.chat) else { return nil }
+            guard c.field(&v.question, { c in c.text() }) else { return nil }
+            guard c.field(&v.readOnly) else { return nil }
             return v
         }
     }
 
     /// One chat value split over UDP by protocol/state. The key binds its update to the current open, so late chunks for an old key cannot be shown. The parent emits only the update to the app.
-    public struct ChatState: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatState: Hashable, Sendable, WireNested, WireWritable {
         public var key: Api.ChatKey
         public var update: Api.ChatUpdate
 
@@ -4447,26 +3203,16 @@ extension Api {
             self.update.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatState? {
             var v = ChatState()
-            if c.more {
-                guard let x = (Api.ChatKey.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (Api.ChatUpdate.element(&c)) else { return nil }
-                v.update = x
-            }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.update) else { return nil }
             return v
         }
     }
 
     /// chat.text's value: what is open under an object id, as it is now.
-    public struct ChatTextState: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatTextState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id chat.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -4487,30 +3233,17 @@ extension Api {
             w.optional(self.text) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatTextState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatTextState? {
             var v = ChatTextState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.text, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A tool call's display facts as the harness decoded them: the app parses no tool format.
-    public struct ChatTool: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatTool: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Swift.String
         public var title: Swift.String
         public var symbol: Swift.String
@@ -4571,80 +3304,25 @@ extension Api {
             w.varint(Swift.UInt64(self.deletions))
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatTool? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatTool? {
             var v = ChatTool()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.symbol = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.summary = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.input = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.language = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.directory = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.failed = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatRead.element(&c) }) else { return nil }
-                v.read = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatSearch.element(&c) }) else { return nil }
-                v.search = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatShell.element(&c) }) else { return nil }
-                v.shell = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatRecord.element(&c) }) else { return nil }
-                v.children = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.orchestration = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.patch = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.confirmedResult = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.additions = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.deletions = x
-            }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.symbol, { c in c.text() }) else { return nil }
+            guard c.field(&v.summary, { c in c.text() }) else { return nil }
+            guard c.field(&v.input, { c in c.text() }) else { return nil }
+            guard c.field(&v.language, { c in c.text() }) else { return nil }
+            guard c.field(&v.directory, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.failed) else { return nil }
+            guard c.field(&v.read, { c in c.option { c in Api.ChatRead.element(&c) } }) else { return nil }
+            guard c.field(&v.search, { c in c.option { c in Api.ChatSearch.element(&c) } }) else { return nil }
+            guard c.field(&v.shell, { c in c.option { c in Api.ChatShell.element(&c) } }) else { return nil }
+            guard c.field(&v.children, { c in c.list { c in Api.ChatRecord.element(&c) } }) else { return nil }
+            guard c.field(&v.orchestration) else { return nil }
+            guard c.field(&v.patch) else { return nil }
+            guard c.field(&v.confirmedResult, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.additions) else { return nil }
+            guard c.field(&v.deletions) else { return nil }
             return v
         }
     }
@@ -4684,10 +3362,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> ChatUpdate? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> ChatUpdate? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> ChatUpdate? in
                 switch tag {
@@ -4703,7 +3377,7 @@ extension Api {
     }
 
     /// Token use; an absent counter is unknown.
-    public struct ChatUsage: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatUsage: Hashable, Sendable, WireNested, WireWritable {
         public var input: Swift.UInt64?
         public var output: Swift.UInt64?
         /// The last turn's tokens.
@@ -4733,42 +3407,20 @@ extension Api {
             w.optional(self.subscription) { w, v in w.boolean(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatUsage? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatUsage? {
             var v = ChatUsage()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.input = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.output = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.last = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.window = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.costUsd = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.subscription = x
-            }
+            guard c.field(&v.input, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.output, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.last, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.window, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.costUsd, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.subscription, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A chat's settings (model, effort, fast) and status, its queue and its open interactions: the newest only.
-    public struct ChatValue: Hashable, Sendable, WireElement, WireWritable {
+    public struct ChatValue: Hashable, Sendable, WireNested, WireWritable {
         /// The harness's name, for display only: nothing depends on it.
         public var harness: Swift.String
         public var busy: Swift.Bool
@@ -4883,132 +3535,38 @@ extension Api {
             w.list(self.shells) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ChatValue? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ChatValue? {
             var v = ChatValue()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.harness = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.busy = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.activity = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.model = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.modelLabel = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.effort = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.fast = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatUsage.element(&c) }) else { return nil }
-                v.usage = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatGoal.element(&c) }) else { return nil }
-                v.goal = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.draft = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.attention = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.dialog = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.leaf = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.pending = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.compacting = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.mode = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.agents = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.commands = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatQueued.element(&c) }) else { return nil }
-                v.queue = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatInteraction.element(&c) }) else { return nil }
-                v.interactions = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.owner = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatProcess.element(&c) }) else { return nil }
-                v.process = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.conversation = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.transcript = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.queueError = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.setup = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.ChatBackgroundShell.element(&c) }) else { return nil }
-                v.shells = x
-            }
+            guard c.field(&v.harness, { c in c.text() }) else { return nil }
+            guard c.field(&v.busy) else { return nil }
+            guard c.field(&v.activity, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.model, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.modelLabel, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.effort, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.fast) else { return nil }
+            guard c.field(&v.usage, { c in c.option { c in Api.ChatUsage.element(&c) } }) else { return nil }
+            guard c.field(&v.goal, { c in c.option { c in Api.ChatGoal.element(&c) } }) else { return nil }
+            guard c.field(&v.draft, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.attention, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.dialog, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.title, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.version, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.leaf, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.pending) else { return nil }
+            guard c.field(&v.compacting) else { return nil }
+            guard c.field(&v.mode, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.agents, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.commands, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.queue, { c in c.list { c in Api.ChatQueued.element(&c) } }) else { return nil }
+            guard c.field(&v.interactions, { c in c.list { c in Api.ChatInteraction.element(&c) } }) else { return nil }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
+            guard c.field(&v.owner, { c in c.data() }) else { return nil }
+            guard c.field(&v.process, { c in c.option { c in Api.ChatProcess.element(&c) } }) else { return nil }
+            guard c.field(&v.conversation, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.transcript, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.queueError, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.setup, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.shells, { c in c.list { c in Api.ChatBackgroundShell.element(&c) } }) else { return nil }
             return v
         }
     }

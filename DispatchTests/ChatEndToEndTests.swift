@@ -105,9 +105,9 @@ final class ChatEndToEndTests: RecordedCase {
             }
         }
         XCTAssertTrue(session.turns.flatMap(\.items).contains { $0.kind == .user && $0.text == paste }, diagnostic())
-        // An attached file goes as its stored path after the text (the text fallback: agy reads it with its own tools).
-        let note = state.appendingPathComponent("notes.txt")
-        try await System.write(Data("fixture notes\n".utf8), to: note)
+        // An attached file goes as its stored path after the text (the text fallback). A real file: the app reads it itself.
+        let note = System.temporary.appendingPathComponent("\(state.lastPathComponent)-note/notes.txt"), folder = note.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: folder) }; try Data("fixture notes\n".utf8).write(to: note)
         runtime.chat.attach([.file(note)], to: session)
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
             session.draftUploads.isEmpty && session.drafts.current.attachments.map(\.name) == ["notes.txt"]
@@ -549,7 +549,7 @@ final class ChatEndToEndTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(40), diagnostic: diagnostic()) {
             session.subagents.isEmpty && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text == "The subagent finished." }
         }
-        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !AgentWorkingState.isWorking(session) }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !AgentWorkingState.isWorking(session) }; XCTAssertEqual(session.turns.last?.items.map(\.text).last, "The subagent finished."); XCTAssertTrue(session.turns.count == 3 && session.turns.last?.items.first?.source?.reportsTask == true && session.turns.allSatisfy { $0.ended != nil }, "its answer opens no finished turn again: \(session.turns.map { $0.items.map(\.text) })")
     }
 
     func testRealCodexLocalEndpointThroughShippingBridgeAndTerminalComposer() async throws {
@@ -813,5 +813,67 @@ final class ChatEndToEndTests: RecordedCase {
     private func eventually(file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         try await TestSupport.eventually(timeout: .seconds(10), file: file, line: line,
                                          diagnostic: "Local Codex condition timed out: " + (observedTerminal.map(screen) ?? ""), condition)
+    }
+}
+
+extension ChatEndToEndTests {
+    /// A message steered into agy's running turn joins it: one turn with both messages, ended once, where the
+    /// interrupted one never ended and kept its thoughts open.
+    func testAntigravitySteeredMessageJoinsTheRunningTurn() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("agy")
+        let script = System.checkout.appendingPathComponent("scripts/agy_fixture.py").path
+        let state = System.temporary.appendingPathComponent("agy-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--agy", binary]
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "busy \(session.busy) / \(session.submissionFailure ?? "no failure") / turns "
+                + "\(session.turns.map { ($0.ended != nil, $0.items.map(\.text)) })\n\(terminal.agentMenuScreen)"
+        }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "agy" && terminal.agentMenuScreen.contains("? for shortcuts")
+        }
+        runtime.chat.chooseChat(true, session: session)
+        session.draft = "sleepy tool please thinking"
+        runtime.chat.sendFromComposer(session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+        try XCTUnwrap(session.approvals.first { $0.pending }).resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.busy && !session.approvals.contains { $0.pending } && terminal.agentMenuScreen.contains("sleep 8")
+                && runtime.chat.inputReady(session, immediately: true)
+        }
+        session.draft = "steered meanwhile"
+        runtime.chat.sendFromComposer(session, alternate: true)
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: diagnostic()) {
+            session.turns.first?.items.contains { $0.kind == .assistant && $0.text == "Antigravity fixture reply: steered meanwhile" } == true
+                && session.turns.first?.ended != nil
+        }
+        let first = try XCTUnwrap(session.turns.first)
+        XCTAssertEqual(first.items.filter { $0.kind == .user }.map(\.text), ["sleepy tool please thinking", "steered meanwhile"], diagnostic())
+        XCTAssertTrue(ChatThinkingFold.folds(first.items, ended: first.ended), "its thoughts fold: \(diagnostic())")
+        // The command it left running ends by itself: agy's word on that is another turn, and this one stays as it is.
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: diagnostic()) {
+            !session.busy && session.shells.isEmpty && session.turns.count == 2 && session.turns.last?.ended != nil
+        }
+        XCTAssertTrue(session.turns.first.map { ChatThinkingFold.folds($0.items, ended: $0.ended) } == true, diagnostic())
     }
 }

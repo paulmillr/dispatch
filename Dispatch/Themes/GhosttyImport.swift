@@ -11,7 +11,7 @@ enum GhosttyImport {
     /// $XDG_CONFIG_HOME/ghostty (else ~/.config/ghostty), then macOS's Application Support folder; in each, `config`
     /// and then `config.ghostty`. Only the ones there.
     static func configURLs(home: URL = System.home, xdg: String? = System.environment("XDG_CONFIG_HOME")) -> [URL] {
-        let config = xdg.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) } ?? home.appendingPathComponent(".config", isDirectory: true)
+        let config = CustomThemes.xdgConfigDirectory(home: home, xdg: xdg)
         let folders = [config.appendingPathComponent("ghostty"), home.appendingPathComponent("Library/Application Support/com.mitchellh.ghostty")]
         return folders.flatMap { folder in ["config", "config.ghostty"].map { folder.appendingPathComponent($0) } }
             .filter { FileManager.default.isReadableFile(atPath: $0.path) }

@@ -29,7 +29,7 @@ struct AttentionBanner: View {
                 .foregroundStyle(Chrome.palette.green)
                 // On glass a floating capsule inset under the strip; otherwise a full-width sidebar-colored bar.
                 .liquidGlass(in: Capsule(), interactive: true)
-                .background(LiquidGlassStore.shared.active ? Color.clear : Chrome.sidebar)
+                .flatBackground(Chrome.sidebar)
                 .padding(.horizontal, LiquidGlassStore.shared.active ? 8 : 0).padding(.top, LiquidGlassStore.shared.active ? 4 : 0)
         }
     }

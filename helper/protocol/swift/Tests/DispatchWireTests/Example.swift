@@ -25,7 +25,7 @@ extension ExampleParts {
     }
 
     /// Open: a number this version does not name is kept.
-    public struct ExampleColor: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct ExampleColor: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -43,17 +43,9 @@ extension ExampleParts {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> ExampleColor? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
-    public struct ExampleEcho: Hashable, Sendable, WireElement, WireWritable {
+    public struct ExampleEcho: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
         public var times: Swift.UInt32
         public var tags: [Swift.String]
@@ -74,33 +66,17 @@ extension ExampleParts {
             w.optional(self.color) { w, v in v.write(&w) }
         }
 
-        public static func element(_ c: inout WireCursor) -> ExampleEcho? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ExampleEcho? {
             var v = ExampleEcho()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.times = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.tags = x
-            }
-            if c.more {
-                guard let x = (c.option { c in ExampleParts.ExampleColor.element(&c) }) else { return nil }
-                v.color = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.times) else { return nil }
+            guard c.field(&v.tags, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.color, { c in c.option { c in ExampleParts.ExampleColor.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct ExampleEmpty: Hashable, Sendable, WireElement, WireWritable {
+    public struct ExampleEmpty: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
@@ -109,17 +85,13 @@ extension ExampleParts {
         public func write(_ w: inout WireWriter) {
         }
 
-        public static func element(_ c: inout WireCursor) -> ExampleEmpty? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ExampleEmpty? {
             let v = ExampleEmpty()
             return v
         }
     }
 
-    public struct ExampleTick: Hashable, Sendable, WireElement, WireWritable {
+    public struct ExampleTick: Hashable, Sendable, WireNested, WireWritable {
         public var at: Swift.UInt64
         public var colors: [ExampleParts.ExampleColor]
         public var data: [Swift.UInt8]
@@ -143,32 +115,13 @@ extension ExampleParts {
             w.optional(self.names) { w, v in w.list(v) { w, v in w.bytes(v) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> ExampleTick? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> ExampleTick? {
             var v = ExampleTick()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.at = x
-            }
-            if c.more {
-                guard let x = (c.list { c in ExampleParts.ExampleColor.element(&c) }) else { return nil }
-                v.colors = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
-            if c.more {
-                guard let x = (c.data(4096)) else { return nil }
-                v.file = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in c.data(255) } }) else { return nil }
-                v.names = x
-            }
+            guard c.field(&v.at) else { return nil }
+            guard c.field(&v.colors, { c in c.list { c in ExampleParts.ExampleColor.element(&c) } }) else { return nil }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
+            guard c.field(&v.file, { c in c.data(4096) }) else { return nil }
+            guard c.field(&v.names, { c in c.option { c in c.list { c in c.data(255) } } }) else { return nil }
             return v
         }
     }
@@ -281,6 +234,28 @@ extension ExampleParts {
 
 }
 
+extension ExampleParts.Call {
+    @inlinable public static var key: [Swift.String]? { nil }
+}
+
+extension ExampleParts.Call where Result == Swift.Void {
+    @inlinable public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Swift.Void? {
+        bytes.isEmpty ? () : nil
+    }
+
+    @inlinable public static func writeResult(_ v: Swift.Void, _ w: inout WireWriter) {}
+}
+
+extension ExampleParts.Call where Result: WireElement & WireWritable {
+    @inlinable public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
+        Result.decode(bytes)
+    }
+
+    @inlinable public static func writeResult(_ v: Result, _ w: inout WireWriter) {
+        v.write(&w)
+    }
+}
+
 extension ExampleParts.Commands {
     /// other.ping
     public enum OtherPing: ExampleParts.Call {
@@ -289,8 +264,6 @@ extension ExampleParts.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 0
         public static let name = "other.ping"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> ExampleParts.Command { .other(.ping(params)) }
 
         public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
@@ -310,16 +283,7 @@ extension ExampleParts.Commands {
         public static let id: Swift.UInt16 = 0
         public static let name = "example.echo"
         public static let key: [Swift.String]? = ["text", "color"]
-
         public static func command(_ params: Params) -> ExampleParts.Command { .example(.echo(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in ExampleParts.ExampleEcho.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// example.stop: No result.
@@ -330,16 +294,7 @@ extension ExampleParts.Commands {
         public static let id: Swift.UInt16 = 1
         public static let name = "example.stop"
         public static let key: [Swift.String]? = []
-
         public static func command(_ params: Params) -> ExampleParts.Command { .example(.stop(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
 }

@@ -90,7 +90,7 @@ final class ChatConversationsTests: RecordedCase {
         return (conversations, UInt64(waiting), UInt64(busy), UInt64(shell))
     }
 
-    private let now = Date()
+    private lazy var now = System.date()
     /// A summary whose newest record is `record` seconds after `now`.
     private func summary(busy: Bool = false, attention: String? = nil, record: Int, finished: Bool = true,
                          preview: String = "Moving the check into a shared middleware.") -> ChatConversationSummary {
@@ -354,7 +354,7 @@ final class ChatConversationsTests: RecordedCase {
         source.set(3, summary(record: -3600))
         let conversations = list(source)
         conversations.update(snapshot(try topology(agents: [3: Self.e2e])))
-        try await TestSupport.eventually { source.calls == 1 }
+        try await TestSupport.eventually { conversations.conversations.first?.summary.lastActivity != nil }
         conversations.update(snapshot(try topology()))
         try await TestSupport.eventually { conversations.conversations.count == 2 }
         XCTAssertEqual(conversations.conversations.map(\.terminal), [5, 3])

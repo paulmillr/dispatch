@@ -128,4 +128,42 @@ final class ChatSideQuestion: Identifiable {
         selected = [:]; custom = [:]; usingCustom = []
         selections = [:]
     }
+
+    /// Synchronously snapshots wire answers and marks this question submitted before launching the async RPC,
+    /// preventing double-submission and preserving synchronous `submitted` state checks (e.g., Watch replies).
+    func beginSubmit(skip: Bool) -> [String: HelperChat.Answer] {
+        let answers = wireAnswers(skip: skip)
+        submitted = true
+        return answers
+    }
+
+    /// Sends pre-snapshotted `answers` (from `beginSubmit(skip:)`) via `send`; clears local answers on success, or
+    /// restores editable state with uncertainty/error details on failure.
+    func submit(
+        answers: [String: HelperChat.Answer],
+        send: @escaping @MainActor ([String: HelperChat.Answer]) async throws -> HelperChat.Sent,
+        stillActive: @escaping @MainActor () -> Bool,
+        explain: @MainActor (any Error) -> String = { $0.localizedDescription },
+        onError: @MainActor (any Error) -> Void = { _ in }
+    ) async -> String? {
+        var started = false
+        do {
+            try Task.checkCancellation()
+            guard stillActive() else { return nil }
+            started = true
+            let sent = try await send(answers)
+            try sent.confirmed()
+            guard stillActive() else { return nil }
+            clearAnswers()
+            return nil
+        } catch {
+            onError(error)
+            guard stillActive() else { return nil }
+            submitted = false
+            submissionUncertain = ChatInputNotSent.deliveryUncertain(error, started: started)
+            let message = explain(error)
+            submissionError = message
+            return message
+        }
+    }
 }

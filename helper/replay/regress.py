@@ -90,7 +90,7 @@ def build(tree,work,target,locks):
     held=hold(locks)
     for name,features in [('replay',[]),('replay-worker',['--features','local'])]:
         command=['taskset','-c',','.join(map(str,cores)),'timeout','--kill-after=5s','30m','prlimit',f'--as={BUILD}',
-                 'cargo','+1.100.1','build','--offline',f'-j{len(cores)}','--manifest-path',str(package/'Cargo.toml'),
+                 'cargo','+1.101.0','build','--offline',f'-j{len(cores)}','--manifest-path',str(package/'Cargo.toml'),
                  '--target-dir',str(target),'--config','profile.dev.debug=0','--bin',name,*features]
         (package/(name+'.command')).write_text(shlex.join(command)+'\n')
         with (package/(name+'.log')).open('xb') as log:status=subprocess.run(command,env=env,cwd=package,stdout=log,stderr=subprocess.STDOUT).returncode

@@ -101,39 +101,16 @@ enum CodeSyntax {
     /// `code` cut into lines, each as attributed text in the palette (SwiftUI colours): one pass over the whole text, so
     /// a string or comment that spans lines keeps its colour on every line. `file`: a file's (`fileTokens`).
     static func lines(_ code: String, language: String, colors: Colors = .standard, file: Bool = false) -> [AttributedString] {
-        let code = TextRendering.visible(code)
-        let utf16 = code.utf16
-        var lines: [AttributedString] = []
-        var line = AttributedString()
-        var position = 0, index = code.startIndex
-        func append(to end: String.Index, offset: Int, color: Color) {
-            let parts = code[index..<end].split(separator: "\n", omittingEmptySubsequences: false)
-            for (number, part) in parts.enumerated() {
-                if number > 0 {
-                    lines.append(line)
-                    line = AttributedString()
-                }
-                guard !part.isEmpty else { continue }
-                var piece = AttributedString(String(part))
-                piece.foregroundColor = color
+        let profile: SyntaxScanner.Profile = file ? fileProfile(language) : .mobile
+        return SyntaxScanner.lineRuns(TextRendering.visible(code), language: language, profile: profile).map { runs in
+            var line = AttributedString()
+            for run in runs {
+                var piece = AttributedString(run.text)
+                piece.foregroundColor = colors[Role(run.role)]
                 line.append(piece)
             }
-            position = offset
-            index = end
+            return line
         }
-        for token in file ? fileTokens(code, language: language) : tokens(code, language: language) {
-            let lower = token.range.location, upper = NSMaxRange(token.range)
-            guard lower >= position, upper > lower, upper <= utf16.count else { continue }
-            let start = utf16.index(index, offsetBy: lower - position)
-            let end = utf16.index(start, offsetBy: upper - lower)
-            guard start.samePosition(in: code.unicodeScalars) != nil, end.samePosition(in: code.unicodeScalars) != nil
-            else { continue }
-            append(to: start, offset: lower, color: colors[.plain])
-            append(to: end, offset: upper, color: colors[token.role])
-        }
-        append(to: code.endIndex, offset: utf16.count, color: colors[.plain])
-        lines.append(line)
-        return lines
     }
 }
 

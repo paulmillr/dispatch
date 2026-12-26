@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 /// Program output for tests, previews and benchmarks: the M6a screen, full-screen programs drawn the way `vim` and
@@ -186,3 +187,4 @@ enum TerminalFixtures {
         return out.prefix(count)
     }
 }
+#endif

@@ -198,6 +198,8 @@ fn records_as_the_helper_writes_them_read_back() {
         ("chat/codex/5/owned/spawn", "directory", owner.clone(), path.clone()), ("chat/codex/5/owned/spawn.1", "directory", owner.clone(), path.clone()),
         ("chat/codex/5/owned/spawn.12", "declared", owner.clone(), list.clone()),
         ("ssh/reconnect.4/configuration", "directory", owner.clone(), path.clone()), ("ssh/reconnect.4/configuration/master", "environment", owner.clone(), environment.clone()),
+        // The conversation an Antigravity process has open, and none before its first (chat/backend.rs `write`).
+        ("chat/agy/1", "presence", owner.clone(), b"5f0c1d3e-session".to_vec()), ("chat/agy/1", "presence", owner.clone(), Vec::new()),
         // An unnamed Pi session's transcript head is raw file bytes, not UTF-8 or a value (chat/pi.rs `first`).
         // A Codex TUI on a shared app server: when its process started (codex/connection.rs `shown`).
         ("chat/codex/1", "started", owner.clone(), environment.clone()),

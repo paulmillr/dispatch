@@ -252,10 +252,7 @@ struct SpaceSortMenu: View {
         // item's Menu otherwise becomes the bar's own menu button, 56 by 36 points around a 36 point circle, and a long
         // space name folded it into the bar's "…" (375 points, and the iPhone Air's 420 with its 20 point margins).
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle()
         .accessibilityLabel("Sort tabs")
         .accessibilityValue(model.tabSort.title)
         .accessibilityIdentifier("space-sort")

@@ -109,26 +109,13 @@ struct UncommittedDetailScreen: View {
 
     /// "…": copy the changed paths, one a line.
     private func menu(_ status: GitStatus?) -> some View {
-        Menu {
+        TabsMoreMenu {
             Button("Copy paths", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = (status.map(UncommittedFiles.listed) ?? []).map(\.path)
                     .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: "\n")
             }
             .disabled(status.map(UncommittedFiles.listed)?.isEmpty ?? true)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .buttonStyle(.plain)
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
-        .accessibilityLabel("More")
     }
 }
 
@@ -379,41 +366,13 @@ struct UncommittedFileScreen: View {
     }
 
     private var menu: some View {
-        Menu {
-            Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = model.path }
-            if case .loaded(let diff) = model.load, !diff.text.isEmpty {
-                Button("Copy diff", systemImage: "plus.forwardslash.minus") { UIPasteboard.general.string = diff.text }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        }
-        .buttonStyle(.plain)
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
-        .accessibilityLabel("More")
+        let diffText: String? = if case .loaded(let diff) = model.load, !diff.text.isEmpty { diff.text } else { nil }
+        return CommitFileMoreMenu(path: model.path, diffText: diffText)
     }
 
     /// Diff / Source, as a commit's file has them; Source off where the working tree does not show the change.
     private var bottomBar: some View {
-        HStack {
-            Picker("Show", selection: $source) {
-                Text("Diff").tag(false)
-                Text("Source").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 150)
-            .disabled(!model.sourceAvailable)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
+        CommitFileBottomBar(source: $source, sourceDisabled: !model.sourceAvailable)
     }
 
     @ViewBuilder private var content: some View {
@@ -428,16 +387,6 @@ struct UncommittedFileScreen: View {
     }
 
     private var pinch: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let base = pinchBase ?? fontSize
-                if pinchBase == nil { pinchBase = base }
-                let size = CodeFontSize.pinched(base: base, scale: value.magnification)
-                if size != fontSize { fontSize = size }
-            }
-            .onEnded { _ in
-                pinchBase = nil
-                CodeFontStore.standard.save(fontSize)
-            }
+        CodePinchGesture.make(fontSize: $fontSize, pinchBase: $pinchBase) { CodeFontStore.standard.save(fontSize) }
     }
 }

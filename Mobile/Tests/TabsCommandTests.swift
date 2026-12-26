@@ -513,9 +513,9 @@ extension TabsCommandTests {
         return try await realClosing(route: route, pane: pane)
     }
 
-    private func realClosing(route: UInt64, pane: UInt64, agent: Bool = false) async throws -> RealClosing {
+    private func realClosing(route: UInt64, pane: UInt64, agent: Bool = false, backend: UInt16? = nil) async throws -> RealClosing {
         let backends = try await Mux.backends(route: route)
-        let native = try XCTUnwrap(backends.backends.first { $0.kind == .native })
+        let native = try XCTUnwrap(backends.backends.first { backend == nil ? $0.kind == .native : $0.id == backend })
         let latest = Mutex<Api.MuxTree?>(nil)
         let object = try await Mux.tree(native.id, route: route) { heard in
             if case .state(let tree) = heard { latest.withLock { $0 = tree } }
@@ -1235,5 +1235,40 @@ private extension TabsCommandTests {
         .result(rows.map { id, key, isDefault in
             Api.MuxBackend(id: UInt16(id), kind: .init(rawValue: UInt16(id)), name: key, default: isDefault)
         })
+    }
+}
+
+
+extension TabsCommandTests {
+    /// tmux's tabs are the ones Spaces lists. Its check answers an idle one `closed`, where the native backend's says
+    /// not closed: both are idle, and the tab closes without the question.
+    func testCloseOfAnIdleTmuxTabDoesNotAsk() async throws {
+        let route = try await TestSupport.open().route
+        let backend = try await AppHelper.call(Api.Commands.MuxFind.self, .init(kind: .tmux, key: ""), route: route).id
+        let pane = try await AppHelper.call(Api.Commands.MuxCreate.self, .init(parent: backend), route: route).pane
+        addTeardownBlock { _ = try? await AppHelper.call(Api.Commands.MuxKill.self, .init(node: pane), route: route) }
+        let feed = MobilePaneFeed(route: route, terminal: UInt64(pane))
+        let events = feed.attach(TerminalFeedSize(columns: 80, rows: 24))
+        feed.show(true)
+        var screen = ""
+        let reading = Task { @MainActor in
+            for await event in events {
+                if case .state(let state) = event {
+                    screen = state.lines.map { String(decoding: $0.text, as: UTF8.self) }.joined(separator: "\n")
+                }
+            }
+        }
+        defer { reading.cancel() }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "no prompt:\n\(screen)") { screen.contains("user@hostname") }
+        feed.detach()
+        let f = try await realClosing(route: route, pane: UInt64(pane), backend: backend)
+        let model = ShellFixtures.model()
+        model.insert(f.workspace)
+        let actions = TabsActions(model: model)
+        actions.close(.tab(f.tab.ref), .close)
+        try await TestSupport.eventually { f.dismissals.count == 2 || actions.closing != nil }
+        XCTAssertNil(actions.closing, "nothing runs in it, so nothing is asked")
+        XCTAssertEqual(f.dismissals, [.init(node: try Mux.node(f.tab.node), check: true),
+                                      .init(node: try Mux.node(f.tab.node), check: false)])
     }
 }

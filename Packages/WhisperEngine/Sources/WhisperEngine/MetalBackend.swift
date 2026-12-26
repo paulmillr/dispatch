@@ -313,7 +313,7 @@ public final class MetalBackend: WhisperBackend, @unchecked Sendable {
     }
     // Vectors (biases, layer norm parameters) feed elementwise kernels that take f32; store them as such.
     if tensor.shape.count == 1 && tensor.type != .f32 {
-      let floats = tensor.data.withUnsafeBytes { MetalHalf.decode($0.baseAddress!, count: count, type: tensor.type) }
+      let floats = WeightDecoding.floats(of: tensor)
       let result = self.tensor(floats, shape: tensor.shape)
       guard result.holdsData else {
         _ = takeFailure()  // the throw reports it; the backend stays usable for the next model

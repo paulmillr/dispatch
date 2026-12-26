@@ -4,7 +4,7 @@
 //! newest results; a commit and its files are fixed by the commit's hash: read once, kept. Pure: the helper's git part
 //! (helper/bin parts/git.rs) runs git and sends each value whole when it changed.
 
-use messages::api::{self, notify, command};
+use messages::api::{notify, command};
 pub mod parse;
 /// The helper syncs this part's UDP values with this shared library; it sends and rebuilds its own notifications.
 pub use state;
@@ -322,34 +322,7 @@ fn counted(log: &GitResult) -> Option<GitResult> {
     (log.status == 0).then(|| GitResult { output: format!("{commits}\n"), ..log.clone() })
 }
 
-pub fn carry(value: state::Notify) -> notify::Git {
-    match value {
-        state::Notify::Root(v) => notify::Git::Root(v), state::Notify::Chunk(v) => notify::Git::Chunk(v),
-        state::Notify::Hashes(v) => notify::Git::Hashes(v), state::Notify::Gone(v) => notify::Git::Gone(v),
-    }
-}
-
-pub fn carried(value: notify::Git) -> Result<state::Notify, notify::Git> {
-    match value {
-        notify::Git::Root(v) => Ok(state::Notify::Root(v)), notify::Git::Chunk(v) => Ok(state::Notify::Chunk(v)),
-        notify::Git::Hashes(v) => Ok(state::Notify::Hashes(v)), notify::Git::Gone(v) => Ok(state::Notify::Gone(v)),
-        whole => Err(whole),
-    }
-}
-
-pub fn request(value: state::Command) -> api::Command {
-    api::Command::Git(match value {
-        state::Command::Have(v) => command::Git::Have(v), state::Command::GetHashes(v) => command::Git::GetHashes(v),
-        state::Command::Cancel(v) => command::Git::Cancel(v),
-    })
-}
-
-pub fn requested(value: command::Git) -> Result<state::Command, command::Git> {
-    match value {
-        command::Git::Have(v) => Ok(state::Command::Have(v)), command::Git::GetHashes(v) => Ok(state::Command::GetHashes(v)),
-        command::Git::Cancel(v) => Ok(state::Command::Cancel(v)), whole => Err(whole),
-    }
-}
+state::bridge!(pub, notify::Git, command::Git, Git);
 
 #[cfg(test)]
 #[path = "lib.test.rs"]

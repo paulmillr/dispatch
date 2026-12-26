@@ -315,8 +315,8 @@ fn publish(part: &mut Git, object: u32, key: &GitKey, value: GitState, peer: cra
 /// Route zero exposes the receiver's own calls in Out.envelopes, so this exchange tests the actual emitted commands.
 fn receiver(part: &mut Git, object: u32, key: &GitKey) {
     remote(part, 1, object, key, 0);
-    let host = part.hosts.remove(&(1, object)).unwrap();
-    part.hosts.insert((0, object), host);
+    let host = part.hosts.hosts.remove(&(1, object)).unwrap();
+    part.hosts.hosts.insert((0, object), host);
 }
 
 fn exchange(sender: &mut Git, parent: &mut Git, pieces: Vec<Envelope>, now: u64, out: &mut Out) -> (Vec<Envelope>, Vec<Envelope>) {
@@ -382,7 +382,7 @@ fn udp_values_are_rebuilt_and_recovered_under_their_routes() {
             if sender.deadline(now).is_none() && down.is_empty() { break }
         }
         assert_eq!(shown, [packet(0, notify::Git::State(update.clone()))], "lost piece {lost}");
-        assert_eq!((sender.deadline(100_000), parent.deadline(100_000), parent.requests.len(), down), (None, None, 0, vec![]));
+        assert_eq!((sender.deadline(100_000), parent.deadline(100_000), parent.hosts.requests.len(), down), (None, None, 0, vec![]));
     }
     // The new root supersedes an incomplete value; a late old chunk cannot complete the wrong update under it.
     parent.end(0);
@@ -415,7 +415,7 @@ fn udp_values_are_rebuilt_and_recovered_under_their_routes() {
     }
     parent.relay(Envelope::Call(EnvelopeCall { route: 500, call: 2, part: PART, command: commands::GitClose::ID, params: api::GitCloseParams { object }.encoded() }), 0, &mut Out::default());
     assert_eq!(receive(&mut parent, 500, pieces.clone(), 0), []);
-    assert!(parent.hosts.contains_key(&(501, object)));
+    assert!(parent.hosts.hosts.contains_key(&(501, object)));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -477,23 +477,23 @@ fn udp_replies_stop_with_their_subscription() {
     assert_eq!(parent.deadline(0), None);
     let mut out = Out::default();
     parent.step(PERIOD, &[], &mut out).unwrap();
-    assert_eq!(parent.requests.len(), 0);
+    assert_eq!(parent.hosts.requests.len(), 0);
     let mut sender = Git::new(Helper::fixture(false)).unwrap();
     let pieces = publish(&mut sender, 9, &key, GitState::Branch(api::GitStateBranch { branch: Some("main".into()) }), crate::surface::Peer::Udp, 0);
     assert_eq!(receive(&mut parent, 3, pieces, 0).len(), 1);
-    assert_eq!(parent.requests.len(), 2, "the root's have and completion's ack");
+    assert_eq!(parent.hosts.requests.len(), 2, "the root's have and completion's ack");
     assert_eq!(parent.deadline(PERIOD), None);
     parent.step(PERIOD * 100, &[], &mut out).unwrap();
-    assert_eq!(parent.requests.len(), 2);
-    let call = *parent.requests.keys().next().unwrap();
+    assert_eq!(parent.hosts.requests.len(), 2);
+    let call = *parent.hosts.requests.keys().next().unwrap();
     assert_eq!(parent.heard(3, Envelope::Result(api::EnvelopeResult { route: 3, call, outcome: Outcome::Error("lost".into()) }), PERIOD * 100, &mut out), []);
-    assert_eq!((parent.requests.len(), parent.hosts.len(), parent.deadline(PERIOD * 100)), (0, 0, None));
+    assert_eq!((parent.hosts.requests.len(), parent.hosts.hosts.len(), parent.deadline(PERIOD * 100)), (0, 0, None));
     remote(&mut parent, 3, 9, &key, PERIOD * 101);
     let whole = packet(3, notify::Git::State(api::GitUpdate { object: 9, version: 1, state: None, error: Some("not available".into()) }));
     assert_eq!(parent.heard(3, whole.clone(), PERIOD * 101, &mut out), [whole]);
     assert_eq!(parent.deadline(PERIOD * 102), None);
     parent.end(PERIOD * 103);
-    assert_eq!((parent.requests.len(), parent.hosts.len()), (0, 0));
+    assert_eq!((parent.hosts.requests.len(), parent.hosts.hosts.len()), (0, 0));
 }
 
 /// A stream-head have must not duplicate the chunks already on the way. A lost completion ack makes only the root
@@ -653,9 +653,9 @@ fn a_hosts_replicas_and_calls_go_with_its_route() {
     for (route, call) in [(500, 1), (501, 2)] {
         part.relay(Envelope::Call(EnvelopeCall { route, call, part: PART, command: commands::GitOpen::ID,
             params: api::GitOpenParams { object: 7, key: key.clone() }.encoded() }), 0, &mut Out::default());
-        part.requests.insert(call + 10, (route, 7));
+        part.hosts.requests.insert(call + 10, (route, 7));
     }
     part.route_ended(500);
-    assert_eq!(part.hosts.keys().copied().collect::<Vec<_>>(), vec![(501, 7)]);
-    assert_eq!(part.requests.values().copied().collect::<Vec<_>>(), vec![(501, 7)]);
+    assert_eq!(part.hosts.hosts.keys().copied().collect::<Vec<_>>(), vec![(501, 7)]);
+    assert_eq!(part.hosts.requests.values().copied().collect::<Vec<_>>(), vec![(501, 7)]);
 }

@@ -16,12 +16,7 @@ struct ChatSideQuestionForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("\(agent) has a question", systemImage: "questionmark.bubble")
-                    .foregroundStyle(theme.accent)
-                Spacer()
-                Text("\(request.index + 1) of \(request.questions.count)").foregroundStyle(theme.muted)
-            }
+            ChatQuestionHeader(agent: agent, index: request.index, count: request.questions.count)
             if fitsContent {
                 // The question's own height while it fits the frame given; a scroll view only past it.
                 ViewThatFits(in: .vertical) {
@@ -54,22 +49,20 @@ struct ChatSideQuestionForm: View {
             }.buttonStyle(ApprovalButtonStyle())
         }.font(theme.typography.detail).padding(10).chatPanel()
             .disabled(!request.actions.canEdit)
-            .focusable().focused($formFocused)
-            .onChange(of: request.index) { _, _ in restoreFocus() }
-            .task { await Task.yield(); restoreFocus() }
-            // Return (or ⌘⏎) is the default button: Next, then Send Answers on the last question.
-            .onKeyPress(.return, phases: .down) { event in
-                guard event.modifiers.isEmpty || event.modifiers == .command else { return .ignored }
-                advance(); return .handled
-            }
-            // Esc is Skip while nothing is answered, so it never throws typed or chosen answers away.
-            .onExitCommand { if skipsOnEscape, request.canSubmit(skip: true) { submit(true) } }
-            .onKeyPress(.space, phases: .down) { _ in
-                guard !customFocused, let choiceFocused else { return .ignored }
-                request.select(choiceFocused); return .handled
-            }
-            .onKeyPress(.upArrow, phases: .down) { event in moveChoice(-1, event: event) }
-            .onKeyPress(.downArrow, phases: .down) { event in moveChoice(1, event: event) }
+            .modifier(ChatQuestionNavigation(
+                index: request.index,
+                options: (request.question.options ?? []).map(\.label),
+                multiple: request.question.multiple,
+                isSelected: { request.isSelected($0, in: request.question) },
+                select: { request.select($0) },
+                advance: advance,
+                canSkipOnEscape: skipsOnEscape && request.canSubmit(skip: true),
+                skip: { submit(true) },
+                focusCustomWhenEmpty: true,
+                customFocused: $customFocused,
+                formFocused: $formFocused,
+                choiceFocused: $choiceFocused
+            ))
             .accessibilityIdentifier("chat-side-question-form")
     }
 
@@ -83,7 +76,10 @@ struct ChatSideQuestionForm: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(request.question.question).font(theme.typography.body).textSelection(.enabled)
             ForEach(request.question.options ?? []) { option in
-                choice(option)
+                ChatQuestionOptionButton(label: option.label, description: option.description,
+                                         chosen: request.isSelected(option.label, in: request.question), style: .panel) {
+                    request.select(option.label)
+                }
             }
             if request.question.allowsCustom {
                 Group {
@@ -96,35 +92,6 @@ struct ChatSideQuestionForm: View {
                     .accessibilityIdentifier("chat-side-question-custom")
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
-
-    }
-
-    private func restoreFocus() {
-        choiceFocused = request.question.options?.first(where: { request.isSelected($0.label, in: request.question) })?.label
-            ?? request.question.options?.first?.label
-        customFocused = choiceFocused == nil
-        formFocused = choiceFocused != nil
-    }
-    private func moveChoice(_ delta: Int, event: KeyPress) -> KeyPress.Result {
-        guard !customFocused, event.modifiers.isEmpty, let options = request.question.options, !options.isEmpty else { return .ignored }
-        let index = options.firstIndex { $0.label == choiceFocused } ?? 0
-        choiceFocused = options[max(0, min(options.count - 1, index + delta))].label
-        if !request.question.multiple, let choiceFocused { request.select(choiceFocused) }
-        return .handled
-    }
-
-    private func choice(_ option: ChatSideQuestion.Option) -> some View {
-        let chosen = request.isSelected(option.label, in: request.question)
-        return Button { request.select(option.label) } label: {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(chosen ? theme.accent : theme.muted)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(option.label).foregroundStyle(theme.ink)
-                    Text(option.description).font(theme.typography.codeDetail).foregroundStyle(theme.muted)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(8).contentShape(Rectangle()).chatPanel()
-        }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private var answerBinding: Binding<String> {

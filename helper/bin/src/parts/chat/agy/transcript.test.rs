@@ -31,6 +31,7 @@ fn feed(lines: &[String]) -> Parsed {
             .iter()
             .enumerate()
             .map(|(i, line)| (i as u64, line.as_bytes())),
+        Place::default(),
         &AtomicBool::new(false),
     )
     .unwrap()
@@ -278,6 +279,109 @@ fn file_tools_carry_their_documents_and_diffs() {
 #[test]
 fn only_a_page_from_the_files_start_names_the_conversation() {
     let lines = [user(4, "a later question"), reply(5, "Later")];
-    let page = |offset: u64| read(lines.iter().map(|line| (offset, line.as_bytes())), &AtomicBool::new(false)).unwrap().value.title;
+    let page = |offset: u64| read(lines.iter().map(|line| (offset, line.as_bytes())), Place::default(), &AtomicBool::new(false)).unwrap().value.title;
     assert_eq!((page(0).as_deref(), page(9_000)), (Some("a later question"), None));
+}
+
+/// The page's records as (turn, kind, text), without the calls' arguments.
+fn turns(page: &Parsed) -> Vec<(Option<&str>, RecordKind, &str)> {
+    page.items.iter().map(|(_, item)| {
+        let record = &item.record;
+        (record.turn.as_deref(), record.kind, if record.kind == RecordKind::TOOL { "" } else { record.text.as_str() })
+    }).collect()
+}
+fn thought(index: u64, text: &str) -> String {
+    format!(r#"{{"step_index":{index},"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T01:18:57Z","thinking":"{text}","tool_calls":[{{"name":"run_command","args":{{"CommandLine":"ls"}}}}]}}"#)
+}
+
+/// What agy does by itself once a background task ends is a turn of its own, opened by the task's report: added to the
+/// turn that was over, its thoughts opened that turn's folded ones again minutes after it ended.
+#[test]
+fn work_after_a_reply_is_a_turn_of_its_own() {
+    use RecordKind as K;
+    let lines = [user(0, "build it"), call(1, &["make"]), backgrounded(2, "c/task-2", "make  all"), reply(3, "Started."),
+                 finished(4, "c/task-2"), thought(5, "It is done"), ran(6, "out"), reply(7, "Built.")];
+    let page = feed(&lines);
+    assert_eq!(turns(&page), [
+        (Some("s0"), K::TURN_STARTED, ""), (Some("s0"), K::USER, "build it"), (Some("s0"), K::TOOL, ""),
+        (Some("s0"), K::ASSISTANT, "Started."), (Some("s0"), K::TURN_ENDED, ""),
+        (Some("s5"), K::TURN_STARTED, ""), (Some("s5"), K::NOTICE, "Background command \"make all\" completed (exit code 0)"),
+        (Some("s5"), K::REASONING, "It is done"), (Some("s5"), K::TOOL, ""), (Some("s5"), K::ASSISTANT, "Built."),
+        (Some("s5"), K::TURN_ENDED, ""),
+    ]);
+    assert!(!page.value.busy);
+    // It began when the task reported, and its result waits for no reply yet.
+    assert_eq!(page.items[5].1.record.time_ms, page.items[6].1.record.time_ms);
+    assert!(feed(&lines[..6]).value.busy);
+    assert_eq!(turns(&feed(&lines[..5])).len(), 5, "the report alone opens nothing");
+    // A task that ends while a turn runs reports nothing, and one stopped with the next message stays in no turn.
+    let during = feed(&[user(0, "build it"), call(1, &["make"]), backgrounded(2, "c/task-2", "make"), finished(3, "c/task-2"), reply(4, "Built.")]);
+    assert!(during.items.iter().all(|(_, item)| item.record.turn.as_deref() == Some("s0") && item.record.kind != K::NOTICE));
+    // A reply cut short by an error and tried again is one turn.
+    let retried = feed(&[user(0, "hi"), r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"ERROR","error":"overloaded"}"#.into(), reply(2, "Hello.")]);
+    assert!(retried.items.iter().all(|(_, item)| item.record.turn.as_deref() == Some("s0")));
+}
+
+/// A subagent that went idle wakes agy too.
+#[test]
+fn a_subagents_report_opens_a_turn() {
+    let page = feed(&[user(0, "look"), invoke(1, &[("research", "Fixture Researcher")]), created(2, RESEARCHER), reply(3, "Launched."),
+                      system(4, &format!("Subagent {RESEARCHER} has gone idle. This was the subagent's most recent response: Done.")), reply(5, "It found it.")]);
+    let last = turns(&page).split_off(5);
+    assert_eq!(last.iter().map(|row| (row.0, row.2)).collect::<Vec<_>>(),
+               [(Some("s5"), ""), (Some("s5"), "Agent \"research\" finished"), (Some("s5"), "It found it."), (Some("s5"), "")]);
+}
+
+/// A message sent into a running turn (alt+m) joins it, so the turn ends once, and its thoughts fold; one sent after
+/// anything that stopped the turn opens its own. The steps are agy 1.6.2's, as it wrote them for each.
+#[test]
+fn a_steered_message_joins_the_running_turn() {
+    use RecordKind as K;
+    let page = feed(&[user(0, "build it"), thought(1, "First"), backgrounded(2, "c/task-2", "make"), user(3, "and test it"), user(4, "quickly"),
+                      thought(5, "Then"), ran(6, "out"), reply(7, "Both done.")]);
+    assert_eq!(turns(&page).iter().filter(|(_, kind, _)| *kind != K::TOOL).copied().collect::<Vec<_>>(), [
+        (Some("s0"), K::TURN_STARTED, ""), (Some("s0"), K::USER, "build it"), (Some("s0"), K::REASONING, "First"),
+        (Some("s0"), K::USER, "and test it"), (Some("s0"), K::USER, "quickly"), (Some("s0"), K::REASONING, "Then"),
+        (Some("s0"), K::ASSISTANT, "Both done."), (Some("s0"), K::TURN_ENDED, ""),
+    ]);
+    let canceled = |index: u64| format!(r#"{{"step_index":{index},"type":"GENERIC","status":"CANCELED","content":"Step was canceled"}}"#);
+    let cut = |index: u64| format!(r#"{{"step_index":{index},"type":"PLANNER_RESPONSE","status":"ERROR","content":"tick 1"}}"#);
+    for stopped in [vec![reply(1, "Done.")], vec![cut(1)], vec![thought(1, "First"), canceled(2)]] {
+        let mut lines = vec![user(0, "build it")];
+        lines.extend(stopped);
+        let next = lines.len() as u64;
+        lines.extend([user(next, "another"), reply(next + 1, "Yes.")]);
+        assert_eq!(turns(&feed(&lines)).last().unwrap().0, Some(format!("s{next}").as_str()));
+    }
+    // Two messages before any answer: nothing says the first is being worked on.
+    assert_eq!(turns(&feed(&[user(0, "one"), user(1, "two"), reply(2, "Yes.")])).last().unwrap().0, Some("s1"));
+}
+
+/// Wherever a page begins, its records are in the turns the whole file puts them in.
+#[test]
+fn a_page_from_inside_a_turn_keeps_its_turns() {
+    let lines = [
+        user(0, "build it"), call(1, &["make"]), backgrounded(2, "c/task-2", "make"), reply(3, "Started."),
+        finished(4, "c/task-2"), thought(5, "It is done"), ran(6, "out"), reply(7, "Built."),
+        // Rewound to 5: the steps past it are gone, for a page that starts later too.
+        thought(5, "Again"), ran(6, "out"), reply(7, "Built again."), reply(8, "And by itself."),
+        user(9, "thanks"), thought(10, "Welcome"), ran(11, "out"), user(12, "steered"), thought(13, "Noted"), ran(14, "out"),
+        user(15, "again"), reply(16, "Bye."), user(17, "stop"), thought(18, "Stopping"),
+        r#"{"step_index":19,"type":"GENERIC","status":"CANCELED","content":"Step was canceled"}"#.into(),
+        user(20, "next"), r#"{"step_index":21,"type":"PLANNER_RESPONSE","status":"ERROR","error":"overloaded"}"#.into(), reply(22, "Last."),
+    ];
+    let whole = feed(&lines);
+    let turn = |id: &str| whole.items.iter().find(|(_, item)| item.record.id == id).map(|(_, item)| item.record.turn.clone());
+    for from in 0..lines.len() {
+        let page = lines[from..].iter().map(|line| line.as_bytes());
+        let place = Context::new(page.clone()).map(|mut context| {
+            lines[..from].iter().rev().find_map(|line| context.earlier(line.as_bytes())).unwrap_or_else(|| context.place())
+        });
+        let read = read(page.enumerate().map(|(i, line)| ((from + i) as u64, line)), place.unwrap_or_default(), &AtomicBool::new(false)).unwrap();
+        for (_, item) in &read.items {
+            if let Some(expected) = turn(&item.record.id) {
+                assert_eq!(item.record.turn, expected, "{} in the page from line {from}", item.record.id);
+            }
+        }
+    }
 }

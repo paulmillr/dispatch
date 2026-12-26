@@ -256,7 +256,7 @@ struct ShortcutSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .font(style.font).foregroundStyle(style.muted)
             // On glass the popover's own system glass shows through.
-            .background(LiquidGlassStore.shared.active ? Color.clear : style.background).preferredColorScheme(style.colorScheme)
+            .flatBackground(style.background).preferredColorScheme(style.colorScheme)
     }
 
     private var table: some View {

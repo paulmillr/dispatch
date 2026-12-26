@@ -130,15 +130,7 @@ struct ThemeEditorView: View {
             footer
         }
         // As tall as the controls at the user's text size, as the maker.
-        .frame(width: 620)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Chrome.window)
-        .foregroundStyle(Chrome.ink)
-        .font(typography.font(.content))
-        .environment(\.appTypography, typography)
-        .controlSize(.small)
-        .tint(Chrome.accent)
-        .preferredColorScheme(Chrome.colorScheme)
+        .themeSheetChrome(typography: typography)
         .onChange(of: slot) { _, _ in target = nil; hexDraft = nil }
         .accessibilityIdentifier("theme-editor")
     }
@@ -170,10 +162,7 @@ struct ThemeEditorView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(slot.title)
                 .accessibilityValue("\(color.hex), \(color.oklchText)")
-            GradientSlider(title: "Lightness", value: Binding(get: { held.l }, set: { setHeld(OKLCH(l: $0, c: held.c, h: held.h)) }),
-                           colors: stride(from: 0.0, through: 1, by: 0.1).map {
-                               ThemeColor(oklch: OKLCH(l: $0, c: held.c, h: held.h), displayP3: wide).swiftUI
-                           })
+            ThemeLightnessSlider(color: held, displayP3: wide, pick: setHeld)
             HStack(spacing: 8) {
                 ColorPicker(slot.title, selection: pickerColor, supportsOpacity: false).labelsHidden()
                 TextField("#rrggbb", text: Binding(get: { hexDraft ?? color.hex }, set: { hexDraft = $0 }))
@@ -182,10 +171,7 @@ struct ThemeEditorView: View {
                     .onSubmit(commitHex)
                     .accessibilityIdentifier("theme-editor-hex")
                 Spacer(minLength: 0)
-                Toggle(isOn: $wide) { Text("P3").font(typography, .label) }
-                    .toggleStyle(.checkbox)
-                    .help("Display P3: colors beyond sRGB for wide-color displays. Ghostty and other apps get the nearest sRGB colors.")
-                    .accessibilityLabel("Display P3")
+                ThemeDisplayP3Toggle(displayP3: $wide)
             }
             VStack(alignment: .leading, spacing: 2) {
                 if let p3 = color.displayP3 { Text("P3 \(p3.hex)") }
@@ -203,23 +189,15 @@ struct ThemeEditorView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Chrome.palette.separator).frame(height: 1)
-            HStack(spacing: 10) {
-                Text("Name").font(typography, .label).foregroundStyle(Chrome.muted)
-                TextField("Name", text: $name)
-                    .textFieldStyle(.roundedBorder).font(typography, .label)
-                    .frame(width: 200)
-                    .disabled(nameFixed)
-                    .onSubmit(commit)
-                    .accessibilityIdentifier("theme-editor-name")
-                Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Save", action: commit).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .accessibilityIdentifier("theme-editor-save")
-            }.padding(.horizontal, 18).padding(.vertical, 12)
-        }.background(Chrome.sidebar)
+        ThemeSheetFooter(
+            placeholder: "Name",
+            name: $name,
+            nameFixed: nameFixed,
+            canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty,
+            identifierPrefix: "theme-editor",
+            cancel: cancel,
+            commit: commit
+        )
     }
 
     // MARK: - Editing
@@ -325,26 +303,10 @@ struct ColorDisc: View {
         let fraction = OKLCHDisc.radius(chroma: color.c, hue: color.h, l: color.l, displayP3: displayP3)
         return Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            func circle(_ at: CGPoint, _ r: CGFloat) -> Path {
-                Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2))
-            }
-            let field = circle(center, radius * (displayP3 ? 1 : OKLCHDisc.core))
-            if let image {
-                var clipped = context
-                clipped.clip(to: field)
-                clipped.draw(Image(decorative: image, scale: scale),
-                             in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-            }
-            context.stroke(field, with: .color(Chrome.border), lineWidth: 1)
-            if displayP3 {
-                context.stroke(circle(center, radius * OKLCHDisc.core), with: .color(.black.opacity(0.45)),
-                               style: StrokeStyle(lineWidth: 1, dash: [1, 2.5]))
-            }
+            OKLCHDiscCanvas.drawField(in: &context, center: center, radius: radius, image: image, scale: scale,
+                                      displayP3: displayP3, border: Chrome.border)
             let knob = OKLCHDisc.point(center: center, radius: radius, hue: color.h, fraction: fraction)
-            var shadow = context
-            shadow.addFilter(.shadow(color: .black.opacity(0.5), radius: 3, y: 1))
-            shadow.fill(circle(knob, 8), with: .color(.white))
-            context.fill(circle(knob, 6), with: .color(swatch))
+            OKLCHDiscCanvas.drawKnob(in: &context, at: knob, swatch: swatch)
         }
         .contentShape(Circle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in

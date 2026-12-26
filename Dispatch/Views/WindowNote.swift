@@ -27,30 +27,46 @@ final class WindowNotes {
     func dismiss() { text = nil; generation += 1 }
 }
 
-struct WindowNote: View {
+struct WindowCapsuleNote: View {
     @Environment(\.appTypography) private var typography
     @MotionReduced private var reduceMotion
+    let symbol: String
+    let symbolColor: Color
+    let text: String
+    var lineLimit = 2
+    var truncationMode: Text.TruncationMode = .tail
+    let help: String
+    let accessibilityID: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).foregroundStyle(symbolColor)
+                Text(text).lineLimit(lineLimit).truncationMode(truncationMode).multilineTextAlignment(.leading)
+            }
+            .font(typography, .body).foregroundStyle(Chrome.ink)
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .liquidGlass(in: Capsule(), fallback: Chrome.sidebar, interactive: true)
+            .frame(maxWidth: 520)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .padding(.top, 10)
+        .transition(.opacity.animation(InterfaceMotion.animation(reduce: reduceMotion)))
+        .accessibilityIdentifier(accessibilityID)
+    }
+}
+
+struct WindowNote: View {
     private var notes: WindowNotes { .shared }
 
     var body: some View {
         if let text = notes.text {
-            Button { notes.dismiss() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle").foregroundStyle(Chrome.palette.secondary)
-                    Text(text).lineLimit(2).multilineTextAlignment(.leading)
-                }
-                .font(typography, .body).foregroundStyle(Chrome.ink)
-                .padding(.horizontal, 14).padding(.vertical, 7)
-                .liquidGlass(in: Capsule(), fallback: Chrome.sidebar, interactive: true)
-                .frame(maxWidth: 520)
-            }
-            .buttonStyle(.plain)
-            .help("Dismiss")
-            .padding(.top, 10)
-            .transition(.opacity.animation(InterfaceMotion.animation(reduce: reduceMotion)))
-            .accessibilityIdentifier("window-note")
-            .onAppear { NSAccessibility.post(element: NSApp.mainWindow as Any, notification: .announcementRequested,
-                                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
+            WindowCapsuleNote(symbol: "info.circle", symbolColor: Chrome.palette.secondary, text: text,
+                              help: "Dismiss", accessibilityID: "window-note", action: notes.dismiss)
+                .onAppear { NSAccessibility.post(element: NSApp.mainWindow as Any, notification: .announcementRequested,
+                                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
         }
     }
 }

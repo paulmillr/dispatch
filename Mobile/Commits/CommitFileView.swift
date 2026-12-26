@@ -67,42 +67,13 @@ struct CommitFileScreen: View {
     }
 
     private var menu: some View {
-        Menu {
-            Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
-            if case .diff(let diff)? = log.text(log.commit(hash)?.hash ?? hash, path: path, source: false), !diff.text.isEmpty {
-                Button("Copy diff", systemImage: "plus.forwardslash.minus") { UIPasteboard.general.string = diff.text }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        }
-        .buttonStyle(.plain)
-        // The bar shrinks a menu's own label: the glass circle is the item's, at the host disc's 44 points.
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
-        .accessibilityLabel("More")
+        let diffText: String? = if case .diff(let diff)? = log.text(log.commit(hash)?.hash ?? hash, path: path, source: false), !diff.text.isEmpty { diff.text } else { nil }
+        return CommitFileMoreMenu(path: path, diffText: diffText)
     }
 
     /// Diff / Source; a file the commit deleted has no source.
     private var bottomBar: some View {
-        HStack {
-            Picker("Show", selection: $source) {
-                Text("Diff").tag(false)
-                Text("Source").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 150)
-            .disabled(change?.kind == .deleted || change?.binary == true)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
+        CommitFileBottomBar(source: $source, sourceDisabled: change?.kind == .deleted || change?.binary == true)
     }
 
     @ViewBuilder private func content(_ text: CommitsLog.Text?) -> some View {
@@ -124,17 +95,41 @@ struct CommitFileScreen: View {
     }
 
     private var pinch: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let base = pinchBase ?? fontSize
-                if pinchBase == nil { pinchBase = base }
-                let size = CodeFontSize.pinched(base: base, scale: value.magnification)
-                if size != fontSize { fontSize = size }
+        CodePinchGesture.make(fontSize: $fontSize, pinchBase: $pinchBase) { CodeFontStore.standard.save(fontSize) }
+    }
+}
+
+struct CommitFileMoreMenu: View {
+    let path: String
+    let diffText: String?
+
+    var body: some View {
+        TabsMoreMenu {
+            Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+            if let diffText, !diffText.isEmpty {
+                Button("Copy diff", systemImage: "plus.forwardslash.minus") { UIPasteboard.general.string = diffText }
             }
-            .onEnded { _ in
-                pinchBase = nil
-                CodeFontStore.standard.save(fontSize)
+        }
+    }
+}
+
+struct CommitFileBottomBar: View {
+    @Binding var source: Bool
+    let sourceDisabled: Bool
+
+    var body: some View {
+        HStack {
+            Picker("Show", selection: $source) {
+                Text("Diff").tag(false)
+                Text("Source").tag(true)
             }
+            .pickerStyle(.segmented)
+            .frame(width: 150)
+            .disabled(sourceDisabled)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
     }
 }
 
@@ -198,50 +193,14 @@ struct CommitCodeList: View {
                             .padding(16)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     case .hunk(let text):
-                        Text(TextRendering.visible(text))
-                            .font(.system(size: metrics.hunk, design: .monospaced))
-                            .foregroundStyle(Color(uiColor: CodePalette.hunk))
-                            .lineLimit(1)
-                            .padding(.horizontal, 14)
-                            .frame(maxWidth: .infinity, minHeight: metrics.hunkHeight, alignment: .leading)
-                            .background(Color(uiColor: CodePalette.hunkRow))
+                        DiffHunkRow(text: text, metrics: metrics)
                     case .line(let kind, let number, let text):
-                        line(kind: kind, number: number, text: text)
+                        DiffLineRow(kind: kind, number: number, text: text, metrics: metrics)
                     }
                 }
             }
             .padding(.vertical, 8)
         }
         .background(Color.canvas)
-    }
-
-    private func line(kind: DiffLine.Kind, number: Int?, text: AttributedString) -> some View {
-        let sign = kind == .added ? "+" : kind == .removed ? "-" : ""
-        let tint: Color = kind == .added ? Color(uiColor: CodePalette.added) : Color(uiColor: CodePalette.removed)
-        return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(number.map(String.init) ?? "")
-                .font(.system(size: metrics.number, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(Color(uiColor: CodePalette.gutter))
-                .frame(minWidth: metrics.numberWidth - 8, alignment: .trailing)
-                .padding(.trailing, 8)
-            Text(sign)
-                .font(.system(size: metrics.code, design: .monospaced))
-                .foregroundStyle(tint)
-                .frame(width: metrics.sign, alignment: .leading)
-            Text(text.characters.isEmpty ? AttributedString(" ") : text)
-                .font(.system(size: metrics.code, design: .monospaced))
-                .foregroundStyle(Color(uiColor: CodePalette.ink))
-                .lineSpacing(metrics.spacing)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.trailing, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, metrics.spacing / 2)
-        .frame(minHeight: metrics.line)
-        .background(kind == .added ? Color(uiColor: CodePalette.addedRow) : kind == .removed ? Color(uiColor: CodePalette.removedRow) : .clear)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([number.map { "Line \($0)" }, kind == .added ? "added" : kind == .removed ? "removed" : nil,
-                             String(text.characters)].compactMap { $0 }.joined(separator: ", "))
     }
 }

@@ -74,18 +74,7 @@ struct ChatMarkdown: View {
                 case .rule: Divider().padding(.vertical, 4)
                 case .table(let all):
                     let rows = cut.map { Array(all.prefix($0.shown)) } ?? all
-                    let columns = rows.map(\.count).max() ?? 0
-                    // Columns fit the message's width and their cells wrap (`ChatTableLayout`); a short row gets empty cells.
-                    ChatTableLayout(columns: columns) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                            ForEach(0..<columns, id: \.self) { column in
-                                inline(column < row.count ? row[column] : "", wordWidth: true)
-                                    .fontWeight(index == 0 ? .semibold : .regular)
-                            }
-                            if index < rows.count - 1 { Divider().opacity(index == 0 ? 1 : 0.45) }
-                        }
-                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                    ChatMarkdownTable(rows: rows) { cell in inline(cell, wordWidth: true) }
                 case .paragraph: inline(block.text, cut: cut)
                 }
             }
@@ -94,11 +83,7 @@ struct ChatMarkdown: View {
                     .font(theme.typography.detail).foregroundStyle(theme.muted)
             }
         }.frame(maxWidth: fillWidth ? .infinity : nil, alignment: .leading)
-            .environment(\.openURL, OpenURLAction { url in
-                if let link = ChatFileLink(url) { fileLink = link; return .handled }
-                return ChatMarkdownPolicy.isWebLink(url) ? .systemAction : .discarded
-            })
-            .sheet(item: $fileLink) { ChatFileLinkPreview(link: $0) }
+            .chatMarkdownLinks(fileLink: $fileLink)
     }
     /// `wordWidth`: a table cell, whose narrowest width is its longest word (`ChatSelectableText.wordWidth`).
     @ViewBuilder private func inline(_ text: String, color: Color? = nil, cut: ChatTypingCut? = nil, wordWidth: Bool = false) -> some View {
@@ -116,25 +101,63 @@ struct ChatMarkdown: View {
     }
 
     private func attributed(_ text: String, color: Color?) -> AttributedString {
+        Self.styledInline(text, color: color ?? self.color, theme: theme, query: query, styleMath: true, codeOffset: 0)
+    }
+
+    static func styledInline(_ text: String, color: Color?, theme: ChatTheme, query: String,
+                             styleMath: Bool, codeOffset: CGFloat) -> AttributedString {
         var value = ChatMarkdownCache.inline(text)
-        if let color = color ?? self.color { value.foregroundColor = color }
+        if let color { value.foregroundColor = color }
         for run in value.runs where run.link != nil {
             value[run.range].foregroundColor = theme.blue
             value[run.range].underlineStyle = .single
         }
-        // Math (`ChatInlineMath`) in italic: the emphasis the text view draws in the chat font's own italic.
-        let math = value.runs.compactMap { run in run[ChatMathAttribute.self] == true ? (run.range, run.inlinePresentationIntent) : nil }
-        for (range, intent) in math { value[range].inlinePresentationIntent = (intent ?? []).union(.emphasized) }
+        if styleMath {
+            // Math (`ChatInlineMath`) in italic: the emphasis the text view draws in the chat font's own italic.
+            let math = value.runs.compactMap { run in run[ChatMathAttribute.self] == true ? (run.range, run.inlinePresentationIntent) : nil }
+            for (range, intent) in math { value[range].inlinePresentationIntent = (intent ?? []).union(.emphasized) }
+        }
         for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
             value[run.range].foregroundColor = theme.blue
             value[run.range].backgroundColor = theme.ink.opacity(0.05)
-            value[run.range].font = theme.typography.codeFont()
+            value[run.range].font = theme.typography.codeFont(offset: codeOffset)
         }
         return ChatSearchHighlight.text(value, query: query, theme: theme)
     }
 
     static func safeInlineMarkdown(_ text: String) -> AttributedString {
         ChatMarkdownPolicy.inline(text, allowingAdditionalLink: { ChatFileLink($0) != nil })
+    }
+}
+
+struct ChatMarkdownTable<Cell: View>: View {
+    @Environment(\.chatTheme) private var theme
+    let rows: [[String]]
+    @ViewBuilder let cell: (String) -> Cell
+
+    var body: some View {
+        let columns = rows.map(\.count).max() ?? 0
+        // Columns fit the message's width and their cells wrap (`ChatTableLayout`); a short row gets empty cells.
+        ChatTableLayout(columns: columns) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                ForEach(0..<columns, id: \.self) { column in
+                    cell(column < row.count ? row[column] : "")
+                        .fontWeight(index == 0 ? .semibold : .regular)
+                }
+                if index < rows.count - 1 { Divider().opacity(index == 0 ? 1 : 0.45) }
+            }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.sidebar, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+extension View {
+    func chatMarkdownLinks(fileLink: Binding<ChatFileLink?>) -> some View {
+        environment(\.openURL, OpenURLAction { url in
+            if let link = ChatFileLink(url) { fileLink.wrappedValue = link; return .handled }
+            return ChatMarkdownPolicy.isWebLink(url) ? .systemAction : .discarded
+        })
+        .sheet(item: fileLink) { ChatFileLinkPreview(link: $0) }
     }
 }
 

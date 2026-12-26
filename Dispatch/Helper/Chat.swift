@@ -1102,8 +1102,8 @@ final class ChatLink {
     if let sent = demo(sending: text) { return sent }
     #endif
     let target = try await self.destination(session)
-    return Self.sent(try await run(Api.Commands.ChatSend.self, .init(chat: target.chat, text: text, mode: mode,
-                                                               attachments: (attachments ?? []).map { Array($0.utf8) }), target: target))
+    return try await run(Api.Commands.ChatSend.self, .init(chat: target.chat, text: text, mode: mode,
+                                                           attachments: (attachments ?? []).map { Array($0.utf8) }), target: target)
   }
 
   func stop(session: String?) async throws -> HelperChat.Sent {
@@ -1111,7 +1111,7 @@ final class ChatLink {
     if let sent = demo(sending: nil) { return sent }
     #endif
     let target = try await self.target(session)
-    return Self.sent(try await run(Api.Commands.ChatStop.self, .init(chat: target.chat), target: target))
+    return try await run(Api.Commands.ChatStop.self, .init(chat: target.chat), target: target)
   }
 
   /// A composer command; a refusal the harness displayed (rejected: nothing was accepted) fails with command_arguments,
@@ -1120,7 +1120,7 @@ final class ChatLink {
     let target = try await self.destination(session)
     let outcome = try await run(Api.Commands.ChatCommand.self, .init(chat: target.chat, text: text), target: target)
     if case .result(let r) = outcome, r.rejected { throw HelperFailure(code: "command_arguments", message: r.text) }
-    return Self.outcome(outcome)
+    return outcome
   }
 
   /// The chat's binding and state, read now (chat.get: the harness is asked; its value comes as the listing push before
@@ -1153,7 +1153,7 @@ final class ChatLink {
 
   func choose(model: String, effort: String?, session: String?) async throws -> HelperChat.Sent {
     let target = try await self.target(session)
-    return Self.sent(try await run(Api.Commands.ChatModel.self, .init(chat: target.chat, model: model, effort: effort), target: target))
+    return try await run(Api.Commands.ChatModel.self, .init(chat: target.chat, model: model, effort: effort), target: target)
   }
 
   /// An interaction's answers; none (every question skipped) dismisses it.
@@ -1162,7 +1162,7 @@ final class ChatLink {
     if let sent = demo(sending: nil) { return sent }
     #endif
     let target = try await self.target(session)
-    return Self.sent(try await run(Api.Commands.ChatAnswer.self, .init(chat: target.chat, interaction: interaction, answers: Self.answerInput(answers)), target: target))
+    return try await run(Api.Commands.ChatAnswer.self, .init(chat: target.chat, interaction: interaction, answers: Self.answerInput(answers)), target: target)
   }
 
   // Answers are keyed by question id. Give their wire array a stable order across live and replay processes.
@@ -1209,7 +1209,7 @@ final class ChatLink {
 
   func start(_ item: String, revision: UInt64, mode: Api.ChatMode, session: String?) async throws -> HelperChat.Sent {
     let target = try await self.destination(session)
-    return Self.sent(try await run(Api.Commands.ChatQueueSend.self, .init(chat: target.chat, item: item, revision: revision, mode: mode), target: target))
+    return try await run(Api.Commands.ChatQueueSend.self, .init(chat: target.chat, item: item, revision: revision, mode: mode), target: target)
   }
 
   /// A tool record of the open chat with its whole output.
@@ -1274,19 +1274,7 @@ final class ChatLink {
     .init(version: v.version, busy: v.busy, activity: v.activity, model: v.model, model_label: v.modelLabel, effort: v.effort,
           usage: v.usage, goal: v.goal, draft: v.draft, attention: v.attention, leaf: v.leaf, dialog: v.dialog, title: v.title,
           compacting: v.compacting, service_tier: v.fast ? "priority" : nil, mode: v.mode, agents: v.agents.map { HelperChat.Agent(id: $0, kind: $0) },
-          shells: v.shells.isEmpty ? nil : v.shells.map { HelperChat.Shell(id: $0.id, name: $0.name, command: $0.command, started_ms: $0.startedMs) })
-  }
-
-  nonisolated static func sent(_ s: Api.ChatSent) -> HelperChat.Sent { .init(written: s.written, may_have_sent: s.uncertain, reason: s.reason) }
-
-  nonisolated static func outcome(_ o: Api.ChatOutcome) -> HelperChat.Outcome {
-    switch o {
-    case .sent(let s): .init(kind: "sent", sent: sent(s), command: nil, output: nil, title: nil, text: nil)
-    case .shell(let s): .init(kind: "shell", sent: nil, command: s.command, output: s.output, title: nil, text: nil)
-    case .stopping: .init(kind: "stopping", sent: nil, command: nil, output: nil, title: nil, text: nil)
-    case .result(let r): .init(kind: "result", sent: nil, command: nil, output: nil, title: r.title, text: r.text)
-    default: .init(kind: "unknown", sent: nil, command: nil, output: nil, title: nil, text: nil)
-    }
+          shells: v.shells.isEmpty ? nil : v.shells)
   }
 
   nonisolated static func choice(_ c: Api.ChatChoice) -> HelperChat.Choice { .init(id: c.id, label: c.label, detail: c.detail) }

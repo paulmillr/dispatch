@@ -7,14 +7,18 @@ const ROWS: usize = 6;
 const TEXT: usize = 48;
 const NAME: usize = 64;
 
-/// No control, line-separator or bidi characters, trimmed, at most `TEXT` long.
-fn plain(value: Option<&Json>) -> Option<String> {
-    let kept = value?.text()?
+/// No control, line-separator or bidi characters, trimmed, at most `limit` characters; none when nothing is left.
+pub fn plain(text: &str, limit: usize) -> Option<String> {
+    let kept = text
         .chars()
         .filter(|c| !c.is_control() && !matches!(*c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        .take(TEXT)
+        .take(limit)
         .collect::<String>();
     Some(kept.trim().to_owned()).filter(|text| !text.is_empty())
+}
+
+fn field(value: Option<&Json>) -> Option<String> {
+    plain(value?.text()?, TEXT)
 }
 
 /// A whole percent 0..=100, or none: no bar.
@@ -24,7 +28,7 @@ fn used(value: Option<&Json>) -> Option<u32> {
 }
 
 fn row(value: &Json) -> Option<ChatLimitRow> {
-    Some(ChatLimitRow { label: plain(value.get("label"))?, detail: plain(value.get("detail")).unwrap_or_default(), value: plain(value.get("value"))?, used: used(value.get("used")) })
+    Some(ChatLimitRow { label: field(value.get("label"))?, detail: field(value.get("detail")).unwrap_or_default(), value: field(value.get("value"))?, used: used(value.get("used")) })
 }
 
 /// An extension's name: what the user agrees to, so one spelling only.

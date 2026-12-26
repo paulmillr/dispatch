@@ -1,48 +1,52 @@
 //! Pinned filesystem operations retained from OUR57d58c2.
 use std::{ffi::{CStr,OsStr,c_char,c_void},fs::File,io,os::{fd::{AsRawFd,FromRawFd},unix::ffi::OsStrExt},path::Path};
-pub(super) const EEXIST: i32 = 17;
+pub const EEXIST: i32 = 17;
 pub(super) const ENOTDIR: i32 = 20;
-pub(super) const ELOOP: i32 = if cfg!(target_os = "macos") { 62 } else { 40 };
-pub(super) const ESTALE: i32 = if cfg!(target_os = "macos") { 70 } else { 116 };
+pub(super) const ELOOP: i32 = if cfg!(target_vendor = "apple") { 62 } else { 40 };
+pub const ESTALE: i32 = if cfg!(target_vendor = "apple") { 70 } else { 116 };
 // open(2) flags. Linux arm64 swaps O_DIRECTORY and O_NOFOLLOW with x86-64's O_DIRECT and O_LARGEFILE.
 #[cfg(all(
     target_os = "linux",
     not(any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 compile_error!("open(2) flags are defined for x86-64 and arm64 Linux only");
-pub(super) const O_NONBLOCK: i32 = if cfg!(target_os = "macos") { 4 } else { 0x800 };
-pub(super) const O_NOFOLLOW: i32 = if cfg!(target_os = "macos") {
+pub const O_NONBLOCK: i32 = if cfg!(target_vendor = "apple") { 4 } else { 0x800 };
+pub const O_NOFOLLOW: i32 = if cfg!(target_vendor = "apple") {
     0x100
 } else if cfg!(target_arch = "aarch64") {
     0x8000
 } else {
     0x20000
 };
-pub(super) const O_DIRECTORY: i32 = if cfg!(target_os = "macos") {
+pub const O_DIRECTORY: i32 = if cfg!(target_vendor = "apple") {
     0x100000
 } else if cfg!(target_arch = "aarch64") {
     0x4000
 } else {
     0x10000
 };
-pub(super) const O_CLOEXEC: i32 = if cfg!(target_os = "macos") {
+pub const O_CLOEXEC: i32 = if cfg!(target_vendor = "apple") {
     0x1000000
 } else {
     0x80000
 };
 /// A terminal opened by mistake (a walk meeting a device) never becomes the controlling one.
-const O_NOCTTY: i32 = if cfg!(target_os = "macos") { 0x20000 } else { 0x100 };
+const O_NOCTTY: i32 = if cfg!(target_vendor = "apple") { 0x20000 } else { 0x100 };
+
+/// Open a directory without following a symlink.
+pub fn pinned(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    File::options().read(true).custom_flags(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK).open(path)
+}
 
 /// Pin the parent once; guarded transactions reject a symlink, plain IO accepts path aliases.
-pub(super) fn directory(path: &Path, expected: bool) -> io::Result<File> {
+pub fn directory(path: &Path, expected: bool) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    const FLAGS: i32 = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
-    let flags = if !expected {
-        FLAGS & !O_NOFOLLOW
+    let file = if expected {
+        pinned(path)?
     } else {
-        FLAGS
+        File::options().read(true).custom_flags(O_DIRECTORY | O_CLOEXEC | O_NONBLOCK).open(path)?
     };
-    let file = File::options().read(true).custom_flags(flags).open(path)?;
     if expected && unsafe { flock(file.as_raw_fd(), 2) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -58,7 +62,7 @@ fn component(name: &OsStr) -> io::Result<std::ffi::CString> {
 }
 
 /// Open only this pinned directory's child, never follow the child's symlink.
-pub(super) fn open(parent: &File, name: &OsStr, mode: Option<u32>) -> io::Result<File> {
+pub fn open(parent: &File, name: &OsStr, mode: Option<u32>) -> io::Result<File> {
     child(parent, name, mode, 0)
 }
 
@@ -102,11 +106,11 @@ pub(super) fn symlink(parent: &File, target: &[u8], name: &OsStr) -> io::Result<
 }
 
 /// Create one child directory through a pinned parent.
-pub(super) fn mkdir(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
+pub fn mkdir(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
     let name = component(name)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     type Mode = u16;
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_vendor = "apple"))]
     type Mode = u32;
     unsafe extern "C" {
         fn mkdirat(fd: i32, path: *const c_char, mode: Mode) -> i32;
@@ -121,7 +125,7 @@ pub(super) fn mkdir(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
 }
 
 /// This pinned directory's child folder, never through a symlink (ELOOP) and never anything else (ENOTDIR).
-pub(super) fn folder(parent: &File, name: &OsStr) -> io::Result<File> {
+pub fn folder(parent: &File, name: &OsStr) -> io::Result<File> {
     child(parent, name, None, O_DIRECTORY)
 }
 
@@ -164,21 +168,21 @@ fn entries_with_limit(directory: &File, limit: Option<usize>) -> io::Result<Vec<
     unsafe extern "C" {
         // Intel Macs: the 64-bit-inode entries (their dirent and DIR layouts) are the $INODE64 symbols, as the SDK
         // headers bind them; the bare names are the legacy 32-bit-inode ones.
-        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "fdopendir$INODE64")]
+        #[cfg_attr(all(target_vendor = "apple", target_arch = "x86_64"), link_name = "fdopendir$INODE64")]
         fn fdopendir(fd: i32) -> *mut c_void;
-        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "readdir$INODE64")]
+        #[cfg_attr(all(target_vendor = "apple", target_arch = "x86_64"), link_name = "readdir$INODE64")]
         fn readdir(stream: *mut c_void) -> *const u8;
-        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "rewinddir$INODE64")]
+        #[cfg_attr(all(target_vendor = "apple", target_arch = "x86_64"), link_name = "rewinddir$INODE64")]
         fn rewinddir(stream: *mut c_void);
         fn closedir(stream: *mut c_void) -> i32;
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         fn __error() -> *mut i32;
         #[cfg(target_os = "linux")]
         fn __errno_location() -> *mut i32;
     }
     // struct dirent: d_type and d_name after the 64-bit d_ino and seek offset, the 16-bit record length and, on
-    // macOS, the 16-bit name length (sys/dirent.h; Linux's dirent.h for 64-bit targets).
-    const TYPE: usize = if cfg!(target_os = "macos") { 20 } else { 18 };
+    // Apple platforms, the 16-bit name length (sys/dirent.h; Linux's dirent.h for 64-bit targets).
+    const TYPE: usize = if cfg!(target_vendor = "apple") { 20 } else { 18 };
     const NAME: usize = TYPE + 1;
     // The stream takes its own descriptor: the caller's stays open and is read from the start.
     let fd = directory.try_clone()?.into_raw_fd();
@@ -192,7 +196,7 @@ fn entries_with_limit(directory: &File, limit: Option<usize>) -> io::Result<Vec<
     }
     // SAFETY: errno is this thread's; the stream is live until closedir below.
     let errno = unsafe {
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         let location = __error();
         #[cfg(target_os = "linux")]
         let location = __errno_location();
@@ -254,14 +258,14 @@ pub(super) fn read_link(parent: &File, name: &OsStr) -> io::Result<Vec<u8>> {
 /// The owner's permission bits on this pinned directory's child set to `mode`, never through a symlink (refused).
 pub(super) fn chmod(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
     let name = component(name)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     type Mode = u16;
     #[cfg(target_os = "linux")]
     type Mode = u32;
     unsafe extern "C" {
         fn fchmodat(fd: i32, path: *const c_char, mode: Mode, flags: i32) -> i32;
     }
-    const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_os = "macos") { 0x20 } else { 0x100 };
+    const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_vendor = "apple") { 0x20 } else { 0x100 };
     let mode = Mode::try_from(mode & 0o7777).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     // SAFETY: validated one-component name, borrowed live directory, permission bits only.
     if unsafe { fchmodat(parent.as_raw_fd(), name.as_ptr(), mode, AT_SYMLINK_NOFOLLOW) } == 0 {
@@ -271,54 +275,49 @@ pub(super) fn chmod(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
     }
 }
 
-/// Whether anything is at `name` in the pinned `parent`, never following it: a symlink (even dangling), a socket
-/// or a file this account cannot open is there all the same.
-pub(super) fn exists(parent: &File, name: &OsStr) -> io::Result<bool> {
+#[repr(C, align(8))]
+struct StatBuf([u8; 256]);
+
+fn lstat_at(parent: &File, name: &OsStr) -> io::Result<[u8; 256]> {
     let name = component(name)?;
     unsafe extern "C" {
         // Intel Macs: the 64-bit-inode struct stat is fstatat$INODE64's (the bare name is the legacy layout).
-        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "fstatat$INODE64")]
+        #[cfg_attr(all(target_vendor = "apple", target_arch = "x86_64"), link_name = "fstatat$INODE64")]
         fn fstatat(fd: i32, path: *const c_char, value: *mut c_void, flags: i32) -> i32;
     }
-    const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_os = "macos") { 0x20 } else { 0x100 };
-    // Room for struct stat (144 bytes on macOS and x86-64 Linux, 128 on arm64 Linux); only the result is read.
-    let mut value = [0u64; 32];
-    // SAFETY: validated one-component name, borrowed live directory, storage larger than struct stat.
-    if unsafe { fstatat(parent.as_raw_fd(), name.as_ptr(), value.as_mut_ptr().cast(), AT_SYMLINK_NOFOLLOW) } == 0 {
-        return Ok(true);
+    const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_vendor = "apple") { 0x20 } else { 0x100 };
+    // 8-byte aligned room for struct stat (144 bytes on Apple and x86-64 Linux, 128 on arm64 Linux).
+    let mut value = StatBuf([0u8; 256]);
+    // SAFETY: validated one-component name, borrowed live directory, 8-byte aligned storage larger than struct stat on supported ABIs.
+    if unsafe { fstatat(parent.as_raw_fd(), name.as_ptr(), value.0.as_mut_ptr().cast(), AT_SYMLINK_NOFOLLOW) } != 0 {
+        return Err(io::Error::last_os_error());
     }
-    let error = io::Error::last_os_error();
-    if error.kind() == io::ErrorKind::NotFound {
-        Ok(false)
-    } else {
-        Err(error)
+    Ok(value.0)
+}
+
+/// Whether anything is at `name` in the pinned `parent`, never following it: a symlink (even dangling), a socket
+/// or a file this account cannot open is there all the same.
+pub fn exists(parent: &File, name: &OsStr) -> io::Result<bool> {
+    match lstat_at(parent, name) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
 /// Device and inode of one child of a pinned directory, without following a symlink and without needing read
 /// permission or opening special files.
 pub(super) fn identity(parent: &File, name: &OsStr) -> io::Result<messages::api::FilesIdentity> {
-    let name = component(name)?;
-    unsafe extern "C" {
-        // Intel Macs: the 64-bit-inode struct stat is fstatat$INODE64's (the bare name is the legacy layout).
-        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "fstatat$INODE64")]
-        fn fstatat(fd: i32, path: *const c_char, value: *mut c_void, flags: i32) -> i32;
-    }
-    const AT_SYMLINK_NOFOLLOW: i32 = if cfg!(target_os = "macos") { 0x20 } else { 0x100 };
-    let mut value = [0u8; 256];
-    // SAFETY: validated child name, borrowed live directory and storage larger than struct stat on supported ABIs.
-    if unsafe { fstatat(parent.as_raw_fd(), name.as_ptr(), value.as_mut_ptr().cast(), AT_SYMLINK_NOFOLLOW) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    #[cfg(target_os = "macos")]
+    let value = lstat_at(parent, name)?;
+    #[cfg(target_vendor = "apple")]
     let device = u32::from_ne_bytes(value[..4].try_into().unwrap()).into();
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_vendor = "apple"))]
     let device = u64::from_ne_bytes(value[..8].try_into().unwrap());
     let inode = u64::from_ne_bytes(value[8..16].try_into().unwrap());
     Ok(messages::api::FilesIdentity { device, inode })
 }
 
-pub(super) fn remove(parent: &File, name: &OsStr) -> io::Result<()> {
+pub fn remove(parent: &File, name: &OsStr) -> io::Result<()> {
     let name = component(name)?;
     unsafe extern "C" {
         fn unlinkat(fd: i32, path: *const c_char, flags: i32) -> i32;
@@ -329,10 +328,10 @@ pub(super) fn remove(parent: &File, name: &OsStr) -> io::Result<()> {
     }
     let error = io::Error::last_os_error();
     // unlink(dir) is EISDIR on Linux, EPERM on Darwin; keep both operations pinned.
-    if error.raw_os_error() != Some(if cfg!(target_os = "macos") { 1 } else { 21 }) {
+    if error.raw_os_error() != Some(if cfg!(target_vendor = "apple") { 1 } else { 21 }) {
         return Err(error);
     }
-    let flags = if cfg!(target_os = "macos") {
+    let flags = if cfg!(target_vendor = "apple") {
         0x80
     } else {
         0x200
@@ -349,67 +348,20 @@ pub(super) fn remove(parent: &File, name: &OsStr) -> io::Result<()> {
     })
 }
 
-/// Atomic publication relative to the same parent used for checking and writing.
-pub(super) fn publish(
-    parent: &File,
+fn rename_with_flags(
+    from: &File,
     source: &OsStr,
+    to: &File,
     target: &OsStr,
-    replace: bool,
+    linux_flags: u32,
+    darwin_flags: u32,
 ) -> io::Result<()> {
     let source = component(source)?;
     let target = component(target)?;
-    let fd = parent.as_raw_fd();
-    unsafe extern "C" {
-        fn renameat(first: i32, source: *const c_char, second: i32, target: *const c_char) -> i32;
-    }
-    let status = if replace {
-        // SAFETY: owned pinned directory and valid terminated child names.
-        unsafe { renameat(fd, source.as_ptr(), fd, target.as_ptr()) as std::ffi::c_long }
-    } else {
-        #[cfg(target_os = "linux")]
-        {
-            unsafe extern "C" {
-                fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
-            }
-            #[cfg(target_arch = "x86_64")]
-            const NUMBER: std::ffi::c_long = 316;
-            #[cfg(target_arch = "aarch64")]
-            const NUMBER: std::ffi::c_long = 276;
-            // SAFETY: native renameat2 ABI, pinned fds and RENAME_NOREPLACE.
-            unsafe { syscall(NUMBER, fd, source.as_ptr(), fd, target.as_ptr(), 1u32) }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            unsafe extern "C" {
-                fn renameatx_np(
-                    first: i32,
-                    source: *const c_char,
-                    second: i32,
-                    target: *const c_char,
-                    flags: u32,
-                ) -> i32;
-            }
-            // SAFETY: Darwin RENAME_EXCL and the same pinned directory for both children.
-            unsafe { renameatx_np(fd, source.as_ptr(), fd, target.as_ptr(), 4) as std::ffi::c_long }
-        }
-    };
-    if status == 0 {
-        Ok(())
-    } else if replace {
-        Err(io::Error::last_os_error())
-    } else {
-        Err(unreplacing(io::Error::last_os_error()))
-    }
-}
-
-/// Atomically swap two children of one pinned directory. A checked replacement uses this so it can inspect the
-/// exact object displaced by publication and roll the swap back if it is not the object the caller authorized.
-pub(super) fn exchange(parent: &File, first: &OsStr, second: &OsStr) -> io::Result<()> {
-    let first = component(first)?;
-    let second = component(second)?;
-    let fd = parent.as_raw_fd();
+    let (first, second) = (from.as_raw_fd(), to.as_raw_fd());
     #[cfg(target_os = "linux")]
     let status = {
+        let _ = darwin_flags;
         unsafe extern "C" {
             fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
         }
@@ -417,22 +369,17 @@ pub(super) fn exchange(parent: &File, first: &OsStr, second: &OsStr) -> io::Resu
         const NUMBER: std::ffi::c_long = 316;
         #[cfg(target_arch = "aarch64")]
         const NUMBER: std::ffi::c_long = 276;
-        // SAFETY: native renameat2 ABI, pinned fd, validated names and RENAME_EXCHANGE.
-        unsafe { syscall(NUMBER, fd, first.as_ptr(), fd, second.as_ptr(), 2u32) }
+        // SAFETY: native renameat2 ABI, pinned fds and validated child names.
+        unsafe { syscall(NUMBER, first, source.as_ptr(), second, target.as_ptr(), linux_flags) }
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let status = {
+        let _ = linux_flags;
         unsafe extern "C" {
-            fn renameatx_np(
-                first_fd: i32,
-                first: *const c_char,
-                second_fd: i32,
-                second: *const c_char,
-                flags: u32,
-            ) -> i32;
+            fn renameatx_np(first: i32, source: *const c_char, second: i32, target: *const c_char, flags: u32) -> i32;
         }
-        // SAFETY: Darwin RENAME_SWAP, pinned fd and validated names.
-        unsafe { renameatx_np(fd, first.as_ptr(), fd, second.as_ptr(), 2) as std::ffi::c_long }
+        // SAFETY: Darwin renameatx_np with pinned fds and validated child names.
+        unsafe { renameatx_np(first, source.as_ptr(), second, target.as_ptr(), darwin_flags) as std::ffi::c_long }
     };
     if status == 0 {
         Ok(())
@@ -441,10 +388,40 @@ pub(super) fn exchange(parent: &File, first: &OsStr, second: &OsStr) -> io::Resu
     }
 }
 
+/// Atomic publication relative to the same parent used for checking and writing.
+pub fn publish(
+    parent: &File,
+    source: &OsStr,
+    target: &OsStr,
+    replace: bool,
+) -> io::Result<()> {
+    if !replace {
+        return rename_with_flags(parent, source, parent, target, 1, 4);
+    }
+    let source = component(source)?;
+    let target = component(target)?;
+    let fd = parent.as_raw_fd();
+    unsafe extern "C" {
+        fn renameat(first: i32, source: *const c_char, second: i32, target: *const c_char) -> i32;
+    }
+    // SAFETY: owned pinned directory and valid terminated child names.
+    if unsafe { renameat(fd, source.as_ptr(), fd, target.as_ptr()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Atomically swap two children of one pinned directory. A checked replacement uses this so it can inspect the
+/// exact object displaced by publication and roll the swap back if it is not the object the caller authorized.
+pub fn exchange(parent: &File, first: &OsStr, second: &OsStr) -> io::Result<()> {
+    rename_with_flags(parent, first, parent, second, 2, 2)
+}
+
 /// A no-replace rename's failure: a file system without it (Linux renameat2 EINVAL, Darwin renameatx_np ENOTSUP)
 /// says so plainly, as Unsupported without an OS number.
-pub(super) fn unreplacing(error: io::Error) -> io::Error {
-    let unsupported = if cfg!(target_os = "macos") { 45 } else { 22 };
+pub fn unreplacing(error: io::Error) -> io::Error {
+    let unsupported = if cfg!(target_vendor = "apple") { 45 } else { 22 };
     if error.raw_os_error() == Some(unsupported) {
         io::Error::new(io::ErrorKind::Unsupported, "this file system cannot rename without replacing")
     } else {
@@ -452,37 +429,10 @@ pub(super) fn unreplacing(error: io::Error) -> io::Error {
     }
 }
 
+unsafe extern "C" { pub fn flock(fd: i32, operation: i32) -> i32; pub fn getuid() -> u32; }
 
-unsafe extern "C" { pub(super) fn flock(fd:i32, operation:i32)->i32; pub(super) fn getuid()->u32; }
 pub(super) fn rename(from: &File, source: &OsStr, to: &File, target: &OsStr) -> io::Result<()> {
-    let source = component(source)?;
-    let target = component(target)?;
-    let (first, second) = (from.as_raw_fd(), to.as_raw_fd());
-    #[cfg(target_os = "linux")]
-    let status = {
-        unsafe extern "C" {
-            fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
-        }
-        #[cfg(target_arch = "x86_64")]
-        const NUMBER: std::ffi::c_long = 316;
-        #[cfg(target_arch = "aarch64")]
-        const NUMBER: std::ffi::c_long = 276;
-        // SAFETY: native renameat2 ABI, pinned fds, validated names and RENAME_NOREPLACE.
-        unsafe { syscall(NUMBER, first, source.as_ptr(), second, target.as_ptr(), 1u32) }
-    };
-    #[cfg(target_os = "macos")]
-    let status = {
-        unsafe extern "C" {
-            fn renameatx_np(first: i32, source: *const c_char, second: i32, target: *const c_char, flags: u32) -> i32;
-        }
-        // SAFETY: Darwin RENAME_EXCL, pinned fds and validated names.
-        unsafe { renameatx_np(first, source.as_ptr(), second, target.as_ptr(), 4) as std::ffi::c_long }
-    };
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(unreplacing(io::Error::last_os_error()))
-    }
+    rename_with_flags(from, source, to, target, 1, 4)
 }
 
 /// The entries, identities and existence read here are std's (whose bindings are the platform's own): a struct read
@@ -525,7 +475,7 @@ mod abi {
 
 /// Gives `to` what `from` has beside its bytes, mode and owner: extended attributes and access control lists. False when
 /// a new file cannot have them all, so replacing `from` by `to` would lose some.
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 pub(super) fn carry(from: &File, to: &File) -> bool {
     unsafe extern "C" {
         fn fcopyfile(from: i32, to: i32, state: *mut c_void, flags: u32) -> i32;

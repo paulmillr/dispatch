@@ -10,14 +10,14 @@ upstream files carry no per-file license header; each copy here starts with a ba
 
 | File | Upstream | Status | Changes |
 | --- | --- | --- | --- |
-| `ggml-metal-impl.h` | `ggml-metal-impl.h` | adapted | Kept the mat-mat/mat-vec threadgroup parameters for q8_0, the `FC_*` offsets and `OP_UNARY_NUM_GELU`, and only the `ggml_metal_kargs_*` structs the backend uses (`unary`, `bin`, `cpy`, `mul_mm`, `mul_mv`, `norm`, `im2col`, `soft_max`, `get_rows`), unchanged. |
+| `ggml-metal-impl.h` | `ggml-metal-impl.h` | adapted | Kept the mat-mat/mat-vec threadgroup parameters for q8_0, the `FC_*` offsets and `OP_UNARY_NUM_GELU`, and only the `ggml_metal_kargs_*` structs the backend uses (`unary`, `bin`, `cpy`, `mul_mm`, `mul_mv`, `norm`, `soft_max`, `get_rows`), unchanged. |
 | `common.h` | `kernels/common.h` | adapted | Dropped the tensor-API/`MetalPerformancePrimitives` include, bf16 typedefs, iq4/mxfp4 lookup tables, `best_index_int8`, `e8m0_to_fp32`, `ggml_sort_order`, `erf_approx`, `elu_approx`. Kept the macros, `dot`/`sum` helpers and the GELU constants. |
 | `ggml-common.h` | `ggml-common.h` | adapted | Only the Metal `ggml_half` typedefs and `block_q8_0` (`QK8_0`). |
 | `dequantize.h` | `kernels/dequantize.h` | adapted | Only `dequantize_f32`, `dequantize_f16`, `dequantize_q8_0` and their `_t4` variants, plus `QK_NL`. |
 | `mul_mm.metal` | `kernels/mul_mm.metal` | adapted | Both `kernel_mul_mm` variants verbatim (the Metal 4 tensor-API one under `GGML_METAL_HAS_TENSOR`, the simdgroup-matrix one otherwise), with four instantiations: `kernel_mul_mm_f32_f32`, `_f16_f32`, `_q8_0_f32`, `_f16_f16`. `mul_mm_id` and the amax kernels are dropped; `FC_mul_mm_id_amax` is not declared. |
 | `mul_mv.metal` | `kernels/mul_mv.metal` | adapted | `helper_mv_reduce_and_write`, the `FC_mul_mv_*` constants, `kernel_mul_mv_q8_0_f32`, and the `kernel_mul_mv_t_t`, `_t_t_4`, `_t_t_short` row kernels (f32/f16 instantiations; the bf16 ones stay behind `GGML_METAL_HAS_BF16`, which is not defined). All other quantization types and the `mul_mv_ext` few-row kernels are dropped. |
-| `norm.metal` | `kernels/norm.metal` | adapted | `kernel_norm_fuse_impl` and its six instantiations; `rms_norm` dropped. |
-| `binbcast.metal` | `kernels/binbcast.metal` | adapted | `kernel_bin_fuse_impl` and its four instantiations; `kernel_add_id` and `kernel_repeat` dropped. |
+| `norm.metal` | `kernels/norm.metal` | adapted | `kernel_norm_fuse_impl` with its two norm + mul + add instantiations (`kernel_norm_mul_add_f32`, `_4`); norm alone, norm + mul and `rms_norm` dropped. |
+| `binbcast.metal` | `kernels/binbcast.metal` | adapted | `kernel_bin_fuse_impl` for add with one right-hand side only, with its two f32 instantiations; sub, mul, div, fused right-hand sides, the f16 instantiations, `kernel_add_id` and `kernel_repeat` dropped. |
 | `unary.metal` | `kernels/unary.metal` | adapted | `kernel_unary_impl` with only the `OP_UNARY_NUM_GELU` branch (the other ops' branches and the `glu` kernels are dropped); `kernel_unary_f32_f32` and `_4` instantiations. |
 | `softmax.metal` | `kernels/softmax.metal` | verbatim | None. |
 | `fa_common.metal` | `kernels/fa_common.metal` | verbatim | None (the simdgroup flash-attention kernel template). |

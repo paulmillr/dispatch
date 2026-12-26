@@ -332,79 +332,9 @@ fn by_part(entries: &[Entry]) -> Vec<(String, String, Vec<(String, String, &Entr
     out
 }
 
-/// Whether a type's values compare exactly (no f64 or value inside): it derives Eq, Hash and Ord too.
-fn exact(d: &Definitions, k: &Kind, seen: &mut Vec<String>) -> bool {
-    match k.plain() {
-        Kind::Scalar(s) => !matches!(s, model::Scalar::F64 | model::Scalar::Value),
-        Kind::Optional(k) | Kind::List(k) | Kind::Bounded(k, _) => exact(d, k, seen),
-        Kind::Named(n) if seen.contains(n) => true,
-        Kind::Named(n) => {
-            seen.push(n.clone());
-            match &d.get(n).unwrap().body {
-                Body::Message(fields) | Body::Struct(fields) => fields.iter().all(|f| exact(d, &f.kind, seen)),
-                Body::Union(variants) => variants.iter().filter_map(|v| v.kind.as_ref()).all(|k| exact(d, k, seen)),
-                _ => true,
-            }
-        }
-    }
-}
-
-/// The types' declarations: their behaviour is helper/protocol/derive's (`Wire`), from the `#[wire]` attributes written here.
-fn declarations(g: &crate::rust::Gen, d: &Definitions) -> String {
-    use crate::rust::{Gen, ident};
-    let mut out = String::new();
-    let attrs = |entries: Vec<String>| if entries.is_empty() { String::new() } else { format!("    #[wire({})]\n", entries.join(", ")) };
-    for t in &d.types {
-        let (ty, docs) = (camel(&t.name), Gen::docs(&t.doc, ""));
-        let eq = if exact(d, &Kind::Named(t.name.clone()), &mut Vec::new()) { ", Eq, Hash, PartialOrd, Ord" } else { "" };
-        match &t.body {
-            Body::Struct(fields) => {
-                let owned: String = fields.iter().map(|f| {
-                    let default = f.default.as_ref().map(|_| attrs(vec![format!("default = {}", g.literal(f, true, ""))])).unwrap_or_default();
-                    format!("{}{default}    pub {}: {},\n", Gen::docs(&f.doc, "    "), ident(&f.name), g.own(&f.kind))
-                }).collect();
-                out += &format!("{docs}#[derive(Clone, Copy, Debug, PartialEq{eq}, Wire)]\n#[wire(fixed)]\npub struct {ty} {{\n{owned}}}\n\n");
-            }
-            Body::Flags(bits) => {
-                let fields: String = bits.iter().map(|(b, n)| format!("    #[wire(bit = {b})]\n    pub {}: bool,\n", ident(n))).collect();
-                out += &format!("{docs}#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Wire)]\n#[wire(flags)]\npub struct {ty} {{\n{fields}    /// Bits this version does not name, kept.\n    pub unknown: u64,\n}}\n\n");
-            }
-            Body::Message(fields) => {
-                let owned: String = fields.iter().map(|f| {
-                    let mut entries = Vec::new();
-                    match &f.universe {
-                        Some(model::Universe::Count(n)) => entries.push(format!("universe = {n}")),
-                        Some(model::Universe::Field(u)) => entries.push(format!("universe = {}", ident(u))),
-                        None => {}
-                    }
-                    if f.default.is_some() { entries.push(format!("default = {}", g.literal(f, true, ""))); }
-                    entries.extend(f.kind.bound().map(|b| format!("max = {}", b.bytes)));
-                    entries.extend(f.bits.map(|b| format!("bits = {b}")));
-                    format!("{}{}    pub {}: {},\n", Gen::docs(&f.doc, "    "), attrs(entries), ident(&f.name), g.own(&f.kind))
-                }).collect();
-                out += &format!("{docs}#[derive(Clone, Debug, PartialEq{eq}, Wire)]\npub struct {ty} {{\n{owned}}}\n\n");
-            }
-            Body::Enum(width, values) => {
-                let entries: Vec<String> = values.iter().map(|(n, v)| format!("{v} = {n}")).collect();
-                let width = if *width == model::Width::U8 { "u8" } else { "u16" };
-                out += &format!("{docs}/// Open: a number this version does not name is kept.\n#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Wire)]\n#[wire({width}, {})]\npub struct {ty}(pub u16);\n\n", entries.join(", "));
-            }
-            Body::Union(variants) => {
-                let cases: String = variants.iter().map(|v| {
-                    let max = v.kind.as_ref().and_then(|k| k.bound()).map(|b| format!(", max = {}", b.bytes)).unwrap_or_default();
-                    let holds = v.kind.as_ref().map(|k| format!("({})", g.own(k))).unwrap_or_default();
-                    format!("    #[wire(id = {}{max})]\n    {}{holds},\n", v.id, camel(&v.name))
-                }).collect();
-                out += &format!("{docs}#[derive(Clone, Debug, PartialEq{eq}, Wire)]\npub enum {ty} {{\n{cases}    /// A variant this version does not know: its tag and its bytes, kept.\n    Unknown(u16, Vec<u8>),\n}}\n\n");
-            }
-        }
-    }
-    out
-}
-
 pub fn rust(api: &Api) -> String {
     let g = crate::rust::Gen::new(&api.defs);
-    let types = declarations(&g, &api.defs);
+    let types = g.declarations();
     let mut out = format!("// Generated by helper/protocol/codegen from a parts' definitions directory (version {}): do not edit.\n\npub const VERSION: u32 = {};\n\nuse derive::Wire;\n\n{types}", api.defs.version, api.defs.version);
     for (name, values) in &api.names {
         let entries: String = values.iter().map(|(_, key, text)| format!("    pub const {}: &str = {};\n", key.to_ascii_uppercase(), Json::Text(text.clone()).write())).collect();
@@ -487,12 +417,27 @@ fn swift_sections(api: &Api, ns: &str) -> (String, String, String) {
                 writes += &format!("            case .{c}(.{case}(let v)): {put}\n");
                 reads += &format!("            case ({}, {}): {decode}.map {{ .{c}(.{case}($0)) }}\n", e.part.0, e.id);
                 if e.params.is_none() { continue }
-                let (result, read_result, write_result) = match &e.kind {
-                    Some(k) => (g.own(k), g.decode(k, "bytes"), g.put(k, "v", true)),
-                    None => ("Swift.Void".to_string(), "bytes.isEmpty ? () : nil".to_string(), String::new()),
+                let (result, custom_result) = match &e.kind {
+                    Some(k @ Kind::Named(_)) => (g.own(k), String::new()),
+                    Some(k) => (
+                        g.own(k),
+                        format!(
+                            "\n        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {{\n            {}\n        }}\n\n        public static func writeResult(_ v: Result, _ w: inout WireWriter) {{\n            {}\n        }}\n",
+                            g.decode(k, "bytes"),
+                            g.put(k, "v", true)
+                        ),
+                    ),
+                    None => ("Swift.Void".to_string(), String::new()),
                 };
-                descriptors += &format!("    /// {part}.{}{}\n    public enum {p}{v}: {ns}.Call {{\n        public typealias Params = {ty}\n        public typealias Result = {result}\n        public static let part: Swift.UInt16 = {}\n        public static let id: Swift.UInt16 = {}\n        public static let name = \"{part}.{}\"\n        public static let key: [Swift.String]? = {}\n\n        public static func command(_ params: Params) -> {ns}.Command {{ .{c}(.{case}(params)) }}\n\n        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {{\n            {read_result}\n        }}\n\n        public static func writeResult(_ v: Result, _ w: inout WireWriter) {{\n            {write_result}\n        }}\n    }}\n\n",
-                    e.name, if e.doc.is_empty() { String::new() } else { format!(": {}", e.doc) }, e.part.0, e.id, e.name, e.key.as_ref().map_or("nil".into(), |k| format!("[{}]", quoted(k))));
+                let key_decl = e.key.as_ref().map_or(String::new(), |k| format!("        public static let key: [Swift.String]? = [{}]\n", quoted(k)));
+                descriptors += &format!(
+                    "    /// {part}.{}{}\n    public enum {p}{v}: {ns}.Call {{\n        public typealias Params = {ty}\n        public typealias Result = {result}\n        public static let part: Swift.UInt16 = {}\n        public static let id: Swift.UInt16 = {}\n        public static let name = \"{part}.{}\"\n{key_decl}        public static func command(_ params: Params) -> {ns}.Command {{ .{c}(.{case}(params)) }}\n{custom_result}    }}\n\n",
+                    e.name,
+                    if e.doc.is_empty() { String::new() } else { format!(": {}", e.doc) },
+                    e.part.0,
+                    e.id,
+                    e.name
+                );
             }
             inner += "        }\n";
         }
@@ -506,10 +451,16 @@ fn swift_sections(api: &Api, ns: &str) -> (String, String, String) {
     (header, tail, descriptors)
 }
 
+fn swift_call_defaults(ns: &str) -> String {
+    format!(
+        "\nextension {ns}.Call {{\n    @inlinable public static var key: [Swift.String]? {{ nil }}\n}}\n\nextension {ns}.Call where Result == Swift.Void {{\n    @inlinable public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Swift.Void? {{\n        bytes.isEmpty ? () : nil\n    }}\n\n    @inlinable public static func writeResult(_ v: Swift.Void, _ w: inout WireWriter) {{}}\n}}\n\nextension {ns}.Call where Result: WireElement & WireWritable {{\n    @inlinable public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {{\n        Result.decode(bytes)\n    }}\n\n    @inlinable public static func writeResult(_ v: Result, _ w: inout WireWriter) {{\n        v.write(&w)\n    }}\n}}\n"
+    )
+}
+
 pub fn swift(api: &Api, ns: &str) -> String {
     let g = crate::swift::Gen::new(&api.defs, ns);
     let (header, tail, descriptors) = swift_sections(api, ns);
-    format!("// Generated by helper/protocol/codegen from a parts' definitions directory (version {}): do not edit.\n\n/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{header}{}{tail}}}\n\nextension {ns}.Commands {{\n{descriptors}}}\n", api.defs.version, g.types())
+    format!("// Generated by helper/protocol/codegen from a parts' definitions directory (version {}): do not edit.\n\n/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{header}{}{tail}}}\n{}\nextension {ns}.Commands {{\n{descriptors}}}\n", api.defs.version, g.types(), swift_call_defaults(ns))
 }
 
 /// Same Swift declarations as `swift()`, split into `{ns}.swift`, per-part `{ns}+<Part>.swift`, and
@@ -531,7 +482,7 @@ pub fn swift_files(api: &Api, ns: &str) -> Vec<(String, String)> {
     let mut files = Vec::new();
     files.push((
         format!("{ns}.swift"),
-        format!("{banner}/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{header}{shared_types}{tail}}}\n"),
+        format!("{banner}/// The parts' types, `Commands` each command's descriptor.\npublic enum {ns} {{\n    public enum Commands {{}}\n}}\n\nextension {ns} {{\n{header}{shared_types}{tail}}}\n{}", swift_call_defaults(ns)),
     ));
     for (part, body) in part_buckets {
         if !body.is_empty() {

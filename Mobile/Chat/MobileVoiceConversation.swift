@@ -477,37 +477,14 @@ enum SpeechVoice {
 }
 
 /// Reads aloud with the system's voice (`SpeechVoice`).
-@MainActor final class SystemVoiceSpeaker: NSObject, VoiceSpeaker, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
-    private var finished: (@MainActor () -> Void)?
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
+@MainActor final class SystemVoiceSpeaker: VoiceSpeaker {
+    private let base = SystemMessageSpeaker(managesAudioSession: false)
 
     func speak(_ text: String, finished: @escaping @MainActor () -> Void) {
-        self.finished = finished
-        synthesizer.speak(SpeechVoice.utterance(text))
+        base.speak(text, interrupt: false, finished: finished)
     }
 
-    func stop() {
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) } else { done() }
-    }
-
-    private func done() {
-        let finished = finished
-        self.finished = nil
-        finished?()
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.done() }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.done() }
-    }
+    func stop() { base.stop(notifyImmediatelyIfIdle: true) }
 }
 
 /// Read Aloud on one message (a bubble's long press, message details' ⋯): the whole message in the system's voice,
@@ -567,37 +544,57 @@ final class MobileMessageReader {
 /// session is given back when nothing is left to read. Settings › Chat › Voice plays its samples through one too.
 @MainActor final class SystemMessageSpeaker: NSObject, MessageSpeaker, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
+    private let managesAudioSession: Bool
     /// Each utterance's end, by the utterance: a stopped one's cancel arrives after the next has started.
     private var endings: [ObjectIdentifier: @MainActor () -> Void] = [:]
 
-    override init() {
+    init(managesAudioSession: Bool = true) {
+        self.managesAudioSession = managesAudioSession
         super.init()
         synthesizer.delegate = self
     }
 
     func speak(_ text: String, finished: @escaping @MainActor () -> Void) {
-        speak(SpeechVoice.utterance(text), finished: finished)
+        speak(text, interrupt: true, finished: finished)
+    }
+
+    func speak(_ text: String, interrupt: Bool, finished: @escaping @MainActor () -> Void) {
+        speak(SpeechVoice.utterance(text), interrupt: interrupt, finished: finished)
     }
 
     /// `text` in voice `id` (empty: Spoken Content's), whatever voice is saved.
     func speak(_ text: String, voice id: String, finished: @escaping @MainActor () -> Void = {}) {
-        speak(SpeechVoice.utterance(text, voice: id), finished: finished)
+        speak(SpeechVoice.utterance(text, voice: id), interrupt: true, finished: finished)
     }
 
-    private func speak(_ utterance: AVSpeechUtterance, finished: @escaping @MainActor () -> Void) {
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
+    private func speak(_ utterance: AVSpeechUtterance, interrupt: Bool, finished: @escaping @MainActor () -> Void) {
+        if interrupt, synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        if managesAudioSession {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? session.setActive(true)
+        }
         endings[ObjectIdentifier(utterance)] = finished
         synthesizer.speak(utterance)
     }
 
-    func stop() { synthesizer.stopSpeaking(at: .immediate) }
+    func stop() { stop(notifyImmediatelyIfIdle: false) }
+
+    func stop(notifyImmediatelyIfIdle: Bool) {
+        if !notifyImmediatelyIfIdle {
+            synthesizer.stopSpeaking(at: .immediate)
+        } else if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        } else {
+            let pending = Array(endings.values)
+            endings.removeAll()
+            for finish in pending { finish() }
+        }
+    }
 
     private func ended(_ utterance: ObjectIdentifier) {
         endings.removeValue(forKey: utterance)?()
-        guard endings.isEmpty, !synthesizer.isSpeaking else { return }
+        guard managesAudioSession, endings.isEmpty, !synthesizer.isSpeaking else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

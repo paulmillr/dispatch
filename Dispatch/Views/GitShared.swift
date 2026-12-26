@@ -175,4 +175,110 @@ extension View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// Shared keyboard navigation (↑/↓/Home/End/⏎/→/←/⎋) for a commit's or working tree's changed-files list.
+    func gitFilesListKeyboard(
+        session: FilesSession,
+        focus: FocusState<GitCommitsFocus?>.Binding,
+        narrow: Bool,
+        hasSelection: Bool,
+        count: Int,
+        move: @escaping @MainActor (Int) -> KeyPress.Result
+    ) -> some View {
+        let open: () -> KeyPress.Result = {
+            guard hasSelection else { return .ignored }
+            if narrow { session.narrowFile = true }
+            session.commitDiffFocusPending = true
+            session.commitDiffFocus = System.uuid()
+            return .handled
+        }
+        let leave: () -> KeyPress.Result = {
+            session.narrowDetail = false
+            focus.wrappedValue = .list
+            return .handled
+        }
+        return self
+            .focusable()
+            .focusEffectDisabled()
+            .focused(focus, equals: .files)
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.downArrow) { move(1) }
+            .onKeyPress(.home) { move(-count) }
+            .onKeyPress(.end) { move(count) }
+            .onKeyPress(.return) { open() }
+            .onKeyPress(.rightArrow) { open() }
+            .onKeyPress(.leftArrow) { leave() }
+            .onKeyPress(.escape) { leave() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("git-commit-files")
+    }
+}
+
+/// Shared `"CHANGED FILES N  +A −D"` header bar above a commit's or working tree's file list.
+struct GitChangedFilesHeader: View {
+    let count: Int?
+    let additions: Int?
+    let deletions: Int?
+    var totals = false
+    var totalsIdentifier: String?
+    @Environment(\.appTypography) private var typography
+
+    var body: some View {
+        let palette = Chrome.palette
+        HStack(spacing: 0) {
+            Text("CHANGED FILES").tracking(0.4)
+            if let count {
+                Text(verbatim: " \(FilesFormatting.count(count))").foregroundStyle(palette.muted)
+            }
+            Spacer(minLength: 8)
+            if count != nil {
+                let counts = GitCounts(additions: additions, deletions: deletions, totals: totals)
+                    .font(typography, .body)
+                if let totalsIdentifier { counts.accessibilityIdentifier(totalsIdentifier) } else { counts }
+            }
+        }
+        .font(typography, .caption)
+        .foregroundStyle(palette.detail)
+        .padding(.horizontal, 16)
+        .frame(height: typography.expanded(28))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("git-commit-files-header")
+    }
+}
+
+/// Shared diff container for both commit diffs and uncommitted-change diffs.
+struct GitDiffContainer: View {
+    @Bindable var session: FilesSession
+    let framed: Bool
+    let hasSelection: Bool
+    let state: GitDiffState?
+    let identity: String
+    var kind: GitChangeKind? = nil
+    let source: (@Sendable () async throws -> String)?
+    let leave: () -> Void
+    let identifierPrefix: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if framed { Chrome.palette.controlBorder.frame(height: 1) }
+            if !hasSelection {
+                Color.clear
+            } else if let state, let diff = state.diff {
+                GitDiffView(diff: diff, parsed: state.parsed, mode: $session.diffMode, wrap: $session.diffWrap,
+                            kind: kind, source: source, focusRequest: session.commitDiffFocus,
+                            onEscape: leave, session: session, focusOnAppear: session.commitDiffFocusPending)
+                    .id(identity)
+                    .onChange(of: session.diffFocused) { _, focused in
+                        if focused { session.commitDiffFocusPending = false }
+                    }
+            } else if let error = state?.error {
+                GitCentredNote(text: error, identifier: "\(identifierPrefix)-error")
+            } else {
+                GitDelayedSpinner().accessibilityIdentifier("\(identifierPrefix)-loading")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifierPrefix)
+    }
 }

@@ -41,16 +41,14 @@ struct HostStatisticsSnapshot: Codable, Sendable {
         guard let total = diskTotal, let free = diskFree, free <= total else { return nil }
         return total - free
     }
-    var memoryPercent: Double? {
-        guard let used = memoryUsed, let total = memoryTotal, total > 0, used <= total else { return nil }
-        return Double(used) / Double(total) * 100
+    var memoryPercent: Double? { StatisticsHistory.percent(used: memoryUsed, total: memoryTotal) }
+    var diskPercent: Double? { StatisticsHistory.diskPercent(free: diskFree, total: diskTotal) }
+    var topCPU: [HostProcess] {
+        StatisticsHistory.topProcesses(processes ?? [], byMemory: false, count: 5, cpu: \.cpu, memory: \.memory, id: { Int64($0.id) })
     }
-    var diskPercent: Double? {
-        guard let used = diskUsed, let total = diskTotal, total > 0 else { return nil }
-        return Double(used) / Double(total) * 100
+    var topMemory: [HostProcess] {
+        StatisticsHistory.topProcesses(processes ?? [], byMemory: true, count: 5, cpu: \.cpu, memory: \.memory, id: { Int64($0.id) })
     }
-    var topCPU: [HostProcess] { Array((processes ?? []).filter { $0.cpu?.isFinite == true }.sorted { ($0.cpu ?? 0, -$0.id) > ($1.cpu ?? 0, -$1.id) }.prefix(5)) }
-    var topMemory: [HostProcess] { Array((processes ?? []).sorted { ($0.memory, -$0.id) > ($1.memory, -$1.id) }.prefix(5)) }
     var statusText: String? {
         switch state {
         case .loading: "Loading stats…"

@@ -567,9 +567,7 @@ struct FilesHeaderButtonStyle: ButtonStyle {
             let fill = on || configuration.isPressed ? palette.ink.opacity(0.06) : hovering ? palette.hover : .clear
             configuration.label
                 .foregroundStyle(on ? palette.ink : palette.muted)
-                .background {
-                    if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }
-                }
+                .glassChipBackground(fill)
                 .onHover { hovering = $0 }
         }
     }
@@ -611,7 +609,7 @@ struct FilesColumnHeader: View {
         .frame(height: FilesColumns.headerHeight(typography) + 1)
         .font(typography, .caption)
         .foregroundStyle(palette.detail)
-        .overlay(alignment: .bottom) { if !LiquidGlassStore.shared.active { palette.separator.frame(height: 1) } }
+        .flatHairline(.bottom, color: palette.separator)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("files-columns")
     }

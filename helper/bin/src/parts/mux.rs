@@ -1,8 +1,10 @@
 //! Current generated mux commands over the shared native model; remote state recovery stays transport independent.
-use crate::{parts::Part,surface::{Out,Peer}};
+use crate::{parts::{Part, sync::{self, AskHosts}},surface::{Out,Peer}};
 use messages::api::{self,Call,Envelope,EnvelopeNotify,MuxKey,Outcome,commands,notify};
-use state::{Answer,Object as _,Recovery,Replica,Resend};
-use std::collections::{BTreeMap,BTreeSet};
+use state::{Answer,Object as _,Recovery,Resend};
+#[cfg(feature="local")]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 #[cfg(feature="local")]
 use crate::parts::helper::Helper;
 const PART:u16=commands::MuxOpen::PART;
@@ -20,27 +22,18 @@ pub(crate) const DIRECTORY: usize = 4096;
 /// layouts naming only its own panes. The Mac app relies on it (Mux.swift, HelperWorkspace.swift: a repeated id
 /// crashes it, a window under its own backend's id hangs it). Err: why the host's route ends.
 pub(crate) fn hosted(notify: &notify::Mux) -> Result<(), String> {
-    let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
+    let max = <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64;
     match notify {
-        notify::Mux::Tree(v) => { version(v.version)?; hosted_tree(&v.tree, None) }
+        notify::Mux::Tree(v) => { sync::hosted_version(v.version)?; hosted_tree(&v.tree, None) }
         notify::Mux::Backends(v) => {
-            version(v.version)?;
+            sync::hosted_version(v.version)?;
             let mut ids = BTreeSet::new();
             if v.backends.backends.iter().any(|backend| !ids.insert(backend.id)) { return Err("a backend id repeats".into()) }
             Ok(())
         }
-        notify::Mux::Root(r) => {
-            version(r.version)?;
-            if r.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
-            Ok(())
-        }
-        notify::Mux::Gone(g) => version(g.version),
-        notify::Mux::Chunk(c) => {
-            if c.data.len() > state::CHUNK || c.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
-                return Err("chunk is out of range".into());
-            }
-            Ok(())
-        }
+        notify::Mux::Root(r) => sync::hosted_root(r, max),
+        notify::Mux::Gone(g) => sync::hosted_version(g.version),
+        notify::Mux::Chunk(c) => sync::hosted_chunk(c, max),
         notify::Mux::Hashes(_) => Ok(()),
     }
 }
@@ -133,22 +126,15 @@ enum Value {
     Tree(api::MuxTree),
 }
 
-struct Host {
-    key: MuxKey,
-    replica: Replica,
-    paused: bool,
-    /// Its recovery calls open on the link, and the newest reply waiting for one to be answered.
-    pending: usize,
-    queued: Option<state::Command>,
-    #[cfg(feature="local")]
-    value:Option<(u64,Value)>,
-}
+#[cfg(feature="local")]
+type HostExtra = Option<(u64, Value)>;
+#[cfg(not(feature="local"))]
+type HostExtra = ();
 
 /// Remote mux values and their recovery, also for the CLI's direct host route.
 #[derive(Default)]
 pub(crate) struct Receiver {
-    hosts: BTreeMap<(u64, u32), Host>,
-    requests: BTreeMap<u64, (u64, u32)>,
+    hosts: AskHosts<MuxKey, HostExtra>,
     /// Routes whose host sent a tree no correct helper sends (`hosted`), with why: the part ends them.
     pub(crate) faults: Vec<(u64, String)>,
 }
@@ -156,71 +142,37 @@ pub(crate) struct Receiver {
 impl Receiver {
     #[cfg(feature="local")]
     fn tmux(&self,route:u64,backend:u16,key:&str)->bool{
-        self.hosts.iter().any(|((r,_),host)|*r==route&&!host.paused&&matches!((&host.key,&host.value),(MuxKey::Backends,Some((_,Value::Backends(value)))) if value.backends.iter().any(|b|b.id==backend&&b.kind==api::MuxKind::TMUX&&b.target.as_deref()==Some(key))))
+        self.hosts.hosts.iter().any(|((r,_),host)|*r==route&&!host.paused&&matches!((&host.key,&host.extra),(MuxKey::Backends,Some((_,Value::Backends(value)))) if value.backends.iter().any(|b|b.id==backend&&b.kind==api::MuxKind::TMUX&&b.target.as_deref()==Some(key))))
     }
     /// Track remote opens before the host transport takes them; even the first push may be lost whole.
     pub(crate) fn relay(&mut self, envelope: Envelope) -> Option<Envelope> {
         if let Envelope::Call(c) = &envelope && c.part == PART {
             // Recovery queued before close/cancel/reopen is no longer this receiver's call.
-            if c.call >= crate::relay::RESERVED && !self.requests.contains_key(&c.call) { return None; }
-            let route = c.route;
-            let change = match api::Command::read(PART, c.command, &c.params) {
-                Some(api::Command::Mux(api::command::Mux::Open(p))) => Some((p.object, Some(p.key))),
-                Some(api::Command::Mux(api::command::Mux::Close(p))) => Some((p.object, None)),
-                Some(api::Command::Mux(c)) => {
-                    if let Ok(c) = requested(c) {
-                        let id = (route, c.object());
-                        if let Some(h) = self.hosts.get_mut(&id) {
-                            h.paused = matches!(c, state::Command::Cancel(_));
-                            if h.paused { self.requests.retain(|_, target| *target != id); (h.pending, h.queued) = (0, None); }
-                        }
-                    }
-                    None
-                }
-                _ => None,
-            };
-            if let Some((object, key)) = change {
-                let id = (c.route, object);
-                self.hosts.remove(&id);
-                self.requests.retain(|_, target| *target != id);
-                if let Some(key) = key { self.hosts.insert(id, Host { key, replica: Replica::default(), paused: false, pending: 0, queued: None, #[cfg(feature="local")] value:None }); }
+            if c.call >= crate::relay::RESERVED && !self.hosts.requests.contains_key(&c.call) { return None; }
+            match api::Command::read(PART, c.command, &c.params) {
+                Some(api::Command::Mux(api::command::Mux::Open(p))) => self.hosts.open((c.route, p.object), p.key),
+                Some(api::Command::Mux(api::command::Mux::Close(p))) => self.hosts.close((c.route, p.object)),
+                Some(api::Command::Mux(cmd)) => if let Ok(cmd) = requested(cmd) {
+                    self.hosts.set_paused((c.route, cmd.object()), matches!(cmd, state::Command::Cancel(_)));
+                },
+                _ => {}
             }
         }
         Some(envelope)
     }
 
-    pub(crate) fn heard(&mut self, route: u64, envelope: Envelope, mut call: impl FnMut(u64, u16, Vec<u8>) -> u64) -> Vec<Envelope> {
+    pub(crate) fn heard(&mut self, route: u64, envelope: Envelope, call: impl FnMut(u64, u16, Vec<u8>) -> u64) -> Vec<Envelope> {
         if let Envelope::Result(r) = &envelope {
-            if let Some(id) = self.requests.remove(&r.call) {
-                assert_eq!(route, id.0, "a mux recovery result came on its host's route");
-                if !matches!(r.outcome, Outcome::Ok(_)) {
-                    self.hosts.remove(&id);
-                    self.requests.retain(|_, target| *target != id);
-                } else if let Some(h) = self.hosts.get_mut(&id) {
-                    // Answered: the newest reply that waited goes now.
-                    h.pending = h.pending.saturating_sub(1);
-                    if let Some(command) = h.queued.take() {
-                        let command = request(command);
-                        let call = call(route, command.id().1, command.encoded());
-                        h.pending += 1;
-                        self.requests.insert(call, id);
-                    }
-                }
-                return Vec::new();
-            }
-            return vec![envelope];
+            return if self.hosts.result(route, r, "mux", request, call) { Vec::new() } else { vec![envelope] };
         }
         let Envelope::Notify(n) = &envelope else { return vec![envelope] };
         let Some(api::Notify::Mux(value)) = api::Notify::read(n.part, n.notify, &n.data) else { return vec![envelope] };
         let piece = match carried(value) {
             Ok(piece) => piece,
-            Err(notify::Mux::Backends(v)) => {
-                if self.hosts.get(&(route, v.object)).is_some_and(|h| h.paused) { return Vec::new(); }
-                return vec![envelope];
-            }
+            Err(notify::Mux::Backends(v)) => return if self.hosts.is_paused((route, v.object)) { Vec::new() } else { vec![envelope] },
             Err(notify::Mux::Tree(v)) => {
-                if self.hosts.get(&(route, v.object)).is_some_and(|h| h.paused) { return Vec::new(); }
-                if let Some(MuxKey::Backend(b)) = self.hosts.get(&(route, v.object)).map(|h| &h.key) && let Err(why) = hosted_tree(&v.tree, Some(b.id)) {
+                if self.hosts.is_paused((route, v.object)) { return Vec::new(); }
+                if let Some(MuxKey::Backend(b)) = self.hosts.hosts.get(&(route, v.object)).map(|h| &h.key) && let Err(why) = hosted_tree(&v.tree, Some(b.id)) {
                     self.faults.push((route, format!("the host's mux tree: {why}")));
                     return Vec::new();
                 }
@@ -228,30 +180,19 @@ impl Receiver {
             }
             Err(_) => return vec![envelope],
         };
-        let (object, gone) = (piece.object(), matches!(piece, state::Notify::Gone(_)));
-        let Some(h) = self.hosts.get_mut(&(route, object)) else { return Vec::new() };
-        if h.paused { return Vec::new(); }
-        let was = h.replica.gone();
-        let complete = h.replica.apply(piece);
-        if let Some(command) = h.replica.reply(object) {
-            // At most `RECOVERIES` open: past them a newer reply waits for an answer, replacing one waiting.
-            if h.pending >= crate::relay::RECOVERIES { h.queued = Some(command); } else {
-                let command = request(command);
-                let call = call(route, command.id().1, command.encoded());
-                h.pending += 1;
-                self.requests.insert(call, (route, object));
-            }
-        }
-        if gone && !was && h.replica.gone() { return vec![envelope]; }
-        if !complete { return Vec::new(); }
+        let object = piece.object();
+        let Some(applied) = self.hosts.apply(route, piece, request, call) else { return Vec::new() };
+        if applied.newly_gone { return vec![envelope]; }
+        let Some(bytes) = applied.bytes else { return Vec::new() };
         // A host's word: bytes its root vouches for that are no value of this part are shown to nobody (never a panic
         // of this helper: its local panes and its other hosts are on it).
-        let Some(value) = api::MuxValue::decode(&h.replica.state().expect("a completed mux replica has its value").bytes()) else { return Vec::new() };
-        if value.key != h.key { return Vec::new(); }
+        let Some(value) = api::MuxValue::decode(&bytes) else { return Vec::new() };
+        let key = &self.hosts.hosts[&(route, object)].key;
+        if value.key != *key { return Vec::new(); }
         let Some(value) = whole(value.update) else { return Vec::new() };
         let id = match &value { notify::Mux::Backends(v) => v.object, notify::Mux::Tree(v) => v.object, _ => unreachable!() };
         if id != object { return Vec::new() }
-        let backend = match &h.key { MuxKey::Backend(b) => Some(b.id), _ => None };
+        let backend = match key { MuxKey::Backend(b) => Some(b.id), _ => None };
         let checked = hosted(&value).and_then(|()| match &value { notify::Mux::Tree(v) => hosted_tree(&v.tree, backend), _ => Ok(()) });
         if let Err(why) = checked {
             self.faults.push((route, format!("the host's mux value: {why}")));
@@ -273,44 +214,13 @@ fn whole(update: api::MuxUpdate) -> Option<notify::Mux> {
     }
 }
 
-#[cfg(any(feature = "local", test))]
-fn carry(value: state::Notify) -> notify::Mux {
-    match value {
-        state::Notify::Root(v) => notify::Mux::Root(v), state::Notify::Chunk(v) => notify::Mux::Chunk(v),
-        state::Notify::Gone(v) => notify::Mux::Gone(v), state::Notify::Hashes(v) => notify::Mux::Hashes(v),
-    }
-}
-
-fn carried(value: notify::Mux) -> Result<state::Notify, notify::Mux> {
-    Ok(match value {
-        notify::Mux::Root(v) => state::Notify::Root(v), notify::Mux::Chunk(v) => state::Notify::Chunk(v),
-        notify::Mux::Gone(v) => state::Notify::Gone(v), notify::Mux::Hashes(v) => state::Notify::Hashes(v),
-        other => return Err(other),
-    })
-}
-
-fn request(value: state::Command) -> api::Command {
-    api::Command::Mux(match value {
-        state::Command::Have(v) => api::command::Mux::Have(v), state::Command::GetHashes(v) => api::command::Mux::GetHashes(v),
-        state::Command::Cancel(v) => api::command::Mux::Cancel(v),
-    })
-}
-
-fn requested(value: api::command::Mux) -> Result<state::Command, api::command::Mux> {
-    Ok(match value {
-        api::command::Mux::Have(v) => state::Command::Have(v), api::command::Mux::GetHashes(v) => state::Command::GetHashes(v),
-        api::command::Mux::Cancel(v) => state::Command::Cancel(v),
-        other => return Err(other),
-    })
-}
+state::bridge!(, notify::Mux, api::command::Mux, Mux);
 
 #[cfg(feature = "local")]
 fn discard(object: u32, out: &mut Out) {
-    out.envelopes.retain(|e| {
-        let Envelope::Notify(n) = e else { return true };
-        if n.part != PART { return true; }
-        let Some(api::Notify::Mux(n)) = api::Notify::read(n.part, n.notify, &n.data) else { return true };
-        !carried(n).is_ok_and(|n| n.object() == object)
+    sync::discard_object(PART, object, out, |n| match n {
+        api::Notify::Mux(n) => carried(n).ok().map(|p| p.object()),
+        _ => None,
     });
 }
 
@@ -947,9 +857,9 @@ impl Part for Mux {
                 Some(api::Notify::Mux(notify::Mux::Backends(v)))=>(v.object,v.version,Value::Backends(v.backends)),
                 Some(api::Notify::Mux(notify::Mux::Tree(v)))=>(v.object,v.version,Value::Tree(v.tree)),_=>continue,
             };
-            if let Some(host)=self.receiver.hosts.get_mut(&(route,object))
+            if let Some(host)=self.receiver.hosts.hosts.get_mut(&(route,object))
                 && matches!((&host.key,&value),(MuxKey::Backends,Value::Backends(_))|(MuxKey::Backend(_),Value::Tree(_)))
-                && host.value.as_ref().is_none_or(|(old,_)|*old<version){host.value=Some((version,value));}
+                && host.extra.as_ref().is_none_or(|(old,_)|*old<version){host.extra=Some((version,value));}
         }
         if result{Vec::new()}else{got}
     }
@@ -991,9 +901,9 @@ impl Part for Mux {
                     for origin in shared.origins.get(tty) {
                         let Some(route)=origin.route else{continue};
                         let Some(owner)=origin.owner.as_ref().filter(|_|origin.hidden)else{continue};
-                        for ((host_route,_),host) in &self.receiver.hosts {
+                        for ((host_route,_),host) in &self.receiver.hosts.hosts {
                             if *host_route!=route||host.paused{continue}
-                            let (MuxKey::Backend(key),Some((_,Value::Tree(value))))=(&host.key,&host.value)else{continue};
+                            let (MuxKey::Backend(key),Some((_,Value::Tree(value))))=(&host.key,&host.extra)else{continue};
                             let Some(server)=value.key.as_ref()else{continue};
                             let valid=self.receiver.tmux(route,key.id,server);
                             if !valid||!value.sessions.iter().any(|s|!s.detached&&!s.windows.is_empty()){continue}
@@ -1012,9 +922,9 @@ impl Part for Mux {
                         let current=self.terminals.get(&pane).and_then(|tty|shared.origins.get(tty));
                         let allowed=current.is_some_and(|origin|origin.route==Some(*route)&&origin.owner.as_ref()==Some(owner))||current.is_none()&&self.terminals.get(&pane).and_then(|tty|shared.foreground.get(tty)).is_some_and(|members|!members.is_empty()&&members.iter().all(|p|Some(&p.process)==native.panes.get(&pane).and_then(|p|p.identity.as_ref())));
                         if !allowed||!self.receiver.tmux(*route,target.backend,key){ended=false;continue}
-                        self.receiver.hosts.iter().find_map(|((r,_),host)|{
+                        self.receiver.hosts.hosts.iter().find_map(|((r,_),host)|{
                             if *r!=*route||host.paused||!matches!(&host.key,MuxKey::Backend(id) if id.id==target.backend){return None}
-                            let Some((_,Value::Tree(value)))=&host.value else{return None};
+                            let Some((_,Value::Tree(value)))=&host.extra else{return None};
                             (value.key.as_ref()==Some(key)).then(||value.clone())
                         })
                     };

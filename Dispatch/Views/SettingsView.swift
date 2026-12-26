@@ -505,18 +505,8 @@ struct SettingsView: View {
         if sizeExpanded {
             foldedOptions {
                 cardOption("Line spacing", detail: "terminal rows and chat lines", detailBelow: true) {
-                    let order = LineSpacing.allCases
-                    let spacing = { (value: Double) in order[min(order.count - 1, max(0, Int(value.rounded())))] }
-                    HStack(spacing: 12) {
-                        SettingsSlider(value: Binding(get: { Double(order.firstIndex(of: draft.lineSpacing) ?? 1) },
-                                                      set: { draft.lineSpacing = spacing($0) }),
-                                       range: 0...Double(order.count - 1), step: 1, label: "Line spacing",
-                                       identifier: "settings-line-spacing", stops: true, describe: { spacing($0).title })
-                            .frame(height: 20)
-                        Text(draft.lineSpacing.title).foregroundColor(Chrome.ink)
-                            .font(typography, .label).fixedSize()
-                            .frame(width: sliderValueWidth, alignment: .trailing)
-                    }.frame(width: pickerWidth)
+                    stopSliderRow("Line spacing", identifier: "settings-line-spacing", selection: $draft.lineSpacing,
+                                  choices: LineSpacing.allCases, title: \.title)
                 }
             }
         }
@@ -549,9 +539,7 @@ struct SettingsView: View {
                     }.frame(width: pickerWidth)
                 }
                 cardOption("Improve text contrast", detail: "brightens faint colors, keeps their hue", detailBelow: true) {
-                    dropdown("Improve text contrast", selection: Binding(get: { draft.textContrast.title }, set: { title in
-                        if let contrast = TextContrast.allCases.first(where: { $0.title == title }) { draft.textContrast = contrast }
-                    }), choices: TextContrast.allCases.map(\.title))
+                    choiceDropdown("Improve text contrast", selection: $draft.textContrast, choices: TextContrast.allCases, label: \.title)
                         .accessibilityIdentifier("improve-text-contrast")
                         .help("Raises faint terminal text to 4.5:1 against its background. Applies at once to open terminals.")
                 }
@@ -563,11 +551,7 @@ struct SettingsView: View {
                 if draft.colorVision != .typical {
                     // Under Colorblind-friendly, which it refines, indented as its own row was.
                     cardOption("Color blindness", detail: draft.colorVision.detail, detailBelow: true) {
-                        dropdown("Color blindness", selection: Binding(
-                            get: { draft.colorVision.title },
-                            set: { title in
-                                if let vision = ColorVision.allCases.first(where: { $0.title == title }) { draft.colorVision = vision }
-                            }), choices: [ColorVision.redGreen, .blueYellow].map(\.title))
+                        choiceDropdown("Color blindness", selection: $draft.colorVision, choices: [.redGreen, .blueYellow], label: \.title)
                     }.padding(.leading, 16)
                 }
                 cardOption("Enable animations", detail: "off, as Reduce Motion in System Settings › Accessibility", detailBelow: true) {
@@ -661,19 +645,8 @@ struct SettingsView: View {
                 }
                 cardOption("Tool steps", detail: "which tool groups start open", detailBelow: true) {
                     // A range, from none to every step, set as Line spacing is: a slider with a stop per choice.
-                    let order: [ChatToolGroupDisclosure] = [.collapsed, .current, .all]
-                    let steps = { (value: Double) in order[min(order.count - 1, max(0, Int(value.rounded())))] }
-                    HStack(spacing: 12) {
-                        SettingsSlider(value: Binding(get: { Double(order.firstIndex(of: draft.chatToolSteps) ?? 1) },
-                                                      set: { draft.chatToolSteps = steps($0) }),
-                                       range: 0...Double(order.count - 1), step: 1, label: "Tool steps",
-                                       identifier: "settings-chat-tool-steps", stops: true, describe: { steps($0).title })
-                            .frame(height: 20)
-                        // As wide as the longest choice ("Current step"), so the slider keeps its length.
-                        Text(draft.chatToolSteps.title).foregroundColor(Chrome.ink)
-                            .font(typography, .label).fixedSize()
-                            .frame(width: typography.expanded(84), alignment: .trailing)
-                    }.frame(width: pickerWidth)
+                    stopSliderRow("Tool steps", identifier: "settings-chat-tool-steps", selection: $draft.chatToolSteps,
+                                  choices: [.collapsed, .current, .all], valueWidth: typography.expanded(84), title: \.title)
                 }
             }.accessibilityElement(children: .contain).accessibilityIdentifier("settings-agents")
             if let chatError = TerminalRuntime.shared.chat.error {
@@ -793,9 +766,7 @@ struct SettingsView: View {
                                    isExpanded: $dictationExpanded)) {
             cardOption("Engine", detail: "Apple: macOS language · Whisper: many · Parakeet: 25 European",
                        detailBelow: true) {
-                dropdown("Dictation engine", selection: Binding(get: { draft.dictationEngine.title }, set: { title in
-                    if let engine = DictationEngine.allCases.first(where: { $0.title == title }) { draft.dictationEngine = engine }
-                }), choices: DictationEngine.allCases.map(\.title))
+                choiceDropdown("Dictation engine", selection: $draft.dictationEngine, choices: DictationEngine.allCases, label: \.title)
             }
             cardOption("Navigate by voice", detail: "say “\(wakeWord), …” to switch spaces, tabs or the sidebar\ne.g. “\(wakeWord), billing tab 2”, “\(wakeWord), hide sidebar”",
                        detailBelow: true) {
@@ -877,17 +848,13 @@ struct SettingsView: View {
                 cardOption("Scrollback", detail: draft.scrollback == .automatic ? "sized to this Mac’s RAM"
                         : draft.scrollback.lines != nil ? "lines each new tab keeps · within this Mac’s RAM size" : "history each new tab keeps",
                            detailBelow: true) {
-                    dropdown("Scrollback", selection: Binding(get: { draft.scrollback.title }, set: { title in
-                        if let size = Scrollback.allCases.first(where: { $0.title == title }) { draft.scrollback = size }
-                    }), choices: Scrollback.allCases.map(\.title))
+                    choiceDropdown("Scrollback", selection: $draft.scrollback, choices: Scrollback.allCases, label: \.title)
                         .help("Unlimited keeps every line until the tab closes, in memory. 10,000 lines also keeps the automatic size limit: the first one reached drops the oldest lines.")
                 }
                 // A program's BEL: in the tab you look at, the alert sound or a flash; a tab elsewhere gets a bell mark.
                 cardOption("Bell", detail: draft.bell == .off ? "programs' bells are ignored" : "other tabs show a bell mark",
                            detailBelow: true) {
-                    dropdown("Bell", selection: Binding(get: { draft.bell.title }, set: { title in
-                        if let bell = TerminalBell.allCases.first(where: { $0.title == title }) { draft.bell = bell }
-                    }), choices: TerminalBell.allCases.map(\.title))
+                    choiceDropdown("Bell", selection: $draft.bell, choices: TerminalBell.allCases, label: \.title)
                     .accessibilityIdentifier("settings-bell")
                 }
                 cardOption("Vertical tabs", detail: "the sidebar lists the space's tabs, no tab strips", detailBelow: true) {
@@ -1080,30 +1047,21 @@ struct SettingsView: View {
             }
             settingsGroup("Key bindings") {
                 row("Prefix keys", detail: "⌃B, then a key; ⌃B twice sends ⌃B") {
-                    dropdown("Prefix keys", selection: Binding(get: { draft.prefixKeys.label }, set: { label in
-                        if let spaces = PrefixSpaces.allCases.first(where: { $0.label == label }) { draft.prefixKeys = spaces }
-                    }), choices: PrefixSpaces.allCases.map(\.label))
+                    choiceDropdown("Prefix keys", selection: $draft.prefixKeys, choices: PrefixSpaces.allCases, label: \.label)
                     .help("tmux spaces answer their server's own keys; other spaces tmux's defaults: c new tab, n/p next/previous tab, % and \" split, x close pane, d detach.")
                     .accessibilityIdentifier("settings-prefix-keys")
                 }
                 row("Dictate", detail: voiceKeyDetail) {
-                    dropdown("Voice key", selection: Binding(get: { draft.dictationKey.title }, set: { title in
-                        if let key = VoiceKey.allCases.first(where: { $0.title == title }) { draft.dictationKey = key }
-                    }), choices: VoiceKey.allCases.map(\.title))
+                    choiceDropdown("Voice key", selection: $draft.dictationKey, choices: VoiceKey.allCases, label: \.title)
                     .disabled(!draft.dictationEnabled)
                     .accessibilityIdentifier("settings-voice-key")
                 }
                 if draft.dictationEnabled, draft.dictationKey == .function {
-                    Text("macOS answers 🌐 too. To leave it to Dispatch, choose Do Nothing in System Settings › Keyboard › Press 🌐 key to.")
-                        .font(typography, .body).foregroundStyle(Chrome.palette.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-                        .accessibilityIdentifier("settings-voice-key-globe")
+                    warningNote("macOS answers 🌐 too. To leave it to Dispatch, choose Do Nothing in System Settings › Keyboard › Press 🌐 key to.",
+                                identifier: "settings-voice-key-globe")
                 }
                 row("Option as Alt", detail: "the other Option key types é, @, {") {
-                    dropdown("Option as Alt", selection: Binding(get: { draft.optionAsAlt.title }, set: { title in
-                        if let keys = OptionKeys.allCases.first(where: { $0.title == title }) { draft.optionAsAlt = keys }
-                    }), choices: OptionKeys.allCases.map(\.title))
+                    choiceDropdown("Option as Alt", selection: $draft.optionAsAlt, choices: OptionKeys.allCases, label: \.title)
                 }
             }
         }
@@ -1124,11 +1082,8 @@ struct SettingsView: View {
         if draft.keyGroups[keyPath: group] == [.shift, .command] {
             let keys = [3, 4, 5].filter { $0 <= digits }.map { "⇧⌘\($0)" }
             let list = keys.count > 1 ? keys.dropLast().joined(separator: ", ") + " and " + keys.last! : keys.joined()
-            Text("macOS takes \(list) for screenshots first. To use them here, turn those off in System Settings › Keyboard › Keyboard Shortcuts › Screenshots.")
-                .font(typography, .body).foregroundStyle(Chrome.palette.warning)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-                .accessibilityIdentifier("settings-screenshot-shortcut-conflict")
+            warningNote("macOS takes \(list) for screenshots first. To use them here, turn those off in System Settings › Keyboard › Keyboard Shortcuts › Screenshots.",
+                        identifier: "settings-screenshot-shortcut-conflict")
         }
     }
 
@@ -1601,6 +1556,41 @@ struct SettingsView: View {
 
     private func settingToggle(_ title: String, isOn: Binding<Bool>, compact: Bool = false) -> some View {
         Toggle(title, isOn: isOn).labelsHidden().toggleStyle(SettingsSwitchStyle(title: title, compact: compact))
+    }
+
+    private func choiceDropdown<T>(_ title: String, selection: Binding<T>, choices: [T],
+                                   label: @escaping (T) -> String) -> some View {
+        dropdown(title, selection: Binding(get: { label(selection.wrappedValue) }, set: { chosen in
+            if let match = choices.first(where: { label($0) == chosen }) { selection.wrappedValue = match }
+        }), choices: choices.map(label))
+    }
+
+    @ViewBuilder
+    private func stopSliderRow<T: Equatable>(_ label: String, identifier: String, selection: Binding<T>,
+                                             choices: [T], valueWidth: CGFloat? = nil,
+                                             title: @escaping (T) -> String) -> some View {
+        if choices.count >= 2 {
+            let pick = { (value: Double) in choices[min(choices.count - 1, max(0, Int(value.rounded())))] }
+            let fallback = min(1, choices.count - 1)
+            HStack(spacing: 12) {
+                SettingsSlider(value: Binding(get: { Double(choices.firstIndex(of: selection.wrappedValue) ?? fallback) },
+                                              set: { selection.wrappedValue = pick($0) }),
+                               range: 0...Double(choices.count - 1), step: 1, label: label,
+                               identifier: identifier, stops: true, describe: { title(pick($0)) })
+                    .frame(height: 20)
+                Text(title(selection.wrappedValue)).foregroundColor(Chrome.ink)
+                    .font(typography, .label).fixedSize()
+                    .frame(width: valueWidth ?? sliderValueWidth, alignment: .trailing)
+            }.frame(width: pickerWidth)
+        }
+    }
+
+    private func warningNote(_ text: String, identifier: String) -> some View {
+        Text(text)
+            .font(typography, .body).foregroundStyle(Chrome.palette.warning)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            .accessibilityIdentifier(identifier)
     }
 
     private func chooseFolder() {

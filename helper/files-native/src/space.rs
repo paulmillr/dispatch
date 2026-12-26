@@ -7,7 +7,7 @@ type Word = i64;
 
 #[cfg(target_os = "linux")]
 #[repr(C)]
-pub(super) struct Statfs {
+pub struct Statfs {
     pub kind: Word,
     pub block: Word,
     pub blocks: u64,
@@ -22,9 +22,9 @@ pub(super) struct Statfs {
     pub reserved: [Word; 4],
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 #[repr(C)]
-pub(super) struct Statfs {
+pub struct Statfs {
     pub block: u32,
     pub iosize: i32,
     pub blocks: u64,
@@ -46,11 +46,11 @@ pub(super) struct Statfs {
 
 unsafe extern "C" {
     // Intel Macs: the 64-bit-inode struct statfs above is statfs$INODE64's (the bare name is the legacy layout).
-    #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "statfs$INODE64")]
-    fn statfs(path:*const c_char,value:*mut Statfs)->i32;
+    #[cfg_attr(all(target_vendor = "apple", target_arch = "x86_64"), link_name = "statfs$INODE64")]
+    fn statfs(path: *const c_char, value: *mut Statfs) -> i32;
 }
-/// Bytes this account may still write on the file system holding `path` (statfs's available blocks).
-pub(super) fn available(path: &std::path::Path) -> io::Result<u64> {
+
+pub fn stat(path: &std::path::Path) -> io::Result<Statfs> {
     use std::os::unix::ffi::OsStrExt;
     let name = CString::new(path.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     let mut value = MaybeUninit::zeroed();
@@ -58,12 +58,24 @@ pub(super) fn available(path: &std::path::Path) -> io::Result<u64> {
     if unsafe { statfs(name.as_ptr(), value.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let value = unsafe { value.assume_init() };
+    Ok(unsafe { value.assume_init() })
+}
+
+pub fn block_size(value: &Statfs) -> io::Result<u64> {
     #[cfg(all(target_os = "linux", not(target_env = "musl")))]
-    let block = u64::try_from(value.block).map_err(|_| invalid())?;
-    #[cfg(any(target_os = "macos", target_env = "musl"))]
-    let block = u64::from(value.block);
-    Ok(value.available.saturating_mul(block))
+    {
+        u64::try_from(value.block).map_err(|_| invalid())
+    }
+    #[cfg(any(target_vendor = "apple", target_env = "musl"))]
+    {
+        Ok(u64::from(value.block))
+    }
+}
+
+/// Bytes this account may still write on the file system holding `path` (statfs's available blocks).
+pub(super) fn available(path: &std::path::Path) -> io::Result<u64> {
+    let value = stat(path)?;
+    Ok(value.available.saturating_mul(block_size(&value)?))
 }
 
 

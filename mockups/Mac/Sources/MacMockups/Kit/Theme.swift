@@ -161,7 +161,7 @@ extension Color {
     static var glowing: Bool { scheme.map { ["Root Access", "Red Alert", "Bluescreen"].contains($0) } ?? false }
 }
 
-// MARK: Surfaces in the terminal's colour (Screens/SidebarTone.swift)
+// MARK: Surfaces in the terminal's colour
 
 extension EnvironmentValues {
     /// The sidebar drawn in the terminal's (and chat's) background in place of its glass or the palette's sidebar: on,

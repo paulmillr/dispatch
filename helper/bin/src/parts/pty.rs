@@ -44,21 +44,13 @@ const FILLED: u64 = 1 << 20;
 /// local echo (prediction.rs builds a snapshot of the state's size) and the apps (Pane.swift,
 /// MobileDrawing.swift) rely on it. Err: why the host's route ends.
 pub(crate) fn hosted(notify: &notify::Pty) -> Result<(), String> {
+    let max = <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64;
     match notify {
         notify::Pty::State(update) => hosted_update(update),
         notify::Pty::History(update) => { position(update.version, "version")?; hosted_history(&update.history) }
-        notify::Pty::Root(root) => {
-            position(root.version, "version")?;
-            if root.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
-            Ok(())
-        }
+        notify::Pty::Root(root) => super::sync::hosted_root(root, max),
         notify::Pty::Gone(gone) => position(gone.version, "version"),
-        notify::Pty::Chunk(chunk) => {
-            if chunk.data.len() > state::CHUNK || chunk.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
-                return Err("chunk is out of range".into());
-            }
-            Ok(())
-        }
+        notify::Pty::Chunk(chunk) => super::sync::hosted_chunk(chunk, max),
         notify::Pty::Event(e) => {
             if let api::PtyHappened::Copy(copy) = &e.what {
                 let total = copy.contents.iter().try_fold(0usize, |acc, item| acc.checked_add(item.data.len()));
@@ -495,13 +487,7 @@ fn whole(value: api::PtyValue) -> notify::Pty {
     }
 }
 
-#[cfg(feature = "local")]
-fn carry(value: state::Notify) -> notify::Pty {
-    match value {
-        state::Notify::Root(v) => notify::Pty::Root(v), state::Notify::Chunk(v) => notify::Pty::Chunk(v),
-        state::Notify::Hashes(v) => notify::Pty::Hashes(v), state::Notify::Gone(v) => notify::Pty::Gone(v),
-    }
-}
+state::bridge!(, notify::Pty, api::command::Pty, Pty);
 
 #[cfg(all(test, feature = "local"))]
 #[path = "pty.test.rs"]
@@ -510,33 +496,17 @@ mod tests;
 #[path = "pty/fill.test.rs"]
 mod fill;
 
-fn carried(value: notify::Pty) -> Result<state::Notify, notify::Pty> {
-    match value {
-        notify::Pty::Root(v) => Ok(state::Notify::Root(v)), notify::Pty::Chunk(v) => Ok(state::Notify::Chunk(v)),
-        notify::Pty::Hashes(v) => Ok(state::Notify::Hashes(v)), notify::Pty::Gone(v) => Ok(state::Notify::Gone(v)),
-        whole => Err(whole),
-    }
-}
-
-fn requested(value: api::command::Pty) -> Result<state::Command, api::command::Pty> {
-    match value {
-        api::command::Pty::Have(v) => Ok(state::Command::Have(v)), api::command::Pty::GetHashes(v) => Ok(state::Command::GetHashes(v)),
-        api::command::Pty::Cancel(v) => Ok(state::Command::Cancel(v)), whole => Err(whole),
-    }
-}
-
 /// A superseded/cancelled view leaves other objects, events and command results queued in their order.
 #[cfg(feature = "local")]
 fn discard(object: u32, out: &mut Out) {
-    out.envelopes.retain(|e| {
-        let Envelope::Notify(n) = e else { return true; };
-        let Some(api::Notify::Pty(n)) = api::Notify::read(n.part, n.notify, &n.data) else { return true; };
-        match carried(n) {
-            Ok(n) => n.object() != object,
-            Err(notify::Pty::State(n)) => n.object != object,
-            Err(notify::Pty::History(n)) => n.object != object,
-            _ => true,
-        }
+    super::sync::discard_object(PART, object, out, |n| match n {
+        api::Notify::Pty(n) => match carried(n) {
+            Ok(n) => Some(n.object()),
+            Err(notify::Pty::State(n)) => Some(n.object),
+            Err(notify::Pty::History(n)) => Some(n.object),
+            _ => None,
+        },
+        _ => None,
     });
 }
 

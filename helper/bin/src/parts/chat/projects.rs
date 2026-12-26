@@ -4,7 +4,7 @@
 //! reads them, off the reactor; the whole answer is one fact on its tape section, so a replay never reads the disk.
 use json::Json;
 use messages::api;
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Read}, path::{Path, PathBuf}, time::UNIX_EPOCH};
+use std::{collections::BTreeMap, fs, io::{self, Read}, path::{Path, PathBuf}, time::UNIX_EPOCH};
 use std::os::unix::ffi::OsStrExt;
 
 /// Session files read per agent; a session header is in its first HEADER bytes.
@@ -15,58 +15,29 @@ pub struct Projects {
     tape: crate::tape::Tape,
     section: String,
     home: PathBuf,
-    work: Option<crate::parts::work::Worker<io::Result<api::ChatProjects>>>,
-    pending: BTreeSet<u64>,
-    closed: bool,
-    joined: bool,
-    failure: Option<io::Error>,
+    worker: crate::parts::work::LazyWorker<api::ChatProjects>,
 }
 
 impl Projects {
     pub fn new(tape: crate::tape::Tape, section: String, home: PathBuf) -> Self {
-        Self { tape, section, home, work: None, pending: BTreeSet::new(), closed: false, joined: false, failure: None }
+        let worker = crate::parts::work::LazyWorker::new(4, tape.clone(), section.clone());
+        Self { tape, section, home, worker }
     }
 
     /// `limit` 0 is the default, 30; past 200 is refused.
     pub fn start(&mut self, call: u64, params: &api::ChatProjectsParams) -> io::Result<()> {
-        if self.closed { return Err(io::ErrorKind::BrokenPipe.into()) }
-        if self.pending.contains(&call) { return Err(io::ErrorKind::AlreadyExists.into()) }
+        if self.worker.is_closed() { return Err(io::ErrorKind::BrokenPipe.into()) }
+        if self.worker.contains(call) { return Err(io::ErrorKind::AlreadyExists.into()) }
         let limit = match params.limit { 0 => 30, limit @ 1..=200 => limit as usize, _ => return Err(io::ErrorKind::InvalidInput.into()) };
-        if self.work.is_none() { self.work = Some(crate::parts::work::Worker::new(1, 4, self.tape.clone(), format!("{}/worker", self.section))?); }
         let (tape, section, home) = (self.tape.clone(), format!("{}/{call}", self.section), self.home.clone());
-        self.work.as_mut().unwrap().submit(call, move || run(&tape, &section, home, limit))?;
-        self.pending.insert(call);
-        Ok(())
+        self.worker.submit(call, move || run(&tape, &section, home, limit))
     }
 
-    pub fn step(&mut self) -> io::Result<Vec<(u64, io::Result<api::ChatProjects>)>> {
-        if let Some(error) = self.failure.take() { return Err(error) }
-        if self.joined { return Ok(Vec::new()) }
-        let mut results = Vec::new();
-        if let Some(work) = &mut self.work { work.drain_with(|done, _| results.push((done.id, done.value.unwrap_or_else(|| Err(io::ErrorKind::Interrupted.into())))))?; }
-        for (id, _) in &results { if !self.pending.remove(id) { return Err(io::ErrorKind::InvalidData.into()) } }
-        Ok(results)
-    }
-
-    pub fn descriptors(&self) -> Vec<(crate::io::Descriptor, bool)> { self.work.as_ref().and_then(|work| work.descriptor()).into_iter().collect() }
-    pub fn cancel(&mut self, call: u64) -> bool {
-        if !self.pending.contains(&call) { return false }
-        if let Some(work) = &mut self.work && let Err(error) = work.cancel(call) { self.failure.get_or_insert(error); }
-        true
-    }
-    pub fn close(&mut self) { self.closed = true; if let Some(work) = &mut self.work && let Err(error) = work.close() { self.failure.get_or_insert(error); } }
-    pub fn finish(&mut self) -> io::Result<bool> {
-        if let Some(error) = self.failure.take() { return Err(error) }
-        if self.joined { return Ok(true) }
-        if !self.closed { return Ok(false) }
-        let joined = match self.work.as_mut().map_or(Ok(true), |work| work.finish()) {
-            Ok(joined) => joined,
-            Err(error) => { self.joined = true; return Err(error) }
-        };
-        if !self.pending.is_empty() { return Ok(false) }
-        self.joined = joined;
-        Ok(joined)
-    }
+    pub fn step(&mut self) -> io::Result<Vec<(u64, io::Result<api::ChatProjects>)>> { self.worker.step() }
+    pub fn descriptors(&self) -> Vec<(crate::io::Descriptor, bool)> { self.worker.descriptors() }
+    pub fn cancel(&mut self, call: u64) -> bool { self.worker.cancel(call) }
+    pub fn close(&mut self) { self.worker.close() }
+    pub fn finish(&mut self) -> io::Result<bool> { self.worker.finish() }
 }
 
 /// The agents' roots from this helper's own environment (as their installs read them: an empty variable is unset), then

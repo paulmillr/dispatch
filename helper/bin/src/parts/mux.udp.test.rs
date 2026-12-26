@@ -100,8 +100,8 @@ fn open(parent: &mut Mux, route: u64, object: u32, key: MuxKey) {
     let envelope = Envelope::Call(api::EnvelopeCall { route: relay, call: 1, part: PART, command: command.id().1, params: command.encoded() });
     assert_eq!(parent.relay(envelope.clone(), 0, &mut Out::default()), Some(envelope));
     if route == 0 {
-        let h = parent.receiver.hosts.remove(&(relay, object)).unwrap();
-        parent.receiver.hosts.insert((0, object), h);
+        let h = parent.receiver.hosts.hosts.remove(&(relay, object)).unwrap();
+        parent.receiver.hosts.hosts.insert((0, object), h);
     }
 }
 
@@ -200,7 +200,7 @@ fn recorded_values_recover_after_loss_and_stop_after_acknowledgement() {
             if recovery_deadline(&sender.0).is_none() && down.is_empty() && late.is_empty() { break; }
         }
         assert_eq!(shown, [packet(0, expected)]);
-        assert_eq!((recovery_deadline(&sender.0), parent.0.receiver.requests.len(), down, late), (None, 0, vec![], vec![]));
+        assert_eq!((recovery_deadline(&sender.0), parent.0.receiver.hosts.requests.len(), down, late), (None, 0, vec![], vec![]));
         parent.0.end(0);
         sender.0.states.clear();
     }
@@ -220,7 +220,7 @@ fn closed_and_reopened_objects_do_not_show_the_previous_key() {
     for piece in &old { assert_eq!(parent.0.heard(1, packet(1, carry(piece.clone())), 0, &mut Out::default()), []); }
     let close = commands::MuxClose::command(api::MuxCloseParams { object });
     parent.0.relay(Envelope::Call(api::EnvelopeCall { route: 1, call: 2, part: PART, command: close.id().1, params: close.encoded() }), 0, &mut Out::default());
-    assert!(parent.0.receiver.hosts.is_empty());
+    assert!(parent.0.receiver.hosts.hosts.is_empty());
     for piece in old { assert_eq!(parent.0.heard(1, packet(1, carry(piece)), 0, &mut Out::default()), []); }
 }
 
@@ -271,7 +271,7 @@ fn paused_transfers_keep_the_latest_value_and_closed_objects_are_gone() {
     assert_eq!((send(&mut sender.0, expected.clone(), 0), sender.0.deadline(0), sender.0.states[&object].paused), (vec![], None, true));
     out.envelopes.clear();
     sender.0.call(12, commands::MuxHave::ID, &api::StateHaveParams { object, ..Default::default() }.encoded(), 1_000, &mut out);
-    let mut replica = Replica::default();
+    let mut replica = state::Replica::default();
     for envelope in out.envelopes {
         if let Envelope::Notify(n) = envelope {
             let Some(api::Notify::Mux(n)) = api::Notify::read(n.part, n.notify, &n.data) else { unreachable!() };
@@ -295,10 +295,10 @@ fn a_closed_transfer_drops_its_queued_calls_and_late_results() {
     let mut state = state::State::new(0, &[]);
     let pieces = state.send(object, &value.encoded(), Recovery::Ask);
     assert_eq!(parent.0.heard(1, packet(1, carry(pieces[0].clone())), 0, &mut Out::default()), []);
-    let call = *parent.0.receiver.requests.keys().next().unwrap();
+    let call = *parent.0.receiver.hosts.requests.keys().next().unwrap();
     let close = commands::MuxClose::command(api::MuxCloseParams { object });
     parent.0.relay(Envelope::Call(api::EnvelopeCall { route: 1, call: 2, part: PART, command: close.id().1, params: close.encoded() }), 0, &mut Out::default());
     let late = Envelope::Call(api::EnvelopeCall { route: 1, call, part: PART, command: commands::MuxHave::ID, params: api::StateHaveParams { object, ..Default::default() }.encoded() });
     let result = Envelope::Result(api::EnvelopeResult { route: 1, call, outcome: Outcome::Ok(Vec::new()) });
-    assert_eq!((parent.0.heard(1, result, 0, &mut Out::default()), parent.0.relay(late, 0, &mut Out::default()), parent.0.receiver.hosts.len(), parent.0.receiver.requests.len()), (vec![], None, 0, 0));
+    assert_eq!((parent.0.heard(1, result, 0, &mut Out::default()), parent.0.relay(late, 0, &mut Out::default()), parent.0.receiver.hosts.hosts.len(), parent.0.receiver.hosts.requests.len()), (vec![], None, 0, 0));
 }

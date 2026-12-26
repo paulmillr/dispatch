@@ -539,6 +539,13 @@ chat (`agy -p`, `agy acp`), never reads its sign-in, and talks to no Google serv
   take the results that follow them in order. `/rewind` only appends: later steps reuse the rewound step numbers,
   which replace the shown turns from there. A `/fork`'s file starts at the fork, its earlier turns staying in the
   parent's file; Chat watches for it before the first message creates it.
+  - What agy does by itself after a turn's reply (a background task or a subagent reported) has no message of its own:
+    it is a turn of its own, opened by a notice of the report in the words of Claude's (`agy/transcript.rs` `report`),
+    so the turn that was over stays folded. A page that starts inside a turn looks back for it, as Claude's.
+  - A message steered into a running turn joins it, as Pi's: the turn's last reply went on with a tool call, and nothing
+    stopped it since (agy writes Escape or a refused tool as a canceled or failed step, a steer as the message alone).
+    Sent while a reply streams, agy finishes the reply first, so the message is the next turn. One sent to an agy that
+    was killed while it worked joins the turn that never ended.
 - **Tools.** agy's tools have names and argument keys of their own (`read_file` with `Path`, `edit_file` with `Target`
   and `Replacement` or `Edits`, `write_file`, `search_web`, `invoke_subagent`, `update_steps`, `manage_task`,
   `schedule`, `run_workflow`; 1.6.1 with a Gemini API key), and its binary still carries an older set (`view_file`,

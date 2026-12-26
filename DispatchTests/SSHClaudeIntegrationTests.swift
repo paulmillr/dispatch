@@ -292,7 +292,7 @@ final class SSHClaudeIntegrationTests: RecordedCase {
                                       origin: UUID, session: ChatSession, state: URL) async throws {
         let runtime = TerminalRuntime.shared
         let connection = try XCTUnwrap(runtime.ssh.links.values.first { $0.launch.tabID == origin })
-        session.draft = "permission tool before reconnect"; runtime.chat.submit(session)
+        try await TestSupport.eventually(timeout: .seconds(20)) { !session.loadingHistory }; session.draft = "permission tool before reconnect"; runtime.chat.submit(session)
         try await TestSupport.eventually(timeout: .seconds(20)) { session.approvals.contains(where: \.pending) }
         let oldApproval = try XCTUnwrap(session.approvals.last(where: \.pending))
         let identity = try XCTUnwrap(session.remoteAgent), conversation = try XCTUnwrap(session.sessionID)
