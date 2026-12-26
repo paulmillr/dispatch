@@ -5,6 +5,8 @@ use crate::value;
 pub(super) struct Raw{pub tape:crate::tape::Tape,pub section:String,pub source:Arc<dyn super::super::source::Io>,pub root:PathBuf,pub cancel:crate::io::Descriptor}
 fn invalid()->io::Error{io::ErrorKind::InvalidData.into()}
 impl Raw {
+    /// The same observations on a section of their own.
+    pub fn on(&self,part:&str)->Self{Self{tape:self.tape.clone(),section:format!("{}/{part}",self.section),source:self.source.clone(),root:self.root.clone(),cancel:self.cancel.clone()}}
     pub fn image(&self)->io::Result<Option<PathBuf>>{
         let bytes=self.observe("image",Vec::new(),||Ok(std::env::current_exe().map_or_else(|_|value::null(),|path|value::bytes(path.as_os_str().as_bytes())).encoded()))?;
         let root=value::read(&bytes)?;let view=value::view(&root);

@@ -74,12 +74,31 @@ fn execute(path:&Path,args:&[String],limit:u64,access:&RwLock<()>,stop:&crate::c
             let key=String::from_utf8_lossy(key);let Some((name,_))=key.strip_prefix("filter.").and_then(|s|s.rsplit_once('.'))else{continue};
             if name.contains(['=','\u{fffd}']){return Err(io::Error::new(io::ErrorKind::Unsupported,format!("the repository's filter {name:?} cannot be turned off, so git does not run")))}if !filters.iter().any(|known|known==name){filters.push(name.to_owned())}
         }
-        let verify=args[0]=="verify-commit";let (program,extra,gpg)=programs(&settings,verify,signers.as_deref(),raw)?;let args=args.iter().map(String::as_str).collect::<Vec<_>>();
+        let verify=args[0]=="verify-commit";let (program,mut extra,gpg)=programs(&settings,verify,signers.as_deref(),raw)?;
+        if args[0]=="status"&&let Some(file)=excludes(&settings,&program,path,stop,raw)?{extra.extend(["-c".to_owned(),format!("core.excludesFile={file}")]);}
+        let args=args.iter().map(String::as_str).collect::<Vec<_>>();
         let mut command=command(&settings,&program,path,&filters,&extra,&args);if let Some(gpg)=gpg{command.env(crate::gpg::PROGRAM,gpg);}
         let ran=raw.collect(command,settings.deadline,limit,ERRORS,stop)?;
         if verify{let mut output=String::from_utf8_lossy(&ran.stderr).into_owned();output.push_str(&String::from_utf8_lossy(&ran.stdout));Ok(git::GitResult{status:ran.status.code().unwrap_or(-1),output,truncated:false})}else{Ok(answer(ran,limit,end))}
     })();
     match result{Ok(result)=>Ok(Answer::Run(result)),Err(e) if e.kind()==io::ErrorKind::TimedOut=>Ok(Answer::Run(git::GitResult{status:-1,output:format!("git took longer than {} s",settings.deadline.as_secs()),truncated:false})),Err(e)=>Err(native_error(e))}
+}
+/// The ignore list of the user's own that `status` leaves files out by (`core.excludesFile`), as git itself resolves it
+/// for this repository: its includes, and the repository's own setting over the user's. Only this value of the user's
+/// configuration reaches a command: an ignore list holds patterns, never a program. Git's default list
+/// (`~/.config/git/ignore`) needs no setting. None: not set, or not a path to hand on.
+fn excludes(settings:&Settings,program:&Path,path:&Path,stop:&crate::collect::Stop,raw:&observed::Raw)->io::Result<Option<String>>{
+    let raw=raw.on("excludes");
+    // Recordings from before the helper asked have none of this.
+    if raw.tape.replaying()&&!raw.tape.holds(&raw.section){return Ok(None)}
+    if !configurations(settings).iter().any(|file|raw.kind(file).unwrap_or(0)==1){return Ok(None)}
+    let mut command=command(settings,program,path,&[],&[],&["config","-z","--path","--get","core.excludesFile"]);
+    // `config` runs nothing it reads, but every git writes the traces its user's configuration names.
+    command.env_remove("GIT_CONFIG_GLOBAL");
+    for trace in ["GIT_TRACE2","GIT_TRACE2_EVENT","GIT_TRACE2_PERF"]{command.env(trace,"0");}
+    let ran=raw.collect(command,settings.deadline,64<<10,ERRORS,stop)?;
+    if ran.truncated||ran.status.code()!=Some(0){return Ok(None)}
+    Ok(ran.stdout.strip_suffix(b"\0").and_then(|value|std::str::from_utf8(value).ok()).filter(|value|Path::new(value).is_absolute()).map(str::to_owned))
 }
 const FILTERS:&str=r"^filter\..*\.(clean|process|smudge)$";
 #[cfg(test)]
