@@ -736,10 +736,16 @@ the tab shows, and only to read.
 - **Environment:** only absolute `PATH` entries, an absolute `HOME`, `USER` and the C locale (no `GIT_DIR`,
   `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_PARAMETERS`, `GIT_SSH*` or `GIT_PROXY*`), with optional locks and the diff's index
   refresh off, so it neither takes `index.lock` nor rewrites the index.
-- **Configuration that would run a program is overridden:** system and user configuration are ignored, and there is no
-  fsmonitor hook, external diff, diff driver, textconv, pager or fetch for a partial clone. Immediately before every
-  command the helper asks git which filters are configured and turns each one's commands off by name; a filter whose
-  name git cannot be told to skip stops the command. Helper file writes cannot overlap that scan and the command.
+- **Configuration that would run a program is overridden:** system and user configuration are ignored (but for the
+  ignore list below), and there is no fsmonitor hook, external diff, diff driver, textconv, pager or fetch for a partial
+  clone. Immediately before every command the helper asks git which filters are configured and turns each one's commands
+  off by name; a filter whose name git cannot be told to skip stops the command. Helper file writes cannot overlap that
+  scan and the command.
+- **Your own ignore list still counts:** for `status` the helper asks git for `core.excludesFile` as it stands in that
+  repository (your configuration with its includes, the repository's own setting first) and passes that one path on, so
+  Commits and Files leave out what your shell's git does, on each host by that host's list. The list holds patterns,
+  never a program, and the question runs nothing and writes no trace your configuration names. A list set only in the
+  system's configuration is not read.
 - **Signatures** are checked only by `verify-commit --raw`, for a signed commit you select or open. It runs `gpg` or
   `ssh-keygen` on the host, found by absolute path, as you with your own `HOME` and `GNUPGHOME` (your keyring). SSH
   allowed signers come from your own git configuration, never the repository's, X.509's `gpgsm` never runs, and the

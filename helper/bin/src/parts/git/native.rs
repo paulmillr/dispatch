@@ -170,3 +170,113 @@ fn branch(path:&Path,raw:&observed::Raw)->Option<String>{
         if raw.kind(&root.join(".git")).unwrap_or(0)==2{return None}if !root.pop(){return None}
     }None
 }
+/// The user's ignore list (`excludes`), with real git on a repository and a home of the test's own.
+#[cfg(test)]
+mod excludes_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The home `status` runs with.
+    struct Home(PathBuf);
+    impl super::super::source::Io for Home {
+        fn call(&self, _: &Path, operation: &str, _: &[u8], _: std::os::fd::RawFd,
+            live: Box<dyn FnOnce() -> io::Result<Vec<u8>> + '_>) -> io::Result<Vec<u8>> {
+            if operation != "environment" { return live(); }
+            let entry = |name: &str, value: &[u8]| crate::value::list(vec![crate::value::bytes(name.as_bytes()), crate::value::bytes(value)]);
+            let path = std::env::var_os("PATH").unwrap();
+            Ok(crate::value::list(vec![entry("PATH", path.as_bytes()), entry("HOME", self.0.as_os_str().as_bytes())]).encoded())
+        }
+    }
+
+    /// A folder with a repository (`api`, three untracked files) and a home without configuration.
+    struct Scene(PathBuf);
+    impl Drop for Scene { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    impl Scene {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("dispatch-helper-{}-excludes-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for folder in ["api", "home"] { std::fs::create_dir_all(root.join(folder)).unwrap(); }
+            let scene = Self(root);
+            assert!(scene.git(&["init", "-q", "-b", "main"]));
+            for file in ["AGENTS.md", "build.log", "notes.txt"] { scene.write(&format!("api/{file}"), ""); }
+            scene
+        }
+        fn git(&self, args: &[&str]) -> bool {
+            Command::new("git").arg("-C").arg(self.0.join("api")).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null").status().unwrap().success()
+        }
+        fn write(&self, path: &str, text: &str) {
+            let path = self.0.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        /// What `status` lists on `tape`: `?` untracked, `!` ignored.
+        fn status(&self, tape: &crate::tape::Tape) -> Vec<String> {
+            let args = ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=matching"].map(str::to_owned).to_vec();
+            let request = Request::Run { path: self.0.join("api"), args, limit: 0 };
+            let stop = crate::collect::Stop::new(Default::default(), "excludes".into()).unwrap();
+            match recorded(request, tape, "git", &RwLock::new(()), &stop, Arc::new(Home(self.0.join("home")))) {
+                Ok(Answer::Run(ran)) if ran.status == 0 => ran.output.split_terminator('\0').map(str::to_owned).collect(),
+                Ok(Answer::Run(ran)) => panic!("git ended with {}: {}", ran.status, ran.output),
+                Ok(Answer::Branch(_)) => unreachable!("a run was asked"),
+                Err(error) => panic!("{}: {}", error.code, error.message),
+            }
+        }
+    }
+
+    const ALL: [&str; 3] = ["? AGENTS.md", "? build.log", "? notes.txt"];
+
+    #[test]
+    fn a_status_leaves_out_what_the_users_own_ignore_list_names() {
+        if isolation::isolated() { return; }
+        let scene = Scene::new("user");
+        let live = Default::default();
+        assert_eq!(scene.status(&live), ALL, "a home without configuration ignores nothing");
+        // Set in a file the user's configuration includes, relative to their home.
+        scene.write("home/.gitconfig", "[include]\n\tpath = ~/dotfiles/git\n");
+        scene.write("home/dotfiles/git", "[core]\n\texcludesFile = ~/ignored\n");
+        assert_eq!(scene.status(&live), ALL, "a list that does not exist ignores nothing");
+        scene.write("home/ignored", "AGENTS.md\n");
+        assert_eq!(scene.status(&live), ["? build.log", "? notes.txt", "! AGENTS.md"]);
+        // The repository's own setting wins, as in the user's shell.
+        scene.write("logs", "*.log\n");
+        assert!(scene.git(&["config", "core.excludesFile", scene.0.join("logs").to_str().unwrap()]));
+        assert_eq!(scene.status(&live), ["? AGENTS.md", "? notes.txt", "! build.log"]);
+    }
+
+    /// The rest of the user's configuration stays unread by the run: no program it names starts, no trace is written.
+    #[test]
+    fn nothing_else_of_the_users_configuration_takes_part() {
+        if isolation::isolated() { return; }
+        let scene = Scene::new("alone");
+        let (hook, ran, trace) = (scene.0.join("hook"), scene.0.join("ran"), scene.0.join("trace"));
+        scene.write("hook", &format!("#!/bin/sh\ntouch '{}'\n", ran.display()));
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        scene.write("home/ignored", "*.log\n");
+        scene.write("home/.gitconfig", &format!("[core]\n\texcludesFile = ~/ignored\n\tfsmonitor = {hook}\n\tpager = {hook}\n[pager]\n\tconfig = true\n[status]\n\tshowUntrackedFiles = no\n[trace2]\n\teventTarget = {trace}\n\tnormalTarget = {trace}\n\tperfTarget = {trace}\n",
+            hook = hook.display(), trace = trace.display()));
+        assert_eq!(scene.status(&Default::default()), ["? AGENTS.md", "? notes.txt", "! build.log"]);
+        assert_eq!((ran.exists(), trace.exists()), (false, false));
+    }
+
+    /// A recording made before the helper asked for the list replays as it was; one made since replays with it.
+    #[cfg(feature = "capture")]
+    #[test]
+    fn recordings_from_before_the_list_was_read_still_replay() {
+        if isolation::isolated() { return; }
+        let scene = Scene::new("replay");
+        let replay = |rows: Vec<captures::trace::Record>| crate::tape::Tape::replay(rows.into_iter().map(|row| (0, row)).collect());
+        let tape = crate::tape::Tape::record();
+        assert_eq!(scene.status(&tape), ALL);
+        let (list, old): (Vec<_>, Vec<_>) = tape.take().into_iter().partition(|row| row.section == "git/excludes");
+        assert!(!list.is_empty() && !old.is_empty());
+        scene.write("home/.gitconfig", "[core]\n\texcludesFile = ~/ignored\n");
+        scene.write("home/ignored", "*.log\n");
+        assert_eq!(scene.status(&replay(old)), ALL);
+        let tape = crate::tape::Tape::record();
+        let ignored = scene.status(&tape);
+        let rows = tape.take();
+        std::fs::remove_dir_all(scene.0.join("home")).unwrap();
+        assert_eq!((scene.status(&replay(rows)), ignored.last().unwrap().as_str()), (ignored.clone(), "! build.log"));
+    }
+}
