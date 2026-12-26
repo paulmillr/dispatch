@@ -81,20 +81,8 @@ struct GitUncommittedFiles: View {
         // One area needs no name: the header says it all.
         let grouped = GitChangeArea.allCases.filter { !status.changes(in: $0).isEmpty }.count > 1
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("CHANGED FILES").tracking(0.4)
-                Text(verbatim: " \(FilesFormatting.count(status.changedFiles))").foregroundStyle(palette.muted)
-                Spacer(minLength: 8)
-                GitCounts(additions: status.additions, deletions: status.deletions, totals: true)
-                    .font(typography, .body)
-                    .accessibilityIdentifier("git-changes-totals")
-            }
-            .font(typography, .caption)
-            .foregroundStyle(palette.detail)
-            .padding(.horizontal, 16)
-            .frame(height: typography.expanded(28))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("git-commit-files-header")
+            GitChangedFilesHeader(count: status.changedFiles, additions: status.additions, deletions: status.deletions,
+                                  totals: true, totalsIdentifier: "git-changes-totals")
             LazyVStack(spacing: 0) {
                 ForEach(GitChangeArea.allCases, id: \.self) { area in
                     let changes = status.changes(in: area)
@@ -118,21 +106,10 @@ struct GitUncommittedFiles: View {
                     }
                 }
             }
-            .focusable()
-            .focusEffectDisabled()
-            .focused(focus, equals: .files)
-            .onKeyPress(.upArrow) { move(-1, in: ordered) }
-            .onKeyPress(.downArrow) { move(1, in: ordered) }
-            .onKeyPress(.home) { move(-ordered.count, in: ordered) }
-            .onKeyPress(.end) { move(ordered.count, in: ordered) }
-            // ⏎ and → give the picked file's diff the keyboard (one column: in the summary's place); esc there comes
-            // back.
-            .onKeyPress(.return) { open() }
-            .onKeyPress(.rightArrow) { open() }
-            .onKeyPress(.leftArrow) { leave() }
-            .onKeyPress(.escape) { leave() }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("git-commit-files")
+            .gitFilesListKeyboard(session: session, focus: focus, narrow: narrow,
+                                  hasSelection: session.changesSelection != nil, count: ordered.count) {
+                move($0, in: ordered)
+            }
         }
         .padding(.bottom, 6)
     }
@@ -158,22 +135,6 @@ struct GitUncommittedFiles: View {
         return state.diff
     }
 
-    /// The keyboard back to the log, and on one column the log back in sight.
-    private func leave() -> KeyPress.Result {
-        session.narrowDetail = false
-        focus.wrappedValue = .list
-        return .handled
-    }
-
-    private func open() -> KeyPress.Result {
-        guard session.changesSelection != nil else { return .ignored }
-        if narrow { session.narrowFile = true }
-        // The diff may still be loading, or mounting on one column: it takes the keyboard when it shows.
-        session.commitDiffFocusPending = true
-        session.commitDiffFocus = System.uuid()
-        return .handled
-    }
-
     private func move(_ step: Int, in ordered: [GitChange]) -> KeyPress.Result {
         guard let next = GitChangesText.moved(session.changesSelection, by: step, in: ordered) else { return .ignored }
         if next != session.changesSelection { session.changesSelection = next }
@@ -196,35 +157,13 @@ struct GitUncommittedDiff: View {
     var leave: () -> Void = {}
 
     var body: some View {
-        let palette = Chrome.palette
-        VStack(spacing: 0) {
-            if framed { palette.controlBorder.frame(height: 1) }
-            if let change = status.changes.first(where: { $0.id == session.changesSelection }) {
-                if let state = session.changesDiff, Self.matches(state, change, in: status) {
-                    if let diff = state.diff {
-                        GitDiffView(diff: diff, parsed: state.parsed, mode: $session.diffMode, wrap: $session.diffWrap,
-                                    kind: change.kind, source: reader(change), focusRequest: session.commitDiffFocus,
-                                    onEscape: leave, session: session, focusOnAppear: session.commitDiffFocusPending)
-                            // Each change gets its own folds, scroll and Source read.
-                            .id(change.id)
-                            .onChange(of: session.diffFocused) { _, focused in
-                                if focused { session.commitDiffFocusPending = false }
-                            }
-                    } else if let error = state.error {
-                        GitCentredNote(text: error, identifier: "git-changes-diff-error")
-                    } else {
-                        GitDelayedSpinner().accessibilityIdentifier("git-changes-diff-loading")
-                    }
-                } else {
-                    GitDelayedSpinner().accessibilityIdentifier("git-changes-diff-loading")
-                }
-            } else {
-                Color.clear
-            }
+        let change = status.changes.first(where: { $0.id == session.changesSelection })
+        let state = change.flatMap { change in
+            session.changesDiff.flatMap { Self.matches($0, change, in: status) ? $0 : nil }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("git-changes-diff")
+        GitDiffContainer(session: session, framed: framed, hasSelection: change != nil, state: state,
+                         identity: change?.id ?? "", kind: change?.kind, source: change.flatMap(reader),
+                         leave: leave, identifierPrefix: "git-changes-diff")
     }
 
     /// Whether `state` is `change`'s diff. The data layer keys it by `GitChange.id`; a key naming another change in

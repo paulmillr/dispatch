@@ -574,12 +574,14 @@ extension View {
     }
 }
 
+#if DEBUG
 #Preview("Spaces, first run") {
     let hosts = HostSessions.demo(empty: true)
     MobileRoot(composition: MobileComposition(hosts: hosts, tabs: MobileTabs(activity: TabActivityStore(),
                                                                              defaults: UserDefaults(suiteName: "preview")!)))
         .environment(hosts)
 }
+#endif
 
 /// The shared stack's bar follows the shown section's list. The stack holds a `TabView`, so its bar never found the
 /// tabs' lists: the rows scrolled under it without its edge effect.

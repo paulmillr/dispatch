@@ -101,22 +101,13 @@ fn bounded(mut listing: api::FilesListing) -> (api::FilesListing, bool) {
 /// listings its pieces complete): a listing within `ENTRIES` and `LISTING`, sizes within a signed 64-bit size,
 /// progress within its count, versions below pty's `POSITION`. Err: why the host's route ends.
 pub(crate) fn hosted(notify: &notify::Files) -> Result<(), String> {
-    let version = |version: u64| if version < super::pty::POSITION { Ok(()) } else { Err(format!("version {version} is out of range")) };
+    let max = stream::SIZE.div_ceil(filestates::state::CHUNK as u64);
     match notify {
         notify::Files::Listing(update) => hosted_listing(update),
         notify::Files::Progress(p) if p.held > p.count || p.count >= super::pty::POSITION => Err("progress is past its count".into()),
-        notify::Files::Root(r) => {
-            version(r.version)?;
-            if r.count > stream::SIZE.div_ceil(filestates::state::CHUNK as u64) { return Err("chunk count is out of range".into()) }
-            Ok(())
-        }
-        notify::Files::Chunk(c) => {
-            if c.data.len() > filestates::state::CHUNK || c.index >= stream::SIZE.div_ceil(filestates::state::CHUNK as u64) {
-                return Err("chunk is out of range".into());
-            }
-            Ok(())
-        }
-        notify::Files::Gone(g) => version(g.version),
+        notify::Files::Root(r) => super::sync::hosted_root(r, max),
+        notify::Files::Chunk(c) => super::sync::hosted_chunk(c, max),
+        notify::Files::Gone(g) => super::sync::hosted_version(g.version),
         _ => Ok(()),
     }
 }

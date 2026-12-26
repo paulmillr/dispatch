@@ -3,7 +3,7 @@
 extension Api {
     /// The canonical upstream feature grant names. Numeric identities and text names are append-only; string grants keep their existing wire representation. UDP controls only the carrier.
     /// Open: a number this version does not name is kept.
-    public struct PermissionCapability: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PermissionCapability: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -71,18 +71,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PermissionCapability? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Feature authorization: absent capabilities cancels without saving a choice; an empty set grants no optional features; a nonempty set authorizes only those capabilities. This does not select the SSH transport.
-    public struct PermissionDecision: Hashable, Sendable, WireElement, WireWritable {
+    public struct PermissionDecision: Hashable, Sendable, WireNested, WireWritable {
         public var capabilities: [Swift.String]?
 
         public init(capabilities: [Swift.String]? = nil) {
@@ -94,22 +86,15 @@ extension Api {
             w.optional(self.capabilities) { w, v in w.list(v) { w, v in w.text(v) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PermissionDecision? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PermissionDecision? {
             var v = PermissionDecision()
-            if c.more {
-                guard let x = (c.option { c in c.list { c in c.text() } }) else { return nil }
-                v.capabilities = x
-            }
+            guard c.field(&v.capabilities, { c in c.option { c in c.list { c in c.text() } } }) else { return nil }
             return v
         }
     }
 
     /// The old helper's disclosed capability strings, preserved as a whole set. Empty disables every integration feature.
-    public struct PermissionGrant: Hashable, Sendable, WireElement, WireWritable {
+    public struct PermissionGrant: Hashable, Sendable, WireNested, WireWritable {
         public var capabilities: [Swift.String]
 
         public init(capabilities: [Swift.String] = []) {
@@ -121,22 +106,15 @@ extension Api {
             w.list(self.capabilities) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PermissionGrant? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PermissionGrant? {
             var v = PermissionGrant()
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.capabilities = x
-            }
+            guard c.field(&v.capabilities, { c in c.list { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// Authorization for optional SSH integrations. The helper protocol itself is the default transport. The scope uses the whole resolved SSH configuration, independently of presentation grouping; concurrent requests for the same scope share the app's feature choice.
-    public struct PermissionRequest: Hashable, Sendable, WireElement, WireWritable {
+    public struct PermissionRequest: Hashable, Sendable, WireNested, WireWritable {
         public var scope: Api.SshDestination
         /// the ssh.open call which needs the choice
         public var parent: Swift.UInt64
@@ -152,20 +130,10 @@ extension Api {
             w.varint(Swift.UInt64(self.parent))
         }
 
-        public static func element(_ c: inout WireCursor) -> PermissionRequest? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PermissionRequest? {
             var v = PermissionRequest()
-            if c.more {
-                guard let x = (Api.SshDestination.element(&c)) else { return nil }
-                v.scope = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.parent = x
-            }
+            guard c.field(&v.scope) else { return nil }
+            guard c.field(&v.parent) else { return nil }
             return v
         }
     }

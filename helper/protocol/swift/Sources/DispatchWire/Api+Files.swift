@@ -2,7 +2,7 @@
 
 extension Api {
     /// An image a PTY view of this client shows (PtyState.images), by its hash: the bytes its pane holds. Never a global lookup by hash, never a filesystem path.
-    public struct FilesBlobSource: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesBlobSource: Hashable, Sendable, WireNested, WireWritable {
         /// The pty.open view on this connection, its app showing images (pty.settings `images`); not the read's own object.
         public var view: Swift.UInt32
         /// The image's PtyImage.hash: SHA-256, 32 bytes.
@@ -19,26 +19,16 @@ extension Api {
             w.bytes(self.hash)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesBlobSource? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesBlobSource? {
             var v = FilesBlobSource()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.view = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.hash = x
-            }
+            guard c.field(&v.view) else { return nil }
+            guard c.field(&v.hash, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// files.close's params.
-    public struct FilesCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesCloseParams: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
 
         public init(object: Swift.UInt32 = 0) {
@@ -50,22 +40,15 @@ extension Api {
             w.varint(Swift.UInt64(self.object))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesCloseParams? {
             var v = FilesCloseParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
+            guard c.field(&v.object) else { return nil }
             return v
         }
     }
 
     /// One name in a directory and what the host's filesystem says of it.
-    public struct FilesEntry: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesEntry: Hashable, Sendable, WireNested, WireWritable {
         /// Raw native name bytes: one path component, never empty, . or ..
         public var name: [Swift.UInt8]
         public var kind: Api.FilesKind
@@ -95,42 +78,20 @@ extension Api {
             w.optional(self.identity) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesEntry? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesEntry? {
             var v = FilesEntry()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (Api.FilesKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.size = x
-            }
-            if c.more {
-                guard let x = (Swift.Int64.element(&c)) else { return nil }
-                v.modified = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesKind.element(&c) }) else { return nil }
-                v.target = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesIdentity.element(&c) }) else { return nil }
-                v.identity = x
-            }
+            guard c.field(&v.name, { c in c.data() }) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.size) else { return nil }
+            guard c.field(&v.modified) else { return nil }
+            guard c.field(&v.target, { c in c.option { c in Api.FilesKind.element(&c) } }) else { return nil }
+            guard c.field(&v.identity, { c in c.option { c in Api.FilesIdentity.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Identity observed in a listing, checked again when publishing a write or unpack.
-    public struct FilesIdentity: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesIdentity: Hashable, Sendable, WireNested, WireWritable {
         public var device: Swift.UInt64
         public var inode: Swift.UInt64
 
@@ -145,27 +106,17 @@ extension Api {
             w.varint(Swift.UInt64(self.inode))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesIdentity? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesIdentity? {
             var v = FilesIdentity()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.device = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.inode = x
-            }
+            guard c.field(&v.device) else { return nil }
+            guard c.field(&v.inode) else { return nil }
             return v
         }
     }
 
     /// What a listed name is, never following a symlink.
     /// Open: a number this version does not name is kept.
-    public struct FilesKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -187,18 +138,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> FilesKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A directory's entries, names in bytewise order, each once.
-    public struct FilesListing: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesListing: Hashable, Sendable, WireNested, WireWritable {
         public var entries: [Api.FilesEntry]
         public var identity: Api.FilesIdentity?
 
@@ -213,26 +156,16 @@ extension Api {
             w.optional(self.identity) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesListing? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesListing? {
             var v = FilesListing()
-            if c.more {
-                guard let x = (c.list { c in Api.FilesEntry.element(&c) }) else { return nil }
-                v.entries = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesIdentity.element(&c) }) else { return nil }
-                v.identity = x
-            }
+            guard c.field(&v.entries, { c in c.list { c in Api.FilesEntry.element(&c) } }) else { return nil }
+            guard c.field(&v.identity, { c in c.option { c in Api.FilesIdentity.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A directory's listing, whole, for an open object.
-    public struct FilesListingUpdate: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesListingUpdate: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
         /// The directory's names below the opened path (none: the opened directory itself; a deep open's directories below it name theirs).
         public var below: [[Swift.UInt8]]
@@ -255,34 +188,18 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesListingUpdate? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesListingUpdate? {
             var v = FilesListingUpdate()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data() }) else { return nil }
-                v.below = x
-            }
-            if c.more {
-                guard let x = (Api.FilesListing.element(&c)) else { return nil }
-                v.listing = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.below, { c in c.list { c in c.data() } }) else { return nil }
+            guard c.field(&v.listing) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
     /// The current listings of one files.open object, in below-path order, each directory once. A deep open keeps them together so replacing a lost update cannot lose a different directory's listing. This is the value split over UDP; a receiving helper sends files.listing to the app for each changed directory.
-    public struct FilesListings: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesListings: Hashable, Sendable, WireNested, WireWritable {
         /// The open this value belongs to; a late value for an object since opened at another key is ignored.
         public var key: Api.FilesOpenParams
         public var listings: [Api.FilesListingUpdate]
@@ -298,26 +215,16 @@ extension Api {
             w.list(self.listings) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesListings? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesListings? {
             var v = FilesListings()
-            if c.more {
-                guard let x = (Api.FilesOpenParams.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.FilesListingUpdate.element(&c) }) else { return nil }
-                v.listings = x
-            }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.listings, { c in c.list { c in Api.FilesListingUpdate.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// files.move's: what moves and where to, absolute paths as their bytes.
-    public struct FilesMoveParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesMoveParams: Hashable, Sendable, WireNested, WireWritable {
         public var from: [Swift.UInt8]
         public var to: [Swift.UInt8]
 
@@ -332,26 +239,16 @@ extension Api {
             w.bytes(self.to)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesMoveParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesMoveParams? {
             var v = FilesMoveParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.from = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.to = x
-            }
+            guard c.field(&v.from, { c in c.data() }) else { return nil }
+            guard c.field(&v.to, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// files.open's params.
-    public struct FilesOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// The app's pick, on this connection: files.listing names the listings by it.
         public var object: Swift.UInt32
         /// Raw native path bytes, absolute on the host.
@@ -372,29 +269,16 @@ extension Api {
             w.boolean(self.deep)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesOpenParams? {
             var v = FilesOpenParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.deep = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.deep) else { return nil }
             return v
         }
     }
 
-    public struct FilesPackParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesPackParams: Hashable, Sendable, WireNested, WireWritable {
         public var transfer: Swift.String
         public var base: [Swift.UInt8]
         public var paths: [[Swift.UInt8]]
@@ -415,34 +299,18 @@ extension Api {
             w.varint(Swift.UInt64(self.limit))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesPackParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesPackParams? {
             var v = FilesPackParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.transfer = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.base = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data() }) else { return nil }
-                v.paths = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.limit = x
-            }
+            guard c.field(&v.transfer, { c in c.text() }) else { return nil }
+            guard c.field(&v.base, { c in c.data() }) else { return nil }
+            guard c.field(&v.paths, { c in c.list { c in c.data() } }) else { return nil }
+            guard c.field(&v.limit) else { return nil }
             return v
         }
     }
 
     /// Temporary tar.zst archive; read with files.read, then files.pack.drop. Removed if the client leaves.
-    public struct FilesPacked: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesPacked: Hashable, Sendable, WireNested, WireWritable {
         public var archive: [Swift.UInt8]
         public var entries: Swift.UInt64
         public var files: Swift.UInt64
@@ -476,50 +344,22 @@ extension Api {
             w.list(self.kinds) { w, v in v.write(&w) }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesPacked? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesPacked? {
             var v = FilesPacked()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.archive = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.entries = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.files = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.folders = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.size = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.skipped = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.FilesKind.element(&c) }) else { return nil }
-                v.kinds = x
-            }
+            guard c.field(&v.archive, { c in c.data() }) else { return nil }
+            guard c.field(&v.entries) else { return nil }
+            guard c.field(&v.files) else { return nil }
+            guard c.field(&v.folders) else { return nil }
+            guard c.field(&v.bytes) else { return nil }
+            guard c.field(&v.size) else { return nil }
+            guard c.field(&v.skipped) else { return nil }
+            guard c.field(&v.kinds, { c in c.list { c in Api.FilesKind.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// One absolute path, as its bytes.
-    public struct FilesPathParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesPathParams: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
 
         public init(path: [Swift.UInt8] = []) {
@@ -531,23 +371,16 @@ extension Api {
             w.bytes(self.path)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesPathParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesPathParams? {
             var v = FilesPathParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// Collision policy. Keep numbers files before their last extension, folders after their whole name, starting at 2.
     /// Open: a number this version does not name is kept.
-    public struct FilesPolicy: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesPolicy: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -567,18 +400,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> FilesPolicy? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// How much of a file a read holds in the cache.
-    public struct FilesProgress: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesProgress: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
         /// Chunks held.
         public var held: Swift.UInt64
@@ -598,30 +423,17 @@ extension Api {
             w.varint(Swift.UInt64(self.count))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesProgress? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesProgress? {
             var v = FilesProgress()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.held = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.count = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.held) else { return nil }
+            guard c.field(&v.count) else { return nil }
             return v
         }
     }
 
     /// files.read's params.
-    public struct FilesReadParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesReadParams: Hashable, Sendable, WireNested, WireWritable {
         /// The app's pick, on this connection: files.progress names the read by it until its result.
         public var object: Swift.UInt32
         /// Raw native path bytes, absolute on the host.
@@ -651,42 +463,20 @@ extension Api {
             w.optional(self.blob) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesReadParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesReadParams? {
             var v = FilesReadParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.offset = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.length = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesRevision.element(&c) }) else { return nil }
-                v.revision = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesBlobSource.element(&c) }) else { return nil }
-                v.blob = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.offset) else { return nil }
+            guard c.field(&v.length, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.revision, { c in c.option { c in Api.FilesRevision.element(&c) } }) else { return nil }
+            guard c.field(&v.blob, { c in c.option { c in Api.FilesBlobSource.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// files.read's result.
-    public struct FilesReadResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesReadResult: Hashable, Sendable, WireNested, WireWritable {
         /// The cached copy's path on the app's machine; between helpers, the source path. Raw native path bytes.
         public var path: [Swift.UInt8]
         /// Between helpers: the exact file state streamed by files.root/chunk/hashes. The parent returns a local cache path only once this root is verified.
@@ -718,42 +508,20 @@ extension Api {
             w.optional(self.digest) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesReadResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesReadResult? {
             var v = FilesReadResult()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.StateRoot.element(&c) }) else { return nil }
-                v.root = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.size = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.lease = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesRevision.element(&c) }) else { return nil }
-                v.revision = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.digest = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.root, { c in c.option { c in Api.StateRoot.element(&c) } }) else { return nil }
+            guard c.field(&v.size) else { return nil }
+            guard c.field(&v.lease, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.revision, { c in c.option { c in Api.FilesRevision.element(&c) } }) else { return nil }
+            guard c.field(&v.digest, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
 
     /// files.release's params.
-    public struct FilesReleaseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesReleaseParams: Hashable, Sendable, WireNested, WireWritable {
         /// A cache path files.read returned.
         public var path: [Swift.UInt8]
         /// Between helpers: the exact transfer lease from files.read. A late release must not stop a newer read of the same object or path.
@@ -770,25 +538,15 @@ extension Api {
             w.optional(self.lease) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesReleaseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesReleaseParams? {
             var v = FilesReleaseParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.lease = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.lease, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct FilesReplacement: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesReplacement: Hashable, Sendable, WireNested, WireWritable {
         public var name: [Swift.UInt8]
         public var device: Swift.UInt64
         public var inode: Swift.UInt64
@@ -806,30 +564,17 @@ extension Api {
             w.varint(Swift.UInt64(self.inode))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesReplacement? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesReplacement? {
             var v = FilesReplacement()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.device = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.inode = x
-            }
+            guard c.field(&v.name, { c in c.data() }) else { return nil }
+            guard c.field(&v.device) else { return nil }
+            guard c.field(&v.inode) else { return nil }
             return v
         }
     }
 
     /// All metadata checked by a revision-guarded read. File timestamps describe file content, independent of link clocks.
-    public struct FilesRevision: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesRevision: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.FilesKind
         public var size: Swift.UInt64
         public var device: Swift.UInt64
@@ -856,42 +601,20 @@ extension Api {
             w.signed(Swift.Int64(self.changedNs))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesRevision? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesRevision? {
             var v = FilesRevision()
-            if c.more {
-                guard let x = (Api.FilesKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.size = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.device = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.inode = x
-            }
-            if c.more {
-                guard let x = (Swift.Int64.element(&c)) else { return nil }
-                v.modifiedNs = x
-            }
-            if c.more {
-                guard let x = (Swift.Int64.element(&c)) else { return nil }
-                v.changedNs = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.size) else { return nil }
+            guard c.field(&v.device) else { return nil }
+            guard c.field(&v.inode) else { return nil }
+            guard c.field(&v.modifiedNs) else { return nil }
+            guard c.field(&v.changedNs) else { return nil }
             return v
         }
     }
 
     /// files.save's: the file's absolute path and its whole new contents. expected is the revision the text was edited from; without it the file must not exist yet.
-    public struct FilesSaveParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesSaveParams: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var bytes: [Swift.UInt8]
         public var expected: Api.FilesRevision?
@@ -909,29 +632,16 @@ extension Api {
             w.optional(self.expected) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesSaveParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesSaveParams? {
             var v = FilesSaveParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesRevision.element(&c) }) else { return nil }
-                v.expected = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.bytes, { c in c.data() }) else { return nil }
+            guard c.field(&v.expected, { c in c.option { c in Api.FilesRevision.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct FilesStaged: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesStaged: Hashable, Sendable, WireNested, WireWritable {
         public var bytes: Swift.UInt64
 
         public init(bytes: Swift.UInt64 = 0) {
@@ -943,22 +653,15 @@ extension Api {
             w.varint(Swift.UInt64(self.bytes))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesStaged? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesStaged? {
             var v = FilesStaged()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.bytes = x
-            }
+            guard c.field(&v.bytes) else { return nil }
             return v
         }
     }
 
     /// One recursive summary. Symlinks count as files; only regular file sizes count toward bytes. No links followed.
-    public struct FilesSummary: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesSummary: Hashable, Sendable, WireNested, WireWritable {
         public var files: Swift.UInt64
         public var folders: Swift.UInt64
         public var bytes: Swift.UInt64
@@ -979,33 +682,17 @@ extension Api {
             w.boolean(self.truncated)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesSummary? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesSummary? {
             var v = FilesSummary()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.files = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.folders = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.truncated = x
-            }
+            guard c.field(&v.files) else { return nil }
+            guard c.field(&v.folders) else { return nil }
+            guard c.field(&v.bytes) else { return nil }
+            guard c.field(&v.truncated) else { return nil }
             return v
         }
     }
 
-    public struct FilesSummaryParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesSummaryParams: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var limit: Swift.UInt64
 
@@ -1020,26 +707,16 @@ extension Api {
             w.varint(Swift.UInt64(self.limit))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesSummaryParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesSummaryParams? {
             var v = FilesSummaryParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.limit = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.limit) else { return nil }
             return v
         }
     }
 
     /// An incoming archive staged beside its target; removed without publishing when its client leaves.
-    public struct FilesTransfer: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesTransfer: Hashable, Sendable, WireNested, WireWritable {
         public var transfer: Swift.String
         public var staging: [Swift.UInt8]
 
@@ -1054,25 +731,15 @@ extension Api {
             w.bytes(self.staging)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesTransfer? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesTransfer? {
             var v = FilesTransfer()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.transfer = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.staging = x
-            }
+            guard c.field(&v.transfer, { c in c.text() }) else { return nil }
+            guard c.field(&v.staging, { c in c.data() }) else { return nil }
             return v
         }
     }
 
-    public struct FilesTransferParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesTransferParams: Hashable, Sendable, WireNested, WireWritable {
         public var transfer: Swift.String
 
         public init(transfer: Swift.String = "") {
@@ -1084,21 +751,14 @@ extension Api {
             w.text(self.transfer)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesTransferParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesTransferParams? {
             var v = FilesTransferParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.transfer = x
-            }
+            guard c.field(&v.transfer, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct FilesUnpackCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesUnpackCloseParams: Hashable, Sendable, WireNested, WireWritable {
         public var transfer: Swift.String
         public var commit: Swift.Bool
 
@@ -1113,25 +773,15 @@ extension Api {
             w.boolean(self.commit)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesUnpackCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesUnpackCloseParams? {
             var v = FilesUnpackCloseParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.transfer = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.commit = x
-            }
+            guard c.field(&v.transfer, { c in c.text() }) else { return nil }
+            guard c.field(&v.commit) else { return nil }
             return v
         }
     }
 
-    public struct FilesUnpackOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesUnpackOpenParams: Hashable, Sendable, WireNested, WireWritable {
         public var transfer: Swift.String
         public var target: [Swift.UInt8]
         public var policy: Api.FilesPolicy
@@ -1172,57 +822,23 @@ extension Api {
             w.boolean(self.stripExecutable)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesUnpackOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesUnpackOpenParams? {
             var v = FilesUnpackOpenParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.transfer = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.target = x
-            }
-            if c.more {
-                guard let x = (Api.FilesPolicy.element(&c)) else { return nil }
-                v.policy = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data() }) else { return nil }
-                v.names = x
-            }
-            if c.more {
-                guard let x = (Api.FilesIdentity.element(&c)) else { return nil }
-                v.parent = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.FilesReplacement.element(&c) }) else { return nil }
-                v.replacements = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.entries = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.FilesKind.element(&c) }) else { return nil }
-                v.kinds = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.stripExecutable = x
-            }
+            guard c.field(&v.transfer, { c in c.text() }) else { return nil }
+            guard c.field(&v.target, { c in c.data() }) else { return nil }
+            guard c.field(&v.policy) else { return nil }
+            guard c.field(&v.names, { c in c.list { c in c.data() } }) else { return nil }
+            guard c.field(&v.parent) else { return nil }
+            guard c.field(&v.replacements, { c in c.list { c in Api.FilesReplacement.element(&c) } }) else { return nil }
+            guard c.field(&v.entries) else { return nil }
+            guard c.field(&v.bytes) else { return nil }
+            guard c.field(&v.kinds, { c in c.list { c in Api.FilesKind.element(&c) } }) else { return nil }
+            guard c.field(&v.stripExecutable) else { return nil }
             return v
         }
     }
 
-    public struct FilesUnpackWriteParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesUnpackWriteParams: Hashable, Sendable, WireNested, WireWritable {
         public var transfer: Swift.String
         public var bytes: [Swift.UInt8]
 
@@ -1237,25 +853,15 @@ extension Api {
             w.bytes(self.bytes)
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesUnpackWriteParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesUnpackWriteParams? {
             var v = FilesUnpackWriteParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.transfer = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.bytes = x
-            }
+            guard c.field(&v.transfer, { c in c.text() }) else { return nil }
+            guard c.field(&v.bytes, { c in c.data() }) else { return nil }
             return v
         }
     }
 
-    public struct FilesUnpacked: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesUnpacked: Hashable, Sendable, WireNested, WireWritable {
         public var entries: Swift.UInt64
         public var bytes: Swift.UInt64
         public var replaced: Swift.UInt64
@@ -1279,38 +885,19 @@ extension Api {
             w.varint(Swift.UInt64(self.skipped))
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesUnpacked? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesUnpacked? {
             var v = FilesUnpacked()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.entries = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.replaced = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.kept = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.skipped = x
-            }
+            guard c.field(&v.entries) else { return nil }
+            guard c.field(&v.bytes) else { return nil }
+            guard c.field(&v.replaced) else { return nil }
+            guard c.field(&v.kept) else { return nil }
+            guard c.field(&v.skipped) else { return nil }
             return v
         }
     }
 
     /// Atomically publish one file. Refuse a changed parent or replacement. Without replace, an existing name fails with exists.
-    public struct FilesWriteParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct FilesWriteParams: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var bytes: [Swift.UInt8]
         public var mode: Swift.UInt32?
@@ -1337,36 +924,14 @@ extension Api {
             w.optional(self.replaced) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> FilesWriteParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> FilesWriteParams? {
             var v = FilesWriteParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.mode = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.replace = x
-            }
-            if c.more {
-                guard let x = (Api.FilesIdentity.element(&c)) else { return nil }
-                v.parent = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.FilesIdentity.element(&c) }) else { return nil }
-                v.replaced = x
-            }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
+            guard c.field(&v.bytes, { c in c.data() }) else { return nil }
+            guard c.field(&v.mode, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.replace) else { return nil }
+            guard c.field(&v.parent) else { return nil }
+            guard c.field(&v.replaced, { c in c.option { c in Api.FilesIdentity.element(&c) } }) else { return nil }
             return v
         }
     }

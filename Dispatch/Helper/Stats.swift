@@ -181,9 +181,11 @@ enum Stats {
     #endif
     let answer = try await AppHelper.call(Api.Commands.StatsHistory.self, .init(), route: route)
     let now = System.date()
-    func percent(_ value: Double?) -> Double? { value.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil } }
     return answer.points.map {
-      Recorded(date: now.addingTimeInterval(-Double($0.age) / 1000), cpu: percent($0.cpu), memory: percent($0.memory), disk: percent($0.disk))
+      Recorded(date: now.addingTimeInterval(-Double($0.age) / 1000),
+               cpu: StatisticsHistory.clampedPercent($0.cpu),
+               memory: StatisticsHistory.clampedPercent($0.memory),
+               disk: StatisticsHistory.clampedPercent($0.disk))
     }.sorted { $0.date < $1.date }
   }
 
@@ -235,10 +237,10 @@ enum Stats {
       result.cpuAvailable = s.cpu != nil
       result.cpu = s.cpu ?? 0
       result.cores = s.cores
-      result.load = s.loads ?? s.load.map { [$0] } ?? []
-      result.memoryAvailable = (s.memoryTotal ?? s.memory?.total) != nil && (s.memoryUsed ?? s.memory?.used) != nil
-      result.memoryTotal = s.memoryTotal ?? s.memory?.total ?? 0
-      result.memoryUsed = s.memoryUsed ?? s.memory?.used ?? 0
+      result.load = s.effectiveLoads ?? []
+      result.memoryAvailable = s.effectiveMemoryTotal != nil && s.effectiveMemoryUsed != nil
+      result.memoryTotal = s.effectiveMemoryTotal ?? 0
+      result.memoryUsed = s.effectiveMemoryUsed ?? 0
       result.networkAvailable = s.received != nil && s.sent != nil
       result.receivedPerSecond = s.received ?? 0
       result.sentPerSecond = s.sent ?? 0
@@ -294,8 +296,8 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
     let pushed = try await samples.next()
     guard let s = pushed.sample else { return nil }
     // The helper owns counter history; measured rates do not need a second App-side delta.
-    let counters = SSHStatisticsCounters(memoryTotal: s.memoryTotal ?? s.memory?.total, memoryUsed: s.memoryUsed ?? s.memory?.used,
-                                         swapTotal: s.swapTotal, swapUsed: s.swapUsed, load: s.loads ?? s.load.map { [$0] }, uptime: s.uptime)
+    let counters = SSHStatisticsCounters(memoryTotal: s.effectiveMemoryTotal, memoryUsed: s.effectiveMemoryUsed,
+                                         swapTotal: s.swapTotal, swapUsed: s.swapUsed, load: s.effectiveLoads, uptime: s.uptime)
     return SSHStatisticsSample(date: System.date(), counters: counters, cpu: s.cpu, cores: s.cores, receivedPerSecond: s.received, sentPerSecond: s.sent)
   }
 
@@ -316,3 +318,9 @@ final class RouteStatisticsProvider: SSHStatisticsSampling {
   func history() async throws -> [Stats.Recorded] { try await Stats.history(route: route) }
 }
 #endif
+
+extension Api.StatsSample {
+  var effectiveMemoryTotal: UInt64? { memoryTotal ?? memory?.total }
+  var effectiveMemoryUsed: UInt64? { memoryUsed ?? memory?.used }
+  var effectiveLoads: [Double]? { loads ?? load.map { [$0] } }
+}

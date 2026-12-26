@@ -5,8 +5,8 @@ import SwiftUI
 /// border (ChatComposerAnimatedBorder): nested dash bands lapping the outline every 4 s on the same media clock, over a
 /// steady accent edge; settling, light and edge fade into the bubble's own outline.
 final class ChatReplyHaloView: NSView {
-    static let bandCount = 24
-    static let lapDuration: CFTimeInterval = 4
+    static let bandCount = ChatComposerAnimatedBorder.LapBands.count
+    static let lapDuration: CFTimeInterval = ChatComposerAnimatedBorder.LapBands.duration
     static let key = "reply-halo"
 
     var accent: Color { didSet { if accent != oldValue { updateColors() } } }
@@ -24,12 +24,7 @@ final class ChatReplyHaloView: NSView {
         wantsLayer = true
         lap.opacity = 0
         layer?.addSublayer(lap)
-        for _ in 0..<Self.bandCount {
-            let band = CAShapeLayer()
-            band.fillColor = nil; band.lineWidth = 1; band.lineCap = .butt
-            lap.addSublayer(band)
-            bands.append(band)
-        }
+        bands = ChatComposerAnimatedBorder.LapBands.make(in: lap)
         ring.fillColor = nil; ring.lineWidth = 1; ring.opacity = 0
         layer?.addSublayer(ring)
         updateColors()
@@ -67,24 +62,14 @@ final class ChatReplyHaloView: NSView {
         perimeter = 2 * (rect.width + rect.height) - 66 + Self.corner * 33
         CATransaction.begin(); CATransaction.setDisableActions(true)
         ring.frame = bounds; ring.path = full
-        for (index, band) in bands.enumerated() {
-            let length = perimeter * 0.22 * (1 - CGFloat(index) / CGFloat(Self.bandCount))
-            band.frame = bounds; band.path = full
-            band.lineDashPattern = [NSNumber(value: length), NSNumber(value: perimeter - length)]
-            band.lineDashPhase = length / 2
-        }
+        ChatComposerAnimatedBorder.LapBands.layout(bands, bounds: bounds, path: full, perimeter: perimeter)
         CATransaction.commit()
         restartMotion()
     }
 
     private func updateColors() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        var previous: CGFloat = 0
-        for (index, band) in bands.enumerated() {
-            let alpha = 0.8 * pow(sin(.pi * (CGFloat(index) + 0.5) / CGFloat(2 * Self.bandCount)), 2)
-            band.strokeColor = NSColor(accent).withAlphaComponent((alpha - previous) / (1 - previous)).cgColor
-            previous = alpha
-        }
+        ChatComposerAnimatedBorder.LapBands.applyColors(bands, accent: accent)
         ring.strokeColor = NSColor(accent).cgColor
         CATransaction.commit()
     }
@@ -142,20 +127,8 @@ final class ChatReplyHaloView: NSView {
             CATransaction.commit()
         }
         guard let window, perimeter > 0, phase != nil, !still else { return }
-        let rate = MotionRate.range(for: window)
-        let now = CACurrentMediaTime()
         // The lap keeps running through a settle's fade; it stops with the next phase or the view.
-        let start = now - now.truncatingRemainder(dividingBy: Self.lapDuration)
-        for band in bands {
-            let animation = CABasicAnimation(keyPath: "lineDashPhase")
-            animation.fromValue = band.lineDashPhase
-            animation.toValue = band.lineDashPhase - perimeter
-            animation.duration = Self.lapDuration; animation.repeatCount = .infinity
-            animation.timingFunction = CAMediaTimingFunction(name: .linear)
-            animation.beginTime = band.convertTime(start, from: nil)
-            animation.preferredFrameRateRange = rate
-            band.add(animation, forKey: Self.key)
-        }
+        ChatComposerAnimatedBorder.LapBands.start(bands, perimeter: perimeter, window: window, key: Self.key)
     }
 
     /// Hidden: the next phase starts afresh, fading in.
@@ -167,7 +140,5 @@ final class ChatReplyHaloView: NSView {
         CATransaction.commit()
     }
 
-    func stop() {
-        for band in bands { band.removeAnimation(forKey: Self.key) }
-    }
+    func stop() { ChatComposerAnimatedBorder.LapBands.stop(bands, key: Self.key) }
 }

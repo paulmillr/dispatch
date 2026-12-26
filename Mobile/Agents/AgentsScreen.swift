@@ -802,10 +802,7 @@ private struct AgentsGroupCircle: ViewModifier {
         if on {
             content
                 .menuStyle(.button)
-                .buttonStyle(.plain)
-                .glassEffect(tinted ? .regular.tint(.dispatchPink).interactive() : .regular.interactive(), in: Circle())
-                .contentShape(.hoverEffect, Circle())
-                .hoverEffect(.highlight)
+                .tabsGlassCircle(tinted: tinted)
         } else {
             content
         }

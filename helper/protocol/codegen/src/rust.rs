@@ -1,8 +1,8 @@
-//! The Rust a version generates, over `helper/protocol/messages/src/wire.rs`: per type its owned form, its writer and its
-//! one reader (`wire::Element`, straight into the owned form); the frames (by class, unknown types kept by their class
-//! header); the values table; the method descriptors; the definitions as data (`schema`).
+//! The Rust a version generates, over `helper/protocol/messages/src/wire.rs` and `derive::Wire`: per type its
+//! declaration (its writer and reader come from `#[derive(Wire)]`); the frames (by class, unknown types kept by their
+//! class header); the values table; the method descriptors.
 
-use crate::model::{Body, Content, Definitions, Field, Kind, Literal, Scalar, Universe, Width, camel};
+use crate::model::{Body, Content, Definitions, Field, Kind, Literal, Scalar, Type, Universe, Width, camel};
 
 const KEYWORDS: [&str; 51] = [
     "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "false", "fn", "for", "if",
@@ -27,8 +27,23 @@ fn screaming(name: &str) -> String {
     out
 }
 
-/// `encoded` and `decode` of a type whose `Element` form is its top-level form (enums, flags, structs).
-const TOP: &str = "\n    pub fn encoded(&self) -> Vec<u8> {\n        let mut out = Vec::new();\n        self.write(&mut out);\n        out\n    }\n\n    pub fn decode(bytes: &[u8]) -> Option<Self> {\n        <Self as messages::wire::Element>::body(&mut messages::wire::Cursor::new(bytes))\n    }\n";
+/// Whether a type's values compare exactly (no f64 or value inside): it derives Eq, Hash and Ord too.
+fn exact(d: &Definitions, k: &Kind, seen: &mut Vec<String>) -> bool {
+    if k.frames() { return true }
+    match k.plain() {
+        Kind::Scalar(s) => !matches!(s, Scalar::F64 | Scalar::Value),
+        Kind::Optional(k) | Kind::List(k) | Kind::Bounded(k, _) => exact(d, k, seen),
+        Kind::Named(n) if seen.contains(n) => true,
+        Kind::Named(n) => {
+            seen.push(n.clone());
+            match &d.get(n).unwrap().body {
+                Body::Message(fields) | Body::Struct(fields) => fields.iter().all(|f| exact(d, &f.kind, seen)),
+                Body::Union(variants) => variants.iter().filter_map(|v| v.kind.as_ref()).all(|k| exact(d, k, seen)),
+                _ => true,
+            }
+        }
+    }
+}
 
 pub(crate) struct Gen<'d> {
     d: &'d Definitions,
@@ -52,7 +67,7 @@ impl<'d> Gen<'d> {
     fn owned_in(&self, k: &Kind, prefix: &str) -> String {
         if k.frames() { return format!("{prefix}Frames") }
         match k {
-            Kind::Bounded(k,_) => self.owned_in(k,prefix),
+            Kind::Bounded(k, _) => self.owned_in(k, prefix),
             Kind::Scalar(s) => match s {
                 Scalar::String => "String".into(),
                 Scalar::Bytes => "Vec<u8>".into(),
@@ -71,7 +86,7 @@ impl<'d> Gen<'d> {
     fn put(&self, k: &Kind, e: &str, body: bool) -> String {
         if k.frames() { return format!("({e}).write(out);") }
         match k {
-            Kind::Bounded(k,_) => self.put(k,e,body),
+            Kind::Bounded(k, _) => self.put(k, e, body),
             Kind::Scalar(s) => match s.native() {
                 Scalar::U8 | Scalar::U16 | Scalar::U32 | Scalar::U64 => format!("messages::wire::varint(out, u64::from(*{e}));"),
                 Scalar::I32 | Scalar::I64 => format!("messages::wire::signed(out, i64::from(*{e}));"),
@@ -101,10 +116,6 @@ impl<'d> Gen<'d> {
         if text.is_empty() { String::new() } else { text.split('\n').map(|l| format!("{indent}/// {l}\n")).collect() }
     }
 
-    fn fields_out(&self, fields: &[Field]) -> String {
-        fields.iter().map(|f| format!("{}    pub {}: {},\n", Self::docs(&f.doc, "    "), ident(&f.name), self.own(&f.kind))).collect()
-    }
-
     /// A declared default as Rust, of the owned type (`owned`) or the reader's; `prefix` reaches the types.
     pub(crate) fn literal(&self, f: &Field, owned: bool, prefix: &str) -> String {
         match (f.default.as_ref().unwrap(), f.kind.plain()) {
@@ -119,23 +130,11 @@ impl<'d> Gen<'d> {
         }
     }
 
-    /// A `Default` for a type with declared defaults (else derived).
-    fn defaults(&self, ty: &str, fields: &[Field]) -> String {
-        if fields.iter().all(|f| f.default.is_none()) {
-            return String::new();
-        }
-        let values: String = fields.iter().map(|f| format!("            {}: {},\n", ident(&f.name), if f.default.is_some() { self.literal(f, true, "") } else { "Default::default()".into() })).collect();
-        format!("impl Default for {ty} {{\n    fn default() -> Self {{\n        Self {{\n{values}        }}\n    }}\n}}\n\n")
-    }
-
     /// A message's field written, and read (into `v`): a ranges field with its universe, a field of a few bits
     /// checked against them.
     pub(crate) fn field(&self, f: &Field) -> (String, String) {
-        self.field_as(f, &format!("&self.{}", ident(&f.name)))
-    }
-
-    fn field_as(&self, f: &Field, value: &str) -> (String, String) {
         let name = ident(&f.name);
+        let value = format!("&self.{name}");
         let universe = |owner: &str| match &f.universe {
             Some(Universe::Count(n)) => format!("{n}u64"),
             Some(Universe::Field(u)) => format!("u64::from({owner}.{})", ident(u)),
@@ -148,73 +147,83 @@ impl<'d> Gen<'d> {
             );
         }
         let bits = f.bits.map(|b| format!("\n            (u64::from(v.{name}) >> {b} == 0).then_some(())?;")).unwrap_or_default();
-        (self.put(&f.kind, value, false), format!("v.{name} = {};{bits}",self.take(&f.kind,false)))
+        (self.put(&f.kind, &value, false), format!("v.{name} = {};{bits}", self.take(&f.kind, false)))
     }
 
-    fn take(&self,k:&Kind,body:bool)->String {
+    fn take(&self, k: &Kind, body: bool) -> String {
         match k.bound() {
-            Some(b)=>format!("messages::wire::Limited::limited(c,{})?",b.bytes),
-            _=>format!("messages::wire::Element::{}(c)?",if body { "body" } else { "element" }),
+            Some(b) => format!("messages::wire::Limited::limited(c,{})?", b.bytes),
+            _ => format!("messages::wire::Element::{}(c)?", if body { "body" } else { "element" }),
         }
     }
 
     fn rewrite(&self, name: &str, fields: &[Field], fixed: bool) -> String {
         if !self.headers.contains(name) { return String::new() }
-        let ty=camel(name);
-        let view=format!("{ty}::default()");
-        let takes:String=fields.iter().map(|f| {
-            let take=if fixed { format!("v.{} = {};",ident(&f.name),self.fixed(&f.kind).1) } else { self.field(f).1 };
-            format!("        edit.field(\"{}\", |c| {{ {take} Some(()) }}, &mut change)?;\n",f.name)
+        let ty = camel(name);
+        let takes: String = fields.iter().map(|f| {
+            let take = if fixed { format!("v.{} = {};", ident(&f.name), self.fixed(&f.kind).1) } else { self.field(f).1 };
+            format!("        edit.field(\"{}\", |c| {{ {take} Some(()) }}, &mut change)?;\n", f.name)
         }).collect();
-        format!("#[allow(unused_mut, unused_variables)]\nimpl {ty} {{\n    /// Edit declared field encodings, preserving unchanged spans, absence and unknown suffixes.\n    /// Replacements must encode the declared field; a missing-prefix insertion is refused.\n    pub fn rewrite<'a>(bytes:&'a[u8], mut change:impl FnMut(messages::wire::Field<'a>)->Option<Vec<u8>>)->Option<Vec<u8>> {{\n        let mut v={view};\n        let mut edit=messages::wire::Edit::new(bytes);\n{takes}        Some(edit.finish())\n    }}\n}}\n\n")
+        format!("#[allow(unused_mut, unused_variables)]\nimpl {ty} {{\n    /// Edit declared field encodings, preserving unchanged spans, absence and unknown suffixes.\n    /// Replacements must encode the declared field; a missing-prefix insertion is refused.\n    pub fn rewrite<'a>(bytes:&'a[u8], mut change:impl FnMut(messages::wire::Field<'a>)->Option<Vec<u8>>)->Option<Vec<u8>> {{\n        let mut v={ty}::default();\n        let mut edit=messages::wire::Edit::new(bytes);\n{takes}        Some(edit.finish())\n    }}\n}}\n\n")
     }
 
-    /// A message (or a frame's fields) named `name`: owned, its writer and its reader.
-    fn message(&self, name: &str, doc: &str, fields: &[Field], out: &mut String) {
+    /// A message struct declaration backed by `#[derive(Wire)]`.
+    fn message_decl(&self, name: &str, doc: &str, fields: &[Field], exact_type: bool) -> String {
         let ty = camel(name);
-        let derive = if fields.iter().any(|f| f.default.is_some()) { "#[derive(Clone, Debug, PartialEq)]" } else { "#[derive(Clone, Debug, Default, PartialEq)]" };
-        *out += &format!("{}{derive}\npub struct {ty} {{\n{}}}\n\n{}", Self::docs(doc, ""), self.fields_out(fields), self.defaults(&ty, fields));
-        let mut puts = String::new();
-        for f in fields {
-            let put = self.field(f).0;
-            puts += &format!("        {put}\n");
-        }
-        let takes: String = fields.iter().map(|f| format!("        if c.more() {{\n            {}\n        }}\n", self.field(f).1)).collect();
-        *out += &format!(
-            "#[allow(unused_variables)]\nimpl {ty} {{\n    /// Its body, as a container holds it.\n    pub fn write(&self, out: &mut Vec<u8>) {{\n{puts}    }}\n{TOP}}}\n\nimpl<'a> messages::wire::Element<'a> for {ty} {{\n    fn element(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        c.nested(Self::body)\n    }}\n\n    #[allow(unused_mut, unused_variables)]\n    fn body(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        let mut v = Self::default();\n{takes}        Some(v)\n    }}\n}}\n\n{}",
-            put(&ty, "messages::wire::sized(out, |out| self.write(out))", "")
-        );
-        *out += &self.rewrite(name,fields,false);
+        let eq = if exact_type { ", Eq, Hash, PartialOrd, Ord" } else { "" };
+        let owned: String = fields.iter().map(|f| {
+            let mut entries = Vec::new();
+            match &f.universe {
+                Some(Universe::Count(n)) => entries.push(format!("universe = {n}")),
+                Some(Universe::Field(u)) => entries.push(format!("universe = {}", ident(u))),
+                None => {}
+            }
+            if f.default.is_some() { entries.push(format!("default = {}", self.literal(f, true, ""))); }
+            entries.extend(f.kind.bound().map(|b| format!("max = {}", b.bytes)));
+            entries.extend(f.bits.map(|b| format!("bits = {b}")));
+            let attr = if entries.is_empty() { String::new() } else { format!("    #[wire({})]\n", entries.join(", ")) };
+            format!("{}{attr}    pub {}: {},\n", Self::docs(&f.doc, "    "), ident(&f.name), self.own(&f.kind))
+        }).collect();
+        format!("{}#[derive(Clone, Debug, PartialEq{eq}, Wire)]\npub struct {ty} {{\n{owned}}}\n\n", Self::docs(doc, ""))
     }
 
-    fn structure(&self, name: &str, doc: &str, fields: &[Field], out: &mut String) {
-        let ty = camel(name);
-        let size: usize = fields.iter().map(|f| self.fixed(&f.kind).0).sum();
-        let mut puts = String::new();
-        let mut takes = String::new();
-        for f in fields {
-            let name = ident(&f.name);
-            let (w, take) = self.fixed(&f.kind);
-            let put = match &f.kind {
-                Kind::Scalar(Scalar::Bool) => format!("out.push(u8::from(self.{name}));"),
-                Kind::Scalar(_) => format!("out.extend(self.{name}.to_le_bytes());"),
-                Kind::Named(_) if w == 1 => format!("out.push(self.{name}.number() as u8);"),
-                Kind::Named(_) => format!("out.extend(self.{name}.number().to_le_bytes());"),
-                _ => unreachable!(),
-            };
-            puts += &format!("        {put}\n");
-            takes += &format!("        if c.more() {{\n            v.{name} = {take};\n        }}\n");
+    /// One type's `#[derive(Wire)]` declaration, shared by `api` and `versions`.
+    pub(crate) fn declaration(&self, t: &Type) -> String {
+        let (ty, docs) = (camel(&t.name), Self::docs(&t.doc, ""));
+        let is_exact = exact(self.d, &Kind::Named(t.name.clone()), &mut Vec::new());
+        let eq = if is_exact { ", Eq, Hash, PartialOrd, Ord" } else { "" };
+        match &t.body {
+            Body::Struct(fields) => {
+                let owned: String = fields.iter().map(|f| {
+                    let default = f.default.as_ref().map(|_| format!("    #[wire(default = {})]\n", self.literal(f, true, ""))).unwrap_or_default();
+                    format!("{}{default}    pub {}: {},\n", Self::docs(&f.doc, "    "), ident(&f.name), self.own(&f.kind))
+                }).collect();
+                format!("{docs}#[derive(Clone, Copy, Debug, PartialEq{eq}, Wire)]\n#[wire(fixed)]\npub struct {ty} {{\n{owned}}}\n\n")
+            }
+            Body::Flags(bits) => {
+                let fields: String = bits.iter().map(|(b, n)| format!("    #[wire(bit = {b})]\n    pub {}: bool,\n", ident(n))).collect();
+                format!("{docs}#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Wire)]\n#[wire(flags)]\npub struct {ty} {{\n{fields}    /// Bits this version does not name, kept.\n    pub unknown: u64,\n}}\n\n")
+            }
+            Body::Message(fields) => self.message_decl(&t.name, &t.doc, fields, is_exact),
+            Body::Enum(width, values) => {
+                let entries: Vec<String> = values.iter().map(|(n, v)| format!("{v} = {n}")).collect();
+                let width = if *width == Width::U8 { "u8" } else { "u16" };
+                format!("{docs}/// Open: a number this version does not name is kept.\n#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Wire)]\n#[wire({width}, {})]\npub struct {ty}(pub u16);\n\n", entries.join(", "))
+            }
+            Body::Union(variants) => {
+                let cases: String = variants.iter().map(|v| {
+                    let max = v.kind.as_ref().and_then(|k| k.bound()).map(|b| format!(", max = {}", b.bytes)).unwrap_or_default();
+                    let holds = v.kind.as_ref().map(|k| format!("({})", self.own(k))).unwrap_or_default();
+                    format!("    #[wire(id = {}{max})]\n    {}{holds},\n", v.id, camel(&v.name))
+                }).collect();
+                format!("{docs}#[derive(Clone, Debug, PartialEq{eq}, Wire)]\npub enum {ty} {{\n{cases}    /// A variant this version does not know: its tag and its bytes, kept.\n    Unknown(u16, Vec<u8>),\n}}\n\n")
+            }
         }
-        *out += &format!(
-            "{}#[derive(Clone, Copy, Debug, {}{}PartialEq)]\npub struct {ty} {{\n{}}}\n\n{}impl {ty} {{\n    pub const SIZE: usize = {size};\n\n    pub fn write(&self, out: &mut Vec<u8>) {{\n{puts}    }}\n{TOP}}}\n\nimpl<'a> messages::wire::Element<'a> for {ty} {{\n    const FIXED: Option<usize> = Some({size});\n\n    fn element(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        c.nested(Self::body)\n    }}\n\n    fn body(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        let mut v = Self::default();\n{takes}        Some(v)\n    }}\n}}\n\n",
-            Self::docs(doc, ""),
-            if fields.iter().any(|f| f.default.is_some()) { "" } else { "Default, " },
-            if fields.iter().all(|f|matches!(f.kind,Kind::Scalar(Scalar::U8|Scalar::U16|Scalar::U32|Scalar::U64|Scalar::I32|Scalar::I64|Scalar::Bool)|Kind::Named(_))) { "Eq, " } else { "" },
-            self.fields_out(fields),
-            self.defaults(&ty, fields)
-        );
-        *out += &put(&ty, "messages::wire::sized(out, |out| self.write(out))", &format!("const FIXED: Option<usize> = Some({size}); "));
-        *out += &self.rewrite(name,fields,true);
+    }
+
+    /// All types' `#[derive(Wire)]` declarations for `d`.
+    pub(crate) fn declarations(&self) -> String {
+        self.d.types.iter().map(|t| self.declaration(t)).collect()
     }
 
     /// The width and reader of a fixed-width struct field, shared by decoding and comparison.
@@ -230,71 +239,6 @@ impl<'d> Gen<'d> {
         }
     }
 
-    fn enumeration(&self, name: &str, doc: &str, width: Width, values: &[(u16, String)], out: &mut String) {
-        let ty = camel(name);
-        let consts: String = values.iter().map(|(n, v)| format!("    pub const {}: {ty} = {ty}({n});\n", screaming(&camel(v)))).collect();
-        let names: String = values.iter().map(|(n, v)| format!("            {n} => Some(\"{v}\"),\n")).collect();
-        let read = match width {
-            Width::U8 => "c.byte().map(|b| Self(b.into()))",
-            Width::U16 => "c.unsigned(0xffff).map(|n| Self(n as u16))",
-        };
-        let write = match width {
-            Width::U8 => "out.push(self.0 as u8);",
-            Width::U16 => "messages::wire::varint(out, self.0.into());",
-        };
-        *out += &format!(
-            "{}/// Open: a number this version does not name is kept.\n#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]\npub struct {ty}(pub u16);\n\nimpl {ty} {{\n{consts}\n    pub fn from(number: u16) -> Self {{\n        Self(number)\n    }}\n\n    pub fn number(self) -> u16 {{\n        self.0\n    }}\n\n    /// Its name in the definitions; None for a number this version does not name.\n    pub fn name(self) -> Option<&'static str> {{\n        match self.0 {{\n{names}            _ => None,\n        }}\n    }}\n\n    pub fn write(&self, out: &mut Vec<u8>) {{\n        {write}\n    }}\n{TOP}}}\n\nimpl<'a> messages::wire::Element<'a> for {ty} {{\n    fn element(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        {read}\n    }}\n}}\n\n",
-            Self::docs(doc, "")
-        );
-        *out += &put(&ty, "self.write(out)", "");
-    }
-
-    fn flags(&self, name: &str, doc: &str, bits: &[(u8, String)], out: &mut String) {
-        let ty = camel(name);
-        let fields: String = bits.iter().map(|(_, b)| format!("    pub {}: bool,\n", ident(b))).collect();
-        let known: u64 = bits.iter().fold(0, |m, (b, _)| m | 1 << b);
-        let get: String = bits.iter().map(|(b, n)| format!("            {}: bits >> {b} & 1 == 1,\n", ident(n))).collect();
-        let set: String = bits.iter().map(|(b, n)| format!(" | u64::from(self.{}) << {b}", ident(n))).collect();
-        *out += &format!(
-            "{}#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]\npub struct {ty} {{\n{fields}    /// Bits this version does not name, kept.\n    pub unknown: u64,\n}}\n\nimpl {ty} {{\n    pub const KNOWN: u64 = {known:#x};\n\n    pub fn from(bits: u64) -> Self {{\n        Self {{\n{get}            unknown: bits & !Self::KNOWN,\n        }}\n    }}\n\n    pub fn bits(&self) -> u64 {{\n        self.unknown{set}\n    }}\n\n    pub fn write(&self, out: &mut Vec<u8>) {{\n        messages::wire::varint(out, self.bits());\n    }}\n{TOP}}}\n\nimpl<'a> messages::wire::Element<'a> for {ty} {{\n    fn element(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        c.varint().map(Self::from)\n    }}\n}}\n\n",
-            Self::docs(doc, "")
-        );
-        *out += &put(&ty, "self.write(out)", "");
-    }
-
-    fn union(&self, name: &str, doc: &str, variants: &[crate::model::Variant], out: &mut String) {
-        let ty = camel(name);
-        let cases: String = variants.iter().map(|v| match &v.kind {
-            Some(k) => format!("    {}({}),\n", camel(&v.name), self.own(k)),
-            None => format!("    {},\n", camel(&v.name)),
-        }).collect();
-        let limits: String = variants.iter().filter_map(|v| v.limit.map(|l| format!("            {} => Some({l}),\n", v.id))).collect();
-        let first = &variants[0];
-        let default = match &first.kind {
-            Some(_) => format!("Self::{}(Default::default())", camel(&first.name)),
-            None => format!("Self::{}", camel(&first.name)),
-        };
-        let writes: String = variants
-            .iter()
-            .map(|v| match &v.kind {
-                Some(k) => format!("            Self::{}(v) => (\n                {},\n                Box::new(move |out: &mut Vec<u8>| {{ {} }}) as Box<dyn FnOnce(&mut Vec<u8>) + '_>,\n            ),\n", camel(&v.name), v.id, self.put(k, "v", true)),
-                None => format!("            Self::{} => ({}, Box::new(|_: &mut Vec<u8>| {{}}) as Box<dyn FnOnce(&mut Vec<u8>) + '_>),\n", camel(&v.name), v.id),
-            })
-            .collect();
-        let takes: String = variants
-            .iter()
-            .map(|v| match &v.kind {
-                Some(k) => format!("            {} => Self::{}({}),\n", v.id, camel(&v.name), self.take(k, true)),
-                None => format!("            {} => Self::{},\n", v.id, camel(&v.name)),
-            })
-            .collect();
-        *out += &format!(
-            "{}#[derive(Clone, Debug, PartialEq)]\npub enum {ty} {{\n{cases}    /// A variant this version does not know: its tag and its bytes, kept.\n    Unknown(u16, Vec<u8>),\n}}\n\nimpl Default for {ty} {{\n    fn default() -> Self {{\n        {default}\n    }}\n}}\n\nimpl {ty} {{\n    /// Tag, length, the variant's body.\n    pub fn write(&self, out: &mut Vec<u8>) {{\n        let (tag, body) = match self {{\n{writes}            Self::Unknown(tag, bytes) => (*tag, Box::new(move |out: &mut Vec<u8>| out.extend(bytes)) as Box<dyn FnOnce(&mut Vec<u8>) + '_>),\n        }};\n        messages::wire::varint(out, tag.into());\n        messages::wire::sized(out, body);\n    }}\n{TOP}\n    /// How long (ms) an item of the kind `tag` lives (a log's item kinds); None: no limit, or a kind this version does\n    /// not know.\n    pub fn limit(tag: u16) -> Option<u64> {{\n        match tag {{\n{limits}            _ => None,\n        }}\n    }}\n}}\n\nimpl<'a> messages::wire::Element<'a> for {ty} {{\n    fn element(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        Self::body(c)\n    }}\n\n    fn body(c: &mut messages::wire::Cursor<'a>) -> Option<Self> {{\n        let tag = c.unsigned(0xffff)? as u16;\n        c.nested(|c| Some(match tag {{\n{takes}            tag => Self::Unknown(tag, c.rest().to_vec()),\n        }}))\n    }}\n}}\n\n{}",
-            Self::docs(doc, ""),
-            put(&ty, "self.write(out)", "")
-        );
-    }
-
     /// Reads a top-level value of kind `k` (a container's bytes) and writes one.
     pub(crate) fn top(&self, k: Option<&Kind>, prefix: &str) -> (String, String, String) {
         match k {
@@ -306,12 +250,6 @@ impl<'d> Gen<'d> {
             ),
         }
     }
-}
-
-/// A type's `wire::Put` (`put` its nested form, `body` as a container holds it) and `Listed`: what lists and the
-/// parts' types compose with.
-fn put(ty: &str, nested: &str, fixed: &str) -> String {
-    format!("impl messages::wire::Put for {ty} {{\n    {fixed}fn put(&self, out: &mut Vec<u8>) {{\n        {nested}\n    }}\n\n    fn body(&self, out: &mut Vec<u8>) {{\n        self.write(out)\n    }}\n}}\n\nimpl messages::wire::Listed for {ty} {{}}\n\n")
 }
 
 /// Collect all named types transitively referenced by `kind`.
@@ -378,27 +316,31 @@ pub fn generate_split(d: &Definitions) -> (String, String) {
         }
     }
 
-    let mut out = format!("// Generated by helper/protocol/codegen from helper/protocol/messages/versions/{}.json: do not edit.\n\npub const VERSION: u32 = {};\n\n", d.version, d.version);
+    let mut out = format!("// Generated by helper/protocol/codegen from helper/protocol/messages/versions/{}.json: do not edit.\n\npub const VERSION: u32 = {};\n\nuse derive::Wire;\n\n", d.version, d.version);
     let mut legacy = String::new();
     if crate::model::bounded(d).is_ok() {
-        if let Some((body,envelope))=d.staging().expect("finite upload envelope") {
-            out+=&format!("/// Maximum raw upload chunk; metadata is additional.\npub const CALL_BODY_LIMIT: u64 = {body};\n/// Largest encoded upload envelope, including length prefixes.\npub const CALL_BODY_ENVELOPE: u64 = {envelope};\n/// One byte quota for ALL outstanding staged bodies/params, on every method.\npub const STAGING_LIMIT: u64 = CALL_BODY_LIMIT + CALL_BODY_ENVELOPE;\n\n");
+        if let Some((body, envelope)) = d.staging().expect("finite upload envelope") {
+            out += &format!("/// Maximum raw upload chunk; metadata is additional.\npub const CALL_BODY_LIMIT: u64 = {body};\n/// Largest encoded upload envelope, including length prefixes.\npub const CALL_BODY_ENVELOPE: u64 = {envelope};\n/// One byte quota for ALL outstanding staged bodies/params, on every method.\npub const STAGING_LIMIT: u64 = CALL_BODY_LIMIT + CALL_BODY_ENVELOPE;\n\n");
         }
     }
     for t in &d.types {
         let target = if live_types.contains(t.name.as_str()) { &mut out } else { &mut legacy };
+        *target += &g.declaration(t);
         match &t.body {
-            Body::Message(fields) => g.message(&t.name, &t.doc, fields, target),
-            Body::Struct(fields) => g.structure(&t.name, &t.doc, fields, target),
-            Body::Enum(width, values) => g.enumeration(&t.name, &t.doc, *width, values, target),
-            Body::Flags(bits) => g.flags(&t.name, &t.doc, bits, target),
-            Body::Union(variants) => g.union(&t.name, &t.doc, variants, target),
+            Body::Message(fields) => *target += &g.rewrite(&t.name, fields, false),
+            Body::Struct(fields) => *target += &g.rewrite(&t.name, fields, true),
+            Body::Union(variants) => {
+                let limits: String = variants.iter().filter_map(|v| v.limit.map(|l| format!("            {} => Some({l}),\n", v.id))).collect();
+                *target += &format!("impl {} {{\n    /// How long (ms) an item of the kind `tag` lives (a log's item kinds); None: no limit, or a kind this version does\n    /// not know.\n    pub fn limit(tag: u16) -> Option<u64> {{\n        match tag {{\n{limits}            _ => None,\n        }}\n    }}\n}}\n\n", camel(&t.name));
+            }
+            _ => {}
         }
     }
     // Frames: a message per frame with fields (its body), then the frame enums.
     for f in &d.frames {
         if let Content::Fields(fields) = &f.content {
-            g.message(&f.name, &f.doc, fields, &mut out);
+            let is_exact = fields.iter().all(|field| exact(d, &field.kind, &mut Vec::new()));
+            out += &g.message_decl(&f.name, &f.doc, fields, is_exact);
         }
     }
     let classes: String = d.classes.iter().map(|c| format!("    messages::wire::Class {{ name: \"{}\", first: {}, last: {}, header: {} }},\n", c.name, c.first, c.last, c.header.is_some())).collect();
@@ -466,21 +408,21 @@ pub fn generate_split(d: &Definitions) -> (String, String) {
     let mut keys = String::new();
     for m in &d.methods {
         let fields = d.keys(m);
-        let key = fields.as_ref().map_or("None".to_string(),|fields|format!("Some(&[{}])",fields.iter().map(|f|format!("\"{}\"",f.name)).collect::<Vec<_>>().join(", ")));
-        let declarations = fields.as_ref().map_or(String::new(),|_|format!("    const KEY: Option<&'static [&'static str]> = {key};\n    fn key(params: &Self::Params) -> Option<Vec<u8>> {{ self::key(Self::ID,&params.encoded()) }}\n"));
+        let key = fields.as_ref().map_or("None".to_string(), |fields| format!("Some(&[{}])", fields.iter().map(|f| format!("\"{}\"", f.name)).collect::<Vec<_>>().join(", ")));
+        let declarations = fields.as_ref().map_or(String::new(), |_| format!("    const KEY: Option<&'static [&'static str]> = {key};\n    fn key(params: &Self::Params) -> Option<Vec<u8>> {{ self::key(Self::ID,&params.encoded()) }}\n"));
         if let Some(selected) = fields {
             let params = camel(&m.params);
             let code = if m.marks[4] { format!("super::{params}::decode(bytes)?; Some(bytes.to_vec())") } else {
                 let Body::Message(fields) = &d.get(&m.params).unwrap().body else { unreachable!("method params are a message") };
                 let mut code = format!("let mut cursor = messages::wire::Cursor::new(bytes); let c = &mut cursor; let mut v = super::{params}::default(); let mut key = Vec::new(); let out = &mut key;\n");
                 for f in fields {
-                    let selected = selected.iter().any(|field|field.name == f.name);
-                    let (write,read) = g.field(f);
-                    code += &format!("if c.more() {{ {} {read} {} }}{}\n",if selected { "let mut before = *c;" } else { "" },if selected { "out.extend(before.take(before.left()-c.left()).expect(\"key reader advanced within params\"));" } else { "" },if selected { format!(" else {{ let params = &v; {} }}",write.replace("self.","params.")) } else { String::new() });
+                    let selected = selected.iter().any(|field| field.name == f.name);
+                    let (write, read) = g.field(f);
+                    code += &format!("if c.more() {{ {} {read} {} }}{}\n", if selected { "let mut before = *c;" } else { "" }, if selected { "out.extend(before.take(before.left()-c.left()).expect(\"key reader advanced within params\"));" } else { "" }, if selected { format!(" else {{ let params = &v; {} }}", write.replace("self.", "params.")) } else { String::new() });
                 }
                 code + "Some(key)"
             };
-            keys += &format!("        {} => {{ {code} }},\n",m.id);
+            keys += &format!("        {} => {{ {code} }},\n", m.id);
         }
 
         let state = m.marks[4];

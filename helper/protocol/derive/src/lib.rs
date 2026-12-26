@@ -116,6 +116,17 @@ fn default(ty: &str, fields: &[Member]) -> String {
     format!("impl Default for {ty} {{ fn default() -> Self {{ Self {{ {values} }} }} }}")
 }
 
+fn screaming(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 && !out.ends_with('_') {
+            out.push('_');
+        }
+        out.push(c.to_ascii_uppercase());
+    }
+    out
+}
+
 /// A message's bytes: `messages::wire::Put` at the top level is the body, nested sized; a union's: tag, size, body.
 #[proc_macro_derive(Wire, attributes(wire))]
 pub fn wire(input: TokenStream) -> TokenStream {
@@ -205,6 +216,7 @@ pub fn wire(input: TokenStream) -> TokenStream {
                 impl {name} {{
                     /// Tag, length, the variant's body.
                     pub fn write(&self, out: &mut Vec<u8>) {{ match self {{ {writes} }} }}
+                    pub fn encoded(&self) -> Vec<u8> {{ let mut out = Vec::new(); self.write(&mut out); out }}
                     pub fn decode(bytes: &[u8]) -> Option<Self> {{ <Self as {w}::Element>::body(&mut {w}::Cursor::new(bytes)) }}
                 }}
                 impl<'a> {w}::Element<'a> for {name} {{
@@ -218,11 +230,12 @@ pub fn wire(input: TokenStream) -> TokenStream {
         }
         Shape::Tuple => {
             let values: Vec<_> = attrs.iter().filter(|(_, v)| !v.is_empty()).collect();
-            let consts: String = values.iter().map(|(k, v)| format!("pub const {}: {name} = {name}({v});", k.to_uppercase())).collect();
+            let consts: String = values.iter().map(|(k, v)| format!("pub const {}: {name} = {name}({v});", screaming(k))).collect();
             let names: String = values.iter().map(|(k, v)| format!("{v} => Some(\"{k}\"),")).collect();
-            let (write, read, width) = match get(&attrs, "u8") {
-                Some(_) => ("out.push(self.0 as u8);", "c.byte().map(|b| Self(b.into()))", "u8"),
-                None => ("messages::wire::varint(out, self.0.into());", "c.unsigned(0xffff).map(|n| Self(n as u16))", "u16"),
+            let (write, read, width) = if attrs.iter().any(|(k, v)| k == "u8" && v.is_empty()) {
+                ("out.push(self.0 as u8);", "c.byte().map(|b| Self(b.into()))", "u8")
+            } else {
+                ("messages::wire::varint(out, self.0.into());", "c.unsigned(0xffff).map(|n| Self(n as u16))", "u16")
             };
             let code = format!("impl {name} {{ {consts}
                 pub fn from(number: u16) -> Self {{ Self(number) }}

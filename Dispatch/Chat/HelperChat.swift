@@ -341,15 +341,7 @@ final class HelperChat {
   }
 
   /// One running background shell (Claude: a Bash call sent to the background, until its task notification).
-  struct Shell: Decodable, Sendable, Equatable {
-    let id: String
-    /// What the agent said it does; nil when it gave none.
-    var name: String? = nil
-    /// Its command line; nil when the helper never read the call that started it.
-    var command: String? = nil
-    /// When its call was recorded, in the host's Unix milliseconds.
-    var started_ms: UInt64? = nil
-  }
+  typealias Shell = Api.ChatBackgroundShell
 
   /// One running subagent, identified by the helper's stable id.
   struct Agent: Decodable, Sendable, Equatable {
@@ -508,46 +500,10 @@ final class HelperChat {
     var `default`: String? = nil
   }
 
-  struct Sent: Sendable {
-    let written: Bool
-    let may_have_sent: Bool
-    let reason: String?
-
-    func confirmed() throws {
-      guard written else {
-        let refusal = reason.map(HelperChat.refusal)
-        throw Delivery(
-          errorDescription: refusal?.message ?? "The message was not sent. Your draft is preserved.",
-          uncertain: may_have_sent, code: refusal?.code)
-      }
-    }
-  }
+  typealias Sent = Api.ChatSent
 
   /// chat.command result; captions are the app's (c1654cc ChatCommands shell/stop results).
-  struct Outcome: Sendable {
-    let kind: String
-    let sent: Sent?
-    let command: String?
-    let output: String?
-    /// A command the harness answered itself (Outcome::Result, core 36595f6f).
-    let title: String?
-    let text: String?
-
-    func confirmed() throws { try sent?.confirmed() }
-
-    func result(agent: String) -> ChatCommandResult? {
-      switch kind {
-      case "shell":
-        let output = output ?? ""
-        return .init(title: "!" + (command ?? ""), text: output.isEmpty ? "Command completed with no output." : output)
-      case "stopping":
-        return .init(title: "Background terminals", text: "\(agent) is stopping all background terminals.")
-      case "result":
-        return .init(title: title ?? "", text: text ?? "")
-      default: return nil
-      }
-    }
-  }
+  typealias Outcome = Api.ChatOutcome
 
   struct Delivery: LocalizedError {
     let errorDescription: String?
@@ -633,24 +589,19 @@ final class HelperChat {
   /// One history page before `earlier` (nil: the newest), live or archived.
   func page(earlier: String?) async throws -> Page { try await linked().page(earlier: earlier) }
 
-  func open(refresh: Bool = false) async throws {
+  private func wiredLink() throws -> ChatLink {
     try Task.checkCancellation()
     let link = try linked()
     link.receive = { [weak self] event in self?.receive?(event) }
     link.failed = { [weak self] error in self?.failed?(error) }
     link.listingChanged = { [weak self] in self?.listingChanged?() }
-    try await link.open(refresh: refresh)
+    return link
   }
 
+  func open(refresh: Bool = false) async throws { try await wiredLink().open(refresh: refresh) }
+
   /// `open(refresh: true)` after the open in flight (ChatLink.reopen).
-  func reopen() async throws {
-    try Task.checkCancellation()
-    let link = try linked()
-    link.receive = { [weak self] event in self?.receive?(event) }
-    link.failed = { [weak self] error in self?.failed?(error) }
-    link.listingChanged = { [weak self] in self?.listingChanged?() }
-    try await link.reopen()
-  }
+  func reopen() async throws { try await wiredLink().reopen() }
 
 
   @discardableResult
@@ -668,6 +619,58 @@ final class HelperChat {
     HelperChat(terminal: route.terminal, session: String(try await linked().side(question: question, readOnly: readOnly)), endpoint: endpoint)
   }
   #endif
+}
+
+extension Api.ChatBackgroundShell {
+  // Keep `started_ms` non-defaulted so calls omitting it resolve unambiguously to the generated `startedMs:` init.
+  init(id: String, name: String? = nil, command: String? = nil, started_ms: UInt64?) {
+    self.init(id: id, name: name, command: command, startedMs: started_ms)
+  }
+  var started_ms: UInt64? { startedMs }
+}
+
+extension Api.ChatSent {
+  init(written: Bool, may_have_sent: Bool, reason: String?) {
+    self.init(written: written, uncertain: may_have_sent, reason: reason)
+  }
+  var may_have_sent: Bool { uncertain }
+
+  func confirmed() throws {
+    guard written else {
+      let refusal = reason.map(HelperChat.refusal)
+      throw HelperChat.Delivery(
+        errorDescription: refusal?.message ?? "The message was not sent. Your draft is preserved.",
+        uncertain: uncertain, code: refusal?.code)
+    }
+  }
+}
+
+extension Api.ChatOutcome {
+  init(kind: String, sent: HelperChat.Sent?, command: String?, output: String?, title: String?, text: String?) {
+    switch kind {
+    case "sent": self = .sent(sent ?? .init(written: true))
+    case "shell": self = .shell(.init(command: command ?? "", output: output ?? ""))
+    case "stopping": self = .stopping
+    case "result": self = .result(.init(title: title ?? "", text: text ?? ""))
+    default: self = .unknown(0, [])
+    }
+  }
+
+  func confirmed() throws {
+    if case .sent(let s) = self { try s.confirmed() }
+  }
+
+  func result(agent: String) -> ChatCommandResult? {
+    switch self {
+    case .shell(let s):
+      return .init(title: "!" + s.command, text: s.output.isEmpty ? "Command completed with no output." : s.output)
+    case .stopping:
+      return .init(title: "Background terminals", text: "\(agent) is stopping all background terminals.")
+    case .result(let r):
+      return .init(title: r.title, text: r.text)
+    default: return nil
+    }
+  }
 }
 
 #if canImport(AppKit)

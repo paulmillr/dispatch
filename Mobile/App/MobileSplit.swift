@@ -119,47 +119,23 @@ enum MobileSplit {
 /// Where the screen folds down its height, for the split's columns: the middle of the system's division region
 /// (iOS 27.1, the unfolded Duo's hinge; inactive while it lies flat, a crease all the same) in this view's space,
 /// else the window's middle there, with the space's size. Reported after layout, once per change.
-struct MobileFoldReader: UIViewRepresentable {
+struct MobileFoldReader: View {
+    private struct Metrics: Equatable { let size: CGSize; let fold: CGFloat }
     let changed: (CGSize, CGFloat) -> Void
 
-    func makeUIView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.isUserInteractionEnabled = false
-        return probe
-    }
-
-    func updateUIView(_ probe: Probe, context: Context) {
-        probe.changed = changed
-        probe.report()
-    }
-
-    final class Probe: UIView {
-        var changed: ((CGSize, CGFloat) -> Void)?
-        private var last: (CGSize, CGFloat)?
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            report()
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            report()
-        }
-
-        func report() {
-            guard let window, bounds.width > 0 else { return }
-            var fold = convert(CGPoint(x: window.bounds.midX, y: 0), from: window).x
-            if #available(iOS 27.1, *),
-               let region = reservedRegions(kind: .division, options: .includeInactive).first(where: { $0.frame.height > $0.frame.width }) {
-                fold = region.frame.midX
-            }
-            guard last.map({ $0.0 != bounds.size || $0.1 != fold }) ?? true else { return }
-            last = (bounds.size, fold)
-            let size = bounds.size
-            // After this layout pass: the split's state changes with it, not during SwiftUI's update.
-            DispatchQueue.main.async { [weak self] in self?.changed?(size, fold) }
-        }
+    var body: some View {
+        MobileLayoutProbe<Metrics>(
+            measure: { view, window in
+                guard view.bounds.width > 0 else { return nil }
+                var fold = view.convert(CGPoint(x: window.bounds.midX, y: 0), from: window).x
+                if #available(iOS 27.1, *),
+                   let region = view.reservedRegions(kind: .division, options: .includeInactive).first(where: { $0.frame.height > $0.frame.width }) {
+                    fold = region.frame.midX
+                }
+                return Metrics(size: view.bounds.size, fold: fold)
+            },
+            changed: { changed($0.size, $0.fold) }
+        )
     }
 }
 

@@ -64,18 +64,40 @@ public enum FilesFormatting {
     }
 
     /// "now", "35m", "2h", "6d", "13d", "2y": the age of `date` at `reference`. A date in the future (clock skew
-    /// between hosts) reads "now". The list's column and the preview header's "modified 6m ago" both use it.
-    public static func age(_ date: Date?, at reference: Date) -> String {
+    /// between hosts) reads "now". With `weeksAndMonths`, uses `"w"` / `"mo"` buckets between 7 days and 1 year.
+    public static func age(_ date: Date?, at reference: Date, weeksAndMonths: Bool = false) -> String {
         guard let date else { return none }
         let seconds = reference.timeIntervalSince(date)
-        guard seconds >= 60 else { return "now" }
-        let minutes = Int(seconds / 60)
+        guard seconds.isFinite, seconds >= 60 else { return "now" }
+        let minutes = Int(min(seconds / 60, Double(Int.max / 2)))
         if minutes < 60 { return "\(minutes)m" }
         let hours = minutes / 60
         if hours < 24 { return "\(hours)h" }
         let days = hours / 24
-        if days < 365 { return "\(days)d" }
+        if weeksAndMonths {
+            if days < 7 { return "\(days)d" }
+            if days < 60 { return "\(days / 7)w" }
+            if days < 365 { return "\(days / 30)mo" }
+        } else if days < 365 {
+            return "\(days)d"
+        }
         return "\(days / 365)y"
+    }
+
+    /// Relative age with "ago": compact ("just now", "2m ago", "3h ago", "2d ago") or verbose ("just now", "35 min ago",
+    /// "1 hour ago", "2 days ago", "1 year ago").
+    public static func ago(_ date: Date, at reference: Date, compact: Bool = true) -> String {
+        let seconds = reference.timeIntervalSince(date)
+        guard seconds.isFinite, seconds >= 60 else { return "just now" }
+        let minutes = Int(min(seconds / 60, Double(Int.max / 2)))
+        if minutes < 60 { return compact ? "\(minutes)m ago" : "\(minutes) min ago" }
+        let hours = minutes / 60
+        if hours < 24 { return compact ? "\(hours)h ago" : (hours == 1 ? "1 hour ago" : "\(hours) hours ago") }
+        let days = hours / 24
+        if compact { return "\(days)d ago" }
+        if days < 365 { return days == 1 ? "1 day ago" : "\(days) days ago" }
+        let years = days / 365
+        return years == 1 ? "1 year ago" : "\(years) years ago"
     }
 
     /// The preview header's "modified 6m ago", "modified just now".

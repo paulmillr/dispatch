@@ -57,30 +57,8 @@ pub const ENVIRONMENT: [&str; 46] = [
     DECLARED,
 ];
 
-/// The parent's list of further variables its sides need (names separated by spaces, commas or
-/// colons), e.g. what a credential script reads; it is not passed on.
-pub const DECLARED: &str = "DISPATCH_SIDE_ENVIRONMENT";
-
-const AWS: [&str; 18] = [
-    "AWS_REGION",
-    "AWS_DEFAULT_REGION",
-    "AWS_PROFILE",
-    "AWS_DEFAULT_PROFILE",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_BEARER_TOKEN_BEDROCK",
-    "AWS_CONFIG_FILE",
-    "AWS_SHARED_CREDENTIALS_FILE",
-    "AWS_WEB_IDENTITY_TOKEN_FILE",
-    "AWS_ROLE_ARN",
-    "AWS_ROLE_SESSION_NAME",
-    "AWS_CA_BUNDLE",
-    "AWS_ENDPOINT_URL",
-    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
-];
+use chat_core::codex::side::AWS;
+pub use chat_core::codex::side::{DECLARED, forwardable};
 const GOOGLE: [&str; 7] = [
     "GOOGLE_APPLICATION_CREDENTIALS",
     "GOOGLE_CLOUD_PROJECT",
@@ -152,18 +130,6 @@ const HELPERS: [&str; 6] = [
     "otelHeadersHelper",
     "proxyAuthHelper",
 ];
-
-/// A variable a side may take from its parent: a portable name, never the dynamic loader's
-/// (`DYLD_*`, `LD_*`) or Dispatch's own (`DISPATCH_*`).
-pub fn forwardable(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    name.len() <= 128
-        && bytes.next().is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
-        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
-        && !["DYLD_", "LD_", "DISPATCH_"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-}
 
 /// The settings files a side of a Claude in `directory` loads that can hold credential commands:
 /// the user's (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), the project's shared and local ones, and

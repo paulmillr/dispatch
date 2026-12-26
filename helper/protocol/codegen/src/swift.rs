@@ -195,6 +195,49 @@ impl<'d> Gen<'d> {
         (self.put(&f.kind, value, false), format!("({}){bits}", self.read(&f.kind, None, false)))
     }
 
+    /// Whether `k` can be read directly via `c.field(&v.x)` (`WireElement.element`).
+    fn is_wire_element(k: &Kind) -> bool {
+        matches!(
+            k,
+            Kind::Named(_)
+                | Kind::Scalar(
+                    Scalar::U8
+                        | Scalar::U16
+                        | Scalar::U32
+                        | Scalar::Object
+                        | Scalar::U64
+                        | Scalar::I32
+                        | Scalar::I64
+                        | Scalar::F64
+                        | Scalar::Bool
+                        | Scalar::Value
+                )
+        )
+    }
+
+    /// One statement inside `body(_:)` reading `f` into `v.<name>`.
+    fn field_take(&self, f: &Field) -> String {
+        let name = ident(&f.name);
+        if f.kind == Kind::Scalar(Scalar::Ranges) {
+            let u = match &f.universe {
+                Some(Universe::Count(n)) => n.to_string(),
+                Some(Universe::Field(u)) => format!("Swift.UInt64(v.{})", ident(u)),
+                None => unreachable!(),
+            };
+            return format!("            guard c.field(&v.{name}, {{ WireRanges.read(&$0, {u}) }}) else {{ return nil }}\n");
+        }
+        if let Some(b) = f.bits {
+            let read = self.read(&f.kind, None, false);
+            return format!("            guard c.field(&v.{name}, {{ c in {read}.flatMap {{ Swift.UInt64($0) >> {b} == 0 ? $0 : nil }} }}) else {{ return nil }}\n");
+        }
+        if Self::is_wire_element(&f.kind) {
+            format!("            guard c.field(&v.{name}) else {{ return nil }}\n")
+        } else {
+            let read = self.read(&f.kind, None, false);
+            format!("            guard c.field(&v.{name}, {{ c in {read} }}) else {{ return nil }}\n")
+        }
+    }
+
     fn message(&self, name: &str, doc: &str, fields: &[Field], out: &mut String) {
         let ty = camel(name);
         let vars: String = fields.iter().map(|f| format!("{}        public var {}: {}\n", Self::docs(&f.doc, "        "), ident(&f.name), self.own(&f.kind))).collect();
@@ -205,10 +248,10 @@ impl<'d> Gen<'d> {
             let put = self.field(f).0;
             puts += &format!("            {put}\n");
         }
-        let takes: String = fields.iter().map(|f| format!("            if c.more {{\n                guard let x = {} else {{ return nil }}\n                v.{} = x\n            }}\n", self.field(f).1, ident(&f.name))).collect();
+        let takes: String = fields.iter().map(|f| self.field_take(f)).collect();
         let var = if fields.is_empty() { "let" } else { "var" };
         *out += &format!(
-            "{}    public struct {ty}: Hashable, Sendable, WireElement, WireWritable {{\n{vars}\n        public init({}) {{\n{sets}        }}\n\n        /// Its body, as a container holds it.\n        public func write(_ w: inout WireWriter) {{\n{puts}        }}\n\n        public static func element(_ c: inout WireCursor) -> {ty}? {{\n            c.nested(body)\n        }}\n\n        public static func body(_ c: inout WireCursor) -> {ty}? {{\n            {var} v = {ty}()\n{takes}            return v\n        }}\n    }}\n\n",
+            "{}    public struct {ty}: Hashable, Sendable, WireNested, WireWritable {{\n{vars}\n        public init({}) {{\n{sets}        }}\n\n        /// Its body, as a container holds it.\n        public func write(_ w: inout WireWriter) {{\n{puts}        }}\n\n        public static func body(_ c: inout WireCursor) -> {ty}? {{\n            {var} v = {ty}()\n{takes}            return v\n        }}\n    }}\n\n",
             Self::docs(doc, "    "),
             params.join(", ")
         );
@@ -234,13 +277,13 @@ impl<'d> Gen<'d> {
             };
             size += w;
             puts += &format!("            {put}\n");
-            takes += &format!("            if c.more {{\n                guard let x = ({take}) else {{ return nil }}\n                v.{n} = x\n            }}\n");
+            takes += &format!("            guard c.field(&v.{n}, {{ c in {take} }}) else {{ return nil }}\n");
         }
         let vars: String = fields.iter().map(|f| format!("        public var {}: {}\n", ident(&f.name), self.own(&f.kind))).collect();
         let params: Vec<String> = fields.iter().map(|f| format!("{}: {} = {}", ident(&f.name), self.own(&f.kind), self.field_default(f))).collect();
         let sets: String = fields.iter().map(|f| format!("            self.{0} = {0}\n", ident(&f.name))).collect();
         *out += &format!(
-            "{}    public struct {ty}: Hashable, Sendable, WireElement, WireWritable {{\n{vars}\n        public static let size = {size}\n        public static var fixed: Swift.Int? {{ size }}\n\n        public init({}) {{\n{sets}        }}\n\n        public func write(_ w: inout WireWriter) {{\n{puts}        }}\n\n        public static func element(_ c: inout WireCursor) -> {ty}? {{\n            c.nested(body)\n        }}\n\n        public static func body(_ c: inout WireCursor) -> {ty}? {{\n            var v = {ty}()\n{takes}            return v\n        }}\n    }}\n\n",
+            "{}    public struct {ty}: Hashable, Sendable, WireStruct, WireWritable {{\n{vars}\n        public static let size = {size}\n\n        public init({}) {{\n{sets}        }}\n\n        public func write(_ w: inout WireWriter) {{\n{puts}        }}\n\n        public static func body(_ c: inout WireCursor) -> {ty}? {{\n            var v = {ty}()\n{takes}            return v\n        }}\n    }}\n\n",
             Self::docs(doc, "    "),
             params.join(", ")
         );
@@ -265,12 +308,12 @@ impl<'d> Gen<'d> {
         let ty = camel(name);
         let consts: String = values.iter().map(|(n, v)| format!("        public static let {} = {ty}(rawValue: {n})\n", ident(v))).collect();
         let names: String = values.iter().map(|(n, v)| format!("            case {n}: \"{v}\"\n")).collect();
-        let (read, write) = match width {
-            Width::U8 => ("c.byte().map { Self(rawValue: Swift.UInt16($0)) }", "w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))"),
-            Width::U16 => ("c.unsigned(0xffff).map { Self(rawValue: Swift.UInt16($0)) }", "w.varint(Swift.UInt64(rawValue))"),
+        let proto = match width {
+            Width::U8 => "WireEnumU8",
+            Width::U16 => "WireEnumU16",
         };
         *out += &format!(
-            "{}    /// Open: a number this version does not name is kept.\n    public struct {ty}: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {{\n        public var rawValue: Swift.UInt16\n\n        public init(rawValue: Swift.UInt16) {{\n            self.rawValue = rawValue\n        }}\n\n{consts}\n        /// Its name in the definitions; nil for a number this version does not name.\n        public var name: Swift.String? {{\n            switch rawValue {{\n{names}            default: nil\n            }}\n        }}\n\n        public func write(_ w: inout WireWriter) {{\n            {write}\n        }}\n\n        public static func element(_ c: inout WireCursor) -> {ty}? {{\n            {read}\n        }}\n    }}\n\n",
+            "{}    /// Open: a number this version does not name is kept.\n    public struct {ty}: Hashable, Sendable, {proto} {{\n        public var rawValue: Swift.UInt16\n\n        public init(rawValue: Swift.UInt16) {{\n            self.rawValue = rawValue\n        }}\n\n{consts}\n        /// Its name in the definitions; nil for a number this version does not name.\n        public var name: Swift.String? {{\n            switch rawValue {{\n{names}            default: nil\n            }}\n        }}\n    }}\n\n",
             Self::docs(doc, "    ")
         );
     }
@@ -284,7 +327,7 @@ impl<'d> Gen<'d> {
         let get: String = bits.iter().map(|(b, n)| format!("            {} = bits >> {b} & 1 == 1\n", ident(n))).collect();
         let set: String = bits.iter().map(|(b, n)| format!(" | ({} ? 1 << {b} : 0)", ident(n))).collect();
         *out += &format!(
-            "{}    public struct {ty}: Hashable, Sendable, WireElement, WireWritable {{\n{vars}        /// Bits this version does not name, kept.\n        public var unknown: Swift.UInt64\n\n        public static let known: Swift.UInt64 = {known:#x}\n\n        public init({}) {{\n{sets}            self.unknown = unknown\n        }}\n\n        public init(bits: Swift.UInt64) {{\n            self.init()\n{get}            unknown = bits & ~Self.known\n        }}\n\n        public var bits: Swift.UInt64 {{\n            unknown{set}\n        }}\n\n        public func write(_ w: inout WireWriter) {{\n            w.varint(bits)\n        }}\n\n        public static func element(_ c: inout WireCursor) -> {ty}? {{\n            c.varint().map {{ Self(bits: $0) }}\n        }}\n    }}\n\n",
+            "{}    public struct {ty}: Hashable, Sendable, WireFlags {{\n{vars}        /// Bits this version does not name, kept.\n        public var unknown: Swift.UInt64\n\n        public static let known: Swift.UInt64 = {known:#x}\n\n        public init({}) {{\n{sets}            self.unknown = unknown\n        }}\n\n        public init(bits: Swift.UInt64) {{\n            self.init()\n{get}            unknown = bits & ~Self.known\n        }}\n\n        public var bits: Swift.UInt64 {{\n            unknown{set}\n        }}\n    }}\n\n",
             Self::docs(doc, "    "),
             params.join(", ")
         );
@@ -305,7 +348,7 @@ impl<'d> Gen<'d> {
             None => format!("                case {}: {ty}.{}\n", v.id, ident(&v.name)),
         }).collect();
         *out += &format!(
-            "{}    public enum {ty}: Hashable, Sendable, WireElement, WireWritable {{\n{cases}        /// A variant this version does not know: its tag and its bytes, kept.\n        case unknown(Swift.UInt16, [Swift.UInt8])\n\n        /// Tag, length, the variant's body.\n        public func write(_ w: inout WireWriter) {{\n            switch self {{\n{writes}            case .unknown(let tag, let bytes):\n                w.varint(Swift.UInt64(tag))\n                w.sized {{ $0.out.append(contentsOf: bytes) }}\n            }}\n        }}\n\n        public static func element(_ c: inout WireCursor) -> {ty}? {{\n            body(&c)\n        }}\n\n        public static func body(_ c: inout WireCursor) -> {ty}? {{\n            guard let tag = c.unsigned(0xffff) else {{ return nil }}\n            return c.nested {{ (c: inout WireCursor) -> {ty}? in\n                switch tag {{\n{takes}                default: {ty}.unknown(Swift.UInt16(tag), Swift.Array(c.rest()))\n                }}\n            }}\n        }}\n    }}\n\n",
+            "{}    public enum {ty}: Hashable, Sendable, WireElement, WireWritable {{\n{cases}        /// A variant this version does not know: its tag and its bytes, kept.\n        case unknown(Swift.UInt16, [Swift.UInt8])\n\n        /// Tag, length, the variant's body.\n        public func write(_ w: inout WireWriter) {{\n            switch self {{\n{writes}            case .unknown(let tag, let bytes):\n                w.varint(Swift.UInt64(tag))\n                w.sized {{ $0.out.append(contentsOf: bytes) }}\n            }}\n        }}\n\n        public static func element(_ c: inout WireCursor) -> {ty}? {{\n            guard let tag = c.unsigned(0xffff) else {{ return nil }}\n            return c.nested {{ (c: inout WireCursor) -> {ty}? in\n                switch tag {{\n{takes}                default: {ty}.unknown(Swift.UInt16(tag), Swift.Array(c.rest()))\n                }}\n            }}\n        }}\n    }}\n\n",
             Self::docs(doc, "    ")
         );
     }

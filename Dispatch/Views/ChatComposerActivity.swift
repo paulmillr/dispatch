@@ -25,7 +25,7 @@ struct ChatComposerAgents: View {
                 .popover(isPresented: $details) {
                     ChatSubagentList(session: session)
                         // On glass the popover's own system glass shows through instead of the sidebar fill.
-                        .background(LiquidGlassStore.shared.active ? Color.clear : theme.sidebar)
+                        .flatBackground(theme.sidebar)
                         .preferredColorScheme(theme.isDark ? .dark : .light)
                 }
         }
@@ -48,23 +48,10 @@ struct ChatSubagentList: View {
     static func elapsed(_ agent: ChatSubagent, now: Date) -> String { ChatTranscript.elapsed(now.timeIntervalSince(agent.started)) }
 
     var body: some View {
-        let agents = session.subagents
-        VStack(alignment: .leading, spacing: 10) {
-            Text(ChatComposerAgents.title(agents.count)).foregroundStyle(theme.ink)
-            ScrollView {
-                TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(agents) { agent in row(agent, now: timeline.date) }
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: 360)
-            .fixedSize(horizontal: false, vertical: true)
+        ChatLiveListPopover(title: ChatComposerAgents.title(session.subagents.count), items: session.subagents,
+                            identifier: "chat-agents-list") { agent, now in
+            row(agent, now: now)
         }
-        .font(theme.typography.detail).foregroundStyle(theme.muted)
-        .padding(14).frame(width: 360, alignment: .leading)
-        .accessibilityIdentifier("chat-agents-list")
     }
 
     private func row(_ agent: ChatSubagent, now: Date) -> some View {
@@ -109,7 +96,7 @@ struct ChatComposerShells: View {
                 .popover(isPresented: $details) {
                     ChatShellList(session: session)
                         // On glass the popover's own system glass shows through instead of the sidebar fill.
-                        .background(LiquidGlassStore.shared.active ? Color.clear : theme.sidebar)
+                        .flatBackground(theme.sidebar)
                         .preferredColorScheme(theme.isDark ? .dark : .light)
                 }
         }
@@ -124,23 +111,10 @@ struct ChatShellList: View {
     static func elapsed(_ shell: ChatShell, now: Date) -> String { ChatTranscript.elapsed(now.timeIntervalSince(shell.started)) }
 
     var body: some View {
-        let shells = session.shells
-        VStack(alignment: .leading, spacing: 10) {
-            Text(ChatComposerShells.title(shells.count)).foregroundStyle(theme.ink)
-            ScrollView {
-                TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(shells) { shell in row(shell, now: timeline.date) }
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: 360)
-            .fixedSize(horizontal: false, vertical: true)
+        ChatLiveListPopover(title: ChatComposerShells.title(session.shells.count), items: session.shells,
+                            identifier: "chat-shells-list") { shell, now in
+            row(shell, now: now)
         }
-        .font(theme.typography.detail).foregroundStyle(theme.muted)
-        .padding(14).frame(width: 360, alignment: .leading)
-        .accessibilityIdentifier("chat-shells-list")
     }
 
     private func row(_ shell: ChatShell, now: Date) -> some View {
@@ -156,6 +130,34 @@ struct ChatShellList: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat-shell-\(shell.id)")
+    }
+}
+
+/// Shared 1 Hz scrolling popover list used by running subagents and background shells.
+private struct ChatLiveListPopover<Item: Identifiable, Row: View>: View {
+    @Environment(\.chatTheme) private var theme
+    let title: String
+    let items: [Item]
+    let identifier: String
+    @ViewBuilder let row: (Item, Date) -> Row
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).foregroundStyle(theme.ink)
+            ScrollView {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(items) { item in row(item, timeline.date) }
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 360)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(theme.typography.detail).foregroundStyle(theme.muted)
+        .padding(14).frame(width: 360, alignment: .leading)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -257,7 +259,7 @@ struct ChatComposerActivity: View {
                         .font(theme.typography.detail).foregroundStyle(theme.muted)
                         .padding(14).frame(width: 320)
                         // On glass the popover's own system glass shows through instead of the sidebar fill.
-                        .background(LiquidGlassStore.shared.active ? Color.clear : theme.sidebar)
+                        .flatBackground(theme.sidebar)
                         .preferredColorScheme(theme.isDark ? .dark : .light)
                 }
         }

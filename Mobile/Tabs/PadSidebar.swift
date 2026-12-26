@@ -90,33 +90,13 @@ struct PadSidebar: View {
                 HStack(spacing: tight ? 4 : 8) {
                 // Edit shows every space, whatever the filter: the app's Settings take its place.
                 if navigator.editing {
-                    Button(action: settings) {
-                        Image(systemName: "gearshape")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .contentShape(.hoverEffect, Circle())
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("Settings")
+                    TabsGlassDiscButton(symbol: "gearshape", label: "Settings", action: settings)
                 } else {
                     PadFilterMenu(model: model)
                 }
-                Button { navigator.editing.toggle() } label: {
-                    Image(systemName: navigator.editing ? "checkmark" : "pencil")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(navigator.editing ? Color.onAccent : Color.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(navigator.editing ? .regular.tint(.dispatchPink).interactive() : .regular.interactive(), in: Circle())
-                .contentShape(.hoverEffect, Circle())
-                .hoverEffect(.highlight)
-                .accessibilityLabel(navigator.editing ? "Done" : "Edit")
+                TabsGlassDiscButton(symbol: navigator.editing ? "checkmark" : "pencil",
+                                    label: navigator.editing ? "Done" : "Edit",
+                                    tinted: navigator.editing) { navigator.editing.toggle() }
                 }
                 .fixedSize()
             }
@@ -181,17 +161,21 @@ struct PadFilterMenu: View {
     }
 }
 
-/// The sidebar's footer (the Mac's): New space with its chord, a glass capsule across the sidebar.
-struct PadNewSpaceButton: View {
-    let navigator: SpacesNavigator
+private struct PadSidebarCapsuleButton: View {
+    let symbol: String
+    let title: String
+    var shortcut: String? = nil
+    let action: () -> Void
 
     var body: some View {
-        Button { navigator.newSpaceFromSidebar() } label: {
+        Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: "plus").font(.body.weight(.semibold)).accessibilityHidden(true)
-                Text("New space").font(.body.weight(.semibold)).lineLimit(1)
+                Image(systemName: symbol).font(.body.weight(.semibold)).accessibilityHidden(true)
+                Text(title).font(.body.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(MobileCommand.newSpace.chord ?? "").font(.subheadline).foregroundStyle(.tertiary).accessibilityHidden(true)
+                if let shortcut {
+                    Text(shortcut).font(.subheadline).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 16)
@@ -205,7 +189,18 @@ struct PadNewSpaceButton: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel("New space")
+        .accessibilityLabel(title)
+    }
+}
+
+/// The sidebar's footer (the Mac's): New space with its chord, a glass capsule across the sidebar.
+struct PadNewSpaceButton: View {
+    let navigator: SpacesNavigator
+
+    var body: some View {
+        PadSidebarCapsuleButton(symbol: "plus", title: "New space", shortcut: MobileCommand.newSpace.chord ?? "") {
+            navigator.newSpaceFromSidebar()
+        }
     }
 }
 
@@ -273,25 +268,7 @@ struct PadNewChatButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "square.and.pencil").font(.body.weight(.semibold)).accessibilityHidden(true)
-                Text("New chat").font(.body.weight(.semibold)).lineLimit(1)
-                Spacer(minLength: 4)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .contentShape(.hoverEffect, Capsule())
-        .hoverEffect(.highlight)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel("New chat")
-        .accessibilityIdentifier("pad-new-chat")
+        PadSidebarCapsuleButton(symbol: "square.and.pencil", title: "New chat", action: action)
+            .accessibilityIdentifier("pad-new-chat")
     }
 }

@@ -60,45 +60,7 @@ pub fn command(change: Change<Key>) -> Files {
     }
 }
 
-/// A listing state's pieces and recovery replies, as this part's own notifications.
-pub fn carry(value: state::Notify) -> notify::Files {
-    match value {
-        state::Notify::Root(n) => notify::Files::Root(n),
-        state::Notify::Chunk(n) => notify::Files::Chunk(n),
-        state::Notify::Hashes(n) => notify::Files::Hashes(n),
-        state::Notify::Gone(n) => notify::Files::Gone(n),
-    }
-}
-
-/// A piece of a listing state; whole notifications pass as they are.
-pub fn carried(value: notify::Files) -> Result<state::Notify, notify::Files> {
-    match value {
-        notify::Files::Root(n) => Ok(state::Notify::Root(n)),
-        notify::Files::Chunk(n) => Ok(state::Notify::Chunk(n)),
-        notify::Files::Hashes(n) => Ok(state::Notify::Hashes(n)),
-        notify::Files::Gone(n) => Ok(state::Notify::Gone(n)),
-        whole => Err(whole),
-    }
-}
-
-/// What this part asks for after a lost push or chunk, using the shared state's types as is.
-pub fn request(value: state::Command) -> Files {
-    match value {
-        state::Command::Have(c) => Files::Have(c),
-        state::Command::GetHashes(c) => Files::GetHashes(c),
-        state::Command::Cancel(c) => Files::Cancel(c),
-    }
-}
-
-/// A listing state's recovery request; other commands are this part's ordinary work.
-pub fn requested(value: Files) -> Result<state::Command, Files> {
-    match value {
-        Files::Have(c) => Ok(state::Command::Have(c)),
-        Files::GetHashes(c) => Ok(state::Command::GetHashes(c)),
-        Files::Cancel(c) => Ok(state::Command::Cancel(c)),
-        other => Err(other),
-    }
-}
+state::bridge!(pub, notify::Files, Files, raw);
 
 #[cfg(test)]
 #[path = "lib.test.rs"]

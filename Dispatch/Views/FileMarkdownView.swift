@@ -167,11 +167,7 @@ private struct FileMarkdownBlocks: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .environment(\.openURL, OpenURLAction { url in
-            if let link = ChatFileLink(url) { fileLink = link; return .handled }
-            return ChatMarkdownPolicy.isWebLink(url) ? .systemAction : .discarded
-        })
-        .sheet(item: $fileLink) { ChatFileLinkPreview(link: $0) }
+        .chatMarkdownLinks(fileLink: $fileLink)
     }
 
     /// The heading's section is folded and shows so: a search opens every section while it has a query.
@@ -215,17 +211,7 @@ private struct FileMarkdownBlocks: View {
         case .code(let language):
             ChatCodeBlock(code: block.text, language: language).environment(\.chatTheme, codeTheme)
         case .table(let rows):
-            let columns = rows.map(\.count).max() ?? 0
-            ChatTableLayout(columns: columns) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    ForEach(0..<columns, id: \.self) { column in
-                        inline(column < row.count ? row[column] : "", wordWidth: true)
-                            .fontWeight(index == 0 ? .semibold : .regular)
-                    }
-                    if index < rows.count - 1 { Divider().opacity(index == 0 ? 1 : 0.45) }
-                }
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.sidebar, in: RoundedRectangle(cornerRadius: 6))
+            ChatMarkdownTable(rows: rows) { cell in inline(cell, wordWidth: true) }
         }
     }
 
@@ -241,19 +227,8 @@ private struct FileMarkdownBlocks: View {
     }
 
     private func attributed(_ text: String, color: Color?) -> AttributedString {
-        var value = ChatMarkdownCache.inline(text)
-        value.foregroundColor = color ?? theme.ink
-        for run in value.runs where run.link != nil {
-            value[run.range].foregroundColor = theme.blue
-            value[run.range].underlineStyle = .single
-        }
-        for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            value[run.range].foregroundColor = theme.blue
-            value[run.range].backgroundColor = theme.ink.opacity(0.05)
-            // Two points under the prose around it: the code font's letters are wider than the prose's at one size.
-            value[run.range].font = theme.typography.codeFont(offset: -2)
-        }
-        return ChatSearchHighlight.text(value, query: query, theme: theme)
+        // Two points under the prose around it: the code font's letters are wider than the prose's at one size.
+        ChatMarkdown.styledInline(text, color: color ?? theme.ink, theme: theme, query: query, styleMath: false, codeOffset: -2)
     }
 }
 
@@ -354,10 +329,7 @@ struct FileMarkdownOutlineButton: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(minWidth: 22, minHeight: 22)
-        .background {
-            let fill = hovering ? theme.ink.opacity(0.08) : Color.clear
-            if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }
-        }
+        .glassChipBackground(hovering ? theme.ink.opacity(0.08) : Color.clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help("Outline: go to a heading, fold or unfold all")

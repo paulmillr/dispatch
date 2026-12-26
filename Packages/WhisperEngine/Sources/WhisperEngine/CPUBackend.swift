@@ -28,14 +28,11 @@ public final class CPUTensor: DeviceTensor, @unchecked Sendable {
   public let shape: [Int]
   /// Mutable only through `CPUBackend.write` (the decoder caches); every other op returns a new tensor.
   var values: [Float]
-  /// The model file's type for an uploaded weight (what ggml would multiply against), nil for activations.
-  let storage: WeightType?
 
-  init(shape: [Int], values: [Float], storage: WeightType? = nil) {
+  init(shape: [Int], values: [Float]) {
     precondition(values.count == shape.reduce(1, *), "CPUTensor: \(values.count) values for shape \(shape)")
     self.shape = shape
     self.values = values
-    self.storage = storage
   }
 
   var count: Int { values.count }
@@ -46,11 +43,6 @@ public final class CPUTensor: DeviceTensor, @unchecked Sendable {
 public final class CPUBackend: WhisperBackend, @unchecked Sendable {
   public typealias Tensor = CPUTensor
 
-  /// Diagnostic: reproduce ggml-cpu's reduced-precision points (header; the matmul accumulation itself stays f32, and
-  /// the q8_0 activation quantization only approximates ggml's blocked kernels). Off, the backend is the exact Float32
-  /// reference. Not for production use.
-  @_spi(Diagnostics) public var emulatesGgmlHalfPrecision = false
-
   public init() {}
 
   // MARK: Upload and readback
@@ -60,7 +52,7 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
     guard tensor.data.count >= expected else {
       throw WhisperError.truncated("\(tensor.name): \(tensor.data.count) bytes, \(expected) expected")
     }
-    return CPUTensor(shape: tensor.shape, values: CPUDequantize.floats(of: tensor), storage: tensor.type)
+    return CPUTensor(shape: tensor.shape, values: WeightDecoding.floats(of: tensor))
   }
 
   public func tensor(_ values: [Float], shape: [Int]) -> CPUTensor {
@@ -97,7 +89,6 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
         }
       }
     }
-    if emulatesGgmlHalfPrecision { GgmlPrecision.roundToHalf(&columns) }
     var out = [Float](repeating: 0, count: cout * outLen)
     CPUBackend.gemm(
       transposeB: true, m: cout, n: outLen, k: width, a: weight.values, lda: width, b: columns, ldb: width, c: &out,
@@ -117,11 +108,9 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
     precondition(x.shape.count == 2 && weight.shape.count == 2, "linear: x \(x.shape), weight \(weight.shape)")
     let n = x.shape[0], input = x.shape[1], output = weight.shape[0]
     precondition(weight.shape[1] == input, "linear: x \(x.shape) against weight \(weight.shape)")
-    var activations = x.values
-    if emulatesGgmlHalfPrecision { GgmlPrecision.roundActivations(&activations, against: weight.storage) }
     var out = [Float](repeating: 0, count: n * output)
     CPUBackend.gemm(
-      transposeB: true, m: n, n: output, k: input, a: activations, lda: input, b: weight.values, ldb: input, c: &out,
+      transposeB: true, m: n, n: output, k: input, a: x.values, lda: input, b: weight.values, ldb: input, c: &out,
       ldc: output)
     if let bias {
       precondition(bias.count == output, "linear: bias \(bias.shape) for \(output) outputs")
@@ -175,12 +164,7 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
   public func gelu(_ x: CPUTensor) -> CPUTensor {
     let n = x.count
     var inner = [Float](repeating: 0, count: n)
-    var input = x.values
-    if emulatesGgmlHalfPrecision {
-      // ggml_vec_gelu_f32 with GGML_GELU_FP16: table[f16(x)] = f16(gelu(f16(x))), identity above 10, 0 below -10.
-      GgmlPrecision.roundToHalf(&input)
-    }
-    input.withUnsafeBufferPointer { xp in
+    x.values.withUnsafeBufferPointer { xp in
       inner.withUnsafeMutableBufferPointer { ip in
         // inner = x * (1 + coefA * x * x)
         vDSP_vsq(xp.baseAddress!, 1, ip.baseAddress!, 1, vDSP_Length(n))
@@ -197,10 +181,6 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
         vDSP_vmul(ip.baseAddress!, 1, xp.baseAddress!, 1, ip.baseAddress!, 1, vDSP_Length(n))
         vDSP_vsmul(ip.baseAddress!, 1, &half, ip.baseAddress!, 1, vDSP_Length(n))
       }
-    }
-    if emulatesGgmlHalfPrecision {
-      GgmlPrecision.roundToHalf(&inner)
-      for i in 0..<n where input[i] <= -10 || input[i] >= 10 { inner[i] = input[i] >= 10 ? input[i] : 0 }
     }
     return CPUTensor(shape: x.shape, values: inner)
   }
@@ -226,16 +206,9 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
     let headDim = d / heads
     var out = [Float](repeating: 0, count: nq * d)
     var scores = [Float](repeating: 0, count: nq * nk)
-    var q = query.values, k = key.values, v = value.values
-    let emulate = emulatesGgmlHalfPrecision
-    if emulate {
-      GgmlPrecision.roundToHalf(&q)
-      GgmlPrecision.roundToHalf(&k)
-      GgmlPrecision.roundToHalf(&v)
-    }
-    q.withUnsafeBufferPointer { qp in
-      k.withUnsafeBufferPointer { kp in
-        v.withUnsafeBufferPointer { vp in
+    query.values.withUnsafeBufferPointer { qp in
+      key.values.withUnsafeBufferPointer { kp in
+        value.values.withUnsafeBufferPointer { vp in
           out.withUnsafeMutableBufferPointer { op in
             scores.withUnsafeMutableBufferPointer { sp in
               for h in 0..<heads {
@@ -257,7 +230,6 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
                   vDSP_vsdiv(row, 1, &sum, row, 1, vDSP_Length(visible))
                   if visible < nk { vDSP_vclr(row + visible, 1, vDSP_Length(nk - visible)) }
                 }
-                if emulate { GgmlPrecision.roundToHalf(sp.baseAddress!, count: nq * nk) }
                 cblas_sgemm(
                   CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(nq), Int32(headDim), Int32(nk), 1,
                   sp.baseAddress!, Int32(nk), vp.baseAddress! + offset, Int32(d), 0, op.baseAddress! + offset, Int32(d))
@@ -339,116 +311,9 @@ public final class CPUBackend: WhisperBackend, @unchecked Sendable {
   }
 }
 
-/// The rounding ggml applies at its reduced-precision points (`CPUBackend.emulatesGgmlHalfPrecision`).
-enum GgmlPrecision {
-  static func roundToHalf(_ values: inout [Float]) {
-    values.withUnsafeMutableBufferPointer { roundToHalf($0.baseAddress!, count: $0.count) }
-  }
-
-  static func roundToHalf(_ values: UnsafeMutablePointer<Float>, count: Int) {
-    #if arch(arm64)
-      for i in 0..<count { values[i] = Float(Float16(values[i])) }
-    #else
-      for i in 0..<count { values[i] = CPUDequantize.float(half: CPUDequantize.half(values[i])) }
-    #endif
-  }
-
-  /// What ggml-cpu's `ggml_compute_forward_mul_mat` does to src1 before the dot products: converted to the weight's
-  /// `vec_dot_type`, f16 for f16 weights and q8_0 blocks (`quantize_row_q8_0`) for q8_0 weights; f32 weights as is.
-  static func roundActivations(_ values: inout [Float], against storage: WeightType?) {
-    switch storage {
-    case .f16:
-      roundToHalf(&values)
-    case .q8_0:
-      precondition(values.count % 32 == 0)
-      for block in stride(from: 0, to: values.count, by: 32) {
-        var amax: Float = 0
-        for i in block..<block + 32 { amax = max(amax, abs(values[i])) }
-        let d = CPUDequantize.float(half: CPUDequantize.half(amax / 127))
-        let id: Float = d != 0 ? 1 / d : 0
-        for i in block..<block + 32 { values[i] = (values[i] * id).rounded(.toNearestOrAwayFromZero) * d }
-      }
-    case .f32, nil:
-      break
-    }
-  }
-}
-
-/// Dequantization for the CPU backend (f32 as is, f16 widened, q8_0 scale * quant per 32-value block, the layout
-/// `dequantize_row_q8_0` reads). Weights.swift's `WeightDecoding` does the same for the rest of the engine; the
-/// backend keeps its own copy so it stands alone.
+/// Half/weight decoding entry points kept for unit tests; delegates to shared `WeightDecoding` and `MetalHalf`.
 enum CPUDequantize {
-  static func floats(of tensor: WeightTensor) -> [Float] {
-    let count = tensor.elementCount
-    return tensor.data.withUnsafeBytes { raw -> [Float] in
-      switch tensor.type {
-      case .f32:
-        return [Float](unsafeUninitializedCapacity: count) { buffer, initialized in
-          for i in 0..<count { buffer[i] = Float(bitPattern: raw.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self)) }
-          initialized = count
-        }
-      case .f16:
-        return [Float](unsafeUninitializedCapacity: count) { buffer, initialized in
-          for i in 0..<count { buffer[i] = float(half: raw.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self)) }
-          initialized = count
-        }
-      case .q8_0:
-        precondition(count % 32 == 0, "q8_0 tensor \(tensor.name) has \(count) elements")
-        return [Float](unsafeUninitializedCapacity: count) { buffer, initialized in
-          for block in 0..<(count / 32) {
-            let base = block * 34
-            let scale = float(half: raw.loadUnaligned(fromByteOffset: base, as: UInt16.self))
-            for j in 0..<32 {
-              buffer[block * 32 + j] = scale * Float(raw.loadUnaligned(fromByteOffset: base + 2 + j, as: Int8.self))
-            }
-          }
-          initialized = count
-        }
-      }
-    }
-  }
-
-  /// IEEE binary16 bits to Float32 (exact; subnormals, infinities and NaNs included).
-  static func float(half bits: UInt16) -> Float {
-    let sign = UInt32(bits & 0x8000) << 16
-    let exponent = Int((bits >> 10) & 0x1f)
-    let mantissa = UInt32(bits & 0x3ff)
-    switch exponent {
-    case 0:
-      // Zero or subnormal: mantissa * 2^-24.
-      return Float(bitPattern: sign) + (sign == 0 ? 1 : -1) * Float(mantissa) * Float(bitPattern: 0x3380_0000)
-    case 0x1f:
-      return Float(bitPattern: sign | 0x7f80_0000 | (mantissa << 13))
-    default:
-      return Float(bitPattern: sign | UInt32(exponent + 127 - 15) << 23 | (mantissa << 13))
-    }
-  }
-
-  /// Float32 to IEEE binary16 bits, round to nearest even (what `GGML_FP32_TO_FP16` does on hardware with f16).
-  static func half(_ value: Float) -> UInt16 {
-    let bits = value.bitPattern
-    let sign = UInt16((bits >> 16) & 0x8000)
-    let exponent = Int((bits >> 23) & 0xff)
-    let mantissa = bits & 0x7f_ffff
-    if exponent == 0xff { return sign | 0x7c00 | (mantissa == 0 ? 0 : 0x200) }
-    let unbiased = exponent - 127
-    if unbiased > 15 { return sign | 0x7c00 }
-    if unbiased < -25 { return sign }
-    var full = mantissa | 0x80_0000  // 24-bit significand
-    var shift = 13
-    var halfExponent = unbiased + 15
-    if halfExponent <= 0 {
-      shift += 1 - halfExponent
-      halfExponent = 0
-    } else {
-      full &= 0x7f_ffff
-    }
-    let truncated = full >> UInt32(shift)
-    let remainder = full & ((1 << UInt32(shift)) - 1)
-    let halfway: UInt32 = 1 << UInt32(shift - 1)
-    var rounded = truncated
-    if remainder > halfway || (remainder == halfway && truncated & 1 == 1) { rounded += 1 }
-    // Rounding may carry into the exponent (including subnormal -> normal), which the bit layout handles.
-    return sign | (UInt16(halfExponent) << 10 &+ UInt16(rounded))
-  }
+  static func floats(of tensor: WeightTensor) -> [Float] { WeightDecoding.floats(of: tensor) }
+  static func float(half bits: UInt16) -> Float { MetalHalf.toFloat(bits) }
+  static func half(_ value: Float) -> UInt16 { MetalHalf.fromFloat(value) }
 }

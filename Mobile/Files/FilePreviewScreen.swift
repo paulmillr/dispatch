@@ -222,19 +222,7 @@ struct FilePreviewScreen: View {
 
     /// The name and details in a popover (the upright header's title and subtitle).
     private var infoButton: some View {
-        Button { infoShown = true } label: {
-            Image(systemName: "info")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel("Info")
+        TabsGlassDiscButton(symbol: "info", label: "Info") { infoShown = true }
         .accessibilityIdentifier("preview-info")
         .popover(isPresented: $infoShown, arrowEdge: railEdge == .leading ? .leading : .trailing) {
             VStack(alignment: .leading, spacing: 4) {
@@ -818,17 +806,7 @@ struct FilePreviewScreen: View {
     }
 
     private var pinch: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let base = pinchBase ?? fontSize
-                if pinchBase == nil { pinchBase = base }
-                let size = CodeFontSize.pinched(base: base, scale: value.magnification)
-                if size != fontSize { fontSize = size }
-            }
-            .onEnded { _ in
-                pinchBase = nil
-                fonts.save(fontSize)
-            }
+        CodePinchGesture.make(fontSize: $fontSize, pinchBase: $pinchBase) { fonts.save(fontSize) }
     }
 }
 

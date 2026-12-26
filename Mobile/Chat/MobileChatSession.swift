@@ -1085,11 +1085,8 @@ final class MobileChatSession: Identifiable {
         guard let pending = optimisticPrompt,
               AgentInput.records(item, prompt: pending.text, attachments: pending.attachments),
               promptBoundary?.precedes(item) != false else { return item }
-        var confirmed = item
-        confirmed.rowID = pending.id
-        confirmed.attachments = ChatAttachment.merge(item.attachments, keeping: pending.attachments)
         optimisticPrompt = nil
-        return confirmed
+        return item.reconciled(with: pending)
     }
 
     /// The transcript shows a message whose delivery was uncertain (the Mac's `ChatCoordinator.settle`): the draft that
@@ -1309,20 +1306,16 @@ final class MobileChatSession: Identifiable {
 
     func answer(_ question: ChatSideQuestion, skip: Bool) {
         guard phase == .verified, questions.contains(where: { $0 === question }), question.canSubmit(skip: skip) else { return }
-        let answers = question.wireAnswers(skip: skip)
-        question.submitted = true
+        let answers = question.beginSubmit(skip: skip)
         let generation = generation, session = conversation
         Task {
-            do {
-                let sent = try await linked(generation).answer(question.id, answers: answers, session: session)
-                try sent.confirmed()
-                question.clearAnswers()
-            } catch {
-                guard self.generation == generation else { return }
-                question.submitted = false
-                question.submissionUncertain = ChatInputNotSent.deliveryUncertain(error, started: true)
-                question.submissionError = self.explain(error)
-                self.failure = self.explain(error)
+            if let failure = await question.submit(
+                answers: answers,
+                send: { try await self.linked(generation).answer(question.id, answers: $0, session: session) },
+                stillActive: { self.generation == generation },
+                explain: { self.explain($0) }
+            ) {
+                self.failure = failure
             }
         }
     }

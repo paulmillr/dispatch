@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 /// A phone played in memory, deterministic for a given `now`: three hosts ("studio" and "lab" connected, "pi" offline
@@ -540,3 +541,4 @@ enum WatchFixtures {
                              conversations: conversations, spaces: spaces, tabs: tabs)
     }
 }
+#endif

@@ -8,17 +8,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 0
         public static let name = "pty.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.close: Stops sending the object's state and frees its id; the pane goes on.
@@ -28,17 +18,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 1
         public static let name = "pty.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.send: Bytes written to the pane's pty as they are, after the input sent before them.
@@ -48,17 +28,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 2
         public static let name = "pty.send"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.send(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.key: A key event, encoded for the program's keyboard modes when it reaches the pty (legacy, modifyOtherKeys, kitty's flags; Ghostty's rules) and written after the input before it.
@@ -68,17 +38,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 3
         public static let name = "pty.key"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.key(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.paste: Text pasted: bracketed when the program asked for it (mode 2004), offered when it takes paste events (5522).
@@ -88,17 +48,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 4
         public static let name = "pty.paste"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.paste(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.mouse: A mouse event, reported in the program's mouse mode and format; nothing when it takes none.
@@ -108,17 +58,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 5
         public static let name = "pty.mouse"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.mouse(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.scroll: Where this object's view is; the newest wins. A wheel gesture goes through pty.wheel so the helper chooses its effect.
@@ -129,16 +69,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 6
         public static let name = "pty.scroll"
         public static let key: [Swift.String]? = ["object"]
-
         public static func command(_ params: Params) -> Api.Command { .pty(.scroll(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.clipboard: Answers a paste event: the program gets the contents, or nothing.
@@ -148,17 +79,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 7
         public static let name = "pty.clipboard"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.clipboard(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.settings: The viewer's colors (what programs asking for them get), scheme, images, keyboard and cell size; the newest wins.
@@ -169,16 +90,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 8
         public static let name = "pty.settings"
         public static let key: [Swift.String]? = ["object"]
-
         public static func command(_ params: Params) -> Api.Command { .pty(.settings(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.wheel: One wheel gesture, resolved from the program's current modes: mouse reports (unless Shift), alternate-screen arrows when mouse reporting is disabled and alternate scroll is enabled, otherwise this object's history. Every gesture is delivered in order.
@@ -188,17 +100,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 9
         public static let name = "pty.wheel"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.wheel(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.have: protocol/state's have for an open pty view. Resumes its transfer and answers with the newest root and missing chunks, with an empty command result.
@@ -208,17 +110,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 10
         public static let name = "pty.have"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.have(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.get_hashes: protocol/state's hash walk for an open pty view. Resumes its transfer; the answer is pty.hashes or the current root, with an empty command result.
@@ -228,17 +120,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 11
         public static let name = "pty.get_hashes"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.getHashes(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.cancel: Pause this view's state transfer, discarding its queued pieces. The object and its newest value remain until pty.close; have or get_hashes resumes. Program input and the separate once-event stream are unaffected.
@@ -248,17 +130,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 12
         public static let name = "pty.cancel"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.cancel(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// pty.history: Starts sending a sealed history block by its retained nonempty range. Use pty_state.history_blocks for page-sized ranges. Does not move any view or accept program input. Opening an existing object id replaces it; pty.close releases the block. Fails if the pane or range is no longer retained; use the newest view's catalog. The opened block stays unchanged even if its source is later pruned, rewrapped or ended.
@@ -268,17 +140,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 2
         public static let id: Swift.UInt16 = 13
         public static let name = "pty.history"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .pty(.history(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.open: Starts sending the key's value under the object id (mux.backends or mux.tree), and again each time it changes, until closed. Opening an object id already open replaces its key.
@@ -288,17 +150,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 0
         public static let name = "mux.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.close: Stops sending the object's state and frees its id; a backend no state is open for is no longer observed.
@@ -308,17 +160,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 1
         public static let name = "mux.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.create: Makes a node in parent, with a new pane: a session in a backend, a window in a session, a pane in a window (beside its active pane) or beside a pane. The pane runs command (none: the shell) in directory (none: the parent's).
@@ -328,17 +170,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 2
         public static let name = "mux.create"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.create(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MuxCreated.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// mux.rename: Names a session, a window or a pane; the empty name gives it back to the multiplexer's own naming. The newest wins.
@@ -349,16 +181,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 3
         public static let name = "mux.rename"
         public static let key: [Swift.String]? = ["node"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.rename(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.move: Puts a node into a container, before one of its children (none: last): a session into a backend, a window into a session, a pane into a window's layout beside before (none: its active pane). A node of another kind gets a container of its own there: a pane put into a session is a window of its own, a window put into a backend a session. The newest wins.
@@ -369,16 +192,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 4
         public static let name = "mux.move"
         public static let key: [Swift.String]? = ["node"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.move(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.zoom: Zooms a window onto one of its panes, which fills it (none: unzooms it). The newest wins.
@@ -389,16 +203,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 5
         public static let name = "mux.zoom"
         public static let key: [Swift.String]? = ["window"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.zoom(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.resize: Sets a node's size in cells: a window's, the area the app draws it in; a pane's, its place in its window's layout (the multiplexer moves the dividers). The newest wins.
@@ -409,16 +214,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 6
         public static let name = "mux.resize"
         public static let key: [Swift.String]? = ["node"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.resize(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.show: Whether the app shows a pane: a shown pane's alerts clear and stay clear, and its states come sooner, as they do for a while after. The newest wins.
@@ -429,16 +225,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 7
         public static let name = "mux.show"
         public static let key: [Swift.String]? = ["pane"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.show(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.focus: The pane the user types into (none: none, the app is elsewhere): the multiplexer makes it active in its window, the window in its session, the session in front, and its program is told it has focus. The newest wins.
@@ -449,16 +236,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 8
         public static let name = "mux.focus"
         public static let key: [Swift.String]? = []
-
         public static func command(_ params: Params) -> Api.Command { .mux(.focus(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.detach: Hides a session, a window or a pane from the app, or brings it back; the multiplexer keeps it running. The newest wins.
@@ -469,16 +247,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 9
         public static let name = "mux.detach"
         public static let key: [Swift.String]? = ["node"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.detach(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.kill: Ends a session, a window or a pane, and what runs in it.
@@ -488,17 +257,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 10
         public static let name = "mux.kill"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.kill(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.have: protocol/state's have for an open mux object. It concerns the newest value only; mux.root/chunk/hashes/gone carry the answer, with an empty command result.
@@ -508,17 +267,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 11
         public static let name = "mux.have"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.have(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.get_hashes: protocol/state's get_hashes for an open mux object. It concerns the newest value only; mux.root/chunk/hashes/gone carry the answer, with an empty command result.
@@ -528,17 +277,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 12
         public static let name = "mux.get_hashes"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.getHashes(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.cancel: Pauses this object's transfer and discards its queued pieces until mux.have/get_hashes resumes it. Its reads still keep the newest value; mux.close ends the open itself. Empty result.
@@ -548,17 +287,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 13
         public static let name = "mux.cancel"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.cancel(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.dismiss: Close idle work; busy work on an independent server is detached, while the helper's own busy work requests confirmation. No mux-specific close policy belongs in the viewer. force ends it after confirmation; check changes nothing.
@@ -568,17 +297,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 14
         public static let name = "mux.dismiss"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.dismiss(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MuxDismissed.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// mux.claim: Whether clients of this multiplexer discovered in helper panes open as backends. Control streams and discovery stay entirely in the helper.
@@ -589,16 +308,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 15
         public static let name = "mux.claim"
         public static let key: [Swift.String]? = ["kind"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.claim(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.resize_split: Sets a divider's ratio. The helper converts it to cells for every subtree and preserves divider cells. Older helpers return Unsupported rather than misreading the ratio as a terminal size.
@@ -609,16 +319,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 16
         public static let name = "mux.resize_split"
         public static let key: [Swift.String]? = ["window", "divider"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.resizeSplit(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.find: The backend a server key names (mux_tree.key, which another helper process gave), reached again on this helper when none of its backends has that key yet, as upstream's backends.open(key): its id here. A server that is gone leaves its tree empty, as any backend whose server is gone.
@@ -628,17 +329,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 17
         public static let name = "mux.find"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.find(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MuxFound.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// mux.process: The native terminal child identity, verified by its owner; none when unavailable.
@@ -648,17 +339,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 18
         public static let name = "mux.process"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.process(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MuxProcessResult.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// mux.disconnect: Disconnects only the same verified ordinary SSH process still in this native terminal. Keeps the local shell; refuses replacement identities.
@@ -668,17 +349,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 19
         public static let name = "mux.disconnect"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.disconnect(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.release: Confirms topology import and releases only the verified foreground launcher in the origin pane. The persistent server and its jobs remain alive. Completes after physical launcher exit is confirmed.
@@ -688,17 +359,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 20
         public static let name = "mux.release"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.release(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.startup: Publishes an actual owned startup failure to the authenticated source pane owner. No backend is fabricated; only this native launcher endpoint admits it.
@@ -708,17 +369,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 21
         public static let name = "mux.startup"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.startup(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.read: The app reads a pane's screen it does not show (a hidden tab's text): its newest state goes at once and its states come as a shown pane's for 2 s after (read again to keep them coming). It is not mux.show: alerts, visits, the program's visibility and focus stay as they are. The newest wins.
@@ -729,16 +380,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 22
         public static let name = "mux.read"
         public static let key: [Swift.String]? = ["pane"]
-
         public static func command(_ params: Params) -> Api.Command { .mux(.read(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.claimed: Whether the claims (mux.claim) have this multiplexer on, asked by a native launcher over its inherited authenticated pane endpoint before it prepares the multiplexer, as upstream's launch request: off, the launcher runs the program itself. No claim yet is on (upstream claimed by default).
@@ -748,17 +390,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 23
         public static let name = "mux.claimed"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.claimed(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MuxClaimed.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// mux.command: Runs one of the multiplexer's own commands on the server of `node`, as the helper's control client there: a tmux prefix binding's command (upstream PrefixAction.tmux). Only a command whose reply is exactly one (select-pane, select-window, select-layout, resize-pane, swap-pane, rotate-window and the like), one command (no lists, blocks or control characters); others answer unsupported. Answered by the server's own reply; herdr and native panes answer unsupported.
@@ -768,17 +400,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 24
         public static let name = "mux.command"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.command(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mux.prefix: The node's tmux session's effective prefix, prefix2 and repeat time, and the server's prefix key table. Read again after a prefix sequence to see configuration changes; does not mutate the server.
@@ -788,17 +410,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 3
         public static let id: Swift.UInt16 = 25
         public static let name = "mux.prefix"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mux(.prefix(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MuxPrefixTable.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.open: Sends the listing of the directory at the path (deep: and of every directory below it) under the object id, then again each time it is opened and differs from the last one sent, until closed. Opening an object id already open replaces its path and deep. Fails for a path with no directory at it.
@@ -808,17 +420,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 0
         public static let name = "files.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.close: Sends nothing more for the object and frees its id.
@@ -828,17 +430,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 1
         public static let name = "files.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.read: Fills the helper's cache with the file at the path and returns its cached copy's path, leased to the app until released; a copy still cached at the file's revision answers at once. Fails for a path with no file at it. Offset and optional length select a window; revision refuses a different file, including changes during a read. The cached path contains only that window; the result revision describes the whole source file.
@@ -848,17 +440,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 2
         public static let name = "files.read"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.read(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesReadResult.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.release: The app is done with a cached copy (shown, used or copied): the helper may delete it. A path it no longer leases is ignored.
@@ -868,17 +450,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 3
         public static let name = "files.release"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.release(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.have: A listing state over UDP: the receiver's held set, answered with the root and the chunks it lacks.
@@ -888,17 +460,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 4
         public static let name = "files.have"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.have(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.get_hashes: A listing state over UDP: the hashes below a node, to find which chunks differ.
@@ -908,17 +470,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 5
         public static let name = "files.get_hashes"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.getHashes(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.cancel: A listing state over UDP: stream nothing more until asked again.
@@ -928,17 +480,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 6
         public static let name = "files.cancel"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.cancel(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.summary
@@ -948,17 +490,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 7
         public static let name = "files.summary"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.summary(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesSummary.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.write
@@ -968,17 +500,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 8
         public static let name = "files.write"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.write(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesRevision.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.pack
@@ -988,17 +510,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 9
         public static let name = "files.pack"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.pack(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesPacked.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.pack.drop
@@ -1008,17 +520,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 10
         public static let name = "files.pack.drop"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.packDrop(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.unpack.open
@@ -1028,17 +530,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 11
         public static let name = "files.unpack.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.unpackOpen(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesTransfer.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.unpack.write
@@ -1048,17 +540,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 12
         public static let name = "files.unpack.write"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.unpackWrite(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesStaged.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.unpack.close
@@ -1068,17 +550,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 13
         public static let name = "files.unpack.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.unpackClose(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesUnpacked.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// files.mkdir: Makes a folder and the parents it lacks (mode 0777 less the helper's umask); one that is there stays as it is, as the app's createDirectory (Foundation, with intermediate folders) did.
@@ -1088,17 +560,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 14
         public static let name = "files.mkdir"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.mkdir(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.move: Moves a file or folder to a path nothing is at, never replacing what is there (exists); to another volume it is copied (bytes, permissions, modification times) and the original removed, as the app's move (Foundation's moveItem) did.
@@ -1108,17 +570,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 15
         public static let name = "files.move"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.move(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.remove: Removes a file, or a folder with everything in it, never following a symlink inside.
@@ -1128,17 +580,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 16
         public static let name = "files.remove"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.remove(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// files.save: Saves an edited file: replaces its contents only while it is still the expected revision (changed otherwise), or creates it (exists when something is there). A symlink's target is saved and the link stays; mode, owner, extended attributes and hard links stay as they were. A file the account may not write is refused (permission_denied), though its folder would let it be replaced.
@@ -1148,17 +590,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 4
         public static let id: Swift.UInt16 = 17
         public static let name = "files.save"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .files(.save(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.FilesRevision.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// git.open: Starts sending the key's value as git.state under the object id and keeps it current until closed. Opening an object id already open replaces its key; a read of the old key still running is dropped. A key naming something git must not be asked about (a root that is not an absolute UTF-8 path, a hash that is not hex, a path that is absolute or climbs out, a filter holding a NUL, a variant this host does not know) is refused.
@@ -1168,17 +600,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 5
         public static let id: Swift.UInt16 = 0
         public static let name = "git.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .git(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// git.close: Stops reading and sending the object's key, ends its read, and frees its id.
@@ -1188,17 +610,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 5
         public static let id: Swift.UInt16 = 1
         public static let name = "git.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .git(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// git.have: protocol/state's have for an open git object. It concerns the newest value only; git.root/chunk/hashes/gone carry the answer, with an empty command result.
@@ -1208,17 +620,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 5
         public static let id: Swift.UInt16 = 2
         public static let name = "git.have"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .git(.have(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// git.get_hashes: protocol/state's get_hashes for an open git object. It concerns the newest value only; git.root/chunk/hashes/gone carry the answer, with an empty command result.
@@ -1228,17 +630,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 5
         public static let id: Swift.UInt16 = 3
         public static let name = "git.get_hashes"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .git(.getHashes(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// git.cancel: Pauses this object's transfer and discards its queued pieces until git.have/get_hashes resumes it. Its reads still keep the newest value; git.close ends the open itself. Empty result.
@@ -1248,17 +640,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 5
         public static let id: Swift.UInt16 = 4
         public static let name = "git.cancel"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .git(.cancel(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.open: Starts sending the key's value under the object id, whole, and again each time it changes, until closed. Opening an object id already open replaces its key. A chat that ends (its pane closed, its agent gone) sends its values once more, empty.
@@ -1268,17 +650,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 0
         public static let name = "chat.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.close: Stops sending the object's value and frees its id.
@@ -1288,17 +660,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 1
         public static let name = "chat.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.send: Sends input to the agent, in order, as typed input.
@@ -1308,17 +670,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 2
         public static let name = "chat.send"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.send(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSent.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.command: Runs a slash command.
@@ -1328,17 +680,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 3
         public static let name = "chat.command"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.command(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatOutcome.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.stop: Interrupts the current turn.
@@ -1348,17 +690,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 4
         public static let name = "chat.stop"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.stop(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSent.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.model: Sets the model with its effort, the whole pair.
@@ -1369,16 +701,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 5
         public static let name = "chat.model"
         public static let key: [Swift.String]? = ["chat"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.model(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSent.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.fast: Sets fast on or off, never a toggle.
@@ -1389,16 +712,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 6
         public static let name = "chat.fast"
         public static let key: [Swift.String]? = ["chat"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.fast(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSent.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.answer: Answers an interaction, by question.
@@ -1408,17 +722,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 7
         public static let name = "chat.answer"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.answer(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSent.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.queue.add: Queues input.
@@ -1428,17 +732,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 8
         public static let name = "chat.queue.add"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueAdd(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatQueued.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.queue.edit: Changes a queued item at its revision; no text removes it.
@@ -1449,16 +743,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 9
         public static let name = "chat.queue.edit"
         public static let key: [Swift.String]? = ["chat", "item"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueEdit(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.queue.editing: Marks a queued item held by an edit, or not.
@@ -1469,16 +754,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 10
         public static let name = "chat.queue.editing"
         public static let key: [Swift.String]? = ["chat", "item"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueEditing(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.queue.order: Orders the queue: every item, in order.
@@ -1489,16 +765,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 11
         public static let name = "chat.queue.order"
         public static let key: [Swift.String]? = ["chat"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueOrder(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.queue.send: Sends a queued item now.
@@ -1508,17 +775,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 12
         public static let name = "chat.queue.send"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueSend(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSent.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.queue.hold: Holds the queue or lets it drain.
@@ -1529,16 +786,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 13
         public static let name = "chat.queue.hold"
         public static let key: [Swift.String]? = ["chat"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueHold(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.queue.resume: Resumes the items a stop paused.
@@ -1548,17 +796,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 14
         public static let name = "chat.queue.resume"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.queueResume(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.side: Asks a side question, read-only or not: the answer is a chat of its own.
@@ -1568,17 +806,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 15
         public static let name = "chat.side"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.side(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatRef.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.side.close: Ends a side conversation.
@@ -1588,17 +816,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 16
         public static let name = "chat.side.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.sideClose(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.setup: Audits (no enabled) or turns on or off a harness's hooks, for the account or, with a chat, for that chat's agent in its own settings; answered with what they are then.
@@ -1608,17 +826,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 17
         public static let name = "chat.setup"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.setup(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatSetup.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.launches: The harnesses this helper serves, in its own order; their keys are opaque to the app.
@@ -1628,17 +836,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 18
         public static let name = "chat.launches"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.launches(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatLaunches.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.have: An open chat object's have-set: the newest root's acknowledgement or missing-chunk request. Answers arrive as chat's own state pieces; the command result is empty.
@@ -1648,17 +846,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 19
         public static let name = "chat.have"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.have(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.get_hashes: Requests a node of an open chat object's hash tree. Answers arrive as chat.hashes or its newest root; the command result is empty.
@@ -1668,17 +856,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 20
         public static let name = "chat.get_hashes"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.getHashes(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.cancel: Pauses an object's UDP transfer without closing its key. A later chat.have or chat.get_hashes resumes its newest value.
@@ -1688,17 +866,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 21
         public static let name = "chat.cancel"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.cancel(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.attachment.put: Stores a private copy of a file the app read for a message (at most 8 MB, not empty) in the helper's attachment folder; answered with the copy, whose path chat.send and chat.queue.add name.
@@ -1708,17 +876,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 22
         public static let name = "chat.attachment.put"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.attachmentPut(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatAttachment.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.get: Reads the chat's state from its harness now (the native agent's own: its editor draft, busy, model) and sends it, its listing value, before the empty result: upstream's on-demand chat.state, as stats.get sends stats now. A newer one for the same chat replaces an older one not yet delivered.
@@ -1729,16 +887,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 23
         public static let name = "chat.get"
         public static let key: [Swift.String]? = ["chat"]
-
         public static func command(_ params: Params) -> Api.Command { .chat(.get(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.ingest: An authenticated native hook on the pane-owned local endpoint. It uses the same current helper envelope; not available as an unauthenticated ordinary app command.
@@ -1748,17 +897,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 24
         public static let name = "chat.ingest"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.ingest(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatIngested.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.projects: The folders this host's agents worked in, newest first (upstream 0.1.6 projects.recent): named by the agents' own session stores, CLAUDE_CONFIG_DIR (else ~/.claude) projects/*, CODEX_HOME (else ~/.codex) sessions/Y/M/D, PI_CODING_AGENT_DIR (else ~/.pi/agent) sessions/*; the first lines of at most 400 session files per agent are read. Reads only; admitted as chat.open (agent.inspect).
@@ -1768,17 +907,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 25
         public static let name = "chat.projects"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.projects(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatProjects.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.limits: The usage windows the chat's agent reports (Claude: its status line's run; Codex: account/rateLimits/read; Antigravity: agy usage --json); other agents unsupported. Grant agent.inspect.
@@ -1788,17 +917,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 26
         public static let name = "chat.limits"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.limits(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatLimits.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.limits.rows: Pi: which limits extension reports the session's provider and, with read naming it, its rows. Grant agent.inspect.
@@ -1808,17 +927,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 27
         public static let name = "chat.limits.rows"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.limitsRows(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.ChatLimitRows.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// chat.pace: Pacing of this connection's lazy notifications (upstream 0.1.10 notify.pace), off until ms above 0: the helper then holds them and sends them, in order, right before the next envelope it sends this connection anyway, when this connection's next envelope arrives, or ms after the first was held, whichever comes first; past 1 MiB held they all go at once. Lazy: a chat.list whose rows' busy and attention are as that object was last told; chat.listing and chat.records of an object marked background (chat.background). A later value of the same object supersedes a held one. Nothing is held over UDP. ms 0 sends what is held and turns pacing off; another ms moves the deadline. No grant needed. ms above 600000: invalid_input.
@@ -1828,17 +937,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 28
         public static let name = "chat.pace"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.pace(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// chat.background: Marks a chat object open on this connection background (no view shows it) or not: while pacing is on (chat.pace) its listing and records are lazy. An object not open is not marked. No grant needed.
@@ -1848,17 +947,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 6
         public static let id: Swift.UInt16 = 29
         public static let name = "chat.background"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .chat(.background(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// stats.get: The stats tab opened: a send now, then more often the more recent the last get (under 5 min every 1 s, under 15 min 10 s, under 1 h 1 min, later 5 min; never got counts as long ago: 5 min). An app that wants the fast rate to stay sends it again once a minute. Empty result.
@@ -1869,16 +958,7 @@ extension Api.Commands {
         public static let id: Swift.UInt16 = 0
         public static let name = "stats.get"
         public static let key: [Swift.String]? = []
-
         public static func command(_ params: Params) -> Api.Command { .stats(.get(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// stats.history: The host's last 15 minutes of CPU, memory and disk, from the recorder its helpers keep running there (dispatch-helper stats-record), also while no app is connected.
@@ -1888,17 +968,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 7
         public static let id: Swift.UInt16 = 1
         public static let name = "stats.history"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .stats(.history(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.StatsHistory.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.open: Opens a host over ssh (OpenSSH, or the in-process ssh in a build with it): the helper installed there unless it is and started as `local` on ssh's channel, then, with `pipe` false, our UDP protocol through its udp.open (the channel kept, its server closed with udp.close, when UDP does not come up in time: 3 s at least after udp.open answered, and as long as getting there took). The result is its route and its host (ssh.host's answer there), once that is settled. Cancelling the call stops the opening at once; ssh.close closes the host; its end is ssh.ended.
@@ -1908,17 +978,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 0
         public static let name = "ssh.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshRoute.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.close: Closes a host ssh.open opened: its `local` ends with its input on ssh's channel; on UDP the viewer says bye.
@@ -1928,17 +988,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 1
         public static let name = "ssh.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// ssh.host: This helper's host: its identity and its account, as the old helper's hello said them (ssh.open asks the host's helper, and its result carries the answer).
@@ -1948,17 +998,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 2
         public static let name = "ssh.host"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.host(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshHost.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.trust: Helper-to-app call on route 0 while ssh.open is pending; open identifies that call. Cancelling the opening withdraws this question.
@@ -1968,17 +1008,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 5
         public static let name = "ssh.trust"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.trust(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshTrustDecision.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.sign: Helper-to-app call on route 0 while ssh.open is pending; open identifies that call. Cancelling the opening withdraws this question.
@@ -1988,17 +1018,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 6
         public static let name = "ssh.sign"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.sign(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshSignResult.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.password: Helper-to-app call on route 0 while ssh.open is pending; open identifies that call. Cancelling the opening withdraws this question.
@@ -2008,17 +1028,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 7
         public static let name = "ssh.password"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.password(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshPasswordResult.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.keyboard_interactive: Helper-to-app call on route 0 while ssh.open is pending; open identifies that call. Cancelling the opening withdraws this question.
@@ -2028,17 +1038,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 8
         public static let name = "ssh.keyboard_interactive"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.keyboardInteractive(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshKeyboardInteractiveResult.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.key: Inspects stored key material or a public key for the app UI. SSH parsing/encoding is owned by protocol/ssh; this is the same typed helper interface as ssh.open, not a C utility.
@@ -2048,17 +1048,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 9
         public static let name = "ssh.key"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.key(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SshKeyInfo.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// ssh.detach: Detach a local route for recovery. ACK follows shutdown/join of the old carrier, owned server and capture work; only the original verified launcher/broker/TTY survives. Existing ssh.close still finally closes and joins everything. Unknown or foreign routes fail without contacting a launcher.
@@ -2068,17 +1058,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 8
         public static let id: Swift.UInt16 = 10
         public static let name = "ssh.detach"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .ssh(.detach(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// udp.open: Starts this helper's UDP server (our protocol over UDP): forked, so it outlives this link and the ssh that carries it. The result says where it listens and its key. One no viewer reached ends with udp.close, or within a minute when the helper that asked is gone.
@@ -2088,17 +1068,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 9
         public static let id: Swift.UInt16 = 0
         public static let name = "udp.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .udp(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.UdpServer.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// udp.close: Ends a server udp.open started on this link that no viewer reached (UDP did not come up: the host stays on ssh's channel).
@@ -2108,17 +1078,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 9
         public static let id: Swift.UInt16 = 1
         public static let name = "udp.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .udp(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// local.power: Set low-power mode for this helper and its hosts. All background periods share one factor: 2 when enabled, 1 otherwise. Interactive commands remain immediate.
@@ -2128,17 +1088,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 10
         public static let id: Swift.UInt16 = 0
         public static let name = "local.power"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .local(.power(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// local.links: Link diagnostics for a debug overlay. Requires the explicit debug flag; otherwise Unsupported. Does not start background notifications.
@@ -2148,17 +1098,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 10
         public static let id: Swift.UInt16 = 1
         public static let name = "local.links"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .local(.links(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.LocalLinks.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// local.output: Slow connection mode for this helper and its hosts: with `window`, a pane whose view's newest state has waited untaken for its link's round trip and 250 ms (a paced link: until the receiver's heartbeat says it took it; UDP: until the receiver acknowledges it) has its program paused until it is taken, none of its output lost (native pty: not read; tmux: paused for the helper's control client, repainted from tmux's capture when it continues), its keys still written; herdr panes are left alone (herdr cannot pause a program for a client and keeps only the newest frame for a slow one). Off, the default, states only replace one another. Sent only when it differs from the default, then on every change; last one wins.
@@ -2168,17 +1108,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 10
         public static let id: Swift.UInt16 = 2
         public static let name = "local.output"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .local(.output(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// permission.set: Replaces this host's whole SSH integration capability set. Last one wins, including additions. The result is the applied set. Sent before the opener exposes a remote session and for live permission changes.
@@ -2188,17 +1118,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 11
         public static let id: Swift.UInt16 = 0
         public static let name = "permission.set"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .permission(.set(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.PermissionGrant.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// permission.ask: Helper-to-app consent request before installation: uses the app's remembered choice or presents its shared consent sheet. Host-key trust does not grant integration access.
@@ -2208,17 +1128,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 11
         public static let id: Swift.UInt16 = 1
         public static let name = "permission.ask"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .permission(.ask(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.PermissionDecision.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// system.open: A journal row `open.<kind>` (`kind` as the journal names it): an operation the app began (a query, a run, a lifetime, a step) with its input; `ticket` names it in the rows after.
@@ -2228,17 +1138,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 0
         public static let name = "system.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.answer: A journal row `in.result`: what the ticket's operation gave back.
@@ -2248,17 +1148,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 1
         public static let name = "system.answer"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.answer(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.failure: A journal row `in.error`: how the ticket's operation failed (the journal's failure value).
@@ -2268,17 +1158,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 2
         public static let name = "system.failure"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.failure(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.input: A journal row `in.<channel><kind>` (`kind` as the journal names it): what a ticket's process, terminal or connection gave the app.
@@ -2288,17 +1168,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 3
         public static let name = "system.input"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.input(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.output: A journal row `out.<channel><kind>` (`kind` as the journal names it): what the app did on a ticket.
@@ -2308,17 +1178,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 4
         public static let name = "system.output"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.output(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.made: The journal row `made`: how many ids each site made.
@@ -2328,17 +1188,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 5
         public static let name = "system.made"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.made(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.seed: The journal row `seed`: what the app's ids derive from.
@@ -2348,17 +1198,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 6
         public static let name = "system.seed"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.seed(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.finish: The journal row `finish`: the run ended as recorded; answered once every row before it was.
@@ -2368,17 +1208,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 7
         public static let name = "system.finish"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.finish(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.rows: A replay's question to the helper replaying a recorded case, before any I/O: the rows the app needs up front, the journal's seed and the ids it made (its other rows come over the link at their recorded places: system.row).
@@ -2388,17 +1218,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 8
         public static let name = "system.rows"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.rows(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SystemRows.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// system.advance: A replay's signal to the helper replaying a recorded case, never recorded: the waiting test's check failed on the settled state. A second one with nothing given since frees what the check may have seen (the inputs its recorded step read while that check ran): one, then as many as freed so far.
@@ -2408,17 +1228,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 9
         public static let name = "system.advance"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.advance(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.carry: A replay's signal to the helper replaying a recorded case, never recorded: at a helper start after the case's first, a lifetime the app has open (its open row's ticket, kind and input) carried over from an earlier helper. The helper pairs it with a lifetime the recording had open where its link starts (same kind and input, the oldest first), so the rows the recording kept for it on this link come with the app's ticket; one the recording has no such lifetime for is work it never saw (nothing comes for it).
@@ -2428,17 +1238,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 10
         public static let name = "system.carry"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.carry(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.call: One of the app's own I/O operations (System.swift: a file, a process, the machine, a value it made), `kind` naming it: spec "Protocol", the app's side of replays goes to the helper as protocol structures. Recording, the app did it and `output` or `failure` holds what came back: the helper answers at once, its link's recording keeps the frame. Replaying, neither is set: the helper replaying the case answers what the recording got for this kind and input.
@@ -2448,17 +1248,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 11
         public static let name = "system.call"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.call(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SystemCall.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// system.values: A replay's first question to the helper replaying a recorded case: every value the app made itself and reads without waiting (ids, the clock, its pid, the machine: system.call kinds `value.<what>`), in recorded order, so it makes the same ones; and every other system.call of the case, so the app knows how often the recording did each (its end checks it did as much). Never recorded.
@@ -2468,17 +1258,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 12
         public static let name = "system.values"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.values(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.SystemValues.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
     /// system.close: The app ends this helper start (System.close: its stop, a case's end): the link's last call, answered once the helper has it. Recorded as every frame; a replay's helper answers it only where the recording did, and fails the case when the app closes before doing what the recording did first (or does anything after).
@@ -2488,17 +1268,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 13
         public static let name = "system.close"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.close(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// system.step: Where a test went on after its own pause (TestSupport.pause): recorded as every frame, answered at once. A replay's helper answers it only once the app did everything the recording did before it, so what the app did during the recording's pause (its timers, a background start) comes before the test goes on.
@@ -2508,17 +1278,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 12
         public static let id: Swift.UInt16 = 14
         public static let name = "system.step"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .system(.step(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            bytes.isEmpty ? () : nil
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            
-        }
     }
 
     /// mosh.open: Start stock mosh-server serving this connection-owned login pane; return its stock port and key. All nonterminal commands stay on the existing SSH connection. Foreign panes are refused; unknown operation is an explicit unsupported error.
@@ -2528,17 +1288,7 @@ extension Api.Commands {
         public static let part: Swift.UInt16 = 13
         public static let id: Swift.UInt16 = 0
         public static let name = "mosh.open"
-        public static let key: [Swift.String]? = nil
-
         public static func command(_ params: Params) -> Api.Command { .mosh(.`open`(params)) }
-
-        public static func readResult(_ bytes: Swift.UnsafeRawBufferPointer) -> Result? {
-            WireCursor.decode(bytes) { c in Api.MoshServer.body(&c) }
-        }
-
-        public static func writeResult(_ v: Result, _ w: inout WireWriter) {
-            v.write(&w)
-        }
     }
 
 }

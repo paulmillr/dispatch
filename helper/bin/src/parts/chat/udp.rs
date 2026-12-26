@@ -111,7 +111,7 @@ impl Udp {
                 self.hosts.insert((call.route, p.object), Host { key: p.key, replica: Replica::default(), paused: false });
             }
             api::command::Chat::Close(p) => { self.hosts.remove(&(call.route, p.object)); }
-            command => if let Some(command) = requested(command) {
+            command => if let Ok(command) = requested(command) {
                 // Our reply may have queued before the app cancelled or closed. It cannot resume that transfer.
                 if call.call >= crate::relay::RESERVED && !matches!(command, Command::Cancel(_)) {
                     return self.hosts.get(&(call.route, command.object())).is_some_and(|host| !host.paused);
@@ -139,11 +139,7 @@ impl Udp {
 
     pub fn reply(&mut self) -> Vec<(u64, api::Command)> {
         self.hosts.iter_mut().filter(|(_, host)| !host.paused).filter_map(|(&(route, object), host)| {
-            host.replica.reply(object).map(|command| (route, api::Command::Chat(match command {
-                Command::Have(v) => api::command::Chat::Have(v),
-                Command::GetHashes(v) => api::command::Chat::GetHashes(v),
-                Command::Cancel(v) => api::command::Chat::Cancel(v),
-            })))
+            host.replica.reply(object).map(|command| (route, request(command)))
         }).collect()
     }
 }
@@ -170,47 +166,18 @@ pub(super) fn notification(update: ChatUpdate) -> Option<notify::Chat> {
     })
 }
 
-fn carry(piece: Notify) -> notify::Chat {
-    match piece {
-        Notify::Root(v) => notify::Chat::Root(v),
-        Notify::Chunk(v) => notify::Chat::Chunk(v),
-        Notify::Hashes(v) => notify::Chat::Hashes(v),
-        Notify::Gone(v) => notify::Chat::Gone(v),
-    }
-}
-
-pub(super) fn carried(value: notify::Chat) -> Option<Notify> {
-    Some(match value {
-        notify::Chat::Root(v) => Notify::Root(v),
-        notify::Chat::Chunk(v) => Notify::Chunk(v),
-        notify::Chat::Hashes(v) => Notify::Hashes(v),
-        notify::Chat::Gone(v) => Notify::Gone(v),
-        _ => return None,
-    })
-}
-
-pub(super) fn requested(command: api::command::Chat) -> Option<Command> {
-    Some(match command {
-        api::command::Chat::Have(v) => Command::Have(v),
-        api::command::Chat::GetHashes(v) => Command::GetHashes(v),
-        api::command::Chat::Cancel(v) => Command::Cancel(v),
-        _ => return None,
-    })
-}
+state::bridge!(pub(super), notify::Chat, api::command::Chat, Chat);
 
 /// The newest value replaces unsent pieces, including when an object is closed or reused.
+#[cfg(feature = "local")]
 pub(super) fn discard(object: u32, out: &mut Out) {
-    out.envelopes.retain(|envelope| {
-        let Envelope::Notify(n) = envelope else { return true };
-        let Some(api::Notify::Chat(n)) = api::Notify::read(n.part, n.notify, &n.data) else { return true };
-        let id = match n {
-            notify::Chat::List(v) => v.object,
-            notify::Chat::Listing(v) => v.object,
-            notify::Chat::Records(v) => v.object,
-            notify::Chat::Catalog(v) => v.object,
-            notify::Chat::Text(v) => v.object,
-            n => return carried(n).is_none_or(|n| n.object() != object),
-        };
-        id != object
+    crate::parts::sync::discard_object(PART, object, out, |n| match n {
+        api::Notify::Chat(notify::Chat::List(v)) => Some(v.object),
+        api::Notify::Chat(notify::Chat::Listing(v)) => Some(v.object),
+        api::Notify::Chat(notify::Chat::Records(v)) => Some(v.object),
+        api::Notify::Chat(notify::Chat::Catalog(v)) => Some(v.object),
+        api::Notify::Chat(notify::Chat::Text(v)) => Some(v.object),
+        api::Notify::Chat(n) => carried(n).ok().map(|p| p.object()),
+        _ => None,
     });
 }

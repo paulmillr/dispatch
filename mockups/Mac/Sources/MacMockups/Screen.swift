@@ -22,8 +22,6 @@ struct Screen {
 /// here.
 enum Screens {
     static var all: [Screen] {
-        Reference.screens + FilesModes.screens + FileEditorScreens.screens + Landing.screens + Onboarding.screens
-            + UpdateScreens.screens + UpdateRowIdeas.screens + ModelLadder.screens + ClaudeLimits.screens + ShortcutColumns.screens + SidebarTone.screens
-            + MinimalSidebar.screens + RailContrast.screens
+        Reference.screens + FilesModes.screens + Landing.screens
     }
 }

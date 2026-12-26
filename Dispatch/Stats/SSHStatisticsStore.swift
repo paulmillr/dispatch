@@ -449,13 +449,9 @@ final class SSHStatisticsStore {
                         }
                         entry.latest = latest
                         entry.latestConnection = provider.id
-                        var point = Point(date: sample.date, cpu: sample.cpu)
-                        if let used = counters.memoryUsed, let total = counters.memoryTotal, total > 0, used <= total {
-                            point.memoryPercent = Double(used) / Double(total) * 100
-                        }
-                        if !entry.disksStale, let disk = entry.disks?.first, disk.total > 0, disk.free <= disk.total {
-                            point.diskPercent = Double(disk.total - disk.free) / Double(disk.total) * 100
-                        }
+                        let point = Point(date: sample.date, cpu: sample.cpu,
+                                          memoryPercent: StatisticsHistory.percent(used: counters.memoryUsed, total: counters.memoryTotal),
+                                          diskPercent: entry.disksStale ? nil : StatisticsHistory.diskPercent(free: entry.disks?.first?.free, total: entry.disks?.first?.total))
                         entry.append(point)
                         entry.state = .ready
                     } catch {

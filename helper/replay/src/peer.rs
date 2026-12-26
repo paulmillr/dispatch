@@ -774,14 +774,19 @@ fn served(case:&Path,start:usize,mut input:impl std::io::Read+Send+'static,mut o
     // The input on a thread of its own (and each fixture connection's on its own): the loop waits for it with a deadline.
     let (chunks, read) = std::sync::mpsc::channel::<Heard>();
     let fixtures = chunks.clone();
-    let started = peer.start()?;
-    peer.wrote(&started);
-    write(started, &mut waiting, &mut computed)?;
-    while ask(&mut peer, socket, &mut connections, &fixtures)? {
-        let more = peer.resume()?;
-        peer.wrote(&more);
-        write(more, &mut waiting, &mut computed)?;
+    macro_rules! send_and_resume {
+        ($frames:expr) => {{
+            let frames = $frames;
+            peer.wrote(&frames);
+            write(frames, &mut waiting, &mut computed)?;
+            while ask(&mut peer, socket, &mut connections, &fixtures)? {
+                let more = peer.resume()?;
+                peer.wrote(&more);
+                write(more, &mut waiting, &mut computed)?;
+            }
+        }};
     }
+    send_and_resume!(peer.start()?);
     std::thread::spawn(move || {
         let mut chunk = vec![0; 1 << 16];
         for _ in 0.. {
@@ -799,25 +804,11 @@ fn served(case:&Path,start:usize,mut input:impl std::io::Read+Send+'static,mut o
             Ok(Heard::Link(chunk)) => { heard = std::time::Instant::now(); chunk? }
             Ok(Heard::Fixture(stream, chunk)) => {
                 (heard, spoke) = (std::time::Instant::now(), std::time::Instant::now());
-                let replies = fixture_heard(&mut peer, &mut buffers, &connections, stream, chunk)?;
-                peer.wrote(&replies);
-                write(replies, &mut waiting, &mut computed)?;
-                while ask(&mut peer, socket, &mut connections, &fixtures)? {
-                    let more = peer.resume()?;
-                    peer.wrote(&more);
-                    write(more, &mut waiting, &mut computed)?;
-                }
+                send_and_resume!(fixture_heard(&mut peer, &mut buffers, &connections, stream, chunk)?);
                 continue
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) if peer.reporting() && spoke.elapsed() >= QUIET => {
-                let replies = peer.quiet()?;
-                peer.wrote(&replies);
-                write(replies, &mut waiting, &mut computed)?;
-                while ask(&mut peer, socket, &mut connections, &fixtures)? {
-                    let more = peer.resume()?;
-                    peer.wrote(&more);
-                    write(more, &mut waiting, &mut computed)?;
-                }
+                send_and_resume!(peer.quiet()?);
                 continue
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) if heard.elapsed() < STALL => continue,

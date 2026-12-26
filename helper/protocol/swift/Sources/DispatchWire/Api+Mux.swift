@@ -2,7 +2,7 @@
 
 extension Api {
     /// The coding agent working in a pane, as the host sees it.
-    public struct MuxAgent: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxAgent: Hashable, Sendable, WireNested, WireWritable {
         public var state: Api.MuxAgentState
         /// What a blocked agent waits for.
         public var need: Api.MuxNeed?
@@ -29,39 +29,20 @@ extension Api {
             w.text(self.message)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxAgent? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxAgent? {
             var v = MuxAgent()
-            if c.more {
-                guard let x = (Api.MuxAgentState.element(&c)) else { return nil }
-                v.state = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxNeed.element(&c) }) else { return nil }
-                v.need = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt8.element(&c) }) else { return nil }
-                v.progress = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.app = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.message = x
-            }
+            guard c.field(&v.state) else { return nil }
+            guard c.field(&v.need, { c in c.option { c in Api.MuxNeed.element(&c) } }) else { return nil }
+            guard c.field(&v.progress, { c in c.option { c in Swift.UInt8.element(&c) } }) else { return nil }
+            guard c.field(&v.app, { c in c.text() }) else { return nil }
+            guard c.field(&v.message, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// Unknown: an agent is there, doing what is not known.
     /// Open: a number this version does not name is kept.
-    public struct MuxAgentState: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxAgentState: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -87,18 +68,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxAgentState? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// What happened since the user last saw it (mux.show clears them).
-    public struct MuxAlerts: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxAlerts: Hashable, Sendable, WireFlags {
         public var activity: Swift.Bool
         public var bell: Swift.Bool
         public var attention: Swift.Bool
@@ -125,19 +98,11 @@ extension Api {
         public var bits: Swift.UInt64 {
             unknown | (activity ? 1 << 0 : 0) | (bell ? 1 << 1 : 0) | (attention ? 1 << 2 : 0)
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.varint(bits)
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxAlerts? {
-            c.varint().map { Self(bits: $0) }
-        }
     }
 
     /// Columns: side by side, left to right. Rows: stacked, top to bottom.
     /// Open: a number this version does not name is kept.
-    public struct MuxAxis: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxAxis: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -155,18 +120,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxAxis? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A multiplexer the host runs or reaches: a tmux server, herdr, the host's own ptys.
-    public struct MuxBackend: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxBackend: Hashable, Sendable, WireNested, WireWritable {
         /// The node's id, of the host's one id space for every backend, session, window and pane: every command names it by this.
         public var id: Swift.UInt16
         public var kind: Api.MuxKind
@@ -202,46 +159,21 @@ extension Api {
             self.policy.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxBackend? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxBackend? {
             var v = MuxBackend()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.external = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.target = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.`default` = x
-            }
-            if c.more {
-                guard let x = (Api.MuxPolicy.element(&c)) else { return nil }
-                v.policy = x
-            }
+            guard c.field(&v.id) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.external) else { return nil }
+            guard c.field(&v.target, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.`default`) else { return nil }
+            guard c.field(&v.policy) else { return nil }
             return v
         }
     }
 
     /// The multiplexers the host has and the backends it runs or reaches.
-    public struct MuxBackends: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxBackends: Hashable, Sendable, WireNested, WireWritable {
         public var multiplexers: [Api.MuxMultiplexer]
         public var backends: [Api.MuxBackend]
         /// The latest authenticated owned startup failure, independent of whether a backend exists. Success does not clear it; no failure yet is none.
@@ -260,30 +192,17 @@ extension Api {
             w.optional(self.failure) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxBackends? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxBackends? {
             var v = MuxBackends()
-            if c.more {
-                guard let x = (c.list { c in Api.MuxMultiplexer.element(&c) }) else { return nil }
-                v.multiplexers = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxBackend.element(&c) }) else { return nil }
-                v.backends = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxStartupFailure.element(&c) }) else { return nil }
-                v.failure = x
-            }
+            guard c.field(&v.multiplexers, { c in c.list { c in Api.MuxMultiplexer.element(&c) } }) else { return nil }
+            guard c.field(&v.backends, { c in c.list { c in Api.MuxBackend.element(&c) } }) else { return nil }
+            guard c.field(&v.failure, { c in c.option { c in Api.MuxStartupFailure.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// mux.backends's value: what is open under an object id, as it is now.
-    public struct MuxBackendsState: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxBackendsState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id mux.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -303,24 +222,11 @@ extension Api {
             w.sized { self.backends.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxBackendsState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxBackendsState? {
             var v = MuxBackendsState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (Api.MuxBackends.element(&c)) else { return nil }
-                v.backends = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.backends) else { return nil }
             return v
         }
     }
@@ -348,10 +254,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> MuxCell? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> MuxCell? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> MuxCell? in
                 switch tag {
@@ -363,7 +265,7 @@ extension Api {
         }
     }
 
-    public struct MuxCellPane: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxCellPane: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.UInt16
 
         public init(id: Swift.UInt16 = 0) {
@@ -375,21 +277,14 @@ extension Api {
             w.varint(Swift.UInt64(self.id))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxCellPane? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxCellPane? {
             var v = MuxCellPane()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
+            guard c.field(&v.id) else { return nil }
             return v
         }
     }
 
-    public struct MuxCellSplit: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxCellSplit: Hashable, Sendable, WireNested, WireWritable {
         public var axis: Api.MuxAxis
         public var children: [Api.MuxLayout]
 
@@ -404,25 +299,15 @@ extension Api {
             w.list(self.children) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxCellSplit? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxCellSplit? {
             var v = MuxCellSplit()
-            if c.more {
-                guard let x = (Api.MuxAxis.element(&c)) else { return nil }
-                v.axis = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxLayout.element(&c) }) else { return nil }
-                v.children = x
-            }
+            guard c.field(&v.axis) else { return nil }
+            guard c.field(&v.children, { c in c.list { c in Api.MuxLayout.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct MuxClaimParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxClaimParams: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.MuxKind
         public var enabled: Swift.Bool
         /// Hide clients' launchers once their backend is shown. The helper retains a control carrier until it ends, or releases an independent launch receipt before retiring its pane. Both preferences are a whole last-one-wins value. Initially false; an old app never calls this command.
@@ -441,29 +326,16 @@ extension Api {
             w.boolean(self.closeLaunching)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxClaimParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxClaimParams? {
             var v = MuxClaimParams()
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.enabled = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.closeLaunching = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.enabled) else { return nil }
+            guard c.field(&v.closeLaunching) else { return nil }
             return v
         }
     }
 
-    public struct MuxClaimed: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxClaimed: Hashable, Sendable, WireNested, WireWritable {
         public var enabled: Swift.Bool
 
         public init(enabled: Swift.Bool = false) {
@@ -475,22 +347,15 @@ extension Api {
             w.boolean(self.enabled)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxClaimed? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxClaimed? {
             var v = MuxClaimed()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.enabled = x
-            }
+            guard c.field(&v.enabled) else { return nil }
             return v
         }
     }
 
     /// The asking launcher's inherited pane capability and the multiplexer it would prepare.
-    public struct MuxClaimedParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxClaimedParams: Hashable, Sendable, WireNested, WireWritable {
         public var capability: [Swift.UInt8]
         public var kind: Api.MuxKind
 
@@ -505,26 +370,16 @@ extension Api {
             self.kind.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxClaimedParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxClaimedParams? {
             var v = MuxClaimedParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.capability = x
-            }
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
+            guard c.field(&v.capability, { c in c.data() }) else { return nil }
+            guard c.field(&v.kind) else { return nil }
             return v
         }
     }
 
     /// A multiplexer client running in a pane: the backend it shows and that backend's multiplexer.
-    public struct MuxClient: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxClient: Hashable, Sendable, WireNested, WireWritable {
         public var backend: Swift.UInt16
         public var kind: Api.MuxKind
 
@@ -539,26 +394,16 @@ extension Api {
             self.kind.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxClient? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxClient? {
             var v = MuxClient()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.backend = x
-            }
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
+            guard c.field(&v.backend) else { return nil }
+            guard c.field(&v.kind) else { return nil }
             return v
         }
     }
 
     /// mux.close's params.
-    public struct MuxCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxCloseParams: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
 
         public init(object: Swift.UInt32 = 0) {
@@ -570,22 +415,15 @@ extension Api {
             w.varint(Swift.UInt64(self.object))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxCloseParams? {
             var v = MuxCloseParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
+            guard c.field(&v.object) else { return nil }
             return v
         }
     }
 
     /// mux.command's params: the node whose server runs it, and the command as the multiplexer reads it.
-    public struct MuxCommandParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxCommandParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
         public var text: Swift.String
 
@@ -600,26 +438,16 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxCommandParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxCommandParams? {
             var v = MuxCommandParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// mux.create's params.
-    public struct MuxCreateParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxCreateParams: Hashable, Sendable, WireNested, WireWritable {
         /// The existing parent node; zero only for creating this client's one native login terminal with login=true.
         public var parent: Swift.UInt16
         /// Beside a pane or a window's active one: the split's way; none: across its longer side.
@@ -658,50 +486,22 @@ extension Api {
             w.optional(self.environment) { w, v in w.list(v) { w, v in w.text(v) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxCreateParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxCreateParams? {
             var v = MuxCreateParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.parent = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxAxis.element(&c) }) else { return nil }
-                v.axis = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data(4096) }) else { return nil }
-                v.directory = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.wait = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.login = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.detached = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in c.text() } }) else { return nil }
-                v.environment = x
-            }
+            guard c.field(&v.parent) else { return nil }
+            guard c.field(&v.axis, { c in c.option { c in Api.MuxAxis.element(&c) } }) else { return nil }
+            guard c.field(&v.directory, { c in c.option { c in c.data(4096) } }) else { return nil }
+            guard c.field(&v.command, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.wait) else { return nil }
+            guard c.field(&v.login, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
+            guard c.field(&v.detached) else { return nil }
+            guard c.field(&v.environment, { c in c.option { c in c.list { c in c.text() } } }) else { return nil }
             return v
         }
     }
 
     /// mux.create's result.
-    public struct MuxCreated: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxCreated: Hashable, Sendable, WireNested, WireWritable {
         /// The new session, window or pane.
         public var node: Swift.UInt16
         /// The new pane in it (the node itself when it is one).
@@ -718,26 +518,16 @@ extension Api {
             w.varint(Swift.UInt64(self.pane))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxCreated? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxCreated? {
             var v = MuxCreated()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.pane) else { return nil }
             return v
         }
     }
 
     /// mux.detach's params.
-    public struct MuxDetachParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxDetachParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
         public var detached: Swift.Bool
 
@@ -752,25 +542,15 @@ extension Api {
             w.boolean(self.detached)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxDetachParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxDetachParams? {
             var v = MuxDetachParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.detached = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.detached) else { return nil }
             return v
         }
     }
 
-    public struct MuxDisconnectParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxDisconnectParams: Hashable, Sendable, WireNested, WireWritable {
         public var pane: Swift.UInt16
         public var process: Api.SshProcess
 
@@ -785,25 +565,15 @@ extension Api {
             w.sized { self.process.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxDisconnectParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxDisconnectParams? {
             var v = MuxDisconnectParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
-            if c.more {
-                guard let x = (Api.SshProcess.element(&c)) else { return nil }
-                v.process = x
-            }
+            guard c.field(&v.pane) else { return nil }
+            guard c.field(&v.process) else { return nil }
             return v
         }
     }
 
-    public struct MuxDismissParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxDismissParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
         public var force: Swift.Bool
         public var check: Swift.Bool
@@ -821,29 +591,16 @@ extension Api {
             w.boolean(self.check)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxDismissParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxDismissParams? {
             var v = MuxDismissParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.force = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.check = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.force) else { return nil }
+            guard c.field(&v.check) else { return nil }
             return v
         }
     }
 
-    public struct MuxDismissed: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxDismissed: Hashable, Sendable, WireNested, WireWritable {
         public var closed: Swift.Bool
         public var confirmation: Swift.Bool
         /// The helper kept the work running and hid it. False for a check.
@@ -862,29 +619,16 @@ extension Api {
             w.boolean(self.detached)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxDismissed? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxDismissed? {
             var v = MuxDismissed()
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.closed = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.confirmation = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.detached = x
-            }
+            guard c.field(&v.closed) else { return nil }
+            guard c.field(&v.confirmation) else { return nil }
+            guard c.field(&v.detached) else { return nil }
             return v
         }
     }
 
-    public struct MuxFindParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxFindParams: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.MuxKind
         /// A backend's server key (mux_tree.key).
         public var key: Swift.String
@@ -900,26 +644,16 @@ extension Api {
             w.text(self.key)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxFindParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxFindParams? {
             var v = MuxFindParams()
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// mux.focus's params.
-    public struct MuxFocusParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxFocusParams: Hashable, Sendable, WireNested, WireWritable {
         /// A pane or container; the helper resolves its active descendant. None clears focus. The field keeps its original name for compatibility.
         public var pane: Swift.UInt16?
 
@@ -932,22 +666,15 @@ extension Api {
             w.optional(self.pane) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxFocusParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxFocusParams? {
             var v = MuxFocusParams()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.pane = x
-            }
+            guard c.field(&v.pane, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// mux.find's result.
-    public struct MuxFound: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxFound: Hashable, Sendable, WireNested, WireWritable {
         /// The backend's id on this helper.
         public var id: Swift.UInt16
 
@@ -960,16 +687,9 @@ extension Api {
             w.varint(Swift.UInt64(self.id))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxFound? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxFound? {
             var v = MuxFound()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
+            guard c.field(&v.id) else { return nil }
             return v
         }
     }
@@ -1001,10 +721,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> MuxKey? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> MuxKey? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> MuxKey? in
                 switch tag {
@@ -1017,7 +733,7 @@ extension Api {
         }
     }
 
-    public struct MuxKeyBackend: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxKeyBackend: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.UInt16
 
         public init(id: Swift.UInt16 = 0) {
@@ -1027,23 +743,16 @@ extension Api {
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
             w.varint(Swift.UInt64(self.id))
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxKeyBackend? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> MuxKeyBackend? {
             var v = MuxKeyBackend()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
+            guard c.field(&v.id) else { return nil }
             return v
         }
     }
 
-    public struct MuxKeyPane: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxKeyPane: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.UInt16
 
         public init(id: Swift.UInt16 = 0) {
@@ -1055,22 +764,15 @@ extension Api {
             w.varint(Swift.UInt64(self.id))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxKeyPane? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxKeyPane? {
             var v = MuxKeyPane()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
+            guard c.field(&v.id) else { return nil }
             return v
         }
     }
 
     /// mux.kill's params.
-    public struct MuxKillParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxKillParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
 
         public init(node: Swift.UInt16 = 0) {
@@ -1082,23 +784,16 @@ extension Api {
             w.varint(Swift.UInt64(self.node))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxKillParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxKillParams? {
             var v = MuxKillParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
+            guard c.field(&v.node) else { return nil }
             return v
         }
     }
 
     /// Which multiplexer.
     /// Open: a number this version does not name is kept.
-    public struct MuxKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1118,18 +813,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A rectangle of a window, in cells, and what fills it.
-    public struct MuxLayout: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxLayout: Hashable, Sendable, WireNested, WireWritable {
         public var x: Swift.UInt16
         public var y: Swift.UInt16
         public var cols: Swift.UInt16
@@ -1157,42 +844,20 @@ extension Api {
             w.optional(self.divider) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxLayout? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxLayout? {
             var v = MuxLayout()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.x = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.y = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (Api.MuxCell.element(&c)) else { return nil }
-                v.cell = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.divider = x
-            }
+            guard c.field(&v.x) else { return nil }
+            guard c.field(&v.y) else { return nil }
+            guard c.field(&v.cols) else { return nil }
+            guard c.field(&v.rows) else { return nil }
+            guard c.field(&v.cell) else { return nil }
+            guard c.field(&v.divider, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// mux.move's params.
-    public struct MuxMoveParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxMoveParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
         public var parent: Swift.UInt16
         public var before: Swift.UInt16?
@@ -1214,34 +879,18 @@ extension Api {
             w.optional(self.name) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxMoveParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxMoveParams? {
             var v = MuxMoveParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.parent = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.before = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.name = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.parent) else { return nil }
+            guard c.field(&v.before, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.name, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A multiplexer the host can run.
-    public struct MuxMultiplexer: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxMultiplexer: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.MuxKind
         /// As it reports it; none: not installed.
         public var version: Swift.String?
@@ -1265,35 +914,19 @@ extension Api {
             w.optional(self.program) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxMultiplexer? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxMultiplexer? {
             var v = MuxMultiplexer()
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.external = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.program = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.version, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.external) else { return nil }
+            guard c.field(&v.program, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// What a blocked agent waits for.
     /// Open: a number this version does not name is kept.
-    public struct MuxNeed: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxNeed: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1313,18 +946,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxNeed? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// mux.open's params.
-    public struct MuxOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// The object id on this connection, the app's pick: its notifications name it by it.
         public var object: Swift.UInt32
         public var key: Api.MuxKey
@@ -1344,30 +969,17 @@ extension Api {
             w.optional(self.features) { w, v in w.list(v) { w, v in w.text(v) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxOpenParams? {
             var v = MuxOpenParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Api.MuxKey.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in c.text() } }) else { return nil }
-                v.features = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.features, { c in c.option { c in c.list { c in c.text() } } }) else { return nil }
             return v
         }
     }
 
     /// A pane: a terminal in a window.
-    public struct MuxPane: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxPane: Hashable, Sendable, WireNested, WireWritable {
         /// The node's id, of the host's one id space for every backend, session, window and pane: every command names it by this. A pane's also names its terminal.
         public var id: Swift.UInt16
         /// As its program set it.
@@ -1442,87 +1054,32 @@ extension Api {
             w.optional(self.chatProcess) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxPane? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxPane? {
             var v = MuxPane()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data(4096) }) else { return nil }
-                v.directory = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (Api.MuxAlerts.element(&c)) else { return nil }
-                v.alerts = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxAgent.element(&c) }) else { return nil }
-                v.agent = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.chat = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.activity = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.detached = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxClient.element(&c) }) else { return nil }
-                v.client = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.target = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxSsh.element(&c) }) else { return nil }
-                v.ssh = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.hidden = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxProgram.element(&c) }) else { return nil }
-                v.foreground = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.busy = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.ChatProcess.element(&c) }) else { return nil }
-                v.chatProcess = x
-            }
+            guard c.field(&v.id) else { return nil }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.directory, { c in c.option { c in c.data(4096) } }) else { return nil }
+            guard c.field(&v.cols) else { return nil }
+            guard c.field(&v.rows) else { return nil }
+            guard c.field(&v.alerts) else { return nil }
+            guard c.field(&v.agent, { c in c.option { c in Api.MuxAgent.element(&c) } }) else { return nil }
+            guard c.field(&v.chat, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.activity, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
+            guard c.field(&v.detached) else { return nil }
+            guard c.field(&v.client, { c in c.option { c in Api.MuxClient.element(&c) } }) else { return nil }
+            guard c.field(&v.target, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.ssh, { c in c.option { c in Api.MuxSsh.element(&c) } }) else { return nil }
+            guard c.field(&v.hidden) else { return nil }
+            guard c.field(&v.foreground, { c in c.list { c in Api.MuxProgram.element(&c) } }) else { return nil }
+            guard c.field(&v.busy, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
+            guard c.field(&v.chatProcess, { c in c.option { c in Api.ChatProcess.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// How normal dismissal treats busy work. Idle work closes after a fresh check.
     /// Open: a number this version does not name is kept.
-    public struct MuxPolicy: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxPolicy: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1540,18 +1097,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> MuxPolicy? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// One native tmux prefix binding; repeat is tmux's -r flag.
-    public struct MuxPrefixBinding: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxPrefixBinding: Hashable, Sendable, WireNested, WireWritable {
         public var key: Swift.String
         public var command: Swift.String
         public var `repeat`: Swift.Bool
@@ -1569,30 +1118,17 @@ extension Api {
             w.boolean(self.`repeat`)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxPrefixBinding? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxPrefixBinding? {
             var v = MuxPrefixBinding()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.command = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.`repeat` = x
-            }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
+            guard c.field(&v.command, { c in c.text() }) else { return nil }
+            guard c.field(&v.`repeat`) else { return nil }
             return v
         }
     }
 
     /// The node whose tmux session's prefix table is read.
-    public struct MuxPrefixParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxPrefixParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
 
         public init(node: Swift.UInt16 = 0) {
@@ -1604,22 +1140,15 @@ extension Api {
             w.varint(Swift.UInt64(self.node))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxPrefixParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxPrefixParams? {
             var v = MuxPrefixParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
+            guard c.field(&v.node) else { return nil }
             return v
         }
     }
 
     /// The tmux session's effective options and raw prefix bindings, as the server names its keys and commands.
-    public struct MuxPrefixTable: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxPrefixTable: Hashable, Sendable, WireNested, WireWritable {
         public var key: Swift.String?
         public var repeatMs: Swift.UInt64?
         public var bindings: [Api.MuxPrefixBinding]
@@ -1640,33 +1169,17 @@ extension Api {
             w.optional(self.prefix2) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxPrefixTable? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxPrefixTable? {
             var v = MuxPrefixTable()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.repeatMs = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxPrefixBinding.element(&c) }) else { return nil }
-                v.bindings = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.prefix2 = x
-            }
+            guard c.field(&v.key, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.repeatMs, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.bindings, { c in c.list { c in Api.MuxPrefixBinding.element(&c) } }) else { return nil }
+            guard c.field(&v.prefix2, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
-    public struct MuxProcessParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxProcessParams: Hashable, Sendable, WireNested, WireWritable {
         public var pane: Swift.UInt16
 
         public init(pane: Swift.UInt16 = 0) {
@@ -1678,21 +1191,14 @@ extension Api {
             w.varint(Swift.UInt64(self.pane))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxProcessParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxProcessParams? {
             var v = MuxProcessParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
+            guard c.field(&v.pane) else { return nil }
             return v
         }
     }
 
-    public struct MuxProcessResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxProcessResult: Hashable, Sendable, WireNested, WireWritable {
         public var process: Api.SshProcess?
 
         public init(process: Api.SshProcess? = nil) {
@@ -1704,22 +1210,15 @@ extension Api {
             w.optional(self.process) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxProcessResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxProcessResult? {
             var v = MuxProcessResult()
-            if c.more {
-                guard let x = (c.option { c in Api.SshProcess.element(&c) }) else { return nil }
-                v.process = x
-            }
+            guard c.field(&v.process, { c in c.option { c in Api.SshProcess.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A current foreground member of the pane's tty group, inspected by the helper.
-    public struct MuxProgram: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxProgram: Hashable, Sendable, WireNested, WireWritable {
         /// The host's process id, for display and diagnostics; commands still name the pane.
         public var pid: Swift.UInt32
         /// The executable's file name.
@@ -1736,26 +1235,16 @@ extension Api {
             w.text(self.name)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxProgram? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxProgram? {
             var v = MuxProgram()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.pid = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
+            guard c.field(&v.pid) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// mux.read's params. Its 2 s count from when the helper takes it, on the helper's clock (as stats.get's rate): the app's clock and a remote helper's need not agree to the second.
-    public struct MuxReadParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxReadParams: Hashable, Sendable, WireNested, WireWritable {
         public var pane: Swift.UInt16
 
         public init(pane: Swift.UInt16 = 0) {
@@ -1767,21 +1256,14 @@ extension Api {
             w.varint(Swift.UInt64(self.pane))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxReadParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxReadParams? {
             var v = MuxReadParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
+            guard c.field(&v.pane) else { return nil }
             return v
         }
     }
 
-    public struct MuxReleaseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxReleaseParams: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.MuxKind
         public var origin: Swift.UInt16
 
@@ -1796,26 +1278,16 @@ extension Api {
             w.varint(Swift.UInt64(self.origin))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxReleaseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxReleaseParams? {
             var v = MuxReleaseParams()
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.origin = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.origin) else { return nil }
             return v
         }
     }
 
     /// mux.rename's params.
-    public struct MuxRenameParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxRenameParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
         public var name: Swift.String
 
@@ -1830,26 +1302,16 @@ extension Api {
             w.text(self.name)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxRenameParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxRenameParams? {
             var v = MuxRenameParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// mux.resize's params.
-    public struct MuxResizeParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxResizeParams: Hashable, Sendable, WireNested, WireWritable {
         public var node: Swift.UInt16
         public var cols: Swift.UInt16
         public var rows: Swift.UInt16
@@ -1867,29 +1329,16 @@ extension Api {
             w.varint(Swift.UInt64(self.rows))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxResizeParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxResizeParams? {
             var v = MuxResizeParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.node = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.rows = x
-            }
+            guard c.field(&v.node) else { return nil }
+            guard c.field(&v.cols) else { return nil }
+            guard c.field(&v.rows) else { return nil }
             return v
         }
     }
 
-    public struct MuxResizeSplitParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxResizeSplitParams: Hashable, Sendable, WireNested, WireWritable {
         public var window: Swift.UInt16
         /// The opaque divider number from this window's full layout.
         public var divider: Swift.UInt32
@@ -1909,30 +1358,17 @@ extension Api {
             w.float(self.ratio)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxResizeSplitParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxResizeSplitParams? {
             var v = MuxResizeSplitParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.window = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.divider = x
-            }
-            if c.more {
-                guard let x = (Swift.Double.element(&c)) else { return nil }
-                v.ratio = x
-            }
+            guard c.field(&v.window) else { return nil }
+            guard c.field(&v.divider) else { return nil }
+            guard c.field(&v.ratio) else { return nil }
             return v
         }
     }
 
     /// A session (a herdr workspace): its windows in order.
-    public struct MuxSession: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxSession: Hashable, Sendable, WireNested, WireWritable {
         /// The node's id, of the host's one id space for every backend, session, window and pane: every command names it by this.
         public var id: Swift.UInt16
         public var name: Swift.String
@@ -1963,42 +1399,20 @@ extension Api {
             w.optional(self.target) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxSession? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxSession? {
             var v = MuxSession()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.active = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.detached = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxWindow.element(&c) }) else { return nil }
-                v.windows = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.target = x
-            }
+            guard c.field(&v.id) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.active, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.detached) else { return nil }
+            guard c.field(&v.windows, { c in c.list { c in Api.MuxWindow.element(&c) } }) else { return nil }
+            guard c.field(&v.target, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// mux.show's params.
-    public struct MuxShowParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxShowParams: Hashable, Sendable, WireNested, WireWritable {
         public var pane: Swift.UInt16
         public var shown: Swift.Bool
         /// When, ms since this connection started.
@@ -2017,30 +1431,17 @@ extension Api {
             w.varint(Swift.UInt64(self.at))
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxShowParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxShowParams? {
             var v = MuxShowParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.shown = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.at = x
-            }
+            guard c.field(&v.pane) else { return nil }
+            guard c.field(&v.shown) else { return nil }
+            guard c.field(&v.at) else { return nil }
             return v
         }
     }
 
     /// The SSH running in a pane. A route exists only while this helper is connected to the pane's dispatch-helper ssh; ordinary SSH has a destination and no route or authenticated host identity.
-    public struct MuxSsh: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxSsh: Hashable, Sendable, WireNested, WireWritable {
         public var destination: Api.SshDestination
         public var route: Swift.UInt64?
         /// The exact ordinary SSH process instance observed by the helper; absent for an upgraded route.
@@ -2059,30 +1460,17 @@ extension Api {
             w.optional(self.process) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxSsh? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxSsh? {
             var v = MuxSsh()
-            if c.more {
-                guard let x = (Api.SshDestination.element(&c)) else { return nil }
-                v.destination = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshProcess.element(&c) }) else { return nil }
-                v.process = x
-            }
+            guard c.field(&v.destination) else { return nil }
+            guard c.field(&v.route, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.process, { c in c.option { c in Api.SshProcess.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The latest actual owned launcher startup failure, scoped to this helper instance.
-    public struct MuxStartupFailure: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxStartupFailure: Hashable, Sendable, WireNested, WireWritable {
         /// Assigned when this helper accepts a failure; later is newer.
         public var position: Swift.UInt64
         public var kind: Api.MuxKind
@@ -2105,34 +1493,18 @@ extension Api {
             w.text(self.message)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxStartupFailure? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxStartupFailure? {
             var v = MuxStartupFailure()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.position = x
-            }
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (Api.SshProcess.element(&c)) else { return nil }
-                v.origin = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.message = x
-            }
+            guard c.field(&v.position) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.origin) else { return nil }
+            guard c.field(&v.message, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// A native launcher reports its actual completed owned startup failure over its inherited authenticated pane endpoint.
-    public struct MuxStartupParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxStartupParams: Hashable, Sendable, WireNested, WireWritable {
         public var capability: [Swift.UInt8]
         public var kind: Api.MuxKind
         public var failure: Swift.String
@@ -2150,30 +1522,17 @@ extension Api {
             w.text(self.failure)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxStartupParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxStartupParams? {
             var v = MuxStartupParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.capability = x
-            }
-            if c.more {
-                guard let x = (Api.MuxKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.failure = x
-            }
+            guard c.field(&v.capability, { c in c.data() }) else { return nil }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.failure, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// A backend's sessions in order.
-    public struct MuxTree: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxTree: Hashable, Sendable, WireNested, WireWritable {
         /// The session the multiplexer has in front.
         public var active: Swift.UInt16?
         public var sessions: [Api.MuxSession]
@@ -2201,38 +1560,19 @@ extension Api {
             w.optional(self.key) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxTree? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxTree? {
             var v = MuxTree()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.active = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxSession.element(&c) }) else { return nil }
-                v.sessions = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.focus = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxWindow.element(&c) }) else { return nil }
-                v.detached = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.active, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.sessions, { c in c.list { c in Api.MuxSession.element(&c) } }) else { return nil }
+            guard c.field(&v.focus, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.detached, { c in c.list { c in Api.MuxWindow.element(&c) } }) else { return nil }
+            guard c.field(&v.key, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// mux.tree's value: what is open under an object id, as it is now.
-    public struct MuxTreeState: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxTreeState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id mux.open named it by.
         public var object: Swift.UInt32
         /// Larger is newer, for this object on this connection.
@@ -2252,24 +1592,11 @@ extension Api {
             w.sized { self.tree.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxTreeState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxTreeState? {
             var v = MuxTreeState()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (Api.MuxTree.element(&c)) else { return nil }
-                v.tree = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.tree) else { return nil }
             return v
         }
     }
@@ -2297,10 +1624,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> MuxUpdate? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> MuxUpdate? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> MuxUpdate? in
                 switch tag {
@@ -2312,7 +1635,7 @@ extension Api {
         }
     }
 
-    public struct MuxUpdateBackends: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxUpdateBackends: Hashable, Sendable, WireNested, WireWritable {
         public var value: Api.MuxBackendsState
 
         public init(value: Api.MuxBackendsState = Api.MuxBackendsState()) {
@@ -2324,21 +1647,14 @@ extension Api {
             w.sized { self.value.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxUpdateBackends? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxUpdateBackends? {
             var v = MuxUpdateBackends()
-            if c.more {
-                guard let x = (Api.MuxBackendsState.element(&c)) else { return nil }
-                v.value = x
-            }
+            guard c.field(&v.value) else { return nil }
             return v
         }
     }
 
-    public struct MuxUpdateTree: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxUpdateTree: Hashable, Sendable, WireNested, WireWritable {
         public var value: Api.MuxTreeState
 
         public init(value: Api.MuxTreeState = Api.MuxTreeState()) {
@@ -2350,22 +1666,15 @@ extension Api {
             w.sized { self.value.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxUpdateTree? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxUpdateTree? {
             var v = MuxUpdateTree()
-            if c.more {
-                guard let x = (Api.MuxTreeState.element(&c)) else { return nil }
-                v.value = x
-            }
+            guard c.field(&v.value) else { return nil }
             return v
         }
     }
 
     /// One whole backend/tree update split over UDP by protocol/state. The key binds it to the current open: late chunks for another key cannot be shown. The receiving helper emits the original whole mux notification.
-    public struct MuxValue: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxValue: Hashable, Sendable, WireNested, WireWritable {
         public var key: Api.MuxKey
         public var update: Api.MuxUpdate
 
@@ -2380,26 +1689,16 @@ extension Api {
             self.update.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxValue? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxValue? {
             var v = MuxValue()
-            if c.more {
-                guard let x = (Api.MuxKey.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (Api.MuxUpdate.element(&c)) else { return nil }
-                v.update = x
-            }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.update) else { return nil }
             return v
         }
     }
 
     /// A window (a herdr tab): its panes and where they are.
-    public struct MuxWindow: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxWindow: Hashable, Sendable, WireNested, WireWritable {
         /// The node's id, of the host's one id space for every backend, session, window and pane: every command names it by this.
         public var id: Swift.UInt16
         public var name: Swift.String
@@ -2458,70 +1757,27 @@ extension Api {
             w.optional(self.visible) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxWindow? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxWindow? {
             var v = MuxWindow()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.renamed = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.active = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.zoomed = x
-            }
-            if c.more {
-                guard let x = (Api.MuxAlerts.element(&c)) else { return nil }
-                v.alerts = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.detached = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxLayout.element(&c) }) else { return nil }
-                v.layout = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.MuxPane.element(&c) }) else { return nil }
-                v.panes = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.target = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.collapsed = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.numbered = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.MuxLayout.element(&c) }) else { return nil }
-                v.visible = x
-            }
+            guard c.field(&v.id) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.renamed) else { return nil }
+            guard c.field(&v.active, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.zoomed) else { return nil }
+            guard c.field(&v.alerts) else { return nil }
+            guard c.field(&v.detached) else { return nil }
+            guard c.field(&v.layout, { c in c.option { c in Api.MuxLayout.element(&c) } }) else { return nil }
+            guard c.field(&v.panes, { c in c.list { c in Api.MuxPane.element(&c) } }) else { return nil }
+            guard c.field(&v.target, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.collapsed) else { return nil }
+            guard c.field(&v.numbered) else { return nil }
+            guard c.field(&v.visible, { c in c.option { c in Api.MuxLayout.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// mux.zoom's params.
-    public struct MuxZoomParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct MuxZoomParams: Hashable, Sendable, WireNested, WireWritable {
         public var window: Swift.UInt16
         public var pane: Swift.UInt16?
 
@@ -2536,20 +1792,10 @@ extension Api {
             w.optional(self.pane) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> MuxZoomParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> MuxZoomParams? {
             var v = MuxZoomParams()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.window = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.pane = x
-            }
+            guard c.field(&v.window) else { return nil }
+            guard c.field(&v.pane, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
             return v
         }
     }

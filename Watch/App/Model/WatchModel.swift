@@ -465,11 +465,14 @@ final class WatchModel {
         let link = SessionWatchLink()
         link.complication = { WatchComplicationWriter.shared.write(entry: $0) }
         return WatchModel(link: link, snapshotChanged: writer, haptic: haptic)
-        #else
+        #elseif DEBUG
         return WatchModel(link: ScriptedWatchLink(scenario: .waiting), snapshotChanged: writer)
+        #else
+        fatalError("WatchConnectivity is required for Release Watch builds")
         #endif
     }
 
+    #if DEBUG
     /// The scripted scenario the environment or the launch arguments ask for ("1" is the demo; "0" none).
     static func scripted(environment: [String: String], arguments: [String]) -> ScriptedWatchLink.Scenario? {
         let value = environment["DISPATCH_WATCH_SCRIPTED"]
@@ -478,4 +481,5 @@ final class WatchModel {
         if value == "1" || value.lowercased() == "yes" { return .demo }
         return ScriptedWatchLink.Scenario(rawValue: value) ?? .demo
     }
+    #endif
 }

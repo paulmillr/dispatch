@@ -91,7 +91,7 @@ private struct CommitMenu: View {
     let copied: (CommitsLog.Patch) -> Void
 
     var body: some View {
-        Menu {
+        TabsMoreMenu {
             Button("Copy hash", systemImage: "number") { UIPasteboard.general.string = commit?.hash ?? hash }
             Button("Copy subject", systemImage: "text.quote") { UIPasteboard.general.string = commit?.subject }
                 .disabled(commit == nil)
@@ -103,21 +103,7 @@ private struct CommitMenu: View {
                 }
             }
             .disabled(log.queries == nil || commit == nil)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .buttonStyle(.plain)
-        // The bar shrinks a menu's own label: the glass circle is the item's, at the host disc's 44 points.
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
-        .accessibilityLabel("More")
     }
 }
 

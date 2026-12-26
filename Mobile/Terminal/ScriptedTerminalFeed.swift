@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import Synchronization
 
@@ -165,7 +166,6 @@ final class ScriptedTerminalFeed: TerminalFeed {
         return out
     }
 
-    #if DEBUG
     /// The Spaces sample's terminal (`-DispatchTabsSample`): `output`, and with `-DispatchTerminalEcho keys` every
     /// input echoed in caret notation (UI tests of hardware keys).
     static func sample(output: Data) -> ScriptedTerminalFeed {
@@ -173,7 +173,6 @@ final class ScriptedTerminalFeed: TerminalFeed {
         options.echoKeys = UserDefaults.standard.string(forKey: "DispatchTerminalEcho") == "keys"
         return ScriptedTerminalFeed(output: output, options: options)
     }
-    #endif
 
     /// A shell line editor's echo: printable text as typed, backspace erases, return runs nothing and prompts again.
     static func echo(_ input: Data, line: inout String, prompt: String) -> Data {
@@ -197,3 +196,4 @@ final class ScriptedTerminalFeed: TerminalFeed {
         return Data(out.utf8)
     }
 }
+#endif

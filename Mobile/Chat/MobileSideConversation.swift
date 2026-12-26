@@ -186,14 +186,16 @@ final class MobileSideConversation: Identifiable {
     /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since
     /// as the main thread's card answers its own interaction.
     func answer(allow: Bool, shown: String) {
-        guard let permission, permission.interaction.id == shown,
-              let resolved = permission.interaction.sidePermissionAnswer(allow: allow, readOnly: readOnly) else { return }
+        guard let permission, permission.interaction.id == shown else { return }
         self.permission = nil
-        guard let fork else { return }
-        SafetyHistory.shared.record(.side, resolved.choice, scope: shown, operation: permission.display.operation)
+        guard let fork,
+              let resolved = ChatSideMode.resolvePermission(
+                  interaction: permission.interaction, shown: shown, allow: allow, readOnly: readOnly,
+                  operation: permission.display.operation
+              ) else { return }
         Task {
             do {
-                try await fork.answer(permission.interaction.id, answers: resolved.answers, session: nil).confirmed()
+                try await fork.answer(resolved.id, answers: resolved.answers, session: nil).confirmed()
             } catch { if !self.ended { self.failure = error.localizedDescription } }
         }
     }

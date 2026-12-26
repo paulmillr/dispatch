@@ -109,6 +109,62 @@ struct ChatComposerAnimatedBorder: NSViewRepresentable {
 
     static func dismantleNSView(_ view: BorderView, coordinator: ()) { view.stop() }
 
+    /// Shared nested-dash perimeter light used by both the composer's working border and the transcript reply halo.
+    @MainActor
+    enum LapBands {
+        static let count = 24
+        static let duration: CFTimeInterval = 4
+
+        static func make(in parent: CALayer?) -> [CAShapeLayer] {
+            (0..<count).map { _ in
+                let band = CAShapeLayer()
+                band.fillColor = nil; band.lineWidth = 1; band.lineCap = .butt
+                parent?.addSublayer(band)
+                return band
+            }
+        }
+
+        static func layout(_ bands: [CAShapeLayer], bounds: CGRect, path: CGPath, perimeter: CGFloat) {
+            for (index, band) in bands.enumerated() {
+                let length = perimeter * 0.22 * (1 - CGFloat(index) / CGFloat(bands.count))
+                band.frame = bounds; band.path = path
+                band.lineDashPattern = [NSNumber(value: length), NSNumber(value: perimeter - length)]
+                band.lineDashPhase = length / 2
+            }
+        }
+
+        static func applyColors(_ bands: [CAShapeLayer], accent: Color) {
+            var previous: CGFloat = 0
+            // Nested dashes form the same soft, symmetric highlight without
+            // adjacent segment seams. Each inner band adds only the missing alpha.
+            for (index, band) in bands.enumerated() {
+                let alpha = 0.8 * pow(sin(.pi * (CGFloat(index) + 0.5) / CGFloat(2 * bands.count)), 2)
+                band.strokeColor = NSColor(accent).withAlphaComponent((alpha - previous) / (1 - previous)).cgColor
+                previous = alpha
+            }
+        }
+
+        static func start(_ bands: [CAShapeLayer], perimeter: CGFloat, window: NSWindow, key: String) {
+            let rate = MotionRate.range(for: window)
+            let now = CACurrentMediaTime()
+            let start = now - now.truncatingRemainder(dividingBy: duration)
+            for band in bands {
+                let animation = CABasicAnimation(keyPath: "lineDashPhase")
+                animation.fromValue = band.lineDashPhase
+                animation.toValue = band.lineDashPhase - perimeter
+                animation.duration = duration; animation.repeatCount = .infinity
+                animation.timingFunction = CAMediaTimingFunction(name: .linear)
+                animation.beginTime = band.convertTime(start, from: nil)
+                animation.preferredFrameRateRange = rate
+                band.add(animation, forKey: key)
+            }
+        }
+
+        static func stop(_ bands: [CAShapeLayer], key: String) {
+            for band in bands { band.removeAnimation(forKey: key) }
+        }
+    }
+
     final class BorderView: NSView {
         var accent: Color { didSet { if accent != oldValue { updateColors() } } }
         var moving = false { didSet { if moving != oldValue { updateAnimations() } } }
@@ -116,19 +172,13 @@ struct ChatComposerAnimatedBorder: NSViewRepresentable {
         private(set) var bands: [CAShapeLayer] = []
         private var perimeter: CGFloat = 0
         private var pathSize: CGSize = .zero
-        private static let bandCount = 24
         static let animationKey = "composer-border-lap"
 
         init(accent: Color) {
             self.accent = accent
             super.init(frame: .zero)
             wantsLayer = true
-            for _ in 0..<Self.bandCount {
-                let band = CAShapeLayer()
-                band.fillColor = nil; band.lineWidth = 1; band.lineCap = .butt
-                layer?.addSublayer(band)
-                bands.append(band)
-            }
+            bands = LapBands.make(in: layer)
             updateColors()
         }
 
@@ -162,26 +212,14 @@ struct ChatComposerAnimatedBorder: NSViewRepresentable {
             path.closeSubpath()
             perimeter = 2 * (rect.width + rect.height) + (2 * .pi - 8) * radius
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            for (index, band) in bands.enumerated() {
-                let length = perimeter * 0.22 * (1 - CGFloat(index) / CGFloat(Self.bandCount))
-                band.frame = bounds; band.path = path
-                band.lineDashPattern = [NSNumber(value: length), NSNumber(value: perimeter - length)]
-                band.lineDashPhase = length / 2
-            }
+            LapBands.layout(bands, bounds: bounds, path: path, perimeter: perimeter)
             CATransaction.commit()
             updateAnimations()
         }
 
         private func updateColors() {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            var previous: CGFloat = 0
-            // Nested dashes form the same soft, symmetric highlight without
-            // adjacent segment seams. Each inner band adds only the missing alpha.
-            for (index, band) in bands.enumerated() {
-                let alpha = 0.8 * pow(sin(.pi * (CGFloat(index) + 0.5) / CGFloat(2 * Self.bandCount)), 2)
-                band.strokeColor = NSColor(accent).withAlphaComponent((alpha - previous) / (1 - previous)).cgColor
-                previous = alpha
-            }
+            LapBands.applyColors(bands, accent: accent)
             CATransaction.commit()
         }
 
@@ -217,24 +255,10 @@ struct ChatComposerAnimatedBorder: NSViewRepresentable {
             #if DISPATCH_BENCHMARK
             guard !HostScalingAnimationProbe.paused else { return }
             #endif
-            let rate = MotionRate.range(for: window)
-            let now = CACurrentMediaTime()
-            let start = now - now.truncatingRemainder(dividingBy: 4)
-            for band in bands {
-                let animation = CABasicAnimation(keyPath: "lineDashPhase")
-                animation.fromValue = band.lineDashPhase
-                animation.toValue = band.lineDashPhase - perimeter
-                animation.duration = 4; animation.repeatCount = .infinity
-                animation.timingFunction = CAMediaTimingFunction(name: .linear)
-                animation.beginTime = band.convertTime(start, from: nil)
-                animation.preferredFrameRateRange = rate
-                band.add(animation, forKey: Self.animationKey)
-            }
+            LapBands.start(bands, perimeter: perimeter, window: window, key: Self.animationKey)
         }
 
-        func stop() {
-            for band in bands { band.removeAnimation(forKey: Self.animationKey) }
-        }
+        func stop() { LapBands.stop(bands, key: Self.animationKey) }
     }
 }
 

@@ -2007,11 +2007,8 @@ final class ChatSession: Identifiable {
 
     func reconcilePrompt(_ item: ChatItem) -> ChatItem {
         guard matchesPrompt(item), let pending = optimisticPrompt else { return item }
-        var confirmed = item
-        confirmed.rowID = pending.id
-        confirmed.attachments = ChatAttachment.merge(item.attachments, keeping: pending.attachments)
         optimisticPrompt = nil
-        return confirmed
+        return item.reconciled(with: pending)
     }
 
     func failOptimisticPrompt(restoreDraft: Bool) {
@@ -2038,6 +2035,16 @@ final class ChatSession: Identifiable {
     }
 }
 #endif
+
+extension ChatItem {
+    /// Adopts the optimistic prompt bubble's row identity and composer thumbnails so the confirmed record replaces it in place.
+    func reconciled(with pending: ChatItem) -> ChatItem {
+        var confirmed = self
+        confirmed.rowID = pending.id
+        confirmed.attachments = ChatAttachment.merge(attachments, keeping: pending.attachments)
+        return confirmed
+    }
+}
 
 /// Cumulative agent-reported usage. Missing counters remain unknown.
 struct ChatUsage: Sendable, Equatable {

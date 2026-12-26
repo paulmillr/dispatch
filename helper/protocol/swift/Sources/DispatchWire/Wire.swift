@@ -198,6 +198,22 @@ public struct WireCursor {
         return window(data, read)
     }
 
+    /// Reads a trailing field when bytes remain; returns false on malformed input.
+    @inlinable public mutating func field<T: WireElement>(_ slot: inout T) -> Bool {
+        guard more else { return true }
+        guard let v = T.element(&self) else { return false }
+        slot = v
+        return true
+    }
+
+    /// Reads a trailing field with a custom reader when bytes remain; returns false on malformed input.
+    @inlinable public mutating func field<T>(_ slot: inout T, _ read: (inout WireCursor) -> T?) -> Bool {
+        guard more else { return true }
+        guard let v = read(&self) else { return false }
+        slot = v
+        return true
+    }
+
     @inlinable mutating func window<T>(_ data: UnsafeRawBufferPointer, _ read: (inout WireCursor) -> T?) -> T? {
         guard depth % WireCursor.radix < WireCursor.depth else { return nil }
         var sub = WireCursor(data)
@@ -252,6 +268,72 @@ extension WireElement {
 
     @inlinable public static func decode(_ bytes: [UInt8]) -> Self? {
         bytes.withUnsafeBytes { decode($0) }
+    }
+}
+
+/// A message or struct whose nested wire form is length-prefixed around `body`.
+public protocol WireNested: WireElement {
+    static func body(_ c: inout WireCursor) -> Self?
+}
+
+extension WireNested {
+    @inlinable public static func element(_ c: inout WireCursor) -> Self? {
+        c.nested(body)
+    }
+}
+
+/// A fixed-size struct: carries its packed element byte width.
+public protocol WireStruct: WireNested {
+    static var size: Int { get }
+}
+
+extension WireStruct {
+    @inlinable public static var fixed: Int? { size }
+}
+
+/// An open 1-byte enum stored in `UInt16`.
+public protocol WireEnumU8: RawRepresentable, WireElement, WireWritable where RawValue == UInt16 {
+    init(rawValue: UInt16)
+}
+
+extension WireEnumU8 {
+    @inlinable public func write(_ w: inout WireWriter) {
+        w.out.append(UInt8(truncatingIfNeeded: rawValue))
+    }
+
+    @inlinable public static func element(_ c: inout WireCursor) -> Self? {
+        c.byte().map { Self(rawValue: UInt16($0)) }
+    }
+}
+
+/// An open 2-byte varint enum stored in `UInt16`.
+public protocol WireEnumU16: RawRepresentable, WireElement, WireWritable where RawValue == UInt16 {
+    init(rawValue: UInt16)
+}
+
+extension WireEnumU16 {
+    @inlinable public func write(_ w: inout WireWriter) {
+        w.varint(UInt64(rawValue))
+    }
+
+    @inlinable public static func element(_ c: inout WireCursor) -> Self? {
+        c.unsigned(0xffff).map { Self(rawValue: UInt16($0)) }
+    }
+}
+
+/// A bit-flag set encoded as a varint of `bits`.
+public protocol WireFlags: WireElement, WireWritable {
+    var bits: UInt64 { get }
+    init(bits: UInt64)
+}
+
+extension WireFlags {
+    @inlinable public func write(_ w: inout WireWriter) {
+        w.varint(bits)
+    }
+
+    @inlinable public static func element(_ c: inout WireCursor) -> Self? {
+        c.varint().map { Self(bits: $0) }
     }
 }
 

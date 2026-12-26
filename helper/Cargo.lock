@@ -37,6 +37,7 @@ dependencies = [
 name = "dispatch-helper-chat-core"
 version = "0.1.0"
 dependencies = [
+ "dispatch-helper-files-native",
  "dispatch-protocol-json",
  "dispatch-protocol-messages",
 ]
@@ -54,7 +55,6 @@ dependencies = [
 name = "dispatch-helper-udp"
 version = "0.1.0"
 dependencies = [
- "dispatch-protocol-codegen",
  "dispatch-protocol-messages",
  "dispatch-protocol-ssp",
  "dispatch-protocol-zstd",

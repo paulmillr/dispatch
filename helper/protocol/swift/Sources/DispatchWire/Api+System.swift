@@ -2,17 +2,13 @@
 
 extension Api {
     /// system.advance's params: none.
-    public struct SystemAdvanceParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemAdvanceParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> SystemAdvanceParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> SystemAdvanceParams? {
@@ -22,7 +18,7 @@ extension Api {
     }
 
     /// system.answer's: the ticket and what came back; a value as the journal stores it (its value encoding, schema-less).
-    public struct SystemAnswerParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemAnswerParams: Hashable, Sendable, WireNested, WireWritable {
         public var ticket: Swift.UInt64
         public var value: [Swift.UInt8]
 
@@ -37,26 +33,16 @@ extension Api {
             w.bytes(self.value)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemAnswerParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemAnswerParams? {
             var v = SystemAnswerParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.ticket = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.value = x
-            }
+            guard c.field(&v.ticket) else { return nil }
+            guard c.field(&v.value, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// system.call's result: replaying, what the recording got (its value or its error); recording, nothing.
-    public struct SystemCall: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemCall: Hashable, Sendable, WireNested, WireWritable {
         /// Unused (an earlier draft's encoding); see result/error.
         public var output: [Swift.UInt8]?
         /// Unused (an earlier draft's encoding); see result/error.
@@ -79,34 +65,18 @@ extension Api {
             w.optional(self.error) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemCall? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemCall? {
             var v = SystemCall()
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.output = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.failure = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SystemValue.element(&c) }) else { return nil }
-                v.result = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SystemValue.element(&c) }) else { return nil }
-                v.error = x
-            }
+            guard c.field(&v.output, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.failure, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.result, { c in c.option { c in Api.SystemValue.element(&c) } }) else { return nil }
+            guard c.field(&v.error, { c in c.option { c in Api.SystemValue.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// system.call's: the operation (`kind`, `value`: its input) and, recording, what came back (`result` or `error`).
-    public struct SystemCallParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemCallParams: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Swift.String
         /// Unused (an earlier draft's encoding); see value/result/error.
         public var input: [Swift.UInt8]
@@ -150,54 +120,23 @@ extension Api {
             w.optional(self.operation) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemCallParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemCallParams? {
             var v = SystemCallParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.input = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.output = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.failure = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.at = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SystemValue.element(&c) }) else { return nil }
-                v.value = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SystemValue.element(&c) }) else { return nil }
-                v.result = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SystemValue.element(&c) }) else { return nil }
-                v.error = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.operation = x
-            }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
+            guard c.field(&v.input, { c in c.data() }) else { return nil }
+            guard c.field(&v.output, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.failure, { c in c.option { c in c.data() } }) else { return nil }
+            guard c.field(&v.at, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.value, { c in c.option { c in Api.SystemValue.element(&c) } }) else { return nil }
+            guard c.field(&v.result, { c in c.option { c in Api.SystemValue.element(&c) } }) else { return nil }
+            guard c.field(&v.error, { c in c.option { c in Api.SystemValue.element(&c) } }) else { return nil }
+            guard c.field(&v.operation, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// system.input's and system.output's: the ticket, the journal's kind and its value; a value as the journal stores it (its value encoding, schema-less).
-    public struct SystemEventParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemEventParams: Hashable, Sendable, WireNested, WireWritable {
         public var ticket: Swift.UInt64
         public var kind: Swift.String
         public var value: [Swift.UInt8]
@@ -215,30 +154,17 @@ extension Api {
             w.bytes(self.value)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemEventParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemEventParams? {
             var v = SystemEventParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.ticket = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.value = x
-            }
+            guard c.field(&v.ticket) else { return nil }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
+            guard c.field(&v.value, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// system.failure's: the ticket and its failure; a value as the journal stores it (its value encoding, schema-less).
-    public struct SystemFailureParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemFailureParams: Hashable, Sendable, WireNested, WireWritable {
         public var ticket: Swift.UInt64
         public var failure: [Swift.UInt8]
 
@@ -253,36 +179,22 @@ extension Api {
             w.bytes(self.failure)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemFailureParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemFailureParams? {
             var v = SystemFailureParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.ticket = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.failure = x
-            }
+            guard c.field(&v.ticket) else { return nil }
+            guard c.field(&v.failure, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// system.finish's params: none.
-    public struct SystemFinishParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemFinishParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> SystemFinishParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> SystemFinishParams? {
@@ -293,7 +205,7 @@ extension Api {
 
     /// What a node of an app I/O value is.
     /// Open: a number this version does not name is kept.
-    public struct SystemKind: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemKind: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -325,18 +237,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> SystemKind? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// system.made's: the ids each site made; a value as the journal stores it (its value encoding, schema-less).
-    public struct SystemMadeParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemMadeParams: Hashable, Sendable, WireNested, WireWritable {
         public var ids: [Swift.UInt8]
 
         public init(ids: [Swift.UInt8] = []) {
@@ -348,22 +252,15 @@ extension Api {
             w.bytes(self.ids)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemMadeParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemMadeParams? {
             var v = SystemMadeParams()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.ids = x
-            }
+            guard c.field(&v.ids, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// One node of an app I/O value, in preorder: its kind and what it holds.
-    public struct SystemNode: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemNode: Hashable, Sendable, WireNested, WireWritable {
         public var kind: Api.SystemKind
         public var number: Swift.UInt64?
         public var signed: Swift.Int64?
@@ -390,42 +287,20 @@ extension Api {
             w.optional(self.data) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemNode? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemNode? {
             var v = SystemNode()
-            if c.more {
-                guard let x = (Api.SystemKind.element(&c)) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.number = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int64.element(&c) }) else { return nil }
-                v.signed = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Double.element(&c) }) else { return nil }
-                v.real = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.data = x
-            }
+            guard c.field(&v.kind) else { return nil }
+            guard c.field(&v.number, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.signed, { c in c.option { c in Swift.Int64.element(&c) } }) else { return nil }
+            guard c.field(&v.real, { c in c.option { c in Swift.Double.element(&c) } }) else { return nil }
+            guard c.field(&v.text, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.data, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
 
     /// system.open's: the ticket, the journal's kind and the operation's input; a value as the journal stores it (its value encoding, schema-less).
-    public struct SystemOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemOpenParams: Hashable, Sendable, WireNested, WireWritable {
         public var ticket: Swift.UInt64
         public var kind: Swift.String
         public var input: [Swift.UInt8]
@@ -447,28 +322,12 @@ extension Api {
             w.boolean(self.poll)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemOpenParams? {
             var v = SystemOpenParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.ticket = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.kind = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.input = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.poll = x
-            }
+            guard c.field(&v.ticket) else { return nil }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
+            guard c.field(&v.input, { c in c.data() }) else { return nil }
+            guard c.field(&v.poll) else { return nil }
             return v
         }
     }
@@ -520,10 +379,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> SystemRow? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> SystemRow? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> SystemRow? in
                 switch tag {
@@ -542,7 +397,7 @@ extension Api {
     }
 
     /// system.rows's result: the recorded rows in order, and when the helper recorded each (ns, its link's clock).
-    public struct SystemRows: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemRows: Hashable, Sendable, WireNested, WireWritable {
         public var rows: [Api.SystemRow]
         public var clocks: [Swift.UInt64]
 
@@ -557,36 +412,22 @@ extension Api {
             w.list(self.clocks) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemRows? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemRows? {
             var v = SystemRows()
-            if c.more {
-                guard let x = (c.list { c in Api.SystemRow.element(&c) }) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.clocks = x
-            }
+            guard c.field(&v.rows, { c in c.list { c in Api.SystemRow.element(&c) } }) else { return nil }
+            guard c.field(&v.clocks, { c in c.list { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// system.rows's params: none.
-    public struct SystemRowsParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemRowsParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> SystemRowsParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> SystemRowsParams? {
@@ -596,7 +437,7 @@ extension Api {
     }
 
     /// system.seed's: the seed as the journal writes it.
-    public struct SystemSeedParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemSeedParams: Hashable, Sendable, WireNested, WireWritable {
         public var seed: Swift.String
 
         public init(seed: Swift.String = "") {
@@ -608,22 +449,15 @@ extension Api {
             w.text(self.seed)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemSeedParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemSeedParams? {
             var v = SystemSeedParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.seed = x
-            }
+            guard c.field(&v.seed, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// system.step's params: where the test paused (file:line).
-    public struct SystemStepParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemStepParams: Hashable, Sendable, WireNested, WireWritable {
         public var name: Swift.String
 
         public init(name: Swift.String = "") {
@@ -635,22 +469,15 @@ extension Api {
             w.text(self.name)
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemStepParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemStepParams? {
             var v = SystemStepParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// A value of the app's own I/O (a System operation's input, output or error; a value it made): a tree as its nodes in preorder, bytes as bytes.
-    public struct SystemValue: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemValue: Hashable, Sendable, WireNested, WireWritable {
         public var nodes: [Api.SystemNode]
 
         public init(nodes: [Api.SystemNode] = []) {
@@ -662,22 +489,15 @@ extension Api {
             w.list(self.nodes) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemValue? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemValue? {
             var v = SystemValue()
-            if c.more {
-                guard let x = (c.list { c in Api.SystemNode.element(&c) }) else { return nil }
-                v.nodes = x
-            }
+            guard c.field(&v.nodes, { c in c.list { c in Api.SystemNode.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// system.values's result: each recorded value.<what> call's kind, input and output, in recorded order.
-    public struct SystemValues: Hashable, Sendable, WireElement, WireWritable {
+    public struct SystemValues: Hashable, Sendable, WireNested, WireWritable {
         public var kinds: [Swift.String]
         public var inputs: [[Swift.UInt8]]
         public var outputs: [[Swift.UInt8]]
@@ -695,24 +515,11 @@ extension Api {
             w.list(self.outputs) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SystemValues? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SystemValues? {
             var v = SystemValues()
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.kinds = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data() }) else { return nil }
-                v.inputs = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.data() }) else { return nil }
-                v.outputs = x
-            }
+            guard c.field(&v.kinds, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.inputs, { c in c.list { c in c.data() } }) else { return nil }
+            guard c.field(&v.outputs, { c in c.list { c in c.data() } }) else { return nil }
             return v
         }
     }

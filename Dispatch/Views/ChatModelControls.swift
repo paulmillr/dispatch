@@ -126,7 +126,7 @@ struct ChatModelPickerView: View {
     var body: some View {
         lists
             // On glass the popover's own system glass shows through instead of the sidebar fill.
-            .background(LiquidGlassStore.shared.active ? Color.clear : theme.sidebar)
+            .flatBackground(theme.sidebar)
             .font(theme.typography.detail).foregroundStyle(theme.ink).preferredColorScheme(theme.isDark ? .dark : .light)
             .focusable().focusEffectDisabled().focused($keyboardFocus)
             .onAppear { keyboardFocus = true }

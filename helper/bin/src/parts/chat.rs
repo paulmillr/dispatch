@@ -220,17 +220,8 @@ pub(crate) fn hosted(notify: &api::notify::Chat) -> Result<(), String> {
         }
         N::Catalog(v) => version(v.version),
         N::Text(v) => version(v.version),
-        N::Root(r) => {
-            version(r.version)?;
-            if r.count > <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 { return Err("chunk count is out of range".into()) }
-            Ok(())
-        }
-        N::Chunk(c) => {
-            if c.data.len() > state::CHUNK || c.index >= <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64 {
-                return Err("chunk is out of range".into());
-            }
-            Ok(())
-        }
+        N::Root(r) => super::sync::hosted_root(r, <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64),
+        N::Chunk(c) => super::sync::hosted_chunk(c, <Vec<Vec<u8>> as state::Store>::MAX_CHUNKS as u64),
         N::Gone(g) => version(g.version),
         _ => Ok(()),
     }
@@ -598,7 +589,7 @@ impl Part for Chat {
         self.udp.timing(&self.helper.timing());
         match command {
             commands::ChatHave::ID..=commands::ChatCancel::ID => {
-                let request = udp::requested(decoded).expect("the state commands");
+                let request = udp::requested(decoded).ok().expect("the state commands");
                 let object = state::Object::object(&request);
                 let (replace,pieces) = self.udp.answer(request,now);
                 if replace { udp::discard(object,out); }
@@ -724,7 +715,7 @@ impl Part for Chat {
         }
         let api::Envelope::Notify(n) = &envelope else { return vec![envelope] };
         let Some(api::Notify::Chat(value)) = api::Notify::read(n.part, n.notify, &n.data) else { return vec![envelope] };
-        let Some(piece) = udp::carried(value) else { return vec![envelope] };
+        let Ok(piece) = udp::carried(value) else { return vec![envelope] };
         let update = self.udp.receive(route, piece);
         for (route, command) in self.udp.reply() {
             let (part, id) = command.id();

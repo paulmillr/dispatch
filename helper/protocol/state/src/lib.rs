@@ -82,6 +82,73 @@ impl Object for Notify {
     }
 }
 
+/// Generates `carry`, `carried`, `request`, and `requested` mappers between `state::{Notify, Command}` and a part's
+/// generated notification/command enums.
+#[macro_export]
+macro_rules! bridge {
+    (@notify $vis:vis, $notify:path) => {
+        #[allow(dead_code)]
+        $vis fn carry(value: $crate::Notify) -> $notify {
+            use $notify as N;
+            match value {
+                $crate::Notify::Root(v) => N::Root(v),
+                $crate::Notify::Chunk(v) => N::Chunk(v),
+                $crate::Notify::Hashes(v) => N::Hashes(v),
+                $crate::Notify::Gone(v) => N::Gone(v),
+            }
+        }
+        #[allow(dead_code)]
+        $vis fn carried(value: $notify) -> Result<$crate::Notify, $notify> {
+            use $notify as N;
+            match value {
+                N::Root(v) => Ok($crate::Notify::Root(v)),
+                N::Chunk(v) => Ok($crate::Notify::Chunk(v)),
+                N::Hashes(v) => Ok($crate::Notify::Hashes(v)),
+                N::Gone(v) => Ok($crate::Notify::Gone(v)),
+                other => Err(other),
+            }
+        }
+    };
+    (@requested $vis:vis, $command:path) => {
+        #[allow(dead_code)]
+        $vis fn requested(value: $command) -> Result<$crate::Command, $command> {
+            use $command as C;
+            match value {
+                C::Have(v) => Ok($crate::Command::Have(v)),
+                C::GetHashes(v) => Ok($crate::Command::GetHashes(v)),
+                C::Cancel(v) => Ok($crate::Command::Cancel(v)),
+                other => Err(other),
+            }
+        }
+    };
+    ($vis:vis, $notify:path, $command:path, raw) => {
+        $crate::bridge!(@notify $vis, $notify);
+        #[allow(dead_code)]
+        $vis fn request(value: $crate::Command) -> $command {
+            use $command as C;
+            match value {
+                $crate::Command::Have(v) => C::Have(v),
+                $crate::Command::GetHashes(v) => C::GetHashes(v),
+                $crate::Command::Cancel(v) => C::Cancel(v),
+            }
+        }
+        $crate::bridge!(@requested $vis, $command);
+    };
+    ($vis:vis, $notify:path, $command:path, $wrap:ident) => {
+        $crate::bridge!(@notify $vis, $notify);
+        #[allow(dead_code)]
+        $vis fn request(value: $crate::Command) -> messages::api::Command {
+            use $command as C;
+            messages::api::Command::$wrap(match value {
+                $crate::Command::Have(v) => C::Have(v),
+                $crate::Command::GetHashes(v) => C::GetHashes(v),
+                $crate::Command::Cancel(v) => C::Cancel(v),
+            })
+        }
+        $crate::bridge!(@requested $vis, $command);
+    };
+}
+
 /// How a receiver gets back what a lost datagram carried: the part's choice, the same for its sender and receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovery {

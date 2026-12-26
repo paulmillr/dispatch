@@ -101,7 +101,7 @@ extension View {
     /// A message popover's fill and appearance: on glass the popover's own glass shows through instead of the sidebar
     /// fill.
     @MainActor func chatPopoverChrome(_ theme: ChatTheme) -> some View {
-        background(LiquidGlassStore.shared.active ? Color.clear : theme.sidebar)
+        flatBackground(theme.sidebar)
             .environment(\.chatTheme, theme)
             .preferredColorScheme(theme.isDark ? .dark : .light)
     }

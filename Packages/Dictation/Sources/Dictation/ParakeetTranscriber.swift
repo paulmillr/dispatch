@@ -22,14 +22,10 @@ final class ParakeetTranscriber: StretchTranscriber, @unchecked Sendable {
     /// A stretch fits the window with a second to spare (a stretch ends at the quietest moment near `longest`).
     let longest = Int(WhisperTranscriber.sampleRate) * 14
 
-    private let queue = DispatchQueue(label: "yachts.dispatch.parakeet", qos: .userInitiated)
-    // Only touched on the queue: every load, transcript and unload runs here.
-    private var loaded: (url: URL, models: Models)?
-    private var generation = 0
-    private let idle: TimeInterval
+    private let cache: IdleModelCache<Models>
 
     init(idle: TimeInterval = 180) {
-        self.idle = idle
+        self.cache = IdleModelCache(label: "yachts.dispatch.parakeet", idle: idle, load: Self.loadModels)
     }
 
     private struct Models {
@@ -38,45 +34,30 @@ final class ParakeetTranscriber: StretchTranscriber, @unchecked Sendable {
         let vocabulary: [String]
     }
 
-    func preload(_ model: URL) {
-        queue.async { [self] in
-            _ = try? models(for: model)
-            scheduleUnload()
-        }
-    }
+    func preload(_ model: URL) { cache.preload(model) }
 
     func transcribe(_ samples: [Float], model: URL, language: String? = nil) async throws -> (text: String, language: String?) {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async { [self] in
-                continuation.resume(with: Result { (try run(samples, model: model), nil) })
+        try await cache.use(model) { models in
+            // A quarter second is too little for a word.
+            let least = Int(WhisperTranscriber.sampleRate) / 4
+            guard samples.count >= least else { return ("", nil) }
+            // A stretch longer than the window (rare: the recognizer cuts them before) goes a window at a time.
+            var text = ""
+            for start in stride(from: 0, to: samples.count, by: Self.window) {
+                let piece = samples[start..<min(start + Self.window, samples.count)]
+                guard piece.count >= least else { break }
+                do {
+                    text = TranscriptJoin.join(text, try self.transcribe(piece, models: models))
+                } catch {
+                    throw DictationError.parakeetFailed
+                }
             }
+            return (text, nil)
         }
     }
 
     /// Frees the models now (Settings deleted them).
-    func unload() {
-        queue.async { [self] in loaded = nil }
-    }
-
-    private func run(_ samples: [Float], model: URL) throws -> String {
-        let models = try models(for: model)
-        defer { scheduleUnload() }
-        // A quarter second is too little for a word.
-        let least = Int(WhisperTranscriber.sampleRate) / 4
-        guard samples.count >= least else { return "" }
-        // A stretch longer than the window (rare: the recognizer cuts them before) goes a window at a time.
-        var text = ""
-        for start in stride(from: 0, to: samples.count, by: Self.window) {
-            let piece = samples[start..<min(start + Self.window, samples.count)]
-            guard piece.count >= least else { break }
-            do {
-                text = TranscriptJoin.join(text, try transcribe(piece, models: models))
-            } catch {
-                throw DictationError.parakeetFailed
-            }
-        }
-        return text
-    }
+    func unload() { cache.unload() }
 
     private func transcribe(_ samples: ArraySlice<Float>, models: Models) throws -> String {
         let signal = try MLMultiArray(shape: [1, NSNumber(value: Self.window)], dataType: .float32)
@@ -180,36 +161,23 @@ final class ParakeetTranscriber: StretchTranscriber, @unchecked Sendable {
         return vocabulary
     }
 
-    /// The models in `folder`, loading them (and dropping others) when they aren't the ones in memory.
-    private func models(for folder: URL) throws -> Models {
-        if let loaded, loaded.url == folder { return loaded.models }
-        loaded = nil
+    /// Loads the Core ML models in `folder`.
+    private static func loadModels(for folder: URL) throws -> Models {
         func load(_ name: String, _ units: MLComputeUnits) throws -> MLModel {
             let configuration = MLModelConfiguration()
             configuration.computeUnits = units
             return try MLModel(contentsOf: folder.appendingPathComponent(name), configuration: configuration)
         }
-        let models: Models
         do {
             // The preprocessor's operations are CPU ones; the rest suit the Neural Engine (the GPU or CPU where
             // there is none).
-            models = Models(preprocessor: try load("Preprocessor.mlmodelc", .cpuOnly),
-                            encoder: try load("Encoder_v2.mlmodelc", .cpuAndNeuralEngine),
-                            decoder: try load("Decoder.mlmodelc", .cpuAndNeuralEngine),
-                            joint: try load("JointDecisionv3.mlmodelc", .cpuAndNeuralEngine),
-                            vocabulary: try Self.vocabulary(Data(contentsOf: folder.appendingPathComponent("parakeet_vocab.json"))))
+            return Models(preprocessor: try load("Preprocessor.mlmodelc", .cpuOnly),
+                          encoder: try load("Encoder_v2.mlmodelc", .cpuAndNeuralEngine),
+                          decoder: try load("Decoder.mlmodelc", .cpuAndNeuralEngine),
+                          joint: try load("JointDecisionv3.mlmodelc", .cpuAndNeuralEngine),
+                          vocabulary: try Self.vocabulary(Data(contentsOf: folder.appendingPathComponent("parakeet_vocab.json"))))
         } catch {
             throw DictationError.parakeetFailed
-        }
-        loaded = (folder, models)
-        return models
-    }
-
-    private func scheduleUnload() {
-        generation += 1
-        let scheduled = generation
-        queue.asyncAfter(deadline: .now() + idle) { [self] in
-            if generation == scheduled { loaded = nil }
         }
     }
 

@@ -504,9 +504,7 @@ final class SSHCoordinator {
             // Ordinary: the tab's unverified login, as the process probe showed one.
             guard grant.profile != .ordinary else { return runtime.hosts.observed(terminal, route: link, ssh: login) }
             let id = SSHConnectionID()
-            let greeting = SSHGreeting(version: 4, host: identity.host, boot: identity.boot, uid: account.uid, home: account.home,
-                                       capabilities: [], hostname: identity.hostname, os: identity.os,
-                                       distribution: identity.distribution, osName: identity.osName, profile: grant.profile)
+            let greeting = Self.makeGreeting(identity: identity, account: account, profile: grant.profile)
             // A connection as the app's own login makes one (startHelper), so the hosts, chat and files views find it as
             // any other (`links`): its tab, the ssh typed (with its options: a new shell on this host and the tests'
             // own commands log in as it did), its login scope (the helper's, from ssh -G), the pane's ssh.
@@ -542,32 +540,17 @@ final class SSHCoordinator {
             guard pending.map({ $0.isLogin(machine: greeting.host, uid: greeting.uid) && $0.sameBoot(greeting.boot) }) ?? true else { return }
             let recovered = pending.flatMap { try? adopt($0, request: request, greeting: greeting) }
             let state = SSHConnectionState(request: request, source: request.origin.map { (epoch, link, terminal, $0) })
-            state.authorized = grant
-            (state.host, state.granted, state.greeting, state.shell) = (opened, grant, greeting, notice.shell)
-            connections[id] = state
-            AppHelper.routes.withLock { $0[id] = route }
-            // As startHelper: a grant with statistics samples the host over its route (helperDisconnected removes it).
-            if let scope, grant.selectedFeatures.contains(.statistics) {
-                _ = SSHStatisticsStore.shared.register(RouteStatisticsProvider(id: id, scope: scope, greeting: greeting, route: opened.route),
-                                                       grant: grant, hostID: .authenticated(greeting.host, uid: greeting.uid))
-            }
+            state.shell = notice.shell
             // A typed login in a recipe's origin tab (its login run again there, as recover() does) recovers it. One for
             // another host or account is a new login of its own: its recipe stays, and its recovery fails as it would.
-            runtime.connect(id, tab: tab, granted: Set(grant.selectedFeatures.map(\.rawValue)), host: .authenticated(greeting.host, uid: greeting.uid),
-                            previous: recovered.flatMap { runtime.helpers[.remote($0.connection)] }, retained: recovered?.backends ?? [])
+            connect(state, opened: opened, grant: grant, greeting: greeting,
+                    previous: recovered.flatMap { runtime.helpers[.remote($0.connection)] }, retained: recovered?.backends ?? [],
+                    onEnded: { $0.routeLost(id) })
             self.login(route)
             // As startHelper: the tab's binding first (began), so authenticated finds this generation and fills the record.
             runtime.hosts.began(request)
             runtime.hosts.authenticated(request, greeting: greeting)
             hostTints[tab] = (id, HostTint(hostID: greeting.hostID))
-            if grant.selectedFeatures.contains(.hooks) { runtime.chat.installHelperIntegrations(on: id) }
-            Task { [weak self] in
-                for await _ in opened.ended {}
-                guard let self, !stopping else { return }
-                if logins[route]?.epoch == opened.epoch { logins[route] = nil }
-                guard connections[id]?.host?.route == route else { return }
-                routeLost(id)
-            }
         }
     }
 
@@ -724,9 +707,16 @@ final class SSHCoordinator {
             client: client.rawValue.uuidString))
     }
 
+    private static func makeGreeting(identity: Api.SshIdentity, account: Api.SshAccount, profile: HostIntegrationProfile) -> SSHGreeting {
+        SSHGreeting(version: 4, host: identity.host, boot: identity.boot, uid: account.uid, home: account.home,
+                    capabilities: [], hostname: identity.hostname, os: identity.os,
+                    distribution: identity.distribution, osName: identity.osName, profile: profile)
+    }
+
     /// The route, feature observers and workspace share one connection owner, for new logins and restored work.
     private func connect(_ state: SSHConnectionState, opened: AppHelper.Host, grant: HostGrant,
-                         greeting: SSHGreeting, previous: HelperWorkspace? = nil, retained: [HelperWorkspace.Detached] = []) {
+                         greeting: SSHGreeting, previous: HelperWorkspace? = nil, retained: [HelperWorkspace.Detached] = [],
+                         onEnded: (@MainActor (SSHCoordinator) -> Void)? = nil) {
         let runtime = TerminalRuntime.shared, request = state.request, id = request.connectionID
         state.authorized = grant
         (state.host, state.granted, state.greeting) = (opened, grant, greeting)
@@ -741,10 +731,11 @@ final class SSHCoordinator {
         if grant.selectedFeatures.contains(.hooks) { runtime.chat.installHelperIntegrations(on: id) }
         Task { [weak self] in
             for await _ in opened.ended {}
-            guard let self, !stopping, connections[id] === state,
-                  state.host?.route == opened.route, state.host?.epoch == opened.epoch else { return }
+            guard let self, !stopping else { return }
             if logins[opened.route]?.epoch == opened.epoch { logins[opened.route] = nil }
-            helperDisconnected(id)
+            guard connections[id] === state,
+                  state.host?.route == opened.route, state.host?.epoch == opened.epoch else { return }
+            if let onEnded { onEnded(self) } else { helperDisconnected(id) }
         }
     }
 
@@ -783,9 +774,7 @@ final class SSHCoordinator {
                       identity.host == greeted.host, identity.boot == greeted.boot, account.uid == greeted.uid else {
                     throw CancellationError()
                 }
-                let greeting = SSHGreeting(version: 4, host: identity.host, boot: identity.boot, uid: account.uid, home: account.home,
-                    capabilities: [], hostname: identity.hostname, os: identity.os, distribution: identity.distribution,
-                    osName: identity.osName, profile: grant.profile)
+                let greeting = Self.makeGreeting(identity: identity, account: account, profile: grant.profile)
                 try greeting.validate()
                 let created = try await Mux.send(Api.Commands.MuxCreate.self,
                     .init(parent: 0, command: command, wait: command != nil, login: true), route: opened.route)
@@ -880,9 +869,7 @@ final class SSHCoordinator {
             }
             // The same host, account and boot as the saved recipe's, as a reconnect checks (`recover`).
             try saved.verify(machine: identity.host, uid: account.uid, boot: identity.boot)
-            let greeting = SSHGreeting(version: 4, host: identity.host, boot: identity.boot, uid: account.uid, home: account.home,
-                                       capabilities: [], hostname: identity.hostname, os: identity.os,
-                                       distribution: identity.distribution, osName: identity.osName, profile: grant.profile)
+            let greeting = Self.makeGreeting(identity: identity, account: account, profile: grant.profile)
             runtime.hosts.reconnect.retain(recipe)
             let adopted = try adopt(recipe, request: request, greeting: greeting, restoring: selected)
             let state = SSHConnectionState(request: request)
@@ -923,19 +910,28 @@ final class SSHCoordinator {
         runtime.files.restoreViews(present: (previous?.surfaces ?? []).intersection(workspace.allTabIDs))
     }
 
+    /// Polls `ready` every 20 ms until it returns `true` or the latency-scaled restore deadline expires.
+    private func poll(host: HostID, timeoutMessage: String, until ready: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: SSHLinkTimeout.restore(for: host))
+        for _ in 0... {
+            try Task.checkCancellation()
+            if try await ready() { return }
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw SSHRecoveryIncomplete(timeoutMessage) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     /// Until a restored recipe's retained spaces are back on a connection of their own (at most 30 s), or why not.
     private func settle(_ recipe: SSHReconnectController.Recipe, restoring: Set<UUID> = []) async throws {
         let runtime = TerminalRuntime.shared
-        let deadline = ContinuousClock.now.advanced(by: SSHLinkTimeout.restore(for: recipe.host))
-        for _ in 0... {
+        try await poll(host: recipe.host, timeoutMessage: "The SSH shell reconnected, but its retained terminal spaces did not restore.") {
             let consumers = runtime.hosts.reconnect.recipes[recipe.connection]?.surfaces ?? []
-            let saved = Set(recipe.backends.flatMap(\.presentation).filter { space in
+            let retained = Set(recipe.backends.flatMap(\.presentation).filter { space in
                 restoring.contains(space.id) || recipe.surfaces.contains(recipe.origin) || space.tabs.flatMap(\.surfaceIDs).contains(where: consumers.contains)
             }.map(\.id))
-            if !recipe.surfaces.contains(recipe.origin), saved.isEmpty { throw CancellationError() }
-            let retained = saved
-            if retained.isEmpty { return }
-            try Task.checkCancellation()
+            if !recipe.surfaces.contains(recipe.origin), retained.isEmpty { throw CancellationError() }
+            if retained.isEmpty { return true }
             guard !stopping else { throw CancellationError() }
             if let state = connections.values.first(where: { $0.request.tabID == recipe.origin }) {
                 if let failure = state.launchFailure { throw failure }
@@ -948,11 +944,7 @@ final class SSHCoordinator {
                 return space.backend.flatMap { helper.multiplexer(of: $0) } != nil
                     && !helper.isRestoring(space.id) ? space.id : nil
             } ?? [])
-            if retained.isSubset(of: restored) { return }
-            guard ContinuousClock.now < deadline else {
-                throw SSHRecoveryIncomplete("The SSH shell reconnected, but its retained terminal spaces did not restore.")
-            }
-            try await Task.sleep(for: .milliseconds(20))
+            return retained.isSubset(of: restored)
         }
     }
 
@@ -1154,28 +1146,22 @@ final class SSHCoordinator {
                     throw ShownFailure("The authenticated host or account changed. Open a new connection.")
                 }
                 guard recipe.sameBoot(opened.host?.identity?.boot) else { throw Self.restarted }
-                let deadline = ContinuousClock.now.advanced(by: SSHLinkTimeout.restore(for: recipe.host))
-                for _ in 0... {
-                    try Task.checkCancellation()
+                try await poll(host: recipe.host, timeoutMessage: "The SSH login did not connect again.") {
                     guard connections[recipe.connection] === state, !state.isFinishing, !state.originClosed,
                           opened.epoch == epoch, AppHelper.objects.epoch == epoch else { throw CancellationError() }
                     guard permissions.remembered(scope) == grant else {
                         throw ShownFailure("The replacement SSH shell did not start. Retry to reconnect.")
                     }
                     let context = runtime.workspace?.hosts.terminals[recipe.origin]
-                    if let context, context.generation != recipe.connection.rawValue, context.state == .connected,
-                       context.host == recipe.host,
-                       let replacement = connections[SSHConnectionID(context.generation)],
-                       replacement.host?.epoch == opened.epoch, replacement.host?.route == opened.route,
-                       replacement.shell != nil {
-                        try await rebound(spaces, on: SSHConnectionID(context.generation), host: recipe.host)
-                        // Up and rebound: the attempt adopt kept a recipe for (to retry a failed shell) is over.
-                        runtime.hosts.reconnect.forget(SSHConnectionID(context.generation))
-                        break
-                    }
-                    try Task.checkCancellation()
-                    guard ContinuousClock.now < deadline else { throw SSHRecoveryIncomplete("The SSH login did not connect again.") }
-                    try await Task.sleep(for: .milliseconds(20))
+                    guard let context, context.generation != recipe.connection.rawValue, context.state == .connected,
+                          context.host == recipe.host,
+                          let replacement = connections[SSHConnectionID(context.generation)],
+                          replacement.host?.epoch == opened.epoch, replacement.host?.route == opened.route,
+                          replacement.shell != nil else { return false }
+                    try await rebound(spaces, on: SSHConnectionID(context.generation), host: recipe.host)
+                    // Up and rebound: the attempt adopt kept a recipe for (to retry a failed shell) is over.
+                    runtime.hosts.reconnect.forget(SSHConnectionID(context.generation))
+                    return true
                 }
             } catch {
                 if let id = AppHelper.routes.withLock({ $0.first { $0.value == opened.route }?.key }),
@@ -1213,20 +1199,15 @@ final class SSHCoordinator {
     /// Until `spaces` are published and rebound on connection `id`'s helper (019's latency-scaled bound), or why not.
     private func rebound(_ spaces: Set<UUID>, on id: SSHConnectionID, host: HostID) async throws {
         let runtime = TerminalRuntime.shared
-        let deadline = ContinuousClock.now.advanced(by: SSHLinkTimeout.restore(for: host))
-        for _ in 0... {
-            try Task.checkCancellation()
+        try await poll(host: host, timeoutMessage: "The SSH shell reconnected, but its retained terminal spaces did not restore.") {
             let helper = runtime.helpers[.remote(id)]
             let restored = Set(runtime.workspace?.spaces.filter { space in
                 space.remote == id && space.backend.flatMap { helper?.multiplexer(of: $0) } != nil
                     && helper?.isRestoring(space.id) == false
             }.map(\.id) ?? [])
-            if spaces.isSubset(of: restored) { return }
+            if spaces.isSubset(of: restored) { return true }
             if let failure = helper?.failure { throw ShownFailure(failure) }
-            guard ContinuousClock.now < deadline else {
-                throw SSHRecoveryIncomplete("The SSH shell reconnected, but its retained terminal spaces did not restore.")
-            }
-            try await Task.sleep(for: .milliseconds(20))
+            return false
         }
     }
 

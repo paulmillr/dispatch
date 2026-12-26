@@ -78,7 +78,7 @@ struct LayoutOptions: View {
                     .fixedSize(horizontal: false, vertical: true)
             }.font(typography.font(.label)).padding(6).frame(width: typography.expanded(290))
                 // On glass the popover's own system glass shows through instead of the sidebar fill.
-                .background(LiquidGlassStore.shared.active ? Color.clear : Chrome.sidebar).preferredColorScheme(Chrome.colorScheme)
+                .flatBackground(Chrome.sidebar).preferredColorScheme(Chrome.colorScheme)
     }
 
     /// The layouts offered: all but those with no room even with the window filling its screen (a laptop never lists

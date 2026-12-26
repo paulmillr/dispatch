@@ -3,23 +3,8 @@ use super::api;
 
 /// One `list-keys` line: `bind-key [-r] [-T table] key command`.
 fn binding(line: &str) -> Option<api::MuxPrefixBinding> {
-    let mut rest = line;
-    let mut word = || {
-        rest = rest.trim_start_matches([' ', '\t']);
-        let end = rest.find([' ', '\t']).unwrap_or(rest.len());
-        let (word, next) = rest.split_at(end);
-        rest = next;
-        (!word.is_empty()).then_some(word)
-    };
-    if word()? != "bind-key" { return None; }
-    let (mut repeat, mut table, mut key) = (false, None, None);
-    while key.is_none() {
-        match word()? { "-r" => repeat = true, "-T" => table = word(), other => key = Some(other) }
-    }
-    let (key, command) = (key?, rest.trim_matches([' ', '\t']));
-    (table == Some("prefix") && !command.is_empty()).then(|| api::MuxPrefixBinding {
-        key: key.into(), command: command.into(), repeat,
-    })
+    let (key, command, repeat) = mux::tmux::drive::parse_prefix_binding(line)?;
+    Some(api::MuxPrefixBinding { key: key.into(), command: command.into(), repeat })
 }
 
 /// Session-effective options, then the prefix table; global options alone miss session overrides.

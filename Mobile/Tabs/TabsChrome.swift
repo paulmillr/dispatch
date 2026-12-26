@@ -16,22 +16,6 @@ struct TabsHostDisc: View {
     }
 }
 
-/// A row's disc glyph: a speech bubble for a chat tab, a prompt for a terminal tab (M2a).
-struct TabsKindGlyph: View {
-    let chat: Bool
-    var body: some View {
-        if chat {
-            TabsMockupGlyph.chat
-        } else {
-            Image(systemName: "apple.terminal")
-                .resizable()
-                .scaledToFit()
-                .fontWeight(.regular)
-                .padding(1)
-        }
-    }
-}
-
 /// The mockup's own line glyphs where no SF Symbol draws them: drawn on its 24 point grid with a 1.8 point stroke,
 /// scaled to the frame they are given.
 struct TabsMockupGlyph: View {
@@ -130,17 +114,7 @@ struct TabsBackDisc: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Color.dispatchPink)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        TabsGlassDiscButton(symbol: "chevron.left", label: "Back to \(back)", font: .system(size: 20, weight: .semibold), tint: .dispatchPink, action: action)
         .overlay(alignment: .topTrailing) {
             if needsYou > 0 {
                 TabsCountBadge(label: "\(needsYou)")
@@ -150,7 +124,6 @@ struct TabsBackDisc: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel("Back to \(back)")
         .accessibilityValue(Self.value(needsYou))
     }
 
@@ -573,29 +546,58 @@ struct TabsHostPath: View {
     }
 }
 
-/// The floating glass button (M2c's New tab).
-struct TabsFloatingButton: View {
-    let title: String
+extension View {
+    /// Interactive circular Liquid Glass button or menu chrome with pointer hover highlight.
+    func tabsGlassCircle(tinted: Bool = false) -> some View {
+        buttonStyle(.plain)
+            .glassEffect(tinted ? .regular.tint(.dispatchPink).interactive() : .regular.interactive(), in: Circle())
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
+    }
+}
+
+/// Standard circular Liquid Glass symbol button used across Mobile headers, rails, and toolbars.
+struct TabsGlassDiscButton: View {
     let symbol: String
+    let label: String
+    var tinted = false
+    var size: CGFloat = 44
+    var font: Font = .body.weight(.semibold)
+    var tint: Color? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.title3.weight(.medium))
-                Text(title).font(.headline)
-            }
-            .foregroundStyle(.primary)
-            .padding(.leading, 18)
-            .padding(.trailing, 22)
-            .padding(.vertical, 8)
-            .frame(minHeight: 60)
-            .contentShape(Capsule())
+            Image(systemName: symbol)
+                .font(font)
+                .foregroundStyle(tint ?? (tinted ? Color.onAccent : .primary))
+                .frame(width: size, height: size)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .contentShape(.hoverEffect, Capsule())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle(tinted: tinted)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Standard 44×44 circular Liquid Glass ellipsis menu button for pushed screens.
+struct TabsMoreMenu<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu {
+            content()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+        .frame(width: 44, height: 44)
+        .tabsGlassCircle()
+        .accessibilityLabel("More")
     }
 }
 

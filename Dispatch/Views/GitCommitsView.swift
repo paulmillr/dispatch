@@ -113,16 +113,7 @@ enum GitCommitsText {
 
     /// The detail's "35 min ago", "3 hours ago", "2 days ago", "just now".
     static func ago(_ date: Date, at reference: Date) -> String {
-        let seconds = reference.timeIntervalSince(date)
-        guard seconds >= 60 else { return "just now" }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes) min ago" }
-        let hours = minutes / 60
-        if hours < 24 { return hours == 1 ? "1 hour ago" : "\(hours) hours ago" }
-        let days = hours / 24
-        if days < 365 { return days == 1 ? "1 day ago" : "\(days) days ago" }
-        let years = days / 365
-        return years == 1 ? "1 year ago" : "\(years) years ago"
+        FilesFormatting.ago(date, at: reference, compact: false)
     }
 
     /// The time as git prints it with `--date=iso`, in the offset the commit was made in ("2026-10-18 18:50:47 +0000");
@@ -967,9 +958,7 @@ struct GitLogFilterButton: View {
         .fixedSize()
         .padding(.horizontal, on ? 6 : 0)
         .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
-        .background {
-            if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }
-        }
+        .glassChipBackground(fill)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(on ? "Filtered: \(GitLogFilterText.title(session, short: false)) · branches and tags"
@@ -1429,24 +1418,11 @@ private struct GitCommitFiles: View {
         let detail = session.commitDetail.flatMap { $0.commit.hash == commit.hash ? $0 : nil }
         let files = detail?.files ?? []
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("CHANGED FILES").tracking(0.4)
-                if detail != nil {
-                    Text(verbatim: " \(FilesFormatting.count(files.count))").foregroundStyle(palette.muted)
-                }
-                Spacer(minLength: 8)
-                if detail != nil {
-                    GitCounts(additions: files.reduce(0) { $0 + ($1.additions ?? 0) },
-                              deletions: files.reduce(0) { $0 + ($1.deletions ?? 0) })
-                        .font(typography, .body)
-                }
-            }
-            .font(typography, .caption)
-            .foregroundStyle(palette.detail)
-            .padding(.horizontal, 16)
-            .frame(height: typography.expanded(28))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("git-commit-files-header")
+            GitChangedFilesHeader(
+                count: detail != nil ? files.count : nil,
+                additions: detail != nil ? files.reduce(0) { $0 + ($1.additions ?? 0) } : nil,
+                deletions: detail != nil ? files.reduce(0) { $0 + ($1.deletions ?? 0) } : nil
+            )
             if detail == nil, let error = session.commitDetailError {
                 HStack(spacing: 10) {
                     Text(verbatim: error)
@@ -1490,40 +1466,13 @@ private struct GitCommitFiles: View {
                         .id(Self.rowID(file.path))
                     }
                 }
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focus, equals: .files)
-                .onKeyPress(.upArrow) { move(-1, in: files) }
-                .onKeyPress(.downArrow) { move(1, in: files) }
-                .onKeyPress(.home) { move(-files.count, in: files) }
-                .onKeyPress(.end) { move(files.count, in: files) }
-                // ⏎ and → give the picked file's diff the keyboard (one column: in the commit's place); esc there
-                // comes back.
-                .onKeyPress(.return) { open() }
-                .onKeyPress(.rightArrow) { open() }
-                .onKeyPress(.leftArrow) { leave() }
-                .onKeyPress(.escape) { leave() }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("git-commit-files")
+                .gitFilesListKeyboard(session: session, focus: focus, narrow: narrow,
+                                      hasSelection: session.commitFile != nil, count: files.count) {
+                    move($0, in: files)
+                }
             }
         }
         .padding(.bottom, 6)
-    }
-
-    /// The keyboard back to the log, and on one column the log back in sight.
-    private func leave() -> KeyPress.Result {
-        session.narrowDetail = false
-        focus.wrappedValue = .list
-        return .handled
-    }
-
-    private func open() -> KeyPress.Result {
-        guard session.commitFile != nil else { return .ignored }
-        if narrow { session.narrowFile = true }
-        // The diff may still be loading, or mounting on one column: it takes the keyboard when it shows.
-        session.commitDiffFocusPending = true
-        session.commitDiffFocus = System.uuid()
-        return .handled
     }
 
     private func move(_ step: Int, in files: [GitChange]) -> KeyPress.Result {
@@ -1608,30 +1557,10 @@ private struct GitCommitDiff: View {
     }
 
     var body: some View {
-        let palette = Chrome.palette
         let state = Self.shown(session)
-        VStack(spacing: 0) {
-            // Between the commit's files and the picked file's diff: the control border, which (unlike the separator)
-            // still shows on the dark palette's near-black.
-            if framed { palette.controlBorder.frame(height: 1) }
-            if session.commitFile == nil {
-                Color.clear
-            } else if let state, let diff = state.diff {
-                GitDiffView(diff: diff, parsed: state.parsed, mode: $session.diffMode, wrap: $session.diffWrap,
-                            source: reader(diff), focusRequest: session.commitDiffFocus, onEscape: leave,
-                            session: session, focusOnAppear: session.commitDiffFocusPending)
-                    // Each commit's file gets its own folds, scroll and cursor.
-                    .id(state.key)
-                    .onChange(of: session.diffFocused) { _, focused in if focused { session.commitDiffFocusPending = false } }
-            } else if let error = state?.error {
-                GitCentredNote(text: error, identifier: "git-commit-diff-error")
-            } else {
-                GitDelayedSpinner().accessibilityIdentifier("git-commit-diff-loading")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("git-commit-diff")
+        GitDiffContainer(session: session, framed: framed, hasSelection: session.commitFile != nil, state: state,
+                         identity: state?.key ?? "", source: state?.diff.flatMap(reader),
+                         leave: leave, identifierPrefix: "git-commit-diff")
     }
 }
 

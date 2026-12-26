@@ -2,7 +2,7 @@
 
 extension Api {
     /// The account a helper runs as, as the old helper's hello carried it.
-    public struct SshAccount: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshAccount: Hashable, Sendable, WireNested, WireWritable {
         public var uid: Swift.UInt32
         /// its home directory (the account's, from the user database)
         public var home: Swift.String
@@ -22,30 +22,17 @@ extension Api {
             w.optional(self.loginHome) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshAccount? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshAccount? {
             var v = SshAccount()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.uid = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.home = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.loginHome = x
-            }
+            guard c.field(&v.uid) else { return nil }
+            guard c.field(&v.home, { c in c.text() }) else { return nil }
+            guard c.field(&v.loginHome, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// An accepted local opening authentication phase. Existing local Native/Pty interfaces serve the real native OpenSSH terminal; this is not an authenticated host or shell.
-    public struct SshAuthentication: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshAuthentication: Hashable, Sendable, WireNested, WireWritable {
         /// Actual accepted ssh.open call on this control, a generated CALL reference. Bind to the exact current source/epoch/parent generation, never numeric equality alone.
         public var `open`: Swift.UInt64
         /// Some: actual helper-owned native authentication pane on local route0. None: its process/resources have joined and its objects are invalid. Only the owning opening may attach or send input. Cancellation joins before replacement.
@@ -62,26 +49,16 @@ extension Api {
             w.optional(self.terminal) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshAuthentication? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshAuthentication? {
             var v = SshAuthentication()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.`open` = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.terminal = x
-            }
+            guard c.field(&v.`open`) else { return nil }
+            guard c.field(&v.terminal, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A pane's host while it opens: its route, its login scope as far as known (the typed destination until ssh's own configuration is read), its launcher.
-    public struct SshConnecting: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshConnecting: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         /// the pane's login scope (its mux_ssh destination)
         public var scope: Api.SshDestination
@@ -101,24 +78,11 @@ extension Api {
             w.varint(Swift.UInt64(self.pid))
         }
 
-        public static func element(_ c: inout WireCursor) -> SshConnecting? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshConnecting? {
             var v = SshConnecting()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (Api.SshDestination.element(&c)) else { return nil }
-                v.scope = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.pid = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.scope) else { return nil }
+            guard c.field(&v.pid) else { return nil }
             return v
         }
     }
@@ -154,10 +118,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> SshCredential? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> SshCredential? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> SshCredential? in
                 switch tag {
@@ -171,7 +131,7 @@ extension Api {
         }
     }
 
-    public struct SshCredentialKey: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshCredentialKey: Hashable, Sendable, WireNested, WireWritable {
         public var key: Swift.String
         public var publicKey: Swift.String
 
@@ -186,35 +146,21 @@ extension Api {
             w.text(self.publicKey)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshCredentialKey? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshCredentialKey? {
             var v = SshCredentialKey()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.publicKey = x
-            }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
+            guard c.field(&v.publicKey, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct SshCredentialPassword: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshCredentialPassword: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> SshCredentialPassword? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> SshCredentialPassword? {
@@ -223,7 +169,7 @@ extension Api {
         }
     }
 
-    public struct SshCredentialKeyboardInteractive: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshCredentialKeyboardInteractive: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
@@ -232,17 +178,13 @@ extension Api {
         public func write(_ w: inout WireWriter) {
         }
 
-        public static func element(_ c: inout WireCursor) -> SshCredentialKeyboardInteractive? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshCredentialKeyboardInteractive? {
             let v = SshCredentialKeyboardInteractive()
             return v
         }
     }
 
-    public struct SshCredentialMaterial: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshCredentialMaterial: Hashable, Sendable, WireNested, WireWritable {
         public var key: Api.SshKeyMaterial
 
         public init(key: Api.SshKeyMaterial = Api.SshKeyMaterial.openssh(Api.SshKeyMaterialOpenssh())) {
@@ -254,22 +196,15 @@ extension Api {
             self.key.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshCredentialMaterial? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshCredentialMaterial? {
             var v = SshCredentialMaterial()
-            if c.more {
-                guard let x = (Api.SshKeyMaterial.element(&c)) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.key) else { return nil }
             return v
         }
     }
 
     /// An observed SSH login scope: the executable and typed destination, with the resolved account and fingerprint of hostname/user/port/proxyjump/proxycommand/hostkeyalias when ssh -G succeeds. This is not an authenticated host identity.
-    public struct SshDestination: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshDestination: Hashable, Sendable, WireNested, WireWritable {
         public var executable: Swift.String
         public var destination: Swift.String
         public var account: Swift.String?
@@ -294,38 +229,19 @@ extension Api {
             w.list(self.options) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshDestination? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshDestination? {
             var v = SshDestination()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.executable = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.destination = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.account = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.configurationFingerprint = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.options = x
-            }
+            guard c.field(&v.executable, { c in c.text() }) else { return nil }
+            guard c.field(&v.destination, { c in c.text() }) else { return nil }
+            guard c.field(&v.account, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.configurationFingerprint, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.options, { c in c.list { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// Explicit local-helper lifecycle request; no remote demand or seek.
-    public struct SshDetachParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshDetachParams: Hashable, Sendable, WireNested, WireWritable {
         /// Current local route. Join its old carrier, owned remote server and capture work while retaining only its original verified launcher/broker/TTY for recovery. No shell is started; ssh.close remains final.
         public var route: Swift.UInt64
 
@@ -338,22 +254,15 @@ extension Api {
             w.varint(Swift.UInt64(self.route))
         }
 
-        public static func element(_ c: inout WireCursor) -> SshDetachParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshDetachParams? {
             var v = SshDetachParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
+            guard c.field(&v.route) else { return nil }
             return v
         }
     }
 
     /// A host ssh.open opened ended (its route with it): why.
-    public struct SshEnded: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshEnded: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         /// what ended it: the host, its link, what ssh said
         public var why: Swift.String
@@ -373,30 +282,17 @@ extension Api {
             w.boolean(self.refused)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshEnded? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshEnded? {
             var v = SshEnded()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.why = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.refused = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.why, { c in c.text() }) else { return nil }
+            guard c.field(&v.refused) else { return nil }
             return v
         }
     }
 
     /// The host a helper runs on, as the old helper's hello said it: its identity and its account (none of either when the helper could not tell).
-    public struct SshHost: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshHost: Hashable, Sendable, WireNested, WireWritable {
         public var identity: Api.SshIdentity?
         public var account: Api.SshAccount?
 
@@ -411,36 +307,22 @@ extension Api {
             w.optional(self.account) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshHost? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshHost? {
             var v = SshHost()
-            if c.more {
-                guard let x = (c.option { c in Api.SshIdentity.element(&c) }) else { return nil }
-                v.identity = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshAccount.element(&c) }) else { return nil }
-                v.account = x
-            }
+            guard c.field(&v.identity, { c in c.option { c in Api.SshIdentity.element(&c) } }) else { return nil }
+            guard c.field(&v.account, { c in c.option { c in Api.SshAccount.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// ssh.host's params.
-    public struct SshHostParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshHostParams: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> SshHostParams? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> SshHostParams? {
@@ -450,7 +332,7 @@ extension Api {
     }
 
     /// A machine's identity, as the old helper's hello carried it (host.identity): what groups a host's routes and finds it again.
-    public struct SshIdentity: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshIdentity: Hashable, Sendable, WireNested, WireWritable {
         /// the machine's id: /etc/machine-id on Linux, kern.uuid (lowercase) on macOS
         public var host: Swift.String
         /// this boot's id: /proc/sys/kernel/random/boot_id, kern.bootsessionuuid
@@ -490,50 +372,22 @@ extension Api {
             w.optional(self.osLabel) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshIdentity? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshIdentity? {
             var v = SshIdentity()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.host = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.boot = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.hostname = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.os = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.distribution = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.osName = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.osVersion = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.osLabel = x
-            }
+            guard c.field(&v.host, { c in c.text() }) else { return nil }
+            guard c.field(&v.boot, { c in c.text() }) else { return nil }
+            guard c.field(&v.hostname, { c in c.text() }) else { return nil }
+            guard c.field(&v.os, { c in c.text() }) else { return nil }
+            guard c.field(&v.distribution, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.osName, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.osVersion, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.osLabel, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// Helper-owned SSH metadata. Inspection preserves the existing encrypted-file unverified status; it never claims authentication succeeded.
-    public struct SshKeyInfo: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyInfo: Hashable, Sendable, WireNested, WireWritable {
         public var algorithm: Swift.String
         public var typeLabel: Swift.String
         public var publicKey: [Swift.UInt8]
@@ -569,48 +423,17 @@ extension Api {
             w.optional(self.ed25519Seed) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyInfo? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyInfo? {
             var v = SshKeyInfo()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.algorithm = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.typeLabel = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.publicKey = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.publicLine = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.fingerprint = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.comment = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.encrypted = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.passphraseVerified = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.ed25519Seed = x
-            }
+            guard c.field(&v.algorithm, { c in c.text() }) else { return nil }
+            guard c.field(&v.typeLabel, { c in c.text() }) else { return nil }
+            guard c.field(&v.publicKey, { c in c.data() }) else { return nil }
+            guard c.field(&v.publicLine, { c in c.text() }) else { return nil }
+            guard c.field(&v.fingerprint, { c in c.text() }) else { return nil }
+            guard c.field(&v.comment, { c in c.text() }) else { return nil }
+            guard c.field(&v.encrypted) else { return nil }
+            guard c.field(&v.passphraseVerified) else { return nil }
+            guard c.field(&v.ed25519Seed, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
@@ -642,10 +465,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> SshKeyMaterial? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> SshKeyMaterial? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> SshKeyMaterial? in
                 switch tag {
@@ -658,7 +477,7 @@ extension Api {
         }
     }
 
-    public struct SshKeyMaterialOpenssh: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyMaterialOpenssh: Hashable, Sendable, WireNested, WireWritable {
         public var file: [Swift.UInt8]
         public var passphrase: Swift.String?
 
@@ -673,25 +492,15 @@ extension Api {
             w.optional(self.passphrase) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyMaterialOpenssh? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyMaterialOpenssh? {
             var v = SshKeyMaterialOpenssh()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.file = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.passphrase = x
-            }
+            guard c.field(&v.file, { c in c.data() }) else { return nil }
+            guard c.field(&v.passphrase, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
-    public struct SshKeyMaterialEd25519: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyMaterialEd25519: Hashable, Sendable, WireNested, WireWritable {
         public var seed: [Swift.UInt8]
 
         public init(seed: [Swift.UInt8] = []) {
@@ -703,21 +512,14 @@ extension Api {
             w.bytes(self.seed)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyMaterialEd25519? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyMaterialEd25519? {
             var v = SshKeyMaterialEd25519()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.seed = x
-            }
+            guard c.field(&v.seed, { c in c.data() }) else { return nil }
             return v
         }
     }
 
-    public struct SshKeyMaterialCryptoKitP256: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyMaterialCryptoKitP256: Hashable, Sendable, WireNested, WireWritable {
         public var reference: [Swift.UInt8]
         public var publicKey: Swift.String
 
@@ -732,25 +534,15 @@ extension Api {
             w.text(self.publicKey)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyMaterialCryptoKitP256? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyMaterialCryptoKitP256? {
             var v = SshKeyMaterialCryptoKitP256()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.reference = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.publicKey = x
-            }
+            guard c.field(&v.reference, { c in c.data() }) else { return nil }
+            guard c.field(&v.publicKey, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct SshKeyParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyParams: Hashable, Sendable, WireNested, WireWritable {
         public var source: Api.SshKeySource
         public var comment: Swift.String?
 
@@ -765,20 +557,10 @@ extension Api {
             w.optional(self.comment) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyParams? {
             var v = SshKeyParams()
-            if c.more {
-                guard let x = (Api.SshKeySource.element(&c)) else { return nil }
-                v.source = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.comment = x
-            }
+            guard c.field(&v.source) else { return nil }
+            guard c.field(&v.comment, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
@@ -814,10 +596,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> SshKeySource? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> SshKeySource? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> SshKeySource? in
                 switch tag {
@@ -831,7 +609,7 @@ extension Api {
         }
     }
 
-    public struct SshKeySourceMaterial: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeySourceMaterial: Hashable, Sendable, WireNested, WireWritable {
         public var key: Api.SshKeyMaterial
 
         public init(key: Api.SshKeyMaterial = Api.SshKeyMaterial.openssh(Api.SshKeyMaterialOpenssh())) {
@@ -843,21 +621,14 @@ extension Api {
             self.key.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeySourceMaterial? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeySourceMaterial? {
             var v = SshKeySourceMaterial()
-            if c.more {
-                guard let x = (Api.SshKeyMaterial.element(&c)) else { return nil }
-                v.key = x
-            }
+            guard c.field(&v.key) else { return nil }
             return v
         }
     }
 
-    public struct SshKeySourcePublicBlob: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeySourcePublicBlob: Hashable, Sendable, WireNested, WireWritable {
         public var data: [Swift.UInt8]
 
         public init(data: [Swift.UInt8] = []) {
@@ -869,21 +640,14 @@ extension Api {
             w.bytes(self.data)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeySourcePublicBlob? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeySourcePublicBlob? {
             var v = SshKeySourcePublicBlob()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
             return v
         }
     }
 
-    public struct SshKeySourcePublicLine: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeySourcePublicLine: Hashable, Sendable, WireNested, WireWritable {
         public var line: Swift.String
 
         public init(line: Swift.String = "") {
@@ -895,21 +659,14 @@ extension Api {
             w.text(self.line)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeySourcePublicLine? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeySourcePublicLine? {
             var v = SshKeySourcePublicLine()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.line = x
-            }
+            guard c.field(&v.line, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct SshKeySourceP256Point: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeySourceP256Point: Hashable, Sendable, WireNested, WireWritable {
         public var point: [Swift.UInt8]
 
         public init(point: [Swift.UInt8] = []) {
@@ -921,22 +678,15 @@ extension Api {
             w.bytes(self.point)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeySourceP256Point? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeySourceP256Point? {
             var v = SshKeySourceP256Point()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.point = x
-            }
+            guard c.field(&v.point, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// One keyboard-interactive round, matching Mobile Transport KeyboardInteractiveChallenge.
-    public struct SshKeyboardInteractiveParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyboardInteractiveParams: Hashable, Sendable, WireNested, WireWritable {
         public var `open`: Swift.UInt64
         public var name: Swift.String
         public var instruction: Swift.String
@@ -957,34 +707,18 @@ extension Api {
             w.list(self.prompts) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyboardInteractiveParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyboardInteractiveParams? {
             var v = SshKeyboardInteractiveParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.`open` = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.name = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.instruction = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.SshPrompt.element(&c) }) else { return nil }
-                v.prompts = x
-            }
+            guard c.field(&v.`open`) else { return nil }
+            guard c.field(&v.name, { c in c.text() }) else { return nil }
+            guard c.field(&v.instruction, { c in c.text() }) else { return nil }
+            guard c.field(&v.prompts, { c in c.list { c in Api.SshPrompt.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// One answer per prompt, in order; none cancels.
-    public struct SshKeyboardInteractiveResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshKeyboardInteractiveResult: Hashable, Sendable, WireNested, WireWritable {
         public var answers: [Swift.String]?
 
         public init(answers: [Swift.String]? = nil) {
@@ -996,22 +730,15 @@ extension Api {
             w.optional(self.answers) { w, v in w.list(v) { w, v in w.text(v) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshKeyboardInteractiveResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshKeyboardInteractiveResult? {
             var v = SshKeyboardInteractiveResult()
-            if c.more {
-                guard let x = (c.option { c in c.list { c in c.text() } }) else { return nil }
-                v.answers = x
-            }
+            guard c.field(&v.answers, { c in c.option { c in c.list { c in c.text() } } }) else { return nil }
             return v
         }
     }
 
     /// ssh.open's params: the host, how ssh reaches it, the helper to run there.
-    public struct SshOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// the host as the person names it: OpenSSH's destination (an alias, user@host), or the host name or address the in-process ssh connects to
         public var destination: Swift.String
         public var transport: Api.SshTransport
@@ -1059,58 +786,24 @@ extension Api {
             w.optional(self.launcher) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshOpenParams? {
             var v = SshOpenParams()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.destination = x
-            }
-            if c.more {
-                guard let x = (Api.SshTransport.element(&c)) else { return nil }
-                v.transport = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.server = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.SshPayload.element(&c) }) else { return nil }
-                v.payload = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.pipe = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PermissionDecision.element(&c) }) else { return nil }
-                v.permission = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshDestination.element(&c) }) else { return nil }
-                v.scope = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.client = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.plain = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshProcess.element(&c) }) else { return nil }
-                v.launcher = x
-            }
+            guard c.field(&v.destination, { c in c.text() }) else { return nil }
+            guard c.field(&v.transport) else { return nil }
+            guard c.field(&v.server, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.payload, { c in c.list { c in Api.SshPayload.element(&c) } }) else { return nil }
+            guard c.field(&v.pipe, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
+            guard c.field(&v.permission, { c in c.option { c in Api.PermissionDecision.element(&c) } }) else { return nil }
+            guard c.field(&v.scope, { c in c.option { c in Api.SshDestination.element(&c) } }) else { return nil }
+            guard c.field(&v.client, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.plain) else { return nil }
+            guard c.field(&v.launcher, { c in c.option { c in Api.SshProcess.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A host opened from a pane (its `dispatch-helper ssh`), or its later link decision: current state keyed by route, as typed, its launcher and authenticated host. A later decision replaces the earlier state.
-    public struct SshOpened: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshOpened: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         public var destination: Swift.String
         /// the `dispatch-helper ssh` process: the pane's foreground one
@@ -1164,66 +857,26 @@ extension Api {
             w.optional(self.shell) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshOpened? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshOpened? {
             var v = SshOpened()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.destination = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.pid = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshHost.element(&c) }) else { return nil }
-                v.host = x
-            }
-            if c.more {
-                guard let x = (Api.HostTransport.element(&c)) else { return nil }
-                v.transport = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.reason = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshDestination.element(&c) }) else { return nil }
-                v.scope = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.terminal = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.master = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.hidden = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshProcess.element(&c) }) else { return nil }
-                v.launcher = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshProcess.element(&c) }) else { return nil }
-                v.shell = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.destination, { c in c.text() }) else { return nil }
+            guard c.field(&v.pid) else { return nil }
+            guard c.field(&v.host, { c in c.option { c in Api.SshHost.element(&c) } }) else { return nil }
+            guard c.field(&v.transport) else { return nil }
+            guard c.field(&v.reason, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.scope, { c in c.option { c in Api.SshDestination.element(&c) } }) else { return nil }
+            guard c.field(&v.terminal, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.master, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.hidden, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
+            guard c.field(&v.launcher, { c in c.option { c in Api.SshProcess.element(&c) } }) else { return nil }
+            guard c.field(&v.shell, { c in c.option { c in Api.SshProcess.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Ask the app for this opening's password.
-    public struct SshPasswordParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshPasswordParams: Hashable, Sendable, WireNested, WireWritable {
         public var `open`: Swift.UInt64
 
         public init(`open`: Swift.UInt64 = 0) {
@@ -1235,22 +888,15 @@ extension Api {
             w.varint(Swift.UInt64(self.`open`))
         }
 
-        public static func element(_ c: inout WireCursor) -> SshPasswordParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshPasswordParams? {
             var v = SshPasswordParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.`open` = x
-            }
+            guard c.field(&v.`open`) else { return nil }
             return v
         }
     }
 
     /// The app password; none cancels.
-    public struct SshPasswordResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshPasswordResult: Hashable, Sendable, WireNested, WireWritable {
         public var password: Swift.String?
 
         public init(password: Swift.String? = nil) {
@@ -1262,22 +908,15 @@ extension Api {
             w.optional(self.password) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshPasswordResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshPasswordResult? {
             var v = SshPasswordResult()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.password = x
-            }
+            guard c.field(&v.password, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// A helper binary the app ships, and the platform it runs on.
-    public struct SshPayload: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshPayload: Hashable, Sendable, WireNested, WireWritable {
         /// darwin-universal, linux-aarch64 or linux-x86_64
         public var platform: Swift.String
         /// the binary's file here
@@ -1294,26 +933,16 @@ extension Api {
             w.bytes(self.path)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshPayload? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshPayload? {
             var v = SshPayload()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.platform = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.path = x
-            }
+            guard c.field(&v.platform, { c in c.text() }) else { return nil }
+            guard c.field(&v.path, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// A process identity verified by the helper that owns it.
-    public struct SshProcess: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshProcess: Hashable, Sendable, WireNested, WireWritable {
         public var pid: Swift.UInt32
         public var executable: Swift.String
         public var seconds: Swift.UInt64
@@ -1334,34 +963,18 @@ extension Api {
             w.varint(Swift.UInt64(self.microseconds))
         }
 
-        public static func element(_ c: inout WireCursor) -> SshProcess? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshProcess? {
             var v = SshProcess()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.pid = x
-            }
-            if c.more {
-                guard let x = (c.text(4096)) else { return nil }
-                v.executable = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.seconds = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.microseconds = x
-            }
+            guard c.field(&v.pid) else { return nil }
+            guard c.field(&v.executable, { c in c.text(4096) }) else { return nil }
+            guard c.field(&v.seconds) else { return nil }
+            guard c.field(&v.microseconds) else { return nil }
             return v
         }
     }
 
     /// One Mobile Transport keyboard-interactive prompt.
-    public struct SshPrompt: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshPrompt: Hashable, Sendable, WireNested, WireWritable {
         public var text: Swift.String
         public var echo: Swift.Bool
 
@@ -1376,26 +989,16 @@ extension Api {
             w.boolean(self.echo)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshPrompt? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshPrompt? {
             var v = SshPrompt()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.echo = x
-            }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.echo) else { return nil }
             return v
         }
     }
 
     /// How many bytes of its link a helper received so far.
-    public struct SshReceived: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshReceived: Hashable, Sendable, WireNested, WireWritable {
         public var bytes: Swift.UInt64
 
         public init(bytes: Swift.UInt64 = 0) {
@@ -1407,22 +1010,15 @@ extension Api {
             w.varint(Swift.UInt64(self.bytes))
         }
 
-        public static func element(_ c: inout WireCursor) -> SshReceived? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshReceived? {
             var v = SshReceived()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.bytes = x
-            }
+            guard c.field(&v.bytes) else { return nil }
             return v
         }
     }
 
     /// A host's route on this link (this side numbers it, never reused on the link).
-    public struct SshRoute: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshRoute: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         /// ssh.open's result: the host's identity and account (its helper's ssh.host); none in ssh.close's params
         public var host: Api.SshHost?
@@ -1446,34 +1042,18 @@ extension Api {
             w.optional(self.reason) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshRoute? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshRoute? {
             var v = SshRoute()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshHost.element(&c) }) else { return nil }
-                v.host = x
-            }
-            if c.more {
-                guard let x = (Api.HostTransport.element(&c)) else { return nil }
-                v.transport = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.reason = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.host, { c in c.option { c in Api.SshHost.element(&c) } }) else { return nil }
+            guard c.field(&v.transport) else { return nil }
+            guard c.field(&v.reason, { c in c.option { c in c.text() } }) else { return nil }
             return v
         }
     }
 
     /// ssh.rtt's value.
-    public struct SshRtt: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshRtt: Hashable, Sendable, WireNested, WireWritable {
         public var route: Swift.UInt64
         /// Milliseconds, the link's smoothed round trip (a UDP link's acknowledgements, a paced channel's heartbeat). None: no estimate yet.
         public var rtt: Swift.UInt32?
@@ -1489,27 +1069,17 @@ extension Api {
             w.optional(self.rtt) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshRtt? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshRtt? {
             var v = SshRtt()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.route = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.rtt = x
-            }
+            guard c.field(&v.route) else { return nil }
+            guard c.field(&v.rtt, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The hash an RSA key signs with: rsa-sha2-256 or rsa-sha2-512 (RFC 8332), never ssh-rsa's SHA-1.
     /// Open: a number this version does not name is kept.
-    public struct SshSignHash: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct SshSignHash: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1527,18 +1097,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> SshSignHash? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Sign with the app key identified by key; the private half stays in the app.
-    public struct SshSignParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshSignParams: Hashable, Sendable, WireNested, WireWritable {
         public var `open`: Swift.UInt64
         public var key: Swift.String
         public var data: [Swift.UInt8]
@@ -1560,34 +1122,18 @@ extension Api {
             w.optional(self.hash) { w, v in v.write(&w) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshSignParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshSignParams? {
             var v = SshSignParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.`open` = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.SshSignHash.element(&c) }) else { return nil }
-                v.hash = x
-            }
+            guard c.field(&v.`open`) else { return nil }
+            guard c.field(&v.key, { c in c.text() }) else { return nil }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
+            guard c.field(&v.hash, { c in c.option { c in Api.SshSignHash.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The raw Mobile Transport SSHKey.Signer signature; none cancels. Ed25519: 64 bytes; ECDSA: fixed-width r||s; RSA: the PKCS#1 v1.5 signature over the asked hash, as is.
-    public struct SshSignResult: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshSignResult: Hashable, Sendable, WireNested, WireWritable {
         public var signature: [Swift.UInt8]?
 
         public init(signature: [Swift.UInt8]? = nil) {
@@ -1599,16 +1145,9 @@ extension Api {
             w.optional(self.signature) { w, v in w.bytes(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshSignResult? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshSignResult? {
             var v = SshSignResult()
-            if c.more {
-                guard let x = (c.option { c in c.data() }) else { return nil }
-                v.signature = x
-            }
+            guard c.field(&v.signature, { c in c.option { c in c.data() } }) else { return nil }
             return v
         }
     }
@@ -1636,10 +1175,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> SshTransport? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> SshTransport? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> SshTransport? in
                 switch tag {
@@ -1651,7 +1186,7 @@ extension Api {
         }
     }
 
-    public struct SshTransportOpenssh: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshTransportOpenssh: Hashable, Sendable, WireNested, WireWritable {
         /// ssh and its options, before the destination; empty: ssh
         public var command: [Swift.String]
 
@@ -1664,21 +1199,14 @@ extension Api {
             w.list(self.command) { w, v in w.text(v) }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshTransportOpenssh? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshTransportOpenssh? {
             var v = SshTransportOpenssh()
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.command = x
-            }
+            guard c.field(&v.command, { c in c.list { c in c.text() } }) else { return nil }
             return v
         }
     }
 
-    public struct SshTransportSwift: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshTransportSwift: Hashable, Sendable, WireNested, WireWritable {
         /// none: 22
         public var port: Swift.UInt16?
         public var user: Swift.String
@@ -1706,32 +1234,13 @@ extension Api {
             w.optional(self.credentials) { w, v in w.list(v) { w, v in v.write(&w) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> SshTransportSwift? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshTransportSwift? {
             var v = SshTransportSwift()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt16.element(&c) }) else { return nil }
-                v.port = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.user = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.identity = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.known = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in Api.SshCredential.element(&c) } }) else { return nil }
-                v.credentials = x
-            }
+            guard c.field(&v.port, { c in c.option { c in Swift.UInt16.element(&c) } }) else { return nil }
+            guard c.field(&v.user, { c in c.text() }) else { return nil }
+            guard c.field(&v.identity, { c in c.data() }) else { return nil }
+            guard c.field(&v.known, { c in c.data() }) else { return nil }
+            guard c.field(&v.credentials, { c in c.option { c in c.list { c in Api.SshCredential.element(&c) } } }) else { return nil }
             return v
         }
     }
@@ -1763,10 +1272,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> SshTrustDecision? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> SshTrustDecision? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> SshTrustDecision? in
                 switch tag {
@@ -1779,17 +1284,13 @@ extension Api {
         }
     }
 
-    public struct SshTrustDecisionTrust: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshTrustDecisionTrust: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
 
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
-        }
-
-        public static func element(_ c: inout WireCursor) -> SshTrustDecisionTrust? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> SshTrustDecisionTrust? {
@@ -1798,7 +1299,7 @@ extension Api {
         }
     }
 
-    public struct SshTrustDecisionReject: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshTrustDecisionReject: Hashable, Sendable, WireNested, WireWritable {
 
         public init() {
         }
@@ -1807,17 +1308,13 @@ extension Api {
         public func write(_ w: inout WireWriter) {
         }
 
-        public static func element(_ c: inout WireCursor) -> SshTrustDecisionReject? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshTrustDecisionReject? {
             let v = SshTrustDecisionReject()
             return v
         }
     }
 
-    public struct SshTrustDecisionMismatch: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshTrustDecisionMismatch: Hashable, Sendable, WireNested, WireWritable {
         public var expected: Swift.String
 
         public init(expected: Swift.String = "") {
@@ -1829,22 +1326,15 @@ extension Api {
             w.text(self.expected)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshTrustDecisionMismatch? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshTrustDecisionMismatch? {
             var v = SshTrustDecisionMismatch()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.expected = x
-            }
+            guard c.field(&v.expected, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// The server key, matching Mobile Transport HostKeyInfo; open identifies the app login context.
-    public struct SshTrustParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct SshTrustParams: Hashable, Sendable, WireNested, WireWritable {
         public var `open`: Swift.UInt64
         public var host: Swift.String
         public var port: Swift.UInt16
@@ -1871,36 +1361,14 @@ extension Api {
             w.text(self.publicKey)
         }
 
-        public static func element(_ c: inout WireCursor) -> SshTrustParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> SshTrustParams? {
             var v = SshTrustParams()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.`open` = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.host = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.port = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.algorithm = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.fingerprint = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.publicKey = x
-            }
+            guard c.field(&v.`open`) else { return nil }
+            guard c.field(&v.host, { c in c.text() }) else { return nil }
+            guard c.field(&v.port) else { return nil }
+            guard c.field(&v.algorithm, { c in c.text() }) else { return nil }
+            guard c.field(&v.fingerprint, { c in c.text() }) else { return nil }
+            guard c.field(&v.publicKey, { c in c.text() }) else { return nil }
             return v
         }
     }

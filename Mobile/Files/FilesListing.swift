@@ -6,18 +6,7 @@ import UIKit
 enum FilesText {
     /// "now", "4m", "2h", "6d", "3w", "5mo", "2y": a row's age at `now`; a date ahead of the phone's clock reads "now".
     static func age(_ date: Date?, now: Date) -> String? {
-        guard let date else { return nil }
-        let seconds = now.timeIntervalSince(date)
-        guard seconds >= 60 else { return "now" }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes)m" }
-        let hours = minutes / 60
-        if hours < 24 { return "\(hours)h" }
-        let days = hours / 24
-        if days < 7 { return "\(days)d" }
-        if days < 60 { return "\(days / 7)w" }
-        if days < 365 { return "\(days / 30)mo" }
-        return "\(days / 365)y"
+        date.map { FilesFormatting.age($0, at: now, weeksAndMonths: true) }
     }
 
     /// "25m ago", "just now".
@@ -121,10 +110,7 @@ struct FilesListingBar: View {
             MobileBarGlyph(symbol: "arrow.up.arrow.down")
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle()
         .accessibilityLabel("Sort")
         .accessibilityValue("\(browser.sort.title), \(browser.ascending ? browser.sort.ways.ascending : browser.sort.ways.descending)")
         .accessibilityIdentifier("files-sort")
@@ -146,10 +132,7 @@ struct FilesListingBar: View {
             MobileBarGlyph(symbol: "ellipsis")
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .contentShape(.hoverEffect, Circle())
-        .hoverEffect(.highlight)
+        .tabsGlassCircle()
         .accessibilityLabel("More")
     }
 

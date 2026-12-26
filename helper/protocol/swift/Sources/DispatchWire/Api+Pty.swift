@@ -2,7 +2,7 @@
 
 extension Api {
     /// Open: a number this version does not name is kept.
-    public struct PtyAction: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyAction: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -22,18 +22,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyAction? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyActivity: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyActivity: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -57,19 +49,11 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyActivity? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Which Option keys are Alt on macOS.
     /// Open: a number this version does not name is kept.
-    public struct PtyAlt: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyAlt: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -91,18 +75,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyAlt? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// What a run of cells shows besides its text.
-    public struct PtyAttr: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyAttr: Hashable, Sendable, WireNested, WireWritable {
         public var style: Api.PtyStyle
         public var underline: Api.PtyUnderline
         /// What the cells are to a shell (OSC 133).
@@ -134,46 +110,21 @@ extension Api {
             w.optional(self.link) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyAttr? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyAttr? {
             var v = PtyAttr()
-            if c.more {
-                guard let x = (Api.PtyStyle.element(&c)) else { return nil }
-                v.style = x
-            }
-            if c.more {
-                guard let x = (Api.PtyUnderline.element(&c)) else { return nil }
-                v.underline = x
-            }
-            if c.more {
-                guard let x = (Api.PtySemantic.element(&c)) else { return nil }
-                v.semantic = x
-            }
-            if c.more {
-                guard let x = (Api.PtyColor.element(&c)) else { return nil }
-                v.fg = x
-            }
-            if c.more {
-                guard let x = (Api.PtyColor.element(&c)) else { return nil }
-                v.bg = x
-            }
-            if c.more {
-                guard let x = (Api.PtyColor.element(&c)) else { return nil }
-                v.underlineColor = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyLink.element(&c) }) else { return nil }
-                v.link = x
-            }
+            guard c.field(&v.style) else { return nil }
+            guard c.field(&v.underline) else { return nil }
+            guard c.field(&v.semantic) else { return nil }
+            guard c.field(&v.fg) else { return nil }
+            guard c.field(&v.bg) else { return nil }
+            guard c.field(&v.underlineColor) else { return nil }
+            guard c.field(&v.link, { c in c.option { c in Api.PtyLink.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyButton: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyButton: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -205,18 +156,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyButton? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// pty.clipboard's params.
-    public struct PtyClipboardParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyClipboardParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         /// The paste event's position.
@@ -237,30 +180,17 @@ extension Api {
             w.optional(self.contents) { w, v in w.list(v) { w, v in w.sized { v.write(&$0) } } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyClipboardParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyClipboardParams? {
             var v = PtyClipboardParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.event = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in Api.PtyData.element(&c) } }) else { return nil }
-                v.contents = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.event) else { return nil }
+            guard c.field(&v.contents, { c in c.option { c in c.list { c in Api.PtyData.element(&c) } } }) else { return nil }
             return v
         }
     }
 
     /// pty.close's params.
-    public struct PtyCloseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyCloseParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
 
@@ -273,16 +203,9 @@ extension Api {
             w.varint(Swift.UInt64(self.object))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyCloseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyCloseParams? {
             var v = PtyCloseParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
+            guard c.field(&v.object) else { return nil }
             return v
         }
     }
@@ -313,10 +236,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> PtyColor? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> PtyColor? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> PtyColor? in
                 switch tag {
@@ -330,14 +249,13 @@ extension Api {
     }
 
     /// The source rectangle in pixels (0: to the image's edge).
-    public struct PtyCrop: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyCrop: Hashable, Sendable, WireStruct, WireWritable {
         public var x: Swift.UInt32
         public var y: Swift.UInt32
         public var width: Swift.UInt32
         public var height: Swift.UInt32
 
         public static let size = 16
-        public static var fixed: Swift.Int? { size }
 
         public init(x: Swift.UInt32 = 0, y: Swift.UInt32 = 0, width: Swift.UInt32 = 0, height: Swift.UInt32 = 0) {
             self.x = x
@@ -353,41 +271,24 @@ extension Api {
             w.fixed32(self.height)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyCrop? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyCrop? {
             var v = PtyCrop()
-            if c.more {
-                guard let x = (c.fixed32()) else { return nil }
-                v.x = x
-            }
-            if c.more {
-                guard let x = (c.fixed32()) else { return nil }
-                v.y = x
-            }
-            if c.more {
-                guard let x = (c.fixed32()) else { return nil }
-                v.width = x
-            }
-            if c.more {
-                guard let x = (c.fixed32()) else { return nil }
-                v.height = x
-            }
+            guard c.field(&v.x, { c in c.fixed32() }) else { return nil }
+            guard c.field(&v.y, { c in c.fixed32() }) else { return nil }
+            guard c.field(&v.width, { c in c.fixed32() }) else { return nil }
+            guard c.field(&v.height, { c in c.fixed32() }) else { return nil }
             return v
         }
     }
 
     /// Where the cursor is in the view and how it shows.
-    public struct PtyCursor: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyCursor: Hashable, Sendable, WireStruct, WireWritable {
         public var x: Swift.UInt16
         public var y: Swift.UInt16
         public var shape: Api.PtyShape
         public var blink: Swift.Bool
 
         public static let size = 6
-        public static var fixed: Swift.Int? { size }
 
         public init(x: Swift.UInt16 = 0, y: Swift.UInt16 = 0, shape: Api.PtyShape = Api.PtyShape(rawValue: 0), blink: Swift.Bool = false) {
             self.x = x
@@ -403,34 +304,18 @@ extension Api {
             w.out.append(self.blink ? 1 : 0)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyCursor? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyCursor? {
             var v = PtyCursor()
-            if c.more {
-                guard let x = (c.fixed16()) else { return nil }
-                v.x = x
-            }
-            if c.more {
-                guard let x = (c.fixed16()) else { return nil }
-                v.y = x
-            }
-            if c.more {
-                guard let x = (c.byte().map { Api.PtyShape(rawValue: Swift.UInt16($0)) }) else { return nil }
-                v.shape = x
-            }
-            if c.more {
-                guard let x = (c.boolean()) else { return nil }
-                v.blink = x
-            }
+            guard c.field(&v.x, { c in c.fixed16() }) else { return nil }
+            guard c.field(&v.y, { c in c.fixed16() }) else { return nil }
+            guard c.field(&v.shape, { c in c.byte().map { Api.PtyShape(rawValue: Swift.UInt16($0)) } }) else { return nil }
+            guard c.field(&v.blink, { c in c.boolean() }) else { return nil }
             return v
         }
     }
 
     /// A clipboard's bytes of one type.
-    public struct PtyData: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyData: Hashable, Sendable, WireNested, WireWritable {
         public var mime: Swift.String
         public var data: [Swift.UInt8]
 
@@ -445,26 +330,16 @@ extension Api {
             w.bytes(self.data)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyData? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyData? {
             var v = PtyData()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.mime = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.data = x
-            }
+            guard c.field(&v.mime, { c in c.text() }) else { return nil }
+            guard c.field(&v.data, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// Something that happened, once.
-    public struct PtyEvent: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyEvent: Hashable, Sendable, WireNested, WireWritable {
         /// The open pane it happened in; none: the multiplexer's own (its clipboard), of no pane.
         public var object: Swift.UInt32?
         /// Its place in the pane's events, larger is later: pty.clipboard answers a paste by it. 0 for a multiplexer's own.
@@ -484,30 +359,17 @@ extension Api {
             self.what.write(&w)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyEvent? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyEvent? {
             var v = PtyEvent()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.position = x
-            }
-            if c.more {
-                guard let x = (Api.PtyHappened.element(&c)) else { return nil }
-                v.what = x
-            }
+            guard c.field(&v.object, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
+            guard c.field(&v.position) else { return nil }
+            guard c.field(&v.what) else { return nil }
             return v
         }
     }
 
     /// The modes the app's drawing and input choices need (the rest the helper applies itself).
-    public struct PtyFlags: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyFlags: Hashable, Sendable, WireFlags {
         public var alt: Swift.Bool
         public var reverse: Swift.Bool
         public var alternateScroll: Swift.Bool
@@ -537,23 +399,14 @@ extension Api {
         public var bits: Swift.UInt64 {
             unknown | (alt ? 1 << 0 : 0) | (reverse ? 1 << 1 : 0) | (alternateScroll ? 1 << 2 : 0) | (shift ? 1 << 3 : 0)
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.varint(bits)
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyFlags? {
-            c.varint().map { Self(bits: $0) }
-        }
     }
 
     /// A view's grid in cells.
-    public struct PtyGrid: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyGrid: Hashable, Sendable, WireStruct, WireWritable {
         public var cols: Swift.UInt16
         public var rows: Swift.UInt16
 
         public static let size = 4
-        public static var fixed: Swift.Int? { size }
 
         public init(cols: Swift.UInt16 = 0, rows: Swift.UInt16 = 0) {
             self.cols = cols
@@ -565,20 +418,10 @@ extension Api {
             w.fixed16(self.rows)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyGrid? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyGrid? {
             var v = PtyGrid()
-            if c.more {
-                guard let x = (c.fixed16()) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (c.fixed16()) else { return nil }
-                v.rows = x
-            }
+            guard c.field(&v.cols, { c in c.fixed16() }) else { return nil }
+            guard c.field(&v.rows, { c in c.fixed16() }) else { return nil }
             return v
         }
     }
@@ -617,10 +460,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> PtyHappened? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> PtyHappened? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> PtyHappened? in
                 switch tag {
@@ -635,7 +474,7 @@ extension Api {
         }
     }
 
-    public struct PtyHappenedNotify: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHappenedNotify: Hashable, Sendable, WireNested, WireWritable {
         public var title: Swift.String
         public var body: Swift.String
 
@@ -650,25 +489,15 @@ extension Api {
             w.text(self.body)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHappenedNotify? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHappenedNotify? {
             var v = PtyHappenedNotify()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.body = x
-            }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.body, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct PtyHappenedCopy: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHappenedCopy: Hashable, Sendable, WireNested, WireWritable {
         /// c the clipboard, p primary, s the selection.
         public var location: Swift.UInt8
         /// By type; none: cleared.
@@ -685,25 +514,15 @@ extension Api {
             w.list(self.contents) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHappenedCopy? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHappenedCopy? {
             var v = PtyHappenedCopy()
-            if c.more {
-                guard let x = (Swift.UInt8.element(&c)) else { return nil }
-                v.location = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyData.element(&c) }) else { return nil }
-                v.contents = x
-            }
+            guard c.field(&v.location) else { return nil }
+            guard c.field(&v.contents, { c in c.list { c in Api.PtyData.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct PtyHappenedPaste: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHappenedPaste: Hashable, Sendable, WireNested, WireWritable {
         public var location: Swift.UInt8
         /// The types asked for.
         public var mimes: [Swift.String]
@@ -723,29 +542,16 @@ extension Api {
             w.boolean(self.list)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHappenedPaste? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHappenedPaste? {
             var v = PtyHappenedPaste()
-            if c.more {
-                guard let x = (Swift.UInt8.element(&c)) else { return nil }
-                v.location = x
-            }
-            if c.more {
-                guard let x = (c.list { c in c.text() }) else { return nil }
-                v.mimes = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.list = x
-            }
+            guard c.field(&v.location) else { return nil }
+            guard c.field(&v.mimes, { c in c.list { c in c.text() } }) else { return nil }
+            guard c.field(&v.list) else { return nil }
             return v
         }
     }
 
-    public struct PtyHappenedResize: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHappenedResize: Hashable, Sendable, WireNested, WireWritable {
         /// 0: keep the rows.
         public var rows: Swift.UInt16
         /// 0: keep the columns.
@@ -762,26 +568,16 @@ extension Api {
             w.varint(Swift.UInt64(self.cols))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHappenedResize? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHappenedResize? {
             var v = PtyHappenedResize()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cols = x
-            }
+            guard c.field(&v.rows) else { return nil }
+            guard c.field(&v.cols) else { return nil }
             return v
         }
     }
 
     /// A sealed history block: normalized rows, oldest first, using exactly the live view's row representation. Its range and rows never change while open. Preserve wrapped flags when formatting text across blocks.
-    public struct PtyHistory: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHistory: Hashable, Sendable, WireNested, WireWritable {
         public var range: Api.PtyHistoryRange
         public var lines: [Api.PtyLine]
 
@@ -796,26 +592,16 @@ extension Api {
             w.list(self.lines) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHistory? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHistory? {
             var v = PtyHistory()
-            if c.more {
-                guard let x = (Api.PtyHistoryRange.element(&c)) else { return nil }
-                v.range = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyLine.element(&c) }) else { return nil }
-                v.lines = x
-            }
+            guard c.field(&v.range) else { return nil }
+            guard c.field(&v.lines, { c in c.list { c in Api.PtyLine.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Opens a retained history range independently of the live view, in the same object namespace as pty.open.
-    public struct PtyHistoryParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHistoryParams: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
         public var pane: Swift.UInt16
         public var range: Api.PtyHistoryRange
@@ -833,30 +619,17 @@ extension Api {
             w.sized { self.range.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHistoryParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHistoryParams? {
             var v = PtyHistoryParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
-            if c.more {
-                guard let x = (Api.PtyHistoryRange.element(&c)) else { return nil }
-                v.range = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.pane) else { return nil }
+            guard c.field(&v.range) else { return nil }
             return v
         }
     }
 
     /// Immutable history row positions [start, end). Positions are never reused; rewrap creates new positions.
-    public struct PtyHistoryRange: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHistoryRange: Hashable, Sendable, WireNested, WireWritable {
         public var start: Swift.UInt64
         public var end: Swift.UInt64
 
@@ -871,26 +644,16 @@ extension Api {
             w.varint(Swift.UInt64(self.end))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHistoryRange? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHistoryRange? {
             var v = PtyHistoryRange()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.start = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.end = x
-            }
+            guard c.field(&v.start) else { return nil }
+            guard c.field(&v.end) else { return nil }
             return v
         }
     }
 
     /// The whole block opened by pty.history. The object/version follows pty.state's larger-is-newer rule.
-    public struct PtyHistoryUpdate: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyHistoryUpdate: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
         public var version: Swift.UInt64
         public var history: Api.PtyHistory
@@ -908,30 +671,17 @@ extension Api {
             w.sized { self.history.write(&$0) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyHistoryUpdate? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyHistoryUpdate? {
             var v = PtyHistoryUpdate()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (Api.PtyHistory.element(&c)) else { return nil }
-                v.history = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.history) else { return nil }
             return v
         }
     }
 
     /// A kitty graphics placement as the view shows it. Its bytes are the file layer's, by their SHA-256: the state holds only this.
-    public struct PtyImage: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyImage: Hashable, Sendable, WireNested, WireWritable {
         /// SHA-256 of the image's bytes as the program sent them.
         public var hash: [Swift.UInt8]
         public var format: Api.PtyImageFormat
@@ -1000,86 +750,31 @@ extension Api {
             w.boolean(self.virtual)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyImage? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyImage? {
             var v = PtyImage()
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.hash = x
-            }
-            if c.more {
-                guard let x = (Api.PtyImageFormat.element(&c)) else { return nil }
-                v.format = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.zlib = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.width = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.height = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.size = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.column = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.row = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.offsetX = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.offsetY = x
-            }
-            if c.more {
-                guard let x = (Api.PtyCrop.element(&c)) else { return nil }
-                v.crop = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.z = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.imageId = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.placementId = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.virtual = x
-            }
+            guard c.field(&v.hash, { c in c.data() }) else { return nil }
+            guard c.field(&v.format) else { return nil }
+            guard c.field(&v.zlib) else { return nil }
+            guard c.field(&v.width) else { return nil }
+            guard c.field(&v.height) else { return nil }
+            guard c.field(&v.size) else { return nil }
+            guard c.field(&v.column) else { return nil }
+            guard c.field(&v.row) else { return nil }
+            guard c.field(&v.offsetX) else { return nil }
+            guard c.field(&v.offsetY) else { return nil }
+            guard c.field(&v.crop) else { return nil }
+            guard c.field(&v.cols) else { return nil }
+            guard c.field(&v.rows) else { return nil }
+            guard c.field(&v.z) else { return nil }
+            guard c.field(&v.imageId) else { return nil }
+            guard c.field(&v.placementId) else { return nil }
+            guard c.field(&v.virtual) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyImageFormat: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyImageFormat: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1098,14 +793,6 @@ extension Api {
             case 2: "png"
             default: nil
             }
-        }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyImageFormat? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
         }
     }
 
@@ -1144,10 +831,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> PtyKey? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> PtyKey? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> PtyKey? in
                 switch tag {
@@ -1163,7 +846,7 @@ extension Api {
     }
 
     /// pty.key's params: a key event as the platform gives it.
-    public struct PtyKeyParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyKeyParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         public var key: Api.PtyKey
@@ -1202,50 +885,22 @@ extension Api {
             w.optional(self.base) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyKeyParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyKeyParams? {
             var v = PtyKeyParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Api.PtyKey.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (Api.PtyAction.element(&c)) else { return nil }
-                v.action = x
-            }
-            if c.more {
-                guard let x = (Api.PtyMods.element(&c)) else { return nil }
-                v.mods = x
-            }
-            if c.more {
-                guard let x = (Api.PtyMods.element(&c)) else { return nil }
-                v.consumed = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.composing = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt32.element(&c) }) else { return nil }
-                v.base = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.action) else { return nil }
+            guard c.field(&v.mods) else { return nil }
+            guard c.field(&v.consumed) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
+            guard c.field(&v.composing) else { return nil }
+            guard c.field(&v.base, { c in c.option { c in Swift.UInt32.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A row: its cells' text and the runs of cells sharing an attribute.
-    public struct PtyLine: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyLine: Hashable, Sendable, WireNested, WireWritable {
         public var cols: Swift.UInt16
         /// Its text goes on in the next row.
         public var wrapped: Swift.Bool
@@ -1277,41 +932,19 @@ extension Api {
             w.structs(self.runs, Api.PtyRun.size) { w, v in v.write(&w) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyLine? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyLine? {
             var v = PtyLine()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.wrapped = x
-            }
-            if c.more {
-                guard let x = (Api.PtyPrompt.element(&c)) else { return nil }
-                v.prompt = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.text = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyAttr.element(&c) }) else { return nil }
-                v.attrs = x
-            }
-            if c.more {
-                guard let x = (c.structs { c in Api.PtyRun.body(&c) }) else { return nil }
-                v.runs = x
-            }
+            guard c.field(&v.cols) else { return nil }
+            guard c.field(&v.wrapped) else { return nil }
+            guard c.field(&v.prompt) else { return nil }
+            guard c.field(&v.text, { c in c.data() }) else { return nil }
+            guard c.field(&v.attrs, { c in c.list { c in Api.PtyAttr.element(&c) } }) else { return nil }
+            guard c.field(&v.runs, { c in c.structs { c in Api.PtyRun.body(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct PtyLink: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyLink: Hashable, Sendable, WireNested, WireWritable {
         public var id: Swift.String?
         public var uri: Swift.String
 
@@ -1326,26 +959,16 @@ extension Api {
             w.text(self.uri)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyLink? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyLink? {
             var v = PtyLink()
-            if c.more {
-                guard let x = (c.option { c in c.text() }) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.uri = x
-            }
+            guard c.field(&v.id, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.uri, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// Modifiers and locks (command: the Command, or super, key); a _right bit says which key of the pair is held.
-    public struct PtyMods: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyMods: Hashable, Sendable, WireFlags {
         public var shift: Swift.Bool
         public var ctrl: Swift.Bool
         public var alt: Swift.Bool
@@ -1393,19 +1016,11 @@ extension Api {
         public var bits: Swift.UInt64 {
             unknown | (shift ? 1 << 0 : 0) | (ctrl ? 1 << 1 : 0) | (alt ? 1 << 2 : 0) | (command ? 1 << 3 : 0) | (capsLock ? 1 << 4 : 0) | (numLock ? 1 << 5 : 0) | (shiftRight ? 1 << 6 : 0) | (ctrlRight ? 1 << 7 : 0) | (altRight ? 1 << 8 : 0) | (commandRight ? 1 << 9 : 0)
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.varint(bits)
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyMods? {
-            c.varint().map { Self(bits: $0) }
-        }
     }
 
     /// The encoding of mouse reports.
     /// Open: a number this version does not name is kept.
-    public struct PtyMouseFormat: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyMouseFormat: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1429,18 +1044,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyMouseFormat? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyMouseMode: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyMouseMode: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1464,18 +1071,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyMouseMode? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// pty.mouse's params.
-    public struct PtyMouseParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyMouseParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         /// repeat: motion.
@@ -1513,50 +1112,22 @@ extension Api {
             w.signed(Swift.Int64(self.y))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyMouseParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyMouseParams? {
             var v = PtyMouseParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Api.PtyAction.element(&c)) else { return nil }
-                v.action = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyButton.element(&c) }) else { return nil }
-                v.button = x
-            }
-            if c.more {
-                guard let x = (Api.PtyMods.element(&c)) else { return nil }
-                v.mods = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.column = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.row = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.x = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.y = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.action) else { return nil }
+            guard c.field(&v.button, { c in c.option { c in Api.PtyButton.element(&c) } }) else { return nil }
+            guard c.field(&v.mods) else { return nil }
+            guard c.field(&v.column) else { return nil }
+            guard c.field(&v.row) else { return nil }
+            guard c.field(&v.x) else { return nil }
+            guard c.field(&v.y) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyNamed: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyNamed: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1628,18 +1199,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyNamed? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyNeed: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyNeed: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1659,18 +1222,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyNeed? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// pty.open's params.
-    public struct PtyOpenParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyOpenParams: Hashable, Sendable, WireNested, WireWritable {
         /// The object id on this connection, the app's pick: pty.state and every pty command name the open pane by it.
         public var object: Swift.UInt32
         /// The pane, by its id in the mux part's tree.
@@ -1695,34 +1250,18 @@ extension Api {
             w.optional(self.above) { w, v in w.list(v) { w, v in w.sized { v.write(&$0) } } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyOpenParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyOpenParams? {
             var v = PtyOpenParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.pane = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyGrid.element(&c) }) else { return nil }
-                v.grid = x
-            }
-            if c.more {
-                guard let x = (c.option { c in c.list { c in Api.PtyLine.element(&c) } }) else { return nil }
-                v.above = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.pane) else { return nil }
+            guard c.field(&v.grid, { c in c.option { c in Api.PtyGrid.element(&c) } }) else { return nil }
+            guard c.field(&v.above, { c in c.option { c in c.list { c in Api.PtyLine.element(&c) } } }) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyPad: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyPad: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1774,25 +1313,16 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyPad? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A palette entry the program changed.
-    public struct PtyPalette: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyPalette: Hashable, Sendable, WireStruct, WireWritable {
         public var index: Swift.UInt8
         public var red: Swift.UInt8
         public var green: Swift.UInt8
         public var blue: Swift.UInt8
 
         public static let size = 4
-        public static var fixed: Swift.Int? { size }
 
         public init(index: Swift.UInt8 = 0, red: Swift.UInt8 = 0, green: Swift.UInt8 = 0, blue: Swift.UInt8 = 0) {
             self.index = index
@@ -1808,34 +1338,18 @@ extension Api {
             w.out.append(self.blue)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyPalette? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyPalette? {
             var v = PtyPalette()
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.index = x
-            }
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.red = x
-            }
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.green = x
-            }
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.blue = x
-            }
+            guard c.field(&v.index, { c in c.byte() }) else { return nil }
+            guard c.field(&v.red, { c in c.byte() }) else { return nil }
+            guard c.field(&v.green, { c in c.byte() }) else { return nil }
+            guard c.field(&v.blue, { c in c.byte() }) else { return nil }
             return v
         }
     }
 
     /// pty.paste's params.
-    public struct PtyPasteParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyPasteParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         public var text: Swift.String
@@ -1851,27 +1365,17 @@ extension Api {
             w.text(self.text)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyPasteParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyPasteParams? {
             var v = PtyPasteParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.text = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.text, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// Ghostty's pointer shapes (CSS cursor names), in its order.
     /// Open: a number this version does not name is kept.
-    public struct PtyPointer: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyPointer: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -1953,18 +1457,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyPointer? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// Local-echo evidence paired with this authoritative live view. The receiving helper uses it; an older host omits it. This is an own-write checkpoint, not a complete multiplayer input log.
-    public struct PtyPrediction: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyPrediction: Hashable, Sendable, WireNested, WireWritable {
         /// This open's input incarnation. Never reused on the connection.
         public var source: Swift.UInt64
         /// Opaque envelope call ID of this open's latest completely written send/key/paste; None before any completion. Receiving, dequeuing or a partial write does not advance it.
@@ -1996,36 +1492,14 @@ extension Api {
             w.list(self.ids) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyPrediction? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyPrediction? {
             var v = PtyPrediction()
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.source = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.written = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.program = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.column = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.row = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.ids = x
-            }
+            guard c.field(&v.source) else { return nil }
+            guard c.field(&v.written, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.program, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.column) else { return nil }
+            guard c.field(&v.row) else { return nil }
+            guard c.field(&v.ids, { c in c.list { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
@@ -2061,10 +1535,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> PtyProgress? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> PtyProgress? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> PtyProgress? in
                 switch tag {
@@ -2078,7 +1548,7 @@ extension Api {
         }
     }
 
-    public struct PtyProgressSet: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyProgressSet: Hashable, Sendable, WireNested, WireWritable {
         public var percent: Swift.UInt8?
 
         public init(percent: Swift.UInt8? = nil) {
@@ -2088,23 +1558,16 @@ extension Api {
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
             w.optional(self.percent) { w, v in w.varint(Swift.UInt64(v)) }
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyProgressSet? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> PtyProgressSet? {
             var v = PtyProgressSet()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt8.element(&c) }) else { return nil }
-                v.percent = x
-            }
+            guard c.field(&v.percent, { c in c.option { c in Swift.UInt8.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct PtyProgressError: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyProgressError: Hashable, Sendable, WireNested, WireWritable {
         public var percent: Swift.UInt8?
 
         public init(percent: Swift.UInt8? = nil) {
@@ -2114,23 +1577,16 @@ extension Api {
         /// Its body, as a container holds it.
         public func write(_ w: inout WireWriter) {
             w.optional(self.percent) { w, v in w.varint(Swift.UInt64(v)) }
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyProgressError? {
-            c.nested(body)
         }
 
         public static func body(_ c: inout WireCursor) -> PtyProgressError? {
             var v = PtyProgressError()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt8.element(&c) }) else { return nil }
-                v.percent = x
-            }
+            guard c.field(&v.percent, { c in c.option { c in Swift.UInt8.element(&c) } }) else { return nil }
             return v
         }
     }
 
-    public struct PtyProgressPause: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyProgressPause: Hashable, Sendable, WireNested, WireWritable {
         public var percent: Swift.UInt8?
 
         public init(percent: Swift.UInt8? = nil) {
@@ -2142,22 +1598,15 @@ extension Api {
             w.optional(self.percent) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyProgressPause? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyProgressPause? {
             var v = PtyProgressPause()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt8.element(&c) }) else { return nil }
-                v.percent = x
-            }
+            guard c.field(&v.percent, { c in c.option { c in Swift.UInt8.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyPrompt: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyPrompt: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -2177,18 +1626,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyPrompt? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A program's, or a part's, last report.
-    public struct PtyRecord: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyRecord: Hashable, Sendable, WireNested, WireWritable {
         /// Empty: the program itself; parts are /-separated paths.
         public var id: Swift.String
         public var activity: Api.PtyActivity
@@ -2226,55 +1667,26 @@ extension Api {
             w.varint(Swift.UInt64(self.serial))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyRecord? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyRecord? {
             var v = PtyRecord()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.id = x
-            }
-            if c.more {
-                guard let x = (Api.PtyActivity.element(&c)) else { return nil }
-                v.activity = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyNeed.element(&c) }) else { return nil }
-                v.need = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt8.element(&c) }) else { return nil }
-                v.progress = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.app = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.message = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.serial = x
-            }
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.activity) else { return nil }
+            guard c.field(&v.need, { c in c.option { c in Api.PtyNeed.element(&c) } }) else { return nil }
+            guard c.field(&v.progress, { c in c.option { c in Swift.UInt8.element(&c) } }) else { return nil }
+            guard c.field(&v.app, { c in c.text() }) else { return nil }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.message, { c in c.text() }) else { return nil }
+            guard c.field(&v.serial) else { return nil }
             return v
         }
     }
 
-    public struct PtyRgb: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyRgb: Hashable, Sendable, WireStruct, WireWritable {
         public var red: Swift.UInt8
         public var green: Swift.UInt8
         public var blue: Swift.UInt8
 
         public static let size = 3
-        public static var fixed: Swift.Int? { size }
 
         public init(red: Swift.UInt8 = 0, green: Swift.UInt8 = 0, blue: Swift.UInt8 = 0) {
             self.red = red
@@ -2288,35 +1700,21 @@ extension Api {
             w.out.append(self.blue)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyRgb? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyRgb? {
             var v = PtyRgb()
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.red = x
-            }
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.green = x
-            }
-            if c.more {
-                guard let x = (c.byte()) else { return nil }
-                v.blue = x
-            }
+            guard c.field(&v.red, { c in c.byte() }) else { return nil }
+            guard c.field(&v.green, { c in c.byte() }) else { return nil }
+            guard c.field(&v.blue, { c in c.byte() }) else { return nil }
             return v
         }
     }
 
     /// length cells with attribute attr (an index into the row's attrs).
-    public struct PtyRun: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyRun: Hashable, Sendable, WireStruct, WireWritable {
         public var length: Swift.UInt16
         public var attr: Swift.UInt16
 
         public static let size = 4
-        public static var fixed: Swift.Int? { size }
 
         public init(length: Swift.UInt16 = 0, attr: Swift.UInt16 = 0) {
             self.length = length
@@ -2328,26 +1726,16 @@ extension Api {
             w.fixed16(self.attr)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyRun? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyRun? {
             var v = PtyRun()
-            if c.more {
-                guard let x = (c.fixed16()) else { return nil }
-                v.length = x
-            }
-            if c.more {
-                guard let x = (c.fixed16()) else { return nil }
-                v.attr = x
-            }
+            guard c.field(&v.length, { c in c.fixed16() }) else { return nil }
+            guard c.field(&v.attr, { c in c.fixed16() }) else { return nil }
             return v
         }
     }
 
     /// pty.scroll's params.
-    public struct PtyScrollParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyScrollParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         /// The history position of the top row to show; none: the screen, following the output.
@@ -2364,26 +1752,16 @@ extension Api {
             w.optional(self.top) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyScrollParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyScrollParams? {
             var v = PtyScrollParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.top = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.top, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// The history budgets besides the visible screen. The first limit reached drops whole oldest compressed 16KiB row blocks. None for a budget means unlimited; zero retains no history.
-    public struct PtyScrollbackLimits: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyScrollbackLimits: Hashable, Sendable, WireNested, WireWritable {
         /// Compressed storage bytes, excluding the bounded newest unencoded screenful.
         public var bytes: Swift.UInt64?
         /// Visual history rows, besides the screen.
@@ -2400,26 +1778,16 @@ extension Api {
             w.optional(self.lines) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyScrollbackLimits? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyScrollbackLimits? {
             var v = PtyScrollbackLimits()
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.bytes = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.lines = x
-            }
+            guard c.field(&v.bytes, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.lines, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtySemantic: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtySemantic: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -2439,18 +1807,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtySemantic? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// pty.send's params.
-    public struct PtySendParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtySendParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         public var bytes: [Swift.UInt8]
@@ -2466,26 +1826,16 @@ extension Api {
             w.bytes(self.bytes)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtySendParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtySendParams? {
             var v = PtySendParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (c.data()) else { return nil }
-                v.bytes = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.bytes, { c in c.data() }) else { return nil }
             return v
         }
     }
 
     /// pty.settings's params.
-    public struct PtySettingsParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtySettingsParams: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         public var foreground: Api.PtyRgb
@@ -2545,74 +1895,28 @@ extension Api {
             w.optional(self.imageStorageLimit) { w, v in w.varint(Swift.UInt64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtySettingsParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtySettingsParams? {
             var v = PtySettingsParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Api.PtyRgb.element(&c)) else { return nil }
-                v.foreground = x
-            }
-            if c.more {
-                guard let x = (Api.PtyRgb.element(&c)) else { return nil }
-                v.background = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyRgb.element(&c) }) else { return nil }
-                v.cursor = x
-            }
-            if c.more {
-                guard let x = (c.structs { c in Api.PtyRgb.body(&c) }) else { return nil }
-                v.palette = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.dark = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.images = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.macos = x
-            }
-            if c.more {
-                guard let x = (Api.PtyAlt.element(&c)) else { return nil }
-                v.alt = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cellWidth = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cellHeight = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyScrollbackLimits.element(&c) }) else { return nil }
-                v.scrollbackLimits = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Bool.element(&c) }) else { return nil }
-                v.checksumEnabled = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.imageStorageLimit = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.foreground) else { return nil }
+            guard c.field(&v.background) else { return nil }
+            guard c.field(&v.cursor, { c in c.option { c in Api.PtyRgb.element(&c) } }) else { return nil }
+            guard c.field(&v.palette, { c in c.structs { c in Api.PtyRgb.body(&c) } }) else { return nil }
+            guard c.field(&v.dark) else { return nil }
+            guard c.field(&v.images) else { return nil }
+            guard c.field(&v.macos) else { return nil }
+            guard c.field(&v.alt) else { return nil }
+            guard c.field(&v.cellWidth) else { return nil }
+            guard c.field(&v.cellHeight) else { return nil }
+            guard c.field(&v.scrollbackLimits, { c in c.option { c in Api.PtyScrollbackLimits.element(&c) } }) else { return nil }
+            guard c.field(&v.checksumEnabled, { c in c.option { c in Swift.Bool.element(&c) } }) else { return nil }
+            guard c.field(&v.imageStorageLimit, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyShape: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyShape: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -2632,18 +1936,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyShape? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// A pane's state: what the app draws of it, whole.
-    public struct PtyState: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyState: Hashable, Sendable, WireNested, WireWritable {
         public var cols: Swift.UInt16
         public var rows: Swift.UInt16
         /// None while the program hides it or it is not in the view.
@@ -2773,150 +2069,47 @@ extension Api {
             w.text(self.cwd)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyState? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyState? {
             var v = PtyState()
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.cols = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.rows = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyCursor.element(&c) }) else { return nil }
-                v.cursor = x
-            }
-            if c.more {
-                guard let x = (Api.PtyFlags.element(&c)) else { return nil }
-                v.flags = x
-            }
-            if c.more {
-                guard let x = (Api.PtyMouseMode.element(&c)) else { return nil }
-                v.mouse = x
-            }
-            if c.more {
-                guard let x = (Api.PtyPointer.element(&c)) else { return nil }
-                v.pointer = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyLine.element(&c) }) else { return nil }
-                v.lines = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.UInt64.element(&c) }) else { return nil }
-                v.top = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.historyStart = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.historyEnd = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyRgb.element(&c) }) else { return nil }
-                v.foreground = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyRgb.element(&c) }) else { return nil }
-                v.background = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyRgb.element(&c) }) else { return nil }
-                v.cursorColor = x
-            }
-            if c.more {
-                guard let x = (c.structs { c in Api.PtyPalette.body(&c) }) else { return nil }
-                v.palette = x
-            }
-            if c.more {
-                guard let x = (Api.PtyStatus.element(&c)) else { return nil }
-                v.status = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyImage.element(&c) }) else { return nil }
-                v.images = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.cursorKeys = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.keypad = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.backarrow = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.bracketedPaste = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.focus = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt8.element(&c)) else { return nil }
-                v.kitty = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.modifyOtherKeys = x
-            }
-            if c.more {
-                guard let x = (Api.PtyMouseFormat.element(&c)) else { return nil }
-                v.mouseFormat = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.altEsc = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.pasteEvents = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.numlock = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyHistoryRange.element(&c) }) else { return nil }
-                v.historyBlocks = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyHistoryRange.element(&c) }) else { return nil }
-                v.historyReflow = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyPrediction.element(&c) }) else { return nil }
-                v.prediction = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyScrollbackLimits.element(&c) }) else { return nil }
-                v.scrollbackLimits = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.title = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.cwd = x
-            }
+            guard c.field(&v.cols) else { return nil }
+            guard c.field(&v.rows) else { return nil }
+            guard c.field(&v.cursor, { c in c.option { c in Api.PtyCursor.element(&c) } }) else { return nil }
+            guard c.field(&v.flags) else { return nil }
+            guard c.field(&v.mouse) else { return nil }
+            guard c.field(&v.pointer) else { return nil }
+            guard c.field(&v.lines, { c in c.list { c in Api.PtyLine.element(&c) } }) else { return nil }
+            guard c.field(&v.top, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.historyStart) else { return nil }
+            guard c.field(&v.historyEnd) else { return nil }
+            guard c.field(&v.foreground, { c in c.option { c in Api.PtyRgb.element(&c) } }) else { return nil }
+            guard c.field(&v.background, { c in c.option { c in Api.PtyRgb.element(&c) } }) else { return nil }
+            guard c.field(&v.cursorColor, { c in c.option { c in Api.PtyRgb.element(&c) } }) else { return nil }
+            guard c.field(&v.palette, { c in c.structs { c in Api.PtyPalette.body(&c) } }) else { return nil }
+            guard c.field(&v.status) else { return nil }
+            guard c.field(&v.images, { c in c.list { c in Api.PtyImage.element(&c) } }) else { return nil }
+            guard c.field(&v.cursorKeys) else { return nil }
+            guard c.field(&v.keypad) else { return nil }
+            guard c.field(&v.backarrow) else { return nil }
+            guard c.field(&v.bracketedPaste) else { return nil }
+            guard c.field(&v.focus) else { return nil }
+            guard c.field(&v.kitty) else { return nil }
+            guard c.field(&v.modifyOtherKeys) else { return nil }
+            guard c.field(&v.mouseFormat) else { return nil }
+            guard c.field(&v.altEsc) else { return nil }
+            guard c.field(&v.pasteEvents) else { return nil }
+            guard c.field(&v.numlock) else { return nil }
+            guard c.field(&v.historyBlocks, { c in c.list { c in Api.PtyHistoryRange.element(&c) } }) else { return nil }
+            guard c.field(&v.historyReflow, { c in c.list { c in Api.PtyHistoryRange.element(&c) } }) else { return nil }
+            guard c.field(&v.prediction, { c in c.option { c in Api.PtyPrediction.element(&c) } }) else { return nil }
+            guard c.field(&v.scrollbackLimits, { c in c.option { c in Api.PtyScrollbackLimits.element(&c) } }) else { return nil }
+            guard c.field(&v.title, { c in c.text() }) else { return nil }
+            guard c.field(&v.cwd, { c in c.text() }) else { return nil }
             return v
         }
     }
 
     /// What the program reports about itself.
-    public struct PtyStatus: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyStatus: Hashable, Sendable, WireNested, WireWritable {
         /// OSC 9;4.
         public var progress: Api.PtyProgress?
         /// OSC 7501, one per id, the longest unchanged first.
@@ -2937,24 +2130,11 @@ extension Api {
             w.boolean(self.passwordInput)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyStatus? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyStatus? {
             var v = PtyStatus()
-            if c.more {
-                guard let x = (c.option { c in Api.PtyProgress.element(&c) }) else { return nil }
-                v.progress = x
-            }
-            if c.more {
-                guard let x = (c.list { c in Api.PtyRecord.element(&c) }) else { return nil }
-                v.records = x
-            }
-            if c.more {
-                guard let x = (Swift.Bool.element(&c)) else { return nil }
-                v.passwordInput = x
-            }
+            guard c.field(&v.progress, { c in c.option { c in Api.PtyProgress.element(&c) } }) else { return nil }
+            guard c.field(&v.records, { c in c.list { c in Api.PtyRecord.element(&c) } }) else { return nil }
+            guard c.field(&v.passwordInput) else { return nil }
             return v
         }
     }
@@ -2989,10 +2169,6 @@ extension Api {
         }
 
         public static func element(_ c: inout WireCursor) -> PtyStep? {
-            body(&c)
-        }
-
-        public static func body(_ c: inout WireCursor) -> PtyStep? {
             guard let tag = c.unsigned(0xffff) else { return nil }
             return c.nested { (c: inout WireCursor) -> PtyStep? in
                 switch tag {
@@ -3006,7 +2182,7 @@ extension Api {
         }
     }
 
-    public struct PtyStepPrompt: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyStepPrompt: Hashable, Sendable, WireNested, WireWritable {
         /// 0 the primary prompt, 1 a right one, 2 a continuation, 3 a secondary one.
         public var kind: Swift.UInt8
 
@@ -3019,21 +2195,14 @@ extension Api {
             w.varint(Swift.UInt64(self.kind))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyStepPrompt? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyStepPrompt? {
             var v = PtyStepPrompt()
-            if c.more {
-                guard let x = (Swift.UInt8.element(&c)) else { return nil }
-                v.kind = x
-            }
+            guard c.field(&v.kind) else { return nil }
             return v
         }
     }
 
-    public struct PtyStepOutput: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyStepOutput: Hashable, Sendable, WireNested, WireWritable {
         /// The command's line, when the shell sent it.
         public var line: Swift.String
 
@@ -3046,21 +2215,14 @@ extension Api {
             w.text(self.line)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyStepOutput? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyStepOutput? {
             var v = PtyStepOutput()
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.line = x
-            }
+            guard c.field(&v.line, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct PtyStepEnd: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyStepEnd: Hashable, Sendable, WireNested, WireWritable {
         public var code: Swift.Int32?
         public var error: Swift.String
 
@@ -3075,25 +2237,15 @@ extension Api {
             w.text(self.error)
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyStepEnd? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyStepEnd? {
             var v = PtyStepEnd()
-            if c.more {
-                guard let x = (c.option { c in Swift.Int32.element(&c) }) else { return nil }
-                v.code = x
-            }
-            if c.more {
-                guard let x = (c.text()) else { return nil }
-                v.error = x
-            }
+            guard c.field(&v.code, { c in c.option { c in Swift.Int32.element(&c) } }) else { return nil }
+            guard c.field(&v.error, { c in c.text() }) else { return nil }
             return v
         }
     }
 
-    public struct PtyStyle: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyStyle: Hashable, Sendable, WireFlags {
         public var bold: Swift.Bool
         public var faint: Swift.Bool
         public var italic: Swift.Bool
@@ -3135,18 +2287,10 @@ extension Api {
         public var bits: Swift.UInt64 {
             unknown | (bold ? 1 << 0 : 0) | (faint ? 1 << 1 : 0) | (italic ? 1 << 2 : 0) | (blink ? 1 << 3 : 0) | (inverse ? 1 << 4 : 0) | (invisible ? 1 << 5 : 0) | (strike ? 1 << 6 : 0) | (overline ? 1 << 7 : 0)
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.varint(bits)
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyStyle? {
-            c.varint().map { Self(bits: $0) }
-        }
     }
 
     /// Open: a number this version does not name is kept.
-    public struct PtyUnderline: RawRepresentable, Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyUnderline: Hashable, Sendable, WireEnumU8 {
         public var rawValue: Swift.UInt16
 
         public init(rawValue: Swift.UInt16) {
@@ -3172,18 +2316,10 @@ extension Api {
             default: nil
             }
         }
-
-        public func write(_ w: inout WireWriter) {
-            w.out.append(Swift.UInt8(truncatingIfNeeded: rawValue))
-        }
-
-        public static func element(_ c: inout WireCursor) -> PtyUnderline? {
-            c.byte().map { Self(rawValue: Swift.UInt16($0)) }
-        }
     }
 
     /// An open pane's newest state.
-    public struct PtyUpdate: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyUpdate: Hashable, Sendable, WireNested, WireWritable {
         /// The pane's object id on this connection: the one the app picked in pty.open.
         public var object: Swift.UInt32
         /// Larger is newer, for this object, including when it is reopened.
@@ -3212,38 +2348,19 @@ extension Api {
             w.optional(self.status) { w, v in w.signed(Swift.Int64(v)) }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyUpdate? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyUpdate? {
             var v = PtyUpdate()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt64.element(&c)) else { return nil }
-                v.version = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyState.element(&c) }) else { return nil }
-                v.state = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyState.element(&c) }) else { return nil }
-                v.finalState = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Swift.Int32.element(&c) }) else { return nil }
-                v.status = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.version) else { return nil }
+            guard c.field(&v.state, { c in c.option { c in Api.PtyState.element(&c) } }) else { return nil }
+            guard c.field(&v.finalState, { c in c.option { c in Api.PtyState.element(&c) } }) else { return nil }
+            guard c.field(&v.status, { c in c.option { c in Swift.Int32.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// One view split over UDP by protocol/state. Its open binds the update to its pane; a late value for an object reopened on another pane is not shown. The receiving helper passes only the update to the app.
-    public struct PtyValue: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyValue: Hashable, Sendable, WireNested, WireWritable {
         public var key: Api.PtyOpenParams
         public var update: Api.PtyUpdate
         /// Present for a history object: update supplies object/version and its state is absent. The receiver emits pty.history rather than a view end. Absent preserves the original view/end value.
@@ -3262,30 +2379,17 @@ extension Api {
             w.optional(self.history) { w, v in w.sized { v.write(&$0) } }
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyValue? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyValue? {
             var v = PtyValue()
-            if c.more {
-                guard let x = (Api.PtyOpenParams.element(&c)) else { return nil }
-                v.key = x
-            }
-            if c.more {
-                guard let x = (Api.PtyUpdate.element(&c)) else { return nil }
-                v.update = x
-            }
-            if c.more {
-                guard let x = (c.option { c in Api.PtyHistory.element(&c) }) else { return nil }
-                v.history = x
-            }
+            guard c.field(&v.key) else { return nil }
+            guard c.field(&v.update) else { return nil }
+            guard c.field(&v.history, { c in c.option { c in Api.PtyHistory.element(&c) } }) else { return nil }
             return v
         }
     }
 
     /// A wheel gesture after the viewer's geometry and fractional-step accumulation.
-    public struct PtyWheelParams: Hashable, Sendable, WireElement, WireWritable {
+    public struct PtyWheelParams: Hashable, Sendable, WireNested, WireWritable {
         public var object: Swift.UInt32
         /// Whole steps, positive toward the left; magnitude fits u16.
         public var horizontal: Swift.Int32
@@ -3322,44 +2426,16 @@ extension Api {
             w.signed(Swift.Int64(self.y))
         }
 
-        public static func element(_ c: inout WireCursor) -> PtyWheelParams? {
-            c.nested(body)
-        }
-
         public static func body(_ c: inout WireCursor) -> PtyWheelParams? {
             var v = PtyWheelParams()
-            if c.more {
-                guard let x = (Swift.UInt32.element(&c)) else { return nil }
-                v.object = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.horizontal = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.vertical = x
-            }
-            if c.more {
-                guard let x = (Api.PtyMods.element(&c)) else { return nil }
-                v.mods = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.column = x
-            }
-            if c.more {
-                guard let x = (Swift.UInt16.element(&c)) else { return nil }
-                v.row = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.x = x
-            }
-            if c.more {
-                guard let x = (Swift.Int32.element(&c)) else { return nil }
-                v.y = x
-            }
+            guard c.field(&v.object) else { return nil }
+            guard c.field(&v.horizontal) else { return nil }
+            guard c.field(&v.vertical) else { return nil }
+            guard c.field(&v.mods) else { return nil }
+            guard c.field(&v.column) else { return nil }
+            guard c.field(&v.row) else { return nil }
+            guard c.field(&v.x) else { return nil }
+            guard c.field(&v.y) else { return nil }
             return v
         }
     }

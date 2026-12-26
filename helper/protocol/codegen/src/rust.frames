@@ -1,5 +1,5 @@
 /// A typed sequence retaining each original native frame encoding, including unknown fields.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Frames {
     bytes: Vec<u8>,
     count: usize,
@@ -39,6 +39,12 @@ impl Frames {
         let mut c = messages::wire::Cursor::new(bytes);
         let frames = <Self as messages::wire::Element>::element(&mut c)?;
         (!c.more()).then_some(frames)
+    }
+}
+
+impl messages::wire::Put for Frames {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.write(out);
     }
 }
 

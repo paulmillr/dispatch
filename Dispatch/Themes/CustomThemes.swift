@@ -17,11 +17,15 @@ enum CustomThemes {
 
     static var directory: URL { System.home.appendingPathComponent(".config/dispatch/themes", isDirectory: true) }
 
+    /// XDG config root ($XDG_CONFIG_HOME when non-empty, else ~/.config).
+    static func xdgConfigDirectory(home: URL = System.home, xdg: String? = System.environment("XDG_CONFIG_HOME")) -> URL {
+        xdg.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appendingPathComponent(".config", isDirectory: true)
+    }
+
     /// Ghostty's user themes (os/xdg.zig: $XDG_CONFIG_HOME, else ~/.config).
     static var ghosttyDirectory: URL {
-        let xdg = System.environment("XDG_CONFIG_HOME").flatMap { $0.isEmpty ? nil : $0 }
-        let config = xdg.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? System.home.appendingPathComponent(".config", isDirectory: true)
-        return config.appendingPathComponent("ghostty/themes", isDirectory: true)
+        xdgConfigDirectory().appendingPathComponent("ghostty/themes", isDirectory: true)
     }
 
     /// Every scheme name in use, the user's and the bundled ones.

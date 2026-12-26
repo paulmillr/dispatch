@@ -17,11 +17,7 @@ struct ChatQuestionForm: View {
     private var questions: ClaudeQuestions { draft.questionnaire }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("\(agent) has a question", systemImage: "questionmark.bubble").foregroundStyle(theme.accent)
-                Spacer()
-                Text("\(index + 1) of \(questions.questions.count)").foregroundStyle(theme.muted)
-            }
+            ChatQuestionHeader(agent: agent, index: index, count: questions.questions.count)
             if scrollAnswers { ScrollView { answerFields }.id(question.id) }
             else { answerFields }
             HStack(spacing: 8) {
@@ -40,22 +36,20 @@ struct ChatQuestionForm: View {
                 if let openTerminal { Button("Open in Terminal", action: openTerminal).buttonStyle(ApprovalButtonStyle()) }
             }
         }.font(theme.typography.detail).accessibilityIdentifier("claude-question-form")
-            .focusable().focused($formFocused)
-            // Return (or ⌘⏎) is the default button: Next, then Send Answers on the last question.
-            .onKeyPress(.return, phases: .down) { event in
-                guard event.modifiers.isEmpty || event.modifiers == .command else { return .ignored }
-                advance(); return .handled
-            }
-            // Esc is Skip while nothing is answered, so it never throws typed or chosen answers away.
-            .onExitCommand { if skipsOnEscape { skip() } }
-            .onKeyPress(.space, phases: .down) { _ in
-                guard !customFocused, let choiceFocused else { return .ignored }
-                draft.select(choiceFocused); return .handled
-            }
-            .onKeyPress(.upArrow, phases: .down) { event in moveChoice(-1, event: event) }
-            .onKeyPress(.downArrow, phases: .down) { event in moveChoice(1, event: event) }
-            .task { await Task.yield(); restoreFocus() }
-            .onChange(of: index) { _, _ in restoreFocus() }
+            .modifier(ChatQuestionNavigation(
+                index: index,
+                options: question.options.map(\.label),
+                multiple: question.multiple,
+                isSelected: { draft.isSelected($0, in: question) },
+                select: { draft.select($0) },
+                advance: advance,
+                canSkipOnEscape: skipsOnEscape,
+                skip: skip,
+                focusCustomWhenEmpty: false,
+                customFocused: $customFocused,
+                formFocused: $formFocused,
+                choiceFocused: $choiceFocused
+            ))
     }
     /// The form has the keys (it took focus from the composer): its buttons show them.
     private var keys: Bool { formFocused || customFocused }
@@ -63,39 +57,16 @@ struct ChatQuestionForm: View {
     private func advance() {
         if draft.actions.canGoNext { draft.next() } else if draft.actions.canSubmit { submit() }
     }
-    private func restoreFocus() {
-        choiceFocused = question.options.first(where: { draft.isSelected($0.label, in: question) })?.label ?? question.options.first?.label
-        customFocused = false
-        formFocused = true
-    }
-    private func moveChoice(_ delta: Int, event: KeyPress) -> KeyPress.Result {
-        guard !customFocused, event.modifiers.isEmpty, !question.options.isEmpty else { return .ignored }
-        let index = question.options.firstIndex { $0.label == choiceFocused } ?? 0
-        choiceFocused = question.options[max(0, min(question.options.count - 1, index + delta))].label
-        if !question.multiple, let choiceFocused { draft.select(choiceFocused) }
-        return .handled
-    }
     private var answerFields: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(question.text).font(theme.typography.body).foregroundStyle(theme.ink).textSelection(.enabled)
             if question.multiple { Text("Choose any that apply").foregroundStyle(theme.muted) }
             ForEach(question.options) { option in
                 let chosen = draft.isSelected(option.label, in: question)
-                Button {
+                ChatQuestionOptionButton(label: option.label, description: option.description, chosen: chosen, style: .tinted) {
                     draft.select(option.label)
-                } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle").foregroundStyle(chosen ? theme.accent : theme.muted)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(option.label).foregroundStyle(theme.ink)
-                            if !option.description.isEmpty { Text(option.description).font(theme.typography.codeDetail).foregroundStyle(theme.muted) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.padding(9).contentShape(Rectangle())
-                        .background(chosen ? theme.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(chosen ? theme.accent.opacity(0.5) : theme.border))
-                }.buttonStyle(.plain).accessibilityLabel(option.label)
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                    .accessibilityIdentifier("claude-question-option-\(index)-\(option.label)")
+                }
+                .accessibilityIdentifier("claude-question-option-\(index)-\(option.label)")
                 if let preview = option.preview, chosen {
                     ScrollView { Text(preview).font(theme.typography.codeDetail).foregroundStyle(theme.muted).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 140)
@@ -109,5 +80,102 @@ struct ChatQuestionForm: View {
                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(draft.usingCustom.contains(question.id) ? theme.accent : theme.border))
                 .accessibilityIdentifier("claude-question-custom-\(index)")
         }
+    }
+}
+
+struct ChatQuestionHeader: View {
+    @Environment(\.chatTheme) private var theme
+    let agent: String
+    let index: Int
+    let count: Int
+
+    var body: some View {
+        HStack {
+            Label("\(agent) has a question", systemImage: "questionmark.bubble").foregroundStyle(theme.accent)
+            Spacer()
+            Text("\(index + 1) of \(count)").foregroundStyle(theme.muted)
+        }
+    }
+}
+
+struct ChatQuestionOptionButton: View {
+    enum Style { case tinted, panel }
+    @Environment(\.chatTheme) private var theme
+    let label: String
+    let description: String
+    let chosen: Bool
+    let style: Style
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            let row = HStack(alignment: .top, spacing: 8) {
+                Image(systemName: chosen ? "checkmark.circle.fill" : "circle").foregroundStyle(chosen ? theme.accent : theme.muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(label).foregroundStyle(theme.ink)
+                    if !description.isEmpty { Text(description).font(theme.typography.codeDetail).foregroundStyle(theme.muted) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            switch style {
+            case .tinted:
+                row.padding(9).contentShape(Rectangle())
+                    .background(chosen ? theme.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(chosen ? theme.accent.opacity(0.5) : theme.border))
+            case .panel:
+                row.padding(8).contentShape(Rectangle()).chatPanel()
+            }
+        }.buttonStyle(.plain).accessibilityLabel(label).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+struct ChatQuestionNavigation: ViewModifier {
+    let index: Int
+    let options: [String]
+    let multiple: Bool
+    let isSelected: (String) -> Bool
+    let select: (String) -> Void
+    let advance: () -> Void
+    let canSkipOnEscape: Bool
+    let skip: () -> Void
+    let focusCustomWhenEmpty: Bool
+    var customFocused: FocusState<Bool>.Binding
+    var formFocused: FocusState<Bool>.Binding
+    @Binding var choiceFocused: String?
+
+    func body(content: Content) -> some View {
+        content
+            .focusable().focused(formFocused)
+            // Return (or ⌘⏎) is the default button: Next, then Send Answers on the last question.
+            .onKeyPress(.return, phases: .down) { event in
+                guard event.modifiers.isEmpty || event.modifiers == .command else { return .ignored }
+                advance(); return .handled
+            }
+            // Esc is Skip while nothing is answered, so it never throws typed or chosen answers away.
+            .onExitCommand { if canSkipOnEscape { skip() } }
+            .onKeyPress(.space, phases: .down) { _ in
+                guard !customFocused.wrappedValue, let choiceFocused else { return .ignored }
+                select(choiceFocused); return .handled
+            }
+            .onKeyPress(.upArrow, phases: .down) { moveChoice(-1, event: $0) }
+            .onKeyPress(.downArrow, phases: .down) { moveChoice(1, event: $0) }
+            .task { await Task.yield(); restoreFocus() }
+            .onChange(of: index) { _, _ in restoreFocus() }
+    }
+
+    private func restoreFocus() {
+        let choice = options.first(where: isSelected) ?? options.first
+        choiceFocused = choice
+        let focusCustom = focusCustomWhenEmpty && choice == nil
+        customFocused.wrappedValue = focusCustom
+        formFocused.wrappedValue = !focusCustom
+    }
+
+    private func moveChoice(_ delta: Int, event: KeyPress) -> KeyPress.Result {
+        guard !customFocused.wrappedValue, event.modifiers.isEmpty, !options.isEmpty else { return .ignored }
+        let current = options.firstIndex { $0 == choiceFocused } ?? 0
+        let next = options[max(0, min(options.count - 1, current + delta))]
+        choiceFocused = next
+        if !multiple { select(next) }
+        return .handled
     }
 }

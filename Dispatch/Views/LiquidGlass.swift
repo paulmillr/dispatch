@@ -330,6 +330,28 @@ extension View {
     /// A bare row floating over content (chat status, queue, working indicator) gets its own small glass panel,
     /// so it stays legible over the transcript; without Liquid Glass it is unchanged.
     func floatingGlassPanel() -> some View { modifier(FloatingGlassPanel()) }
+
+    /// Applies `color` as the background when Liquid Glass is inactive (and `condition` holds); transparent on glass.
+    @MainActor func flatBackground(_ color: Color, when condition: Bool = true) -> some View {
+        background(condition && !LiquidGlassStore.shared.active ? color : Color.clear)
+    }
+
+    /// Draws a 1 pt hairline on `alignment` when Liquid Glass is inactive (and `condition` holds).
+    @MainActor func flatHairline(_ alignment: Alignment, color: Color = Chrome.palette.separator, when condition: Bool = true) -> some View {
+        overlay(alignment: alignment) { if condition && !LiquidGlassStore.shared.active { color.frame(height: 1) } }
+    }
+
+    /// Fills a small chip/button background as a capsule on Liquid Glass, or a rounded rectangle otherwise.
+    @MainActor func glassChipBackground<S: ShapeStyle>(_ fill: S, corner: CGFloat = 4) -> some View {
+        background {
+            if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: corner).fill(fill) }
+        }
+    }
+
+    /// Capsule shape on Liquid Glass, rounded rectangle otherwise (for hover/content shapes).
+    @MainActor static func glassChipShape(corner: CGFloat = 5) -> AnyShape {
+        LiquidGlassStore.shared.active ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: corner))
+    }
 }
 
 /// Stacks a strip above `content`, or with Liquid Glass lays it over the content's top edge so the glass has

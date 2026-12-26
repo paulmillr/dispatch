@@ -122,14 +122,7 @@ struct NewChatSheet: View {
         let spaces = conversations.spaces
         VStack(spacing: 0) {
             HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 36, height: 36)
-                        .glassEffect(.regular.interactive(), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                TabsGlassDiscButton(symbol: "xmark", label: "Close", size: 36, font: .system(size: 15, weight: .semibold)) { dismiss() }
                 Spacer()
                 Button(action: start) {
                     // Spins until the agent's tab shows (`ChatConversations.start`), as New space's Create does.

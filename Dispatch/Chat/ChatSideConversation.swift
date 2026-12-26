@@ -21,6 +21,21 @@ enum ChatSideMode: String {
             } catch {}
         }
     }
+
+    /// Validates and records a side-conversation permission decision, returning the wire answers to send (nil if stale).
+    @MainActor
+    static func resolvePermission(
+        interaction: HelperChat.Interaction?,
+        shown: String?,
+        allow: Bool,
+        readOnly: Bool,
+        operation: String
+    ) -> (id: String, answers: [String: HelperChat.Answer])? {
+        guard let interaction, interaction.id == shown,
+              let resolved = interaction.sidePermissionAnswer(allow: allow, readOnly: readOnly) else { return nil }
+        SafetyHistory.shared.record(.side, resolved.choice, scope: interaction.id, operation: operation)
+        return (interaction.id, resolved.answers)
+    }
 }
 
 struct ChatSidePermission: Equatable {
@@ -90,14 +105,15 @@ final class ChatSideConversation: Identifiable {
 
     /// Answers the request the user saw (`shown`, `ChatSidePermission.id`); nothing when another has replaced it since.
     func resolvePermission(_ allow: Bool, shown: String?) {
-        guard let interaction, interaction.id == shown,
-              let resolved = interaction.sidePermissionAnswer(allow: allow, readOnly: mode.readOnly) else { return }
+        guard let interaction, interaction.id == shown else { return }
         let operation = permission?.operation ?? ""
         clearPermission()
-        guard let helper else { return }
-        SafetyHistory.shared.record(.side, resolved.choice, scope: interaction.id, operation: operation)
+        guard let helper,
+              let resolved = ChatSideMode.resolvePermission(
+                  interaction: interaction, shown: shown, allow: allow, readOnly: mode.readOnly, operation: operation
+              ) else { return }
         let session = helper.route.session
-        perform { try await $0.answer(interaction.id, answers: resolved.answers, session: session) }
+        perform { try await $0.answer(resolved.id, answers: resolved.answers, session: session) }
     }
 
     private func clearPermission() {

@@ -26,10 +26,7 @@ final class HostStatistics {
         var memoryUsed: UInt64?
         var memoryTotal: UInt64?
 
-        var memoryPercent: Double? {
-            guard let used = memoryUsed, let total = memoryTotal, total > 0, used <= total else { return nil }
-            return Double(used) / Double(total) * 100
-        }
+        var memoryPercent: Double? { StatisticsHistory.percent(used: memoryUsed, total: memoryTotal) }
     }
 
     struct Process: Identifiable, Equatable, Sendable {
@@ -44,7 +41,7 @@ final class HostStatistics {
         let total: UInt64
         let free: UInt64
         var used: UInt64 { total - min(free, total) }
-        var usedPercent: Double? { total > 0 ? Double(used) / Double(total) * 100 : nil }
+        var usedPercent: Double? { StatisticsHistory.diskPercent(free: min(free, total), total: total) }
     }
 
     /// A sample in the history, in percent.
@@ -271,9 +268,9 @@ final class HostStatistics {
     }
 
     private func apply(_ wire: Api.StatsSample, at date: Date) {
-        let cpu = wire.cpu.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
-        let next = Sample(date: date, cpu: cpu, load: wire.load, memoryUsed: wire.memory?.used,
-                          memoryTotal: wire.memory?.total)
+        let cpu = StatisticsHistory.clampedPercent(wire.cpu)
+        let next = Sample(date: date, cpu: cpu, load: wire.load ?? wire.loads?.first,
+                          memoryUsed: wire.effectiveMemoryUsed, memoryTotal: wire.effectiveMemoryTotal)
         history.append(Point(date: date, cpu: cpu, memory: next.memoryPercent, disk: disk?.usedPercent))
         defer {
             let cutoff = date.addingTimeInterval(-Self.window - 60)
@@ -327,13 +324,8 @@ final class HostStatistics {
 
     /// The top processes by memory, else by CPU (nothing is known of a process's disk).
     func top(_ metric: Metric, count: Int = 3) -> [Process] {
-        switch metric {
-        case .cpu, .disk:
-            Array(processes.filter { $0.cpu?.isFinite == true }
-                .sorted { ($0.cpu ?? 0, -Int64($0.id)) > ($1.cpu ?? 0, -Int64($1.id)) }.prefix(count))
-        case .memory:
-            Array(processes.sorted { ($0.memory, -Int64($0.id)) > ($1.memory, -Int64($1.id)) }.prefix(count))
-        }
+        StatisticsHistory.topProcesses(processes, byMemory: metric == .memory, count: count,
+                                       cpu: \.cpu, memory: \.memory, id: { Int64($0.id) })
     }
 
     /// Everything a compact surface shows at once (the watch's host screen): nil before the first sample.
@@ -373,12 +365,10 @@ struct HostStatsSummary: Equatable, Sendable {
 
     var cpuHigh: Bool { HostStatsFormat.cpuHigh(cpu) }
     var memoryHigh: Bool {
-        guard let used = memoryUsed, let total = memoryTotal, total > 0 else { return false }
-        return HostStatsFormat.memoryHigh(Double(used) / Double(total) * 100)
+        HostStatsFormat.memoryHigh(memoryUsed.flatMap { used in memoryTotal.flatMap { StatisticsHistory.percent(used: min(used, $0), total: $0) } })
     }
     var diskHigh: Bool {
-        guard let free = diskFree, let total = diskTotal, total > 0 else { return false }
-        return HostStatsFormat.diskHigh(Double(total - min(free, total)) / Double(total) * 100)
+        HostStatsFormat.diskHigh(diskFree.flatMap { free in diskTotal.flatMap { StatisticsHistory.diskPercent(free: min(free, $0), total: $0) } })
     }
 }
 

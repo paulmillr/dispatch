@@ -143,15 +143,7 @@ struct NewSpaceSheet: View {
             Text("New space").font(.headline).lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 110)
                 .accessibilityAddTraits(.isHeader)
             HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .accessibilityLabel("Cancel")
+                TabsGlassDiscButton(symbol: "xmark", label: "Cancel", size: 36, font: .subheadline.weight(.semibold)) { dismiss() }
                 Spacer()
                 Button(action: create) {
                     Group {
