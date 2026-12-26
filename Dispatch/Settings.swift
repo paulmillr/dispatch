@@ -213,9 +213,8 @@ struct Preferences: Codable, Equatable {
     /// On by default; earlier systems ignore it and keep the flat chrome.
     var liquidGlass: Bool = true
     /// Colors chosen for SSH hosts, by HostTint.machine; others keep their automatic color.
+    /// `HostColor.uncolored` draws the host in gray.
     var hostColors: [String: HostColor] = [:]
-    /// Off draws remote hosts in neutral gray: they stay marked, but not by hue.
-    var showHostColors: Bool = true
     /// Enable animations (Theme › Appearance): off, the app moves as under the system's Reduce Motion (`MotionStore`).
     var animations: Bool = true
     /// The sidebar's one style, the host picker's rows. A `sidebarStyle` saved while Settings offered Space size
@@ -365,7 +364,7 @@ struct Preferences: Codable, Equatable {
         case verticalTabs = "tabsOnly"
         case hideSingleSpace, startingDirectory, shell, startupCommand, rememberHosts, restoreTerminalOutput
         case enableDiagnostics, chatLog
-        case liquidGlass, hostColors, showHostColors, animations
+        case liquidGlass, hostColors, animations
         case textContrast, colorVision, typicalTheme, typicalLightTheme, terminalOpacity
         case spaces, enableKittyGraphics
         case filesEnabled, filesDragAndDrop, filesPreviews, gitEnabled
@@ -409,7 +408,6 @@ struct Preferences: Codable, Equatable {
         // An unknown color drops only that host's choice.
         hostColors = try fields.decodeIfPresent([String: String].self, forKey: .hostColors)?
             .compactMapValues(HostColor.init(rawValue:)) ?? hostColors
-        showHostColors = try fields.decodeIfPresent(Bool.self, forKey: .showHostColors) ?? showHostColors
         animations = try fields.decodeIfPresent(Bool.self, forKey: .animations) ?? animations
         // A removed or unknown theme resets only this choice, preserving the rest of the file.
         appTheme = try fields.decodeIfPresent(String.self, forKey: .appTheme).flatMap(AppTheme.init(rawValue:)) ?? appTheme

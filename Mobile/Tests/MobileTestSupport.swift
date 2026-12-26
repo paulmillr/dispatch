@@ -687,7 +687,7 @@ extension TestSupport {
         let keys = [TerminalController.fontSizeKey, TerminalController.keysShownKey, CodeFontSize.key, MobileAppearance.key]
         let defaults = Dictionary(uniqueKeysWithValues: keys.map { ($0, UserDefaults.standard.object(forKey: $0)) })
         let colors = HostColorStore.shared
-        let choices = colors.choices, automatic = colors.automatic, enabled = colors.enabled, vision = colors.vision
+        let choices = colors.choices, automatic = colors.automatic, vision = colors.vision
         let persist = colors.persist
         let open = NotificationRoute.shared.open
         restoreCase = {
@@ -696,14 +696,14 @@ extension TestSupport {
             for (key, value) in defaults {
                 if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
             }
-            colors.choices = choices; colors.automatic = automatic; colors.enabled = enabled; colors.vision = vision; colors.persist = persist
+            colors.choices = choices; colors.automatic = automatic; colors.vision = vision; colors.persist = persist
             NotificationRoute.shared.open = { _ in }
             NotificationRoute.shared.open = open
         }
         ChatAttachmentThumbnails.shared.removeAll()
         UIPasteboard.general.items = []
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
-        colors.choices = [:]; colors.automatic = [:]; colors.enabled = true; colors.vision = .typical; colors.persist = { _ in }
+        colors.choices = [:]; colors.automatic = [:]; colors.vision = .typical; colors.persist = { _ in }
         NotificationRoute.shared.open = { _ in }
         NotificationRoute.shared.open = nil
     }

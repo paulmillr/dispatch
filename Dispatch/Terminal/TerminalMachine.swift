@@ -42,6 +42,17 @@ struct SSHShell: Equatable, Codable, Sendable {
     }
     static let ownOptions = ["RemoteCommand=none", "ClearAllForwardings=yes"]
 
+    /// Whether the command says who logs in (`user@host`, `-l user`, `-o User=user`) or leaves it to ssh's
+    /// configuration. A value option and its value are apart, as the parsers keep them.
+    var namesUser: Bool {
+        if destination.contains("@") { return true }
+        return options.indices.contains { index in
+            if options[index] == "-l" { return true }
+            guard options[index] == "-o", index + 1 < options.count else { return false }
+            return options[index + 1].split(whereSeparator: { $0 == "=" || $0.isWhitespace }).first?.lowercased() == "user"
+        }
+    }
+
     /// `options` without the two `arguments` puts first: a connection the app launched carries them already (parsed
     /// back from its command, `SSHInvocation`), and a clone of it would repeat them every generation, a command that
     /// differed with whichever connection a new tab happened to clone.

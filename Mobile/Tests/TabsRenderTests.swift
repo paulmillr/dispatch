@@ -180,18 +180,18 @@ final class TabsRenderTests: RecordedCase {
         return (sum.0 / count, sum.1 / count, sum.2 / count)
     }
 
-    /// P1: the chosen chip is on the app tint, the others are not. Each chip is found by its accessibility frame and
+    /// P5: the shown section's chip is on the app tint, the other is not. Each chip is found by its accessibility frame and
     /// probed inside its leading padding (before its glyph), so the check holds on any device and glass.
-    func testTheChosenFilterChipIsTinted() async throws {
+    func testTheShownSectionsChipIsTinted() async throws {
         AccessibilityLabelTests.enableAccessibility()
         let found = await TestSupport.windowScene()
         let scene = try XCTUnwrap(found)
-        func shot(_ filter: TabsQuery.Filter) async throws -> (UIImage, [String: CGRect]) {
+        func shot(_ section: MobileSection) async throws -> (UIImage, [String: CGRect]) {
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 402, height: 80)
             window.overrideUserInterfaceStyle = .dark
-            let host = UIHostingController(rootView: SpacesFilterRow(filter: .constant(filter), needsYou: 2)
-                .padding(.horizontal, 16).frame(width: 402, height: 80).background(.black).environment(\.colorScheme, .dark))
+            let host = UIHostingController(rootView: MobileSectionChips(section: .constant(section), needsYou: 2)
+                .frame(width: 402, height: 80).background(.black).environment(\.colorScheme, .dark))
             host.view.backgroundColor = .black
             window.rootViewController = host
             window.isHidden = false
@@ -200,10 +200,10 @@ final class TabsRenderTests: RecordedCase {
             try await TestSupport.eventually(timeout: .seconds(3)) {
                 frames = [:]
                 for element in AccessibilityLabelTests.elements(in: window) {
-                    guard let label = element.accessibilityLabel, ["All", "Needs you", "Agents"].contains(label) else { continue }
+                    guard let label = element.accessibilityLabel, ["Spaces", "Agents"].contains(label) else { continue }
                     frames[label] = window.convert(element.accessibilityFrame, from: window.screen.coordinateSpace)
                 }
-                return frames.count == 3
+                return frames.count == 2
             }
             try await Task.sleep(for: .milliseconds(300))
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
@@ -212,16 +212,16 @@ final class TabsRenderTests: RecordedCase {
             return (image, frames)
         }
         func isAccent(_ c: (red: Int, green: Int, blue: Int)) -> Bool { c.red > c.green + 40 && c.blue > c.green + 30 }
-        for chosen in TabsQuery.Filter.allCases {
+        for chosen in MobileSection.allCases {
             let (image, frames) = try await shot(chosen)
-            try write(image, "filter-\(chosen.rawValue)")
-            for filter in TabsQuery.Filter.allCases {
-                let frame = try XCTUnwrap(frames[filter.title])
+            try write(image, "section-\(chosen.title)")
+            for section in MobileSection.allCases {
+                let frame = try XCTUnwrap(frames[section.title])
                 let probe = color(image, around: CGPoint(x: frame.minX + 5, y: frame.midY))
-                if filter == chosen {
-                    XCTAssertTrue(isAccent(probe), "\(filter.title) chosen: the app tint, \(probe)")
+                if section == chosen {
+                    XCTAssertTrue(isAccent(probe), "\(section.title) chosen: the app tint, \(probe)")
                 } else {
-                    XCTAssertFalse(isAccent(probe), "\(filter.title) beside \(chosen.title): not the tint, \(probe)")
+                    XCTAssertFalse(isAccent(probe), "\(section.title) beside \(chosen.title): not the tint, \(probe)")
                 }
             }
         }

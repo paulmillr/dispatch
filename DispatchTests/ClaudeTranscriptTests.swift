@@ -61,8 +61,12 @@ final class ClaudeTranscriptTests: RecordedCase {
                                             extra: ["origin": ["kind": "task-notification"], "promptSource": "system", "promptId": "p1"])
             + line("user", "u1", ["role": "user", "content": "<task-notification> typed by me"],
                    extra: ["origin": ["kind": "human"], "promptSource": "typed", "promptId": "p2"]))
-        XCTAssertEqual(items(state).map(\.kind), [.notice, .user])
-        XCTAssertEqual(items(state).first?.text, "Background command \"make 2>&1\" completed (exit code 0)")
+        // A step of the turn it started, which says the whole report when opened.
+        XCTAssertEqual(items(state).map(\.kind), [.tool, .user])
+        let report = try XCTUnwrap(items(state).first), step = ToolPresentation(report)
+        XCTAssertEqual([step.title, step.displaySummary(in: "")], ["Background", "make 2>&1 · completed"])
+        XCTAssertEqual(step.output, "Background command \"make 2>&1\" completed (exit code 0)")
+        XCTAssertTrue(step.completed && !step.failed)
         XCTAssertEqual(items(state).last?.text, "<task-notification> typed by me")
         XCTAssertEqual(state.turns.count, 2)
     }

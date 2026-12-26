@@ -813,9 +813,10 @@ final class SettingsStatsPresentationTests: RecordedCase {
         defer { AppReplay.retire { window.close(); window.contentView = nil } }
         func shows(_ label: String) -> Bool { !PresentationTestSupport.accessibilityFrames(label: label, in: window).isEmpty }
         func press(_ next: Bool) { NSApp.sendEvent(TerminalTestSupport.keyEvent(next ? 30 : 33, next ? "]" : "[", in: window, modifiers: .command)) }
-        try await TestSupport.eventually { shows("Tabs & spaces") }
+        // The window takes the keys only once it is key, which can trail its first drawing.
+        try await TestSupport.eventually { shows("Tabs & spaces") && NSApp.isActive && window.isKeyWindow }
         press(true)
-        try await TestSupport.eventually { shows("Follow system") && !shows("Tabs & spaces") }
+        try await TestSupport.eventually(diagnostic: "active \(NSApp.isActive), key \(window.isKeyWindow)") { shows("Follow system") && !shows("Tabs & spaces") }
         press(false)
         try await TestSupport.eventually { shows("Tabs & spaces") }
         press(false)
@@ -843,7 +844,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
                          "On launch", "Reopen spaces", "Scrollback", "Tabs & spaces", "login shell", "Startup command",
                          "Vertical tabs", "Show sidebar with one space", "Automatic tab names",
                          "Security", "no clipboard writes", "Dispatch", "Import & export", "Troubleshooting"]),
-            ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "opacity, contrast, host colors, glass and animations",
+            ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "opacity, contrast, animations and glass",
                        "Color scheme", "Dark", "Light", "Dispatch", "Fun", "Your color schemes"]),
             ("Keyboard", ["Number keys", "Spaces", "Tabs", "Splits", "Key bindings", "Prefix keys", "Dictate", "Option as Alt"]),
             ("Features", ["Chat mode", "coding agent CLIs as chat", "Tmux", "open sessions as native spaces", "Files", "git commits", "Remote helper", "uploads to ~/.dispatch", "Dictation", "always local & on-device", "Notifications"]),

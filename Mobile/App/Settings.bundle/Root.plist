@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The Settings app's Dispatch page: the in-app Settings' fixed choices, on the keys MobileSettings reads (docs/ios.md,
-     Settings). Values and defaults must match the models: SettingsTests.testSettingsAppPageMatchesTheModels. -->
+<!-- The Settings app's Dispatch page: the main choices of the app's Appearance and Notifications, by its names, on the keys
+     MobileSettings reads (docs/ios.md, Settings). Values and defaults must match the models:
+     SettingsTests.testSettingsAppPageMatchesTheModels. -->
 <plist version="1.0">
 <dict>
 	<key>PreferenceSpecifiers</key>
@@ -9,10 +10,8 @@
 		<dict>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
-			<key>Title</key>
-			<string>Appearance</string>
 			<key>FooterText</key>
-			<string>Color vision changes host colors, diffs and the terminal’s color scheme.</string>
+			<string>Color scheme, terminal font and everything else are in Dispatch.</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -34,6 +33,32 @@
 				<string>System</string>
 				<string>Dark</string>
 				<string>Light</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Chat font</string>
+			<key>Key</key>
+			<string>chat.font</string>
+			<key>DefaultValue</key>
+			<string>San Francisco</string>
+			<key>Values</key>
+			<array>
+				<string>San Francisco</string>
+				<string>Same as code</string>
+				<string>Comic Sans</string>
+				<string>Latin Modern Roman</string>
+				<string>New York</string>
+			</array>
+			<key>Titles</key>
+			<array>
+				<string>San Francisco</string>
+				<string>Same as code</string>
+				<string>Comic Sans</string>
+				<string>Latin Modern Roman</string>
+				<string>New York</string>
 			</array>
 		</dict>
 		<dict>
@@ -62,7 +87,7 @@
 			<key>Type</key>
 			<string>PSMultiValueSpecifier</string>
 			<key>Title</key>
-			<string>Color vision</string>
+			<string>Color blindness</string>
 			<key>Key</key>
 			<string>colorVision</string>
 			<key>DefaultValue</key>
@@ -75,145 +100,9 @@
 			</array>
 			<key>Titles</key>
 			<array>
-				<string>Typical</string>
+				<string>Off</string>
 				<string>Red-green</string>
 				<string>Blue-yellow</string>
-			</array>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSGroupSpecifier</string>
-			<key>Title</key>
-			<string>Terminal</string>
-			<key>FooterText</key>
-			<string>Font, size and color scheme are in Dispatch.</string>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>Title</key>
-			<string>Improve text contrast</string>
-			<key>Key</key>
-			<string>terminal.textContrast</string>
-			<key>DefaultValue</key>
-			<string>lightThemes</string>
-			<key>Values</key>
-			<array>
-				<string>lightThemes</string>
-				<string>always</string>
-				<string>never</string>
-			</array>
-			<key>Titles</key>
-			<array>
-				<string>Light themes</string>
-				<string>Always</string>
-				<string>Never</string>
-			</array>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>Title</key>
-			<string>Ligatures</string>
-			<key>Key</key>
-			<string>terminal.ligatures</string>
-			<key>DefaultValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>Title</key>
-			<string>Bold text as bright colors</string>
-			<key>Key</key>
-			<string>terminal.boldIsBright</string>
-			<key>DefaultValue</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>Title</key>
-			<string>Cursor</string>
-			<key>Key</key>
-			<string>terminal.cursor</string>
-			<key>DefaultValue</key>
-			<string>block</string>
-			<key>Values</key>
-			<array>
-				<string>block</string>
-				<string>bar</string>
-				<string>underline</string>
-			</array>
-			<key>Titles</key>
-			<array>
-				<string>Block</string>
-				<string>Bar</string>
-				<string>Underline</string>
-			</array>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>Title</key>
-			<string>Blinking cursor</string>
-			<key>Key</key>
-			<string>terminal.cursorBlink</string>
-			<key>DefaultValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSGroupSpecifier</string>
-			<key>Title</key>
-			<string>Chat</string>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>Title</key>
-			<string>Font</string>
-			<key>Key</key>
-			<string>chat.font</string>
-			<key>DefaultValue</key>
-			<string>San Francisco</string>
-			<key>Values</key>
-			<array>
-				<string>San Francisco</string>
-				<string>Same as code</string>
-				<string>Comic Sans</string>
-				<string>Latin Modern Roman</string>
-				<string>New York</string>
-			</array>
-			<key>Titles</key>
-			<array>
-				<string>San Francisco</string>
-				<string>Same as code</string>
-				<string>Comic Sans</string>
-				<string>Latin Modern Roman</string>
-				<string>New York</string>
-			</array>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>Title</key>
-			<string>Text size</string>
-			<key>Key</key>
-			<string>chat.textSize</string>
-			<key>DefaultValue</key>
-			<string>standard</string>
-			<key>Values</key>
-			<array>
-				<string>smaller</string>
-				<string>standard</string>
-				<string>larger</string>
-			</array>
-			<key>Titles</key>
-			<array>
-				<string>Smaller</string>
-				<string>Default</string>
-				<string>Larger</string>
 			</array>
 		</dict>
 		<dict>
@@ -289,42 +178,6 @@
 			<string>Show message text</string>
 			<key>Key</key>
 			<string>notify.text</string>
-			<key>DefaultValue</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSGroupSpecifier</string>
-			<key>Title</key>
-			<string>Hosts</string>
-			<key>FooterText</key>
-			<string>Off, every host is gray.</string>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>Title</key>
-			<string>Color-code hosts</string>
-			<key>Key</key>
-			<string>hosts.colors</string>
-			<key>DefaultValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSGroupSpecifier</string>
-			<key>Title</key>
-			<string>Security</string>
-			<key>FooterText</key>
-			<string>Unsafe pastes could run commands immediately. They ask first unless approved automatically.</string>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>Title</key>
-			<string>Automatically approve unsafe pastes</string>
-			<key>Key</key>
-			<string>autoApproveUnsafePastes</string>
 			<key>DefaultValue</key>
 			<false/>
 		</dict>

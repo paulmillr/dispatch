@@ -379,7 +379,7 @@ struct HostStatsConnectButton: View {
 }
 
 /// Edit host's Color (docs/ios.md, Hosts and trust): Automatic (the colour it was given, the one the fewest hosts show)
-/// or one of the palette's eight, as `choice` (nil: Automatic), which Save puts in `HostRecord.color` (`setColor`).
+/// No color (gray) or one of the palette's eight, as `choice` (nil: Automatic), which Save puts in `HostRecord.color` (`setColor`).
 struct HostColorPicker: View {
     let host: HostRecord
     @Binding var choice: HostColor?
@@ -394,6 +394,9 @@ struct HostColorPicker: View {
                     row("Automatic", swatch: host.tint.showing(sessions.automaticColor(of: host.id)).color, chosen: choice == nil) {
                         choice = nil
                     }
+                    row(HostColor.uncolored.title, swatch: host.tint.showing(.uncolored).color, chosen: choice == .uncolored) {
+                        choice = .uncolored
+                    }
                 }
                 Section {
                     ForEach(HostColor.allCases, id: \.self) { color in
@@ -403,8 +406,8 @@ struct HostColorPicker: View {
                     if let owner {
                         Text("\(host.name) is the same machine as \(owner.name), whose colour both show. Choose it when editing \(owner.name).")
                     } else {
-                        Text("Spaces, Agents and this \(MobileDevice.name)'s tabs draw \(host.name) in this colour."
-                             + (HostColorStore.shared.enabled ? "" : " Color-code hosts is off in Settings: every host is gray until it is on."))
+                        Text("Spaces, Agents and this \(MobileDevice.name)'s tabs draw \(host.name) in "
+                             + (choice == .uncolored ? "gray." : "this colour."))
                     }
                 }
             }

@@ -27,6 +27,13 @@ enum Screens {
         case "H3-commits": HybridCommitsScreen()
         // Pushed from them.
         case "F2-file": FilePreviewScreen()
+        // Proposal: editing a file (FileEditor.swift).
+        case "F3-edit-button": FilePreviewScreen(edit: true)
+        case "F4-editing": FileEditorScreen()
+        case "F5-edit-changed": FileEditorScreen(state: .changed)
+        case "F6-edit-unsaved": FileEditorScreen(state: .unsaved)
+        case "F7-edit-recovered": FileEditorScreen(state: .recovered)
+        case "F8-new-file": NewFileScreen()
         case "C2-commit": CommitDetailScreen()
         case "C2b-uncommitted": UncommittedDetailScreen()
         // States the Mac has.
@@ -50,6 +57,11 @@ enum Screens {
         case "A1e-agents-by-host": AgentsTabBar { AgentsListScreen(byHost: true) }
         case "A2-agents-no-host": AgentsEmptyScreen(kind: .offline)
         case "A2b-agents-no-agents": AgentsEmptyScreen(kind: .noAgents)
+        // Spaces and Agents: the tab bar, or chips under the app's name.
+        case "P4-tabs-spaces": SectionTabBar(selected: 0) { SpacesRootScreen(root: .tabs) }
+        case "P4b-tabs-agents": SectionTabBar(selected: 1) { AgentsListScreen(root: .tabs) }
+        case "P5-chips-spaces": SpacesRootScreen(root: .chips)
+        case "P5b-chips-agents": AgentsListScreen(root: .chips)
         // Settings.
         case "G1-settings": SettingsScreen()
         case "G2-terminal-font": SettingsPush(title: "Terminal font") { TerminalFontScreen() }
@@ -109,6 +121,7 @@ enum Screens {
         case "W7-host-lowpower": HostSheetHost(mode: .cpu, state: .lowPower)
         // iPad.
         case "I1-split-files": PadStripScreen(detail: .files)
+        case "I11-split-editing": PadStripEditor()
         case "I3-split-commits": PadStripScreen(detail: .commits)
         case "I3b-split-commits-empty": PadStripScreen(detail: .commits, empty: true)
         case "I4-split-chat": PadStripScreen(detail: .chat)

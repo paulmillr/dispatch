@@ -114,8 +114,8 @@ extension SpacesNavigator {
 
     private func connected(_ host: UUID) -> Bool { model.workspace(host)?.route != nil }
 
-    /// New Tab (⌘T): as the Mac's, in the space on screen (a shell in a plain host's Shell space); elsewhere as the tab
-    /// bar's New (the most recent space, else the space picker).
+    /// New Tab (⌘T): as the Mac's, in the space on screen (a shell in a plain host's Shell space); elsewhere in
+    /// the most recent space, else the space picker.
     func newTabHere() {
         if let ref = shownSpace, let space = model.space(ref), model.workspace(ref.host)?.canAddTab(to: space) == true {
             newTab(in: space)

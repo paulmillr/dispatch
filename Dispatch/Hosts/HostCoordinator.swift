@@ -186,7 +186,7 @@ final class HostCoordinator {
         }
         presentPendingHost(request.tabID, generation: request.connectionID.rawValue)
         workspace.hosts.update(request.tabID, generation: request.connectionID.rawValue, destination: request.shell.destination,
-                               greeting: greeting, state: .connected)
+                               namesUser: request.shell.namesUser, greeting: greeting, state: .connected)
         synchronize()
     }
 

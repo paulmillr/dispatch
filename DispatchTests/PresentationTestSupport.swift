@@ -365,7 +365,7 @@ enum PresentationTestSupport {
         return identifiers
     }
 
-    private static func eachAccessibilityElement(in window: NSWindow, _ body: (AnyObject) -> Void) {
+    static func eachAccessibilityElement(in window: NSWindow, _ body: (AnyObject) -> Void) {
         let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
         let previous = NSApp.accessibilityAttributeValue(enhanced) as? Bool ?? false
         NSApp.accessibilitySetValue(true, forAttribute: enhanced)

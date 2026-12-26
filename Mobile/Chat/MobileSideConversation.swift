@@ -40,7 +40,6 @@ final class MobileSideConversation: Identifiable {
     @ObservationIgnored var closed: (@MainActor (String) -> Void)?
 
     var readOnly: Bool { mode.readOnly }
-    var title: String { mode.rawValue }
 
     /// The fork's rows, then the questions on their way.
     var rows: [ChatThreadRow] { transcript.rows(foldingThinking: false) }

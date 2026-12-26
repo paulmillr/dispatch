@@ -26,22 +26,27 @@ final class MobileUITests: XCTestCase {
         add(attachment)
     }
 
-    /// New opens the section's sheet and the section stays selected underneath; the other tab still switches. With no
-    /// host yet New in Spaces is New host (M1d). With `DISPATCH_UI_NEW_PAUSE` set, waits that many seconds around the
-    /// tap so a screen recording brackets it.
+    /// Without a host there is no New: the empty states' Add host is the one thing to do. With hosts New opens the
+    /// section's sheet and the section stays selected underneath.
     func testNewOpensTheSectionsSheet() throws {
-        let app = launch("empty")
-        XCTAssertTrue(app.staticTexts["No hosts yet"].waitForExistence(timeout: 10))
-        let pause = ProcessInfo.processInfo.environment["DISPATCH_UI_NEW_PAUSE"].flatMap(Double.init) ?? 0
-        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
-        app.buttons["New host"].tap()
-        XCTAssertTrue(app.navigationBars["New host"].waitForExistence(timeout: 5))
-        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+        let empty = launch("empty")
+        XCTAssertTrue(empty.staticTexts["No hosts yet"].waitForExistence(timeout: 10))
+        XCTAssertFalse(empty.buttons["new"].exists, "Add host alone")
+        shot("first-run")
+        empty.buttons["Agents"].tap()
+        XCTAssertTrue(empty.staticTexts["No agents yet"].waitForExistence(timeout: 5))
+        XCTAssertFalse(empty.buttons["new"].exists)
+        empty.terminate()
+
+        let app = launch()
+        let new = app.buttons["new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        new.tap()
+        XCTAssertTrue(app.staticTexts["New space"].waitForExistence(timeout: 5))
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Spaces"].isSelected)
-
         app.buttons["Agents"].tap()
-        XCTAssertTrue(app.staticTexts["No agents yet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 5))
         app.buttons["New chat"].tap()
         XCTAssertTrue(app.staticTexts["New chat"].waitForExistence(timeout: 5))
         app.buttons["Close"].tap()
@@ -64,6 +69,7 @@ final class MobileUITests: XCTestCase {
         fields["studio.tail3f.ts.net"].typeText("box.local")
         fields["alex"].tap()
         fields["alex"].typeText("alex")
+        app.buttons["host-sign-in"].tap()
         app.buttons["Password"].tap()
         app.secureTextFields["Password"].tap()
         app.secureTextFields["Password"].typeText("pw")

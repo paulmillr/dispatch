@@ -539,6 +539,10 @@ struct Space: Identifiable, Equatable, Codable {
     var presentation: TabPresentation?
     /// What its layouts held when last left (`Workspace.applyLayout`).
     var layoutMemory: LayoutMemory?
+    /// Absent in files saved before it, and while not muted.
+    private var mute: Bool?
+    /// The space menu's Mute (`Workspace.setMuted`): only what waits for the user marks the space or alerts.
+    var muted: Bool { get { mute == true } set { mute = newValue ? true : nil } }
     private var local: PaneArrangement
     var arrangement: PaneArrangement {
         get {

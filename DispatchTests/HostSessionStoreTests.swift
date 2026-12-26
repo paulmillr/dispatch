@@ -312,8 +312,8 @@ final class HostSessionStoreTests: RecordedCase {
         XCTAssertEqual(snapshot.hosts.map(\.id), [machine])
     }
 
-    /// `mini` whose ssh_config gives the account (`User alice`), saved without it; then `ssh bob@mini` logs in: both
-    /// cards say their account, never the default one as the bare machine.
+    /// `mini` whose ssh_config gives the account (`User alice`), saved without it; then `ssh bob@mini` logs in: bob's
+    /// card says the account, and the one `ssh mini` reaches stays `mini`.
     func testASavedLoginLearnsItsAccountFromItsConnection() throws {
         let alice = HostID.authenticated("machine", uid: 501), legacy = HostID.authenticated("legacy")
         let scope = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "mini", configuration: "hostname mini\nuser alice\nport 22\n"))
@@ -340,7 +340,8 @@ final class HostSessionStoreTests: RecordedCase {
                      greeting: SSHGreeting(version: 1, host: "machine", boot: "boot", uid: 502, home: "/Users/bob", capabilities: []),
                      state: .connected)
         XCTAssertEqual(hosts.record(.authenticated("machine", uid: 502)).name, "bob@mini")
-        XCTAssertEqual(hosts.record(alice).name, "alice@mini")
+        XCTAssertEqual(hosts.record(alice).name, "mini")
+        XCTAssertEqual(hosts.record(alice).account, "alice")
     }
 
     func testRestoredBackendInheritsAuthenticatedEndpointWithoutAFrontend() async {
@@ -382,6 +383,23 @@ final class HostSessionStoreTests: RecordedCase {
         XCTAssertEqual(restored[0].tabs[0].terminal, 1)
         XCTAssertEqual(restored[1].containers.map(\.node), [1, 2])
         XCTAssertEqual(restored[1].activeWindow?.name, "Window")
+    }
+
+    func testAMutedPlainSpaceComesBackMuted() throws {
+        let runtime = TerminalRuntime.shared, previous = runtime.workspace
+        let root = System.temporary.appendingPathComponent(System.uuid().uuidString)
+        let store = HostSessionStore(url: root.appendingPathComponent("host-session.json"))
+        let first = Workspace(), second = Workspace()
+        defer { AppReplay.retire { runtime.workspace = previous; try? FileManager.default.removeItem(at: root) } }
+        runtime.workspace = first
+        first.newLocalSpace(); first.newLocalSpace()
+        let muted = try XCTUnwrap(first.spaces.first?.id)
+        first.setMuted(true, space: muted)
+        try store.save(runtime: runtime)
+        runtime.workspace = second
+        XCTAssertTrue(store.restore(runtime: runtime))
+        XCTAssertEqual(second.spaces.map(\.muted), [true, false])
+        XCTAssertEqual(second.spaces.first?.id, muted)
     }
 
     func testQuitSavesBeforeRuntimeCleanupAndDoesNotOverwriteOnTerminationNotification() async throws {

@@ -226,6 +226,13 @@ final class HostStatisticsTests: RecordedCase {
         XCTAssertFalse(back.colorPicked)
         XCTAssertEqual(back.color, automatic, "the colour the Automatic row showed")
 
+        // No color is a choice like a colour (gray where it is drawn: HostStoreTests), and Automatic never gives it.
+        sessions.setColor(.uncolored, in: &back)
+        sessions.update(back)
+        back = try XCTUnwrap(sessions.store.record(record.id))
+        XCTAssertEqual(try JSONDecoder().decode(HostRecord.self, from: JSONEncoder().encode(back)).color, .uncolored)
+        XCTAssertNotEqual(sessions.automaticColor(of: record.id), .uncolored)
+
         // A second host of the same machine shows the first's colour: its picker names it.
         let twin = HostRecord(name: "mba2-lan", address: "192.168.1.20", user: "alex", auth: .password, tintSeed: record.tintSeed)
         sessions.add(twin)

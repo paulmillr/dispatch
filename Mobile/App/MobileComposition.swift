@@ -111,7 +111,7 @@ final class MobileComposition {
             conversations.filter = defaults.string(forKey: Self.agentsFilterKey).flatMap(AgentsFilter.init(rawValue:)) ?? .all
             conversations.filterChanged = { defaults.set($0.rawValue, forKey: Self.agentsFilterKey) }
         }
-        // Hosts draw in Settings' colorblind colours, or grey with Color-code hosts off.
+        // Hosts draw in Settings' colorblind colours.
         settings.hostColors = .shared
         // The Settings app's Dispatch page: its badge switch reaches the icon as Settings' own does.
         settings.followOutsideChanges { [weak self] in self?.updateBadge() }
@@ -501,7 +501,7 @@ final class MobileComposition {
     /// the tap (`ChatConversations.opening`): an Agents row, a space's tab, a notification, New chat's Start. A tab
     /// that left the path before its thread showed lets its conversation go (`abandoned`).
     private func routed(_ path: [TabsRoute], from previous: [TabsRoute]) {
-        // On a phone's stack a push covers the tab bar, Agents' list with it (an iPad's split shows it beside).
+        // On a phone's stack a push covers the root, Agents' list with it (an iPad's split shows it beside).
         conversations.agentsListCovered = !navigator.split && !path.isEmpty
         // The iPad's other panes show their tabs too (`PadPanes`): a chat opening there is not abandoned.
         let onPath = Set(path.compactMap(\.tab) + navigator.panes.otherTabs)
@@ -528,12 +528,6 @@ final class MobileComposition {
     func pushed(_ ref: TabRef, _ key: ChatConversationKey) {
         if let opened = pushing.removeValue(forKey: ref), opened != key { conversations.abandoned(opened) }
         for (other, opened) in pushing where opened == key { pushing[other] = nil }
-    }
-
-    /// Agents' Open Terminal: the conversation's tab on its Terminal segment, its pane chosen.
-    func openTerminal(_ key: ChatConversationKey) {
-        guard let ref = pick(key), let tab = tabs.tab(ref) else { return }
-        navigator.open(tab, terminal: true)
     }
 
     /// The conversation's tab with the conversation's pane chosen: a tab with two agents in a split shows the one asked
@@ -609,7 +603,7 @@ final class MobileComposition {
     }
 
     /// A chat tab's line in Spaces (P2, P3), Agents' rows and the watch's rows: while the agent works, its current step
-    /// and when its turn started (the rows count "· 48s" from it, the watch's from `workingSince`); while it waits, the
+    /// and when the request it works on began (`clockStart`; the rows count "· 48s" from it, the watch's from `workingSince`); while it waits, the
     /// approval or question ("Allow cargo test --workspace?", as the watch's `waitingText`); once done, its last
     /// message. The model stays in the chat; the agent is the row's mark. Reads the session's cached step
     /// (`MobileChatSession.currentStep`), not its transcript, so a streamed word redraws no row. `detail` false (Agents,
@@ -619,10 +613,10 @@ final class MobileComposition {
     static func status(_ row: ChatConversation, session: MobileChatSession?, detail: Bool = true) -> TabsStatus? {
         if let session, session.phase == .verified {
             if session.waitingForUser { return TabsStatus(text: WatchSnapshotBuilder.waiting(session) ?? "needs you") }
-            if session.working {
+            if session.agentWorks {
                 let step = !detail ? session.currentStepGist ?? "working" : session.currentStep
                     ?? session.activity.flatMap { $0.isEmpty ? nil : $0.prefix(1).uppercased() + $0.dropFirst() } ?? "working"
-                return TabsStatus(text: step, since: session.submittedAt ?? session.openTurnStarted ?? session.workingSince,
+                return TabsStatus(text: step, since: session.clockStart,
                                   note: session.currentNote, kind: session.currentStepKind, steps: session.currentStepCount,
                                   agents: session.subagents.count, asked: session.currentPrompt,
                                   thought: session.currentThought)
@@ -652,7 +646,7 @@ final class MobileComposition {
             let key = try await conversations.start(launch, in: target, settings: nil)
             memory.remember(agent: launch.key)
             self?.openChat(key, keyboard: true)
-        }, preferred: { memory.lastAgent })
+        })
     }
 
     /// The agents' integrations on every connection, as the Mac's `installHelperIntegrations` does for a newly connected

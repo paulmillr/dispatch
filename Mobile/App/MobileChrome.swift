@@ -222,3 +222,26 @@ struct MobileChangeRow: View {
         return [path, GitStatusBadge.spoken(status), counts].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
+
+extension View {
+    /// Outside a `contextMenu` or `Menu`: its items' icons take the text's colour, not the app tint they would inherit
+    /// from the sections and sheets around it. Inside it, what the view itself draws keeps the tint only if set there.
+    func menuIconsPlain() -> some View { tint(Color.primary) }
+}
+
+/// A menu item's label that ends something: its icon red as its text, which a menu's plain icons (`menuIconsPlain`) are
+/// not by the item's role alone.
+struct DestructiveMenuLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let image = UIImage(systemName: symbol)?.withTintColor(.systemRed, renderingMode: .alwaysOriginal) {
+                Image(uiImage: image)
+            }
+        }
+    }
+}

@@ -37,9 +37,9 @@ extension TabsContent {
     }
 }
 
-/// A conversation's menu items: Model (the model and effort it runs, opening their sheet), Search, the side
-/// conversations (read-only; the open one instead while it lasts), Manage goal. Conversation mode is the composer's
-/// ("+", and a long press on the mic).
+/// A conversation's menu items: Model (the model and effort it runs, opening their sheet), the side
+/// conversation (read-only; the open one instead while it lasts), Search, Manage goal. Conversation mode is the
+/// composer's (Dialog, while the mic dictates).
 struct ChatThreadMenuItems: View {
     let session: MobileChatSession
     /// What the tab's menu puts right under Search (the host's Stats, `TabMenuItems`).
@@ -53,15 +53,15 @@ struct ChatThreadMenuItems: View {
         }
         .disabled(session.phase != .verified)
         Divider()
-        Button("Search", systemImage: "magnifyingglass") { session.search.open() }
-        if let afterSearch { afterSearch }
         if session.side != nil {
-            Button("Side Conversation", systemImage: "bubble.left.and.text.bubble.right") { session.showingSide = true }
+            Button("Side conversation", systemImage: "bubble.left.and.text.bubble.right") { session.showingSide = true }
         } else if session.offersSide(.btw) {
             // The read-only side conversation only: one with changes is the composer's `/side`.
-            Button("Side Conversation", systemImage: "bubble.left.and.text.bubble.right") { session.openSide(.btw) }
+            Button("Side conversation", systemImage: "bubble.left.and.text.bubble.right") { session.openSide(.btw) }
                 .disabled(session.phase != .verified)
         }
+        Button("Search", systemImage: "magnifyingglass") { session.search.open() }
+        if let afterSearch { afterSearch }
         if session.goal != nil {
             Button("Manage Goal", systemImage: "flag") { session.managingGoal = true }
         }
@@ -757,8 +757,8 @@ struct ChatSideReturn: View {
         Button(action: open) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.triangle.branch").font(.caption.weight(.semibold))
-                Text(side.title).font(.footnote.weight(.semibold).monospaced())
-                Text(side.busy ? "· answering…" : "· side conversation").font(.footnote)
+                Text("Side conversation").font(.footnote.weight(.semibold))
+                if side.busy { Text("· answering…").font(.footnote) }
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
             }
             .foregroundStyle(.secondary)
@@ -769,38 +769,6 @@ struct ChatSideReturn: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: Capsule())
         .accessibilityLabel("Return to the side conversation")
-        .padding(.top, 4)
-    }
-}
-
-/// The agent's background shells, over the composer while any runs (they outlive their turn): one names what it does,
-/// more say how many; a tap lists them (`ChatShellsSheet`).
-struct ChatShellsLine: View {
-    let shells: [ChatShell]
-    let open: () -> Void
-
-    /// "Serve the docs" for one shell, "2 shells running" for more.
-    static func label(_ shells: [ChatShell]) -> String {
-        shells.count == 1 ? shells[0].title : ChatTurnSummary.count(shells.count, "shell") + " running"
-    }
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 6) {
-                Image(systemName: "apple.terminal").font(.caption.weight(.semibold))
-                Text(Self.label(shells)).font(.footnote).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .accessibilityLabel(shells.count == 1 ? "1 shell running: \(shells[0].title)" : Self.label(shells))
-        .accessibilityHint("Lists the running shells")
-        .accessibilityIdentifier("chat-shells")
         .padding(.top, 4)
     }
 }

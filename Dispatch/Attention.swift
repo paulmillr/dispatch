@@ -38,6 +38,11 @@ struct AttentionEntry: Identifiable {
     /// already names.
     let place: String
     let urgency: PaneUrgency
+    /// Its space is muted.
+    var muted = false
+    /// Nothing tells of it: a muted space's finished turn, program or bell. What waits for the user is never silent, or
+    /// the agent would wait with no word of it (the phone's `AgentAlerts.silenced`).
+    var silent: Bool { muted && urgency != .waiting }
 
     @MainActor
     static func entries(workspace: Workspace, sessions: [UUID: ChatSession], programs: ProgramStatusStore? = nil, automaticNames: Bool = false) -> [Self] {
@@ -61,7 +66,7 @@ struct AttentionEntry: Identifiable {
                     let title = TerminalTab.shown(label, agent: agent)
                     let name = urgency == .idle ? space.name : workspace.liveName(space)
                     let place = host.id == .local ? name : "\(name) on \(host.name)"
-                    result.append(Self(id: surface, title: title, place: place, urgency: urgency))
+                    result.append(Self(id: surface, title: title, place: place, urgency: urgency, muted: space.muted))
                 }
             }
         }
@@ -112,7 +117,9 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    var entries: [AttentionEntry] {
+    var entries: [AttentionEntry] { rows.filter { !$0.silent } }
+    /// `entries` and the silent ones, which `transitions` takes note of.
+    var rows: [AttentionEntry] {
         guard let controller else { return [] }
         return AttentionEntry.entries(workspace: controller.workspace, sessions: TerminalRuntime.shared.chat.sessions,
                                        programs: TerminalRuntime.shared.programs, automaticNames: controller.settings.values.automaticTabNames)
@@ -190,7 +197,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
             guard let controller else { return }
             let preferences = controller.settings.values
             // One evaluation per pass: the badge and the alerts both come from these rows.
-            let rows = entries
+            let rows = self.rows
             let events = transitions(rows)
             let waiting = rows.count(where: { $0.urgency == .waiting })
             setBadge(preferences.attentionDockBadge && waiting > 0 ? String(waiting) : nil)
@@ -245,12 +252,14 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Keep the last alert per kind across temporary activity changes, so the
-    /// same response or approval does not alert again when its row reappears.
+    /// same response or approval does not alert again when its row reappears. A silent row counts as told, so
+    /// unmuting its space does not alert for what finished meanwhile.
     func transitions(_ rows: [AttentionEntry]) -> [AttentionEntry] {
         var current: [UUID: String] = [:]
         var fresh: [AttentionEntry] = []
         for row in rows {
             guard let key = eventKey(row) else { continue }
+            guard !row.silent else { announced[row.id, default: [:]][row.urgency] = key; continue }
             current[row.id] = key
             if announced[row.id]?[row.urgency] != key {
                 fresh.append(row)
@@ -415,6 +424,22 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
     private nonisolated static func notificationInfo(_ content: UNNotificationContent) -> [String: String] {
         ["surface", "conversation", "row", "event"].reduce(into: [:]) { result, key in
             result[key] = content.userInfo[key] as? String
+        }
+    }
+}
+
+extension TerminalRuntime {
+    /// Whether any of these terminals has a result, a program's report or a bell nobody has seen: the unread mark.
+    func unread(_ surfaces: [UUID]) -> Bool { AgentActivity(tabIDs: surfaces).finished }
+
+    /// Mark as Read: what the unread mark stands for counts as seen, without opening it. Approvals and questions stay.
+    func markRead(_ surfaces: [UUID]) {
+        for id in surfaces {
+            if let session = chat.sessions[id], session.hasNewMessages || session.finishedUnseen {
+                session.hasNewMessages = false
+                session.finishedUnseen = false
+            }
+            programs.acknowledge(id)
         }
     }
 }

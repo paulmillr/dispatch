@@ -74,8 +74,6 @@ struct SettingsRow<Control: View>: View {
     let title: String
     var detail: String?
     var indented = false
-    /// What the setting means for privacy, shown on hovering a hand beside the title.
-    var privacy: String?
     /// How the setting works, when the detail line cannot say it: shown on hovering an info mark beside the title.
     var info: String?
     @ViewBuilder let control: Control
@@ -85,7 +83,7 @@ struct SettingsRow<Control: View>: View {
             SettingsSeparator()
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
-                    SettingsTitle(title: title, privacy: privacy, info: info)
+                    SettingsTitle(title: title, info: info)
                     // Wraps rather than truncates beside a wide control.
                     if let detail {
                         Text(detail).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
@@ -99,8 +97,9 @@ struct SettingsRow<Control: View>: View {
     }
 }
 
-/// A setting's title, with a raised hand after it when the setting decides what is kept, shown or shared; hovering
-/// the hand says what.
+/// A setting's title. A raised hand after it is only for a setting that exposes or saves something private one might
+/// not expect; hovering it says what. A safe setting says so in its detail, and how one works goes in `info`: a hand on
+/// every setting hides the few that matter.
 struct SettingsTitle: View {
     let title: String
     var privacy: String?

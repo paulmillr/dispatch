@@ -254,21 +254,17 @@ struct ChatWorkingRow: View {
         return ChatStep.current(turn, directory: directory)
     }
 
-    /// What the row says (`ChatActivity`, as the Mac's activity): "thinking" for a turn, "working" for subagents alone,
-    /// else what the agent waits for, or "stopping" once Stop went. In the moment the row rides out after the agent
+    /// What the row says (`ChatActivity`, as the Mac's activity): "thinking" for a turn, "working" for subagents or shells
+    /// alone, else what the agent waits for, or "stopping" once Stop went. In the moment the row rides out after the agent
     /// stopped, before the turn's end arrives (`ChatThreadView.showsWorkingRow`), the turn is still "thinking".
     private var activity: ChatActivity {
         let activity = session.indicator
         return activity.visible ? activity : ChatActivity(state: .thinking)
     }
 
-    /// The clock: the prompt this phone sent, else the turn's start, else when the agent began working.
-    private var started: Date? {
-        ChatActivity.started(submitted: session.submittedAt, turnStarted: session.transcript.openTurn?.started,
-                             workingSince: session.workingSince)
-    }
+    private var started: Date? { session.clockStart }
 
-    /// Only a turn can be stopped: subagents running alone have none (the row says "working" then).
+    /// Only a turn can be stopped: subagents or shells running alone have none (the row says "working" then).
     private var canStop: Bool { session.turnRunning && session.phase == .verified }
 
     /// The row's space: the hairline spans it from 0, and the label's light is placed on it.
@@ -351,13 +347,18 @@ struct ChatWorkingRow: View {
                     .accessibilityAction(named: "Stop Now") { stop() }
                     .accessibilityIdentifier("chat-stop")
                 }
-                // The room after the line (and Stop) up to the chevron, the agents' badge and the steps' count in it:
-                // a tap anywhere there unfolds the row too. Stop keeps its own touch (its hold, its capsule).
+                // The room after the line (and Stop) up to the chevron, the badges and the steps' count in it: a tap
+                // anywhere there unfolds the row too, except on the shells' badge, which lists them. Stop keeps its
+                // own touch (its hold, its capsule).
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     if !expanded, !session.subagents.isEmpty {
                         // The running subagents, as the Mac's footer badge: unfolded, their row over the steps line.
                         ChatAgentsBadge(count: session.subagents.count)
+                    }
+                    if !session.shells.isEmpty {
+                        // The running shells, unfolded too: the log has no row of theirs.
+                        ChatShellsBadge(shells: session.shells) { session.showingShells = true }
                     }
                     if !expanded, !tools.isEmpty {
                         // Folded, the count; open, the log's own line counts (`ChatStepWindow`). Never broken between
@@ -495,7 +496,7 @@ struct ChatStopHold: View {
     }
 }
 
-/// What a hold does, over the control being held (Stop's, the mic's): a glass capsule with its symbol and "Hold to …",
+/// What a hold does, over the control being held (Stop's): a glass capsule with its symbol and "Hold to …",
 /// "Keep holding…" while held, filling as the hold goes (`progress`, 0 to 1) and emptying if let go early. It only
 /// says; the control itself is held, so the thumb never moves.
 struct ChatHoldCapsule: View {
@@ -628,12 +629,9 @@ struct ChatLimitsLine: View {
     var named = true
     var now = Date()
 
-    /// The week (the longest window still running) and the shorter one shown beside it, if any. Of an agent with
-    /// several groups' windows (Antigravity), the group nearest its limit.
+    /// The week (the longest window still running) and the shorter one shown beside it, if any.
     static func windows(_ all: [ChatLimitWindow], now: Date) -> (main: ChatLimitWindow, short: ChatLimitWindow?)? {
-        let running = all.filter { $0.resets > now }
-        let group = running.max { $0.used < $1.used }?.group
-        let shown = running.filter { $0.group == group }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
+        let shown = all.filter { $0.resets > now }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
         guard let main = shown.first else { return nil }
         return (main, shown.dropFirst().last)
     }
@@ -867,6 +865,39 @@ struct ChatAgentsBadge: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ChatAgentsLogRow.title(count))
         .accessibilityIdentifier("chat-agents")
+    }
+}
+
+/// The running background shells' badge on the thinking line, beside the agents' (the Mac's footer badge): the shell's
+/// symbol and count; a tap lists them (`ChatShellsSheet`).
+struct ChatShellsBadge: View {
+    let shells: [ChatShell]
+    let open: () -> Void
+
+    /// "1 shell running: Serve the docs", "2 shells running".
+    static func title(_ shells: [ChatShell]) -> String {
+        shells.count == 1 ? "1 shell running: \(shells[0].title)" : "\(shells.count) shells running"
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 3) {
+                Image(systemName: "apple.terminal").imageScale(.small)
+                Text("\(shells.count)").monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .fixedSize()
+            // The row's height and half its gaps take the tap; the badge keeps its place.
+            .padding(.horizontal, 4)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -4)
+        .accessibilityLabel(Self.title(shells))
+        .accessibilityHint("Lists the running shells")
+        .accessibilityIdentifier("chat-shells")
     }
 }
 

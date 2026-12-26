@@ -35,6 +35,27 @@ final class ChatTranscriptTests: RecordedCase {
         XCTAssertTrue(transcript.rows[0].id.contains("notice-a"), "The row keeps the first report's place")
     }
 
+    /// A background task's report is a step of the turn it started, not a row; one still waiting stays a notice, which
+    /// folds.
+    @MainActor func testABackgroundTasksReportIsAStep() throws {
+        let reports = ["Background command \"Run \"all\" tests\" completed (exit code 0)", "Background command \"make\" failed with exit code 2",
+                       "Agent \"Review\" finished", "Monitor event: \"Build failed\"", "Monitor \"CI\" stream ended"]
+        var transcript = MobileTranscript()
+        transcript.apply(try records([ChatFixture.record("t1:started", "turn_started", turn: "t1")]
+            + reports.enumerated().map { ChatFixture.record("notice-\($0.offset)", "notice", turn: "t1", text: $0.element) }
+            + [ChatFixture.record("done", "assistant", turn: "t1", text: "All done.")]), historical: true)
+        XCTAssertEqual(transcript.rows.map(\.item.id), ["done"])
+        let steps = ChatStep.steps(try XCTUnwrap(transcript.turns.first), directory: nil, reasoning: true)
+        XCTAssertEqual(steps.map(\.title), ["Run \"all\" tests · completed", "make · failed", "Review · finished", "Build failed", "CI · stream ended"])
+        XCTAssertEqual(steps.map(\.failed), [false, true, false, false, false])
+        XCTAssertEqual(steps.map(\.item.exitCode), [0, 2, nil, nil, nil])
+        XCTAssertFalse(steps.contains(where: \.running))
+        XCTAssertEqual(steps.map(\.item.output), reports)
+        for other in ["Agent \"Review\" is waiting on its own background work", "Conversation compacted", "Agent \"", ""] {
+            XCTAssertNil(HelperChat.Record.taskReport(other), other)
+        }
+    }
+
     /// An answered request's receipt follows the message its step came after, not the whole turn (the Mac's
     /// `ChatRowCacheTests`); a pending one waits at the end.
     @MainActor func testAnAnsweredRequestFollowsItsStepNotItsTurn() throws {

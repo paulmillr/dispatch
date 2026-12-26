@@ -142,8 +142,8 @@ In the foreground the live sessions serve everything. In the background a reques
 ### Consent
 
 No switch. A watch request connects one host because the user just asked for it on their wrist, the consent opening
-the phone app gives; background refresh, which connects on the system's schedule, stays off until turned on. Settings
-has an **Apple Watch** row (under Background refresh, hidden where `WCSession.isSupported()` is false) saying "Not
+the phone app gives; background refresh, which connects on the system's schedule, stays off until turned on. Settings ›
+Notifications has an **Apple Watch** row (under Background refresh, hidden where `WCSession.isSupported()` is false) saying "Not
 paired", "Not installed" or "Installed"; uninstalling the watch app is the off switch. An approval from the watch rests
 on the watch's own lock (passcode, wrist detection).
 

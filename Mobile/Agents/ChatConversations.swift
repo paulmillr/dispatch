@@ -1112,7 +1112,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
                         workingSince = mark.begun ? mark.mark : nil
                         if workingStarts[key] == nil {
                             // The open thread's turn start when it knows one, else when the list first saw it busy.
-                            let turn = session.flatMap { $0.phase == .verified ? $0.submittedAt ?? $0.openTurnStarted ?? $0.workingSince : nil }
+                            let turn = session.flatMap { $0.phase == .verified ? $0.clockStart : nil }
                             workingStarts[key] = turn ?? mark.mark
                         }
                     } else {

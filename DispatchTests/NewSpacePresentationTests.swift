@@ -356,6 +356,54 @@ final class NewSpacePresentationTests: RecordedCase {
         }
     }
 
+    /// A muted space's row has the struck bell and no mark for its result, in the column, the rail and Nautical's list; an
+    /// approval's mark stays.
+    func testAMutedSpaceShowsTheStruckBellInPlaceOfItsResult() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let controller = AppDelegate(), workspace = controller.workspace, chat = TerminalRuntime.shared.chat
+        controller.settings.values = Preferences()
+        for name in ["unread", "muted", "muted-waiting", "plain"] {
+            workspace.newLocalSpace()
+            workspace.renameSpace(try XCTUnwrap(workspace.selectedSpace), to: name)
+        }
+        let surfaces = workspace.spaces.flatMap(\.tabs).map(\.id)
+        for id in surfaces.prefix(3) {
+            let session = chat.session(for: id)
+            session.active = true; session.hasNewMessages = true
+        }
+        chat.session(for: surfaces[2]).approvals = [PendingApproval(key: "approval", operation: "Run tests?") { _ in }]
+        workspace.setMuted(true, space: workspace.spaces[1].id)
+        workspace.setMuted(true, space: workspace.spaces[2].id)
+        let theme = SidebarThemeStore.shared.current
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        defer { AppReplay.retire {
+            window.orderOut(nil); window.contentView = nil
+            SidebarThemeStore.shared.current = theme
+            surfaces.forEach { chat.close($0) }
+        } }
+        func show(_ name: String, rail: Bool = false) async throws {
+            window.setContentSize(NSSize(width: rail ? 56 : 300, height: 420))
+            window.contentView = NSHostingView(rootView: SpaceSidebar(workspace: workspace, settings: controller.settings, controller: controller, rail: rail))
+            window.orderFront(nil)
+            try await TestSupport.eventually {
+                !PresentationTestSupport.accessibilityFrames("space-\(workspace.spaces[1].id)", in: window).isEmpty
+            }
+            _ = try await PresentationTestSupport.capture(window, named: name, in: "new-space-validation")
+        }
+        try await show("muted-column")
+        try await show("muted-rail", rail: true)
+        SidebarThemeStore.shared.current = .nautical
+        try await show("muted-nautical")
+        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("space-\(workspace.spaces[1].id)", in: window)
+            .contains { $0.contains("at anchor, muted") })
+        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("space-\(workspace.spaces[2].id)", in: window)
+            .contains { $0.contains("calling, muted") })
+    }
+
     /// A tree heading under the pointer shows a + (mockups/Mac E1): a click makes a space on that host, whichever space
     /// is shown; it goes when the pointer leaves, and no heading shows one before.
     func testATreeHeadingUnderThePointerOffersASpaceOnItsHost() async throws {

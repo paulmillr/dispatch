@@ -94,10 +94,10 @@ struct ThemeEditorView: View {
         theme.extra.first { $0.hasPrefix(visionMarker) }.flatMap { ColorVision(rawValue: String($0.dropFirst(visionMarker.count))) }
     }
 
-    /// `theme` as the editor saves it: no recipe or surprise mark, and its colorblind mode named unless typical.
+    /// `theme` as the editor saves it: no recipe, and its colorblind mode named unless typical.
     nonisolated static func saved(_ theme: TerminalTheme, vision: ColorVision) -> TerminalTheme {
         var theme = theme
-        theme.extra.removeAll { $0.hasPrefix(ThemeRecipe.marker) || $0 == SurpriseScheme.marker || $0.hasPrefix(visionMarker) }
+        theme.extra.removeAll { $0.hasPrefix(ThemeRecipe.marker) || $0.hasPrefix(visionMarker) }
         if vision != .typical { theme.extra.append(visionMarker + vision.rawValue) }
         return theme
     }

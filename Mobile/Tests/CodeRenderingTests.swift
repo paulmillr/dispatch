@@ -1,6 +1,8 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 import XCTest
+@testable import Dictation
 @testable import DispatchMobile
 
 /// M5d and M5e drawn in a window the size of an iPhone 17: the palette and tints on screen, attached to the result
@@ -106,6 +108,63 @@ final class CodeRenderingTests: RecordedCase {
                              "Send stays pink")
     }
 
+    /// A tap on the mic listens, with Dialog beside "Listening…"; Dialog takes what was said so far along, ends the
+    /// dictation and empties the draft. A dictation nobody speaks to ends by itself, the draft as it was.
+    func testDictationOffersDialogAndEndsWhenNobodySpeaks() async throws {
+        struct Host: View {
+            @Bindable var draft: DictatedDraft
+            @FocusState var focused: Bool
+            var body: some View {
+                VStack {
+                    Spacer()
+                    CodeComposer(text: $draft.text, placeholder: "Message", working: false, focus: $focused, send: {}, stop: {},
+                                 converse: { draft.spoken = $0 })
+                }
+                .background(Color.black)
+            }
+        }
+        /// A microphone in a silent room.
+        final class Silence: DictationInput, @unchecked Sendable {
+            func prepare() throws -> AVAudioFormat { AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)! }
+            func start(_ consume: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {}
+            func stop() {}
+        }
+        AccessibilityLabelTests.enableAccessibility()
+        let dictation = Dictation.shared, input = dictation.input, access = dictation.access
+        dictation.input = { Silence() }
+        dictation.access = { true }
+        defer { dictation.cancel(); dictation.input = input; dictation.access = access }
+        let draft = DictatedDraft()
+        let window = show(Host(draft: draft))
+        func element(_ label: String) -> NSObject? {
+            AccessibilityLabelTests.elements(in: window).first { $0.accessibilityLabel == label }
+        }
+        func listen() async throws {
+            try await TestSupport.eventually { element("Dictate") != nil }
+            try await Task.sleep(for: .seconds(CodeComposer.micGrace + 0.2))
+            XCTAssertTrue(try XCTUnwrap(element("Dictate")).accessibilityActivate())
+            try await TestSupport.eventually { dictation.phase == .listening && element("Dialog") != nil }
+        }
+        try await listen()
+        draft.text = "Add a test"
+        try await settle()
+        _ = snapshot(window, name: "Dictating")
+        let field = try XCTUnwrap(AccessibilityLabelTests.elements(in: window).first { $0 is UITextView }).accessibilityFrame
+        for label in ["Dialog", "Listening…"] {
+            XCTAssertLessThanOrEqual(try XCTUnwrap(element(label)).accessibilityFrame.maxY, field.minY, "\(label) above the field")
+        }
+        XCTAssertTrue(try XCTUnwrap(element("Dialog")).accessibilityActivate())
+        XCTAssertEqual(draft.spoken, "Add a test")
+        XCTAssertEqual(draft.text, "", "the words went along")
+        XCTAssertEqual(dictation.phase, .idle)
+        try await TestSupport.eventually { element("Dialog") == nil }
+
+        try await listen()
+        try await TestSupport.eventually(timeout: .seconds(DictationQuiet.limit + 5)) { dictation.phase == .idle }
+        XCTAssertEqual(draft.text, "")
+        XCTAssertNil(dictation.error(for: "composer"), "no failure to show")
+    }
+
     /// The field's height follows the text in the same update: when a fence opens or closes and the slot moves, the
     /// height is measured for the width the field is about to have, before anything is drawn.
     func testTheHeightIsMeasuredInTheSameUpdateAsTheText() {
@@ -132,6 +191,12 @@ final class CodeRenderingTests: RecordedCase {
                        "Measured at the full width the stacked field gets, in the edit that opened the fence")
         XCTAssertEqual(heights.count, 8, "One measurement per keystroke, none deferred")
     }
+}
+
+/// The draft a test's composer edits, and what Dialog took from it.
+@MainActor @Observable private final class DictatedDraft {
+    var text = ""
+    var spoken: String?
 }
 
 /// Holds M5d or M5e full screen for `xcrun simctl io <device> screenshot` (TEST_RUNNER_DISPATCH_CODE_SHOT=M5d|M5d-file|M5e,

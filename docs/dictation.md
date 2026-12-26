@@ -36,8 +36,11 @@ it, Return sends it and Escape cancels. Conversation mode, which goes on listeni
 aloud, on by default), starts only when chosen by name: the microphone's right-click menu, or a tap of the voice key
 (holding it dictates one message).
 
-On the iPhone the microphone dictates once held a second, and a tap stops it. Conversation mode
-(`MobileVoiceConversation`) starts from "+" › Dialog. Read Aloud, in a message's long press and its details, reads that
+On the iPhone a tap on the microphone dictates and another stops it; nothing is sent. A stray tap costs nothing: the
+microphone takes none for 0.6 s after it took Send's place (`CodeComposer.micGrace`), and a dictation that hears no words
+and nothing as loud as speech for 8 s stops by itself (`DictationQuiet`). Conversation mode (`MobileVoiceConversation`)
+starts from Dialog, beside "Listening…" while the microphone dictates: what was said so far goes along, and is sent
+after a pause of 4 s unless more is said. Read Aloud, in a message's long press and its details, reads that
 one message (`MobileMessageReader`), naming code blocks and tables instead of reading them; another message's takes
 over, leaving the conversation stops it, and it hides while conversation mode reads. Both keep the phone from
 auto-locking (`ScreenAwake`).
