@@ -3,7 +3,7 @@
 Minimal & open-source Mac + iOS terminal with native tmux tabs and chat for coding agents.
 
 - 💬 Chat: for Codex, Claude, Pi & Antigravity: TUI transforms into GUI. Also via SSH!
-- 📁 Files: browse, preview, edit and drag files to and from any host, with git commits and diffs!
+- 📁 Files: browse, preview, edit and drag files to and from any host, with git commits and diffs
 - 🪟 Native tmux: sessions & windows are spaces and tabs, with real scrolling, search and copy
 - 🌐 SSH: spaces grouped by host, live stats, auto-reconnect and an optional mosh-like UDP transport
 - 🪶 Fast: GPU-accelerated 0-dependency Swift port of libghostty
