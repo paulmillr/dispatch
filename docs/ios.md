@@ -261,9 +261,10 @@ The linked helper starts the host's one over an exec channel with no PTY and no 
   126 or 127 or a setup step's own reason. After that the host opens as plain SSH with the reason. A lost connection
   reconnects instead, and a host key that changed is final.
 
-**The grant** is the Mac's full profile with hooks, less file writes (`HelperGrant`: never `file.write`), sent with
+**The grant** is the Mac's full profile with hooks (`HelperGrant`), sent with
 `permission.set` once the helper has said which machine and account it is. Two per-host switches narrow it: Chat off
-drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`, `file.read` and `file.text`. A saved host
+drops `hooks.configure` and `agent.*`, Files & git off drops `git.read`, `file.read`,
+`file.text` and `file.write`. A saved host
 without a Files choice decodes as off. Turning either off or back on sends the complete grant to the live helper. A
 feature the login did not authorize, a failed call or an answer with another set reconnects instead
 (`HostSessions.grantChanged`). **UDP transport** (`HostRecord.udp`, off by default) adds `udp`, the carrier only;
@@ -336,8 +337,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   build saved without the details the helper reads from the key shows its kind's label (`KeyRecord.typeLabel`) until it
   is read, record by record, so Edit host and the key screens never wait on it. A host saved without a name takes its
   address's first label, and `user@` before it when another user's host there has that name. A new host takes
-  the colour the fewest hosts show and keeps it until Edit host's Color picks another or No color (gray); Automatic
-  gives back the free one. Colours are drawn per machine (`HostColorStore`). Two hosts reaching one machine and account
+  the colour the fewest hosts show and keeps it until Edit host's Color picks another or No color (gray).
+  Colours are drawn per machine (`HostColorStore`). Two hosts reaching one machine and account
   show its spaces and agents once, under the first in the list (`sameMachine`), as the Mac keys a host by machine and uid.
 - **Key storage.** A key's Keychain accounts are named by `KeyRecord.secrets`, not its id: importing its file again
   stores the new pair under a new id, then switches the record. Removals go through `KeyStore.discard`, which keeps what
@@ -405,8 +406,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   reconnect) happened at an unknown time and move nothing. The server's output times (`MuxPane.activity`, tmux's
   `#{window_activity}`) are not used: any resize redraws a window, and one client sizing a window resizes its siblings,
   so every tab beside the one just opened would read "now".
-- **Files and Commits** read only, through `MobileFilesSource`, `CommitsQueries` and `WorkingTreeReader` (never
-  `file.write`), only with a connected helper and the host's Files & git switch on. Off revokes general reads and Git;
+- **Files and Commits** read through `MobileFilesSource`, `CommitsQueries` and `WorkingTreeReader`, only with a connected
+  helper and the host's Files & git switch on. Only the editor and New File write. Off revokes general reads, saves and Git;
   Chat still has its own stored attachments. The commands, bounds and cadences are in
   [security](security.md#dispatch-for-iphone).
   - A folder's repository and branch are `SpaceGitFacts`, once per folder and connection, the branch on the shared
@@ -423,6 +424,14 @@ The policies below are the ones a change must keep; the screens themselves are d
     helper's answer to the input (10 s in all) and shows Terminal only once it was taken. Leaving the preview first
     types nothing. A refused send and one with an unknown outcome are said apart, and neither is retried. A program
     that takes the pane after the helper answered still gets the `cd`; only the helper could close that window.
+  - *Editing.* The pencil beside Find (⌘E) puts the editor in the text's place: `FileEdit`, as the Mac's
+    ([architecture](architecture.md#files-and-commits)), in a `FileEditTextView` (TextKit 1). Lines always wrap there. ✕
+    closes and asks about unsaved edits, ✓ (⌘S) saves; both are the rail's on a phone's side. A key row stands over the
+    software keyboard; Find is the system's. Swiping back is off meanwhile (`tabsPushedScreen(swipeBack:)`).
+    `FileEditRecovery` keeps unsaved edits as the app goes to the background or the screen goes without asking (another
+    tab on an iPad); the preview then offers Restore or Discard. The edited file's version is asked every 5 s while it
+    shows, and as the app comes back.
+  - *New File* is in the listing's "…" menu; the preview opens it in the editor (`FilesPreferences.created`).
   - *Share and Save to Photos* take only the whole revision the preview read, with the helper's metadata: a file past
     the limit (4 GB, in 8 MB reads), a short read or a file changed since fails instead of sharing part of it. The copy
     on the phone is removed after. A video by name (`.mp4`, `.mov`, `.m4v`) reads nothing until Play.

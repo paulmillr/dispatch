@@ -2,9 +2,9 @@ import DispatchCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The 34 pt bar over the tab (F2a, F4a), laid out the same on every tab: the tab's name, where you are; at the
-/// trailing end the search, on Commits the filter (`GitLogFilterButton`), and the Single view toggle (where two views
-/// fit: one view or both). The mode's label keeps its width drilled or not (`FilesBackButton.label`).
+/// The 34 pt bar over the tab (F2a, F4a), laid out the same on every tab: the tab's name, where you are, and at the
+/// trailing end the Single view toggle (where two views fit: one view or both). What acts on a list is with the list:
+/// Files' search and hidden files in its column header, Commits' search and filter in its footer. The mode's label keeps its width drilled or not (`FilesBackButton.label`).
 /// Where you are is the path as crumbs on Files (a right click offering Finder's folder menu, the follow-the-shell link
 /// after it, the host first), and on Commits the repository and its branch. The Files tab shows nothing of git. The
 /// files tabs are not here: the strip's mode button names the one shown and its menu switches (and ⌃⌘1–4).
@@ -18,9 +18,6 @@ struct FilesHeader: View {
     @Environment(\.chatTheme) private var theme
     /// Room for the floating mode switch over the header's trailing end.
     @Environment(\.filesHeaderAccessory) private var accessory
-    @FocusState private var filterFocused: Bool
-    /// The search shows as its glyph until clicked or ⌘F, and folds back once it is empty and loses focus.
-    @State private var searching = false
     private var glass: Bool { LiquidGlassStore.shared.active }
     /// The bar's height.
     static func height(_ typography: AppTypography) -> CGFloat { typography.expanded(34) }
@@ -66,16 +63,8 @@ struct FilesHeader: View {
                 .glassControlGroup()
                 .layoutPriority(1)
             }
-            // The search and the pane's toggle: one glass pill with Liquid Glass.
-            HStack(spacing: glass ? 2 : 12) {
-                if session.tab == .files, !session.drilled { hiddenToggle }
-                searchSlot
-                if session.tab == .commits { GitLogFilterButton(session: session) }
-                // Nothing to switch where two views do not fit.
-                if session.canShowBoth { FilesViewsToggle(session: session) }
-            }
-            .glassControlGroup()
-            .layoutPriority(1)
+            // Nothing to switch where two views do not fit.
+            if session.canShowBoth { FilesViewsToggle(session: session).glassControlGroup().layoutPriority(1) }
             if let accessory { accessory.fixedSize().layoutPriority(1) }
         }
         .padding(.leading, 12)
@@ -89,22 +78,6 @@ struct FilesHeader: View {
         // bar keeps its fill and rule.
         .background(glass ? Color.clear : Chrome.window)
         .overlay(alignment: .bottom) { if !glass { palette.separator.frame(height: 1) } }
-        .onChange(of: session.findRequest) { _, _ in
-            // ⌘F goes to the preview's find while the preview has focus and shows text (that pane answers it); an
-            // image, a folder or a notice has nothing to find, so the search takes it. On the git tabs it goes to the
-            // diff's find while the diff has the keyboard (`GitDiffView` answers it), else to the search.
-            let paneFinds = session.tab == .files ? session.previewFocused && session.preview?.findable == true
-                : session.diffFocused
-            if !paneFinds { openSearch() }
-        }
-        .onChange(of: filterFocused) { _, focused in
-            if !focused, searchText.isEmpty { searching = false }
-        }
-        .onChange(of: searchText) { _, text in
-            if text.isEmpty, !filterFocused { searching = false }
-        }
-        // Moving between Commits' rows keeps its search open.
-        .onChange(of: session.tab) { _, _ in searching = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("files-header")
     }
@@ -305,23 +278,6 @@ struct FilesHeader: View {
         .accessibilityIdentifier("files-follow-shell")
     }
 
-    /// Lit while the list shows hidden files (dotfiles, ignored folders): this tab's choice, as ⇧⌘. makes it, else
-    /// shown (`FilesView.hiddenSetting`).
-    private var hiddenToggle: some View {
-        let shown = session.showsHidden(default: FilesView.hiddenSetting)
-        return Button { session.toggleHidden(settingHidden: FilesView.hiddenSetting) } label: {
-            Image(systemName: shown ? "eye" : "eye.slash")
-                .font(typography.symbol(.body))
-                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(FilesHeaderButtonStyle(on: shown))
-        .help(shown ? "Hide hidden files · ⇧⌘." : "Show hidden files · ⇧⌘.")
-        .accessibilityLabel("Show hidden files")
-        .accessibilityValue(shown ? "On" : "Off")
-        .accessibilityIdentifier("files-show-hidden")
-    }
-
     /// "main · 2 ahead of origin/main · 4 files uncommitted · Commits ⌃⌘4".
     /// Commits' place: the repository's name, its branch and how far it is from its upstream. No host and
     /// no path: on these tabs neither changes what they show, and the crumbs' clicks are the Files tab's.
@@ -410,40 +366,82 @@ struct FilesHeader: View {
         return sized
     }
 
-    // MARK: Search, sort
+}
 
-    /// What the shown tab's search holds: the list's filter or the log's.
-    private var searchText: String {
-        session.tab == .files ? session.filter : session.logFilter
-    }
+/// A list's search, with its list: Files' in the column header, Commits' in the footer. Its glyph until clicked or ⌘F,
+/// then the field, which folds back once it is empty and loses the keyboard.
+struct FilesSearchSlot: View {
+    @Bindable var session: FilesSession
+    /// The tab whose list this is.
+    let tab: FilesTab
+    @Environment(\.appTypography) private var typography
+    @FocusState private var focused: Bool
+    @State private var searching = false
 
-    /// The same place and the same behaviour on every tab: the glyph, or the field while it is open or holds text.
-    @ViewBuilder private var searchSlot: some View {
-        if searching || !searchText.isEmpty {
-            if session.tab == .files {
-                filterField($session.filter, prompt: "Filter", help: "Filter this folder’s list by name · ⌘F",
-                            identifier: "files-filter")
-                    .layoutPriority(1)
+    private var text: String { tab == .files ? session.filter : session.logFilter }
+
+    var body: some View {
+        Group {
+            if searching || !text.isEmpty {
+                if tab == .files { filterField }
+                else { GitCommitsFilterField(session: session, focusOnAppear: searching, fold: { searching = false }) }
             } else {
-                GitCommitsFilterField(session: session, focusOnAppear: searching, fold: { searching = false })
-                    .layoutPriority(1)
+                button
             }
-        } else {
-            searchButton
+        }
+        .onChange(of: session.findRequest) { _, _ in find() }
+        .onChange(of: focused) { _, focused in
+            if !focused, text.isEmpty { searching = false }
+        }
+        .onChange(of: text) { _, text in
+            if text.isEmpty, !focused { searching = false }
         }
     }
 
-    private func filterField(_ text: Binding<String>, prompt: String, help: String, identifier: String) -> some View {
+    /// ⌘F goes to the preview's find while the preview has focus and shows text (that pane answers it), and on Commits to
+    /// the diff's while the diff has the keyboard (`GitDiffView`); else here. A detail in the list's place gives way to
+    /// the log it is searched in; a file there stays, its list being out of sight.
+    private func find() {
+        guard session.tab == tab else { return }
+        if tab == .files {
+            if session.drilled || (session.previewFocused && session.preview?.findable == true) { return }
+        } else {
+            if session.diffFocused { return }
+            if session.drilled { session.narrowDetail = false }
+        }
+        open()
+    }
+
+    /// The field mounts in this turn and takes focus in the next, once it is in the window.
+    private func open() {
+        searching = true
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private var button: some View {
+        Button(action: open) {
+            Image(systemName: "magnifyingglass")
+                .font(typography.symbol(.body))
+                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(FilesHeaderButtonStyle())
+        .help(tab == .files ? "Filter by name · ⌘F" : "Search messages and authors · ⌘F")
+        .accessibilityLabel(tab == .files ? "Filter" : "Search")
+        .accessibilityIdentifier("files-search")
+    }
+
+    private var filterField: some View {
         let palette = Chrome.palette
         return HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(typography.symbol(.caption))
-            TextField(prompt, text: text, prompt: Text(prompt).foregroundStyle(palette.detail))
+            TextField("Filter", text: $session.filter, prompt: Text("Filter").foregroundStyle(palette.detail))
                 .textFieldStyle(.plain)
                 .foregroundStyle(palette.ink)
-                .focused($filterFocused)
+                .focused($focused)
                 .onSubmit { session.focusRequest = System.uuid() }
                 .onExitCommand {
-                    text.wrappedValue = ""
+                    session.filter = ""
                     searching = false
                     session.focusRequest = System.uuid()
                 }
@@ -451,44 +449,34 @@ struct FilesHeader: View {
                     session.focusRequest = System.uuid()
                     return .handled
                 }
-                .accessibilityIdentifier(identifier)
-            if !text.wrappedValue.isEmpty {
-                Button { text.wrappedValue = "" } label: { Image(systemName: "xmark.circle.fill") }
+                .accessibilityIdentifier("files-filter")
+            if !session.filter.isEmpty {
+                Button { session.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .help("Clear the search · esc")
-                    .accessibilityIdentifier(identifier + "-clear")
+                    .accessibilityIdentifier("files-filter-clear")
             }
         }
-        .foregroundStyle(palette.detail)
-        .padding(.horizontal, 8)
-        .frame(minWidth: typography.expanded(96), maxWidth: typography.expanded(170), minHeight: typography.expanded(22),
-               maxHeight: typography.expanded(22))
-        // On the glass pill the field is the pill's; flat, it is its own well.
-        .background(RoundedRectangle(cornerRadius: 5).fill(glass ? .clear : palette.control))
-        .overlay { if !glass { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.controlBorder) } }
-        .help(help)
+        .modifier(FilesSearchWell(minimum: 96))
+        .help("Filter this folder’s list by name · ⌘F")
     }
+}
 
-    private var searchButton: some View {
-        Button(action: openSearch) {
-            Image(systemName: "magnifyingglass")
-                .font(typography.symbol(.body))
-                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(FilesHeaderButtonStyle())
-        .help(session.showsLog ? "Search messages and authors · ⌘F"
-              : session.tab == .files ? "Filter by name · ⌘F" : "Filter the changed files by path · ⌘F")
-        .accessibilityLabel(session.tab == .files ? "Filter" : "Search")
-        .accessibilityIdentifier("files-search")
+/// The search field's well, the same over both lists.
+struct FilesSearchWell: ViewModifier {
+    let minimum: CGFloat
+    @Environment(\.appTypography) private var typography
+
+    func body(content: Content) -> some View {
+        let palette = Chrome.palette, height = typography.expanded(22)
+        content
+            .font(typography, .label)
+            .foregroundStyle(palette.detail)
+            .padding(.horizontal, 8)
+            .frame(minWidth: typography.expanded(minimum), maxWidth: typography.expanded(170), minHeight: height, maxHeight: height)
+            .background(RoundedRectangle(cornerRadius: 5).fill(palette.control))
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.controlBorder) }
     }
-
-    /// The field mounts in this turn and takes focus in the next, once it is in the window.
-    private func openSearch() {
-        searching = true
-        DispatchQueue.main.async { filterFocused = true }
-    }
-
 }
 
 /// ⌥⌘P: Single view, one view at a time, or the list with its detail (the preview, the commit's
@@ -587,7 +575,8 @@ struct FilesHeaderButtonStyle: ButtonStyle {
     }
 }
 
-/// The column names over the list (`.cols`); a click sorts by that column, again flips the order.
+/// The column names over the list (`.cols`); a click sorts by that column, again flips the order. Before them, at the
+/// names' end, hidden files and the search.
 struct FilesColumnHeader: View {
     let session: FilesSession
     @Environment(\.appTypography) private var typography
@@ -598,7 +587,13 @@ struct FilesColumnHeader: View {
         GeometryReader { geometry in
             let shown = FilesColumns.shown(width: geometry.size.width, typography: typography)
             HStack(spacing: 0) {
-                column("Name", .name).frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 2) {
+                    column("Name", .name).lineLimit(1)
+                    Spacer(minLength: 4)
+                    hiddenToggle.layoutPriority(1)
+                    FilesSearchSlot(session: session, tab: .files).layoutPriority(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if shown.modified {
                     column("Modified", .modified).frame(width: FilesColumns.modified(typography), alignment: .trailing)
                 }
@@ -627,6 +622,23 @@ struct FilesColumnHeader: View {
         case .modified: "Modified"
         case .size: "Size"
         }
+    }
+
+    /// Lit while the list shows hidden files (dotfiles, ignored folders): this tab's choice, as ⇧⌘. makes it, else
+    /// shown (`FilesView.hiddenSetting`).
+    private var hiddenToggle: some View {
+        let shown = session.showsHidden(default: FilesView.hiddenSetting)
+        return Button { session.toggleHidden(settingHidden: FilesView.hiddenSetting) } label: {
+            Image(systemName: shown ? "eye" : "eye.slash")
+                .font(typography.symbol(.body))
+                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(FilesHeaderButtonStyle(on: shown))
+        .help(shown ? "Hide hidden files · ⇧⌘." : "Show hidden files · ⇧⌘.")
+        .accessibilityLabel("Show hidden files")
+        .accessibilityValue(shown ? "On" : "Off")
+        .accessibilityIdentifier("files-show-hidden")
     }
 
     /// Name, Modified and Size; the current one marked with its direction. Choosing it again flips the order, as a

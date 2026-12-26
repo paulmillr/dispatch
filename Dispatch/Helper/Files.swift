@@ -113,6 +113,12 @@ enum FilesLink {
     return revision(try await call(Api.Commands.FilesWrite.self, params, route: route))
   }
 
+  /// An edited file (`FileEditSource.save`).
+  static func save(_ route: UInt64, path: String, data: Data, expected: FileRevision?) async throws -> FileRevision {
+    let params = Api.FilesSaveParams(path: Array(path.utf8), bytes: Array(data), expected: expected.map(revision))
+    return revision(try await call(Api.Commands.FilesSave.self, params, route: route))
+  }
+
   static func pack(_ route: UInt64, transfer: String, base: String, paths: [String]) async throws -> PackedArchive {
     let params = Api.FilesPackParams(transfer: transfer, base: Array(base.utf8), paths: paths.map { Array($0.utf8) }, limit: 0)
     let p = try await call(Api.Commands.FilesPack.self, params, route: route)

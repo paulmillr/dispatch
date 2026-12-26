@@ -187,7 +187,7 @@ private struct NewSpacePlus: View {
 }
 
 /// "+ space" (⌘N) and, while a remote host is connected, "+ local" (⇧⌘N, `host` the Mac), side by side under the last
-/// space (in tree order under the last host's group): a capsule each on Liquid Glass, their glass blending with their
+/// space in flat order: a capsule each on Liquid Glass, their glass blending with their
 /// neighbour's; otherwise filled tiles. A click makes the space; a secondary click lists the backends (NewSpaceMenu).
 struct NewSpaceListButton: View {
     let workspace: Workspace

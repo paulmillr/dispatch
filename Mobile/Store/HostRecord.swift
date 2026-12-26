@@ -54,8 +54,6 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     /// The colour given when the host was added, as the Mac's HostRegistry gives one: the colour fewest other hosts
     /// show, `tintSeed`'s hash breaking ties. Nil for hosts saved before it: their hash's colour, as they always showed.
     var color: HostColor?
-    /// The user chose `color` (the stats sheet's Color picker); false: Automatic, the colour the host was given.
-    var colorPicked = false
     /// What the helper last reported about the operating system: the glyph and line three of an offline row.
     var system: HostSystem?
     /// "macOS 26.1", "Debian 13".
@@ -82,6 +80,8 @@ struct HostRecord: Identifiable, Equatable, Codable, Sendable {
     }
 
     var tint: HostTint { HostTint(hostID: tintSeed) }
+    /// The colour it is drawn in: its machine's, as the store published it.
+    @MainActor var shownColor: HostColor { tint.choice ?? tint.automatic }
 
     /// Whether `other` reaches the same account the same way: only then may a live connection carry over an edit.
     func sameConnection(as other: HostRecord) -> Bool {
@@ -131,6 +131,5 @@ extension HostRecord {
         system = try fields.decodeIfPresent(HostSystem.self, forKey: .system)
         osLabel = try fields.decodeIfPresent(String.self, forKey: .osLabel)
         color = try? fields.decodeIfPresent(HostColor.self, forKey: .color)
-        colorPicked = (try? fields.decodeIfPresent(Bool.self, forKey: .colorPicked)) ?? false
     }
 }

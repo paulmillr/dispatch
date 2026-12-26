@@ -15,7 +15,7 @@ import Foundation
             case ssh(destination: String)
         }
 
-        /// A live helper link: its Files grant, its scope and the home it greeted with. `grantsWrite`: Copy files in.
+        /// A live helper link: its Files grant, its scope and the home it greeted with. `grantsWrite`: Edit and copy in files.
         struct Link: Equatable {
             var grantsFiles: Bool
             var scope: HostIntegrationScope?
@@ -40,7 +40,7 @@ import Foundation
 
     enum Decision: Equatable {
         case local
-        /// `readOnly`: the grant lists, reads and copies out, but Copy files in is off.
+        /// `readOnly`: the grant lists, reads and copies out, but Edit and copy in files is off.
         case remote(SSHConnectionID, home: String?, host: String, readOnly: Bool = false)
         case plainSSH(host: String)
         case notGranted(host: String, scope: HostIntegrationScope?)

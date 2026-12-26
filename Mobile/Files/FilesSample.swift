@@ -4,7 +4,8 @@ import Foundation
 
 /// The Spaces sample's files (`-DispatchTabsSample`; H1, F2, I6): a fictional web app under every sample tab's folder,
 /// answered in process with the mockup's names, sizes and ages (no git: that is the helper's git part). `-DispatchFilesFolder
-/// src` opens the listing in that folder below the tab's, `-DispatchFilesPreview src/theme.ts` pushes that file.
+/// src` opens the listing in that folder below the tab's, `-DispatchFilesPreview src/theme.ts` pushes that file. What is
+/// edited or made there lasts while the app runs.
 final class FilesSample: MobileFilesSource, @unchecked Sendable {
     struct Node {
         var name: String
@@ -17,6 +18,9 @@ final class FilesSample: MobileFilesSource, @unchecked Sendable {
 
     private let now: Date
     private let tree: Node
+    private let lock = NSLock()
+    /// Files edited or made, by path, and how often: each save is another revision.
+    private var saved: [String: (data: Data, count: Int)] = [:]
 
     init(now: Date = Date()) {
         self.now = now
@@ -34,19 +38,38 @@ final class FilesSample: MobileFilesSource, @unchecked Sendable {
             FileEntry(name: child.name, kind: child.children == nil ? .file : .directory, size: child.children == nil ? size(child) : 0,
                       modified: now.addingTimeInterval(-child.age * 60), targetKind: nil)
         }
-        return FileListing(path: path, entries: entries.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }, truncated: false)
+        let made = lock.withLock { saved.filter { FilesPath.parent($0.key) == FilesPath.normalized(path) } }
+        let known = Set(children.map(\.name))
+        let more = made.filter { !known.contains(FilesPath.name($0.key)) }.map {
+            FileEntry(name: FilesPath.name($0.key), kind: .file, size: UInt64($0.value.data.count), modified: Date(), targetKind: nil)
+        }
+        return FileListing(path: path, entries: (entries + more).sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }, truncated: false)
     }
 
     func read(_ path: String, offset: UInt64, length: UInt64?, revision: FileRevision?) async throws -> (data: Data, revision: FileRevision) {
-        guard let node = node(path) else { throw FilesSourceError.notFound(path) }
-        guard node.children == nil else { throw FilesSourceError.isDirectory(path) }
-        let data = bytes(node)
-        let stamp = String(Int64(now.addingTimeInterval(-node.age * 60).timeIntervalSince1970) * 1_000_000_000)
-        let current = FileRevision(kind: .file, size: UInt64(data.count), device: 1, inode: UInt64(abs(path.hashValue) % 100_000),
-                                   modifiedNs: stamp, changedNs: stamp)
+        let (data, current) = try file(path)
+        if let revision, revision != current { throw FilesSourceError.changed(path) }
         let start = Int(min(offset, UInt64(data.count)))
         let end = Int(min(UInt64(data.count), length.map { offset + $0 } ?? UInt64(data.count)))
         return (data.subdata(in: start..<end), current)
+    }
+
+    func save(_ path: String, data: Data, expected: FileRevision?) async throws -> FileRevision {
+        let current = try? file(path).revision
+        guard current == expected else { throw current == nil ? FilesSourceError.notFound(path) : expected == nil ? .exists(path) : .changed(path) }
+        lock.withLock { saved[path] = (data, (saved[path]?.count ?? 0) + 1) }
+        return try file(path).revision
+    }
+
+    private func file(_ path: String) throws -> (data: Data, revision: FileRevision) {
+        let edited = lock.withLock { saved[path] }, node = node(path)
+        guard edited != nil || node != nil else { throw FilesSourceError.notFound(path) }
+        if node?.children != nil { throw FilesSourceError.isDirectory(path) }
+        let data = edited?.data ?? node.map(bytes) ?? Data()
+        let time = edited == nil ? now.addingTimeInterval(-(node?.age ?? 0) * 60) : now
+        let stamp = Int64(time.timeIntervalSince1970) * 1_000_000_000 + Int64(edited?.count ?? 0)
+        return (data, FileRevision(kind: .file, size: UInt64(data.count), device: 1, inode: UInt64(abs(path.hashValue) % 100_000),
+                                   modifiedNs: String(stamp), changedNs: String(stamp)))
     }
 
     private func node(_ path: String) -> Node? {

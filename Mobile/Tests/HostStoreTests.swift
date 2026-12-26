@@ -34,8 +34,8 @@ final class HostStoreTests: RecordedCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("hosts.json")
         var plain = host("studio"), colored = host("ai")
-        plain.color = .uncolored; plain.colorPicked = true
-        colored.color = .red; colored.colorPicked = true
+        plain.color = .uncolored
+        colored.color = .red
         let store = HostStore(url: url)
         store.add(plain); store.add(colored)
         for hosts in [store.hosts, HostStore(url: url).hosts] {

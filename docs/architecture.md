@@ -304,6 +304,15 @@ with each app.
   a state of its own and shown in place (`FilePreviewLoader.refresh`), without blanking and with the scroll position
   kept (`FilePreviewState.scroll`). A copy is plain text exactly as shown, so hidden characters come out spelled
   (`⟦RLO⟧`, `⟦ESC⟧`) and cut lines keep their " …".
+- **Editing.** `FileEdit` (DispatchCore, shared with the iPhone) holds the version a text came from, whether there is
+  something to save and what happened to the file since; it writes only in `save`, through `files.save`, which names that
+  version. A failed save reads the file again: the text may have landed though its answer was lost.
+  - The Mac's `FileEditor` owns the text view (`FileEditorTextView`), so undo, selection and scroll outlive the SwiftUI
+    view. `FilesSession.leaveEdit` is the one way past unsaved edits; everything that changes `preview` goes through it.
+  - `FileTextFormat.read` refuses a file whose text would not write back its own bytes.
+  - `FileTextTracking` moves the line starts and colours on with each edit instead of reading the text again. The colours
+    are the layout's temporary attributes on the Mac and the storage's on the iPhone (which has no temporary ones).
+  - The loader compares the edited file with each listing (`checkEdit`); a symlink is checked by the save alone.
 - **Markdown preview.** `FileMarkdownView` draws a document, never `ChatMarkdown`, whose blocks, code blocks and tables
   it borrows. Folds belong to the tab, by the file's path and the heading (`FilesSession.previewFolds`), and are never
   written anywhere.
@@ -317,7 +326,8 @@ with each app.
   HEAD's commit when the log holds it. `GitSourcePolicy` decides where a diff's Source reads the working tree.
 - **Copy and download.** Files copies and never moves. Both fetch through `FileTransferEngine` into a private folder
   ([security](security.md#agent-chat), Files copied or downloaded). Only cd Here types into the tab's terminal, at a
-  prompt only (`FilesTerminalCommand`). Closing a tab or quitting asks first while a copy runs.
+  prompt only (`FilesTerminalCommand`). Closing a tab or quitting asks first while a copy runs or
+  a file has unsaved edits.
 
 ### What is saved
 

@@ -793,6 +793,7 @@ extension Api {
             case mkdir(Api.FilesPathParams)
             case move(Api.FilesMoveParams)
             case remove(Api.FilesPathParams)
+            case save(Api.FilesSaveParams)
         }
         public enum Git: Swift.Hashable, Swift.Sendable {
             case `open`(Api.GitOpenParams)
@@ -942,6 +943,7 @@ extension Api {
             case .files(.mkdir): (4, 14)
             case .files(.move): (4, 15)
             case .files(.remove): (4, 16)
+            case .files(.save): (4, 17)
             case .git(.`open`): (5, 0)
             case .git(.close): (5, 1)
             case .git(.have): (5, 2)
@@ -1074,6 +1076,7 @@ extension Api {
             case .files(.mkdir(let v)): v.write(&w)
             case .files(.move(let v)): v.write(&w)
             case .files(.remove(let v)): v.write(&w)
+            case .files(.save(let v)): v.write(&w)
             case .git(.`open`(let v)): v.write(&w)
             case .git(.close(let v)): v.write(&w)
             case .git(.have(let v)): v.write(&w)
@@ -1213,6 +1216,7 @@ extension Api {
             case (4, 14): WireCursor.decode(bytes) { c in Api.FilesPathParams.body(&c) }.map { .files(.mkdir($0)) }
             case (4, 15): WireCursor.decode(bytes) { c in Api.FilesMoveParams.body(&c) }.map { .files(.move($0)) }
             case (4, 16): WireCursor.decode(bytes) { c in Api.FilesPathParams.body(&c) }.map { .files(.remove($0)) }
+            case (4, 17): WireCursor.decode(bytes) { c in Api.FilesSaveParams.body(&c) }.map { .files(.save($0)) }
             case (5, 0): WireCursor.decode(bytes) { c in Api.GitOpenParams.body(&c) }.map { .git(.`open`($0)) }
             case (5, 1): WireCursor.decode(bytes) { c in Api.GitCloseParams.body(&c) }.map { .git(.close($0)) }
             case (5, 2): WireCursor.decode(bytes) { c in Api.StateHaveParams.body(&c) }.map { .git(.have($0)) }

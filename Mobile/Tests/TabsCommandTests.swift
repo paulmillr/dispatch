@@ -156,7 +156,7 @@ final class TabsCommandTests: RecordedCase {
         _ = try await AppHelper.call(Api.Commands.MuxRename.self, .init(node: try Mux.node(dev.node), name: "server-1"), route: route)
         try await TestSupport.eventually { dev.name == "server-1" }
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.shellLifecycle }), route: route)
+                                    .init(capabilities: TestSupport.reading.filter { $0 != Api.PermissionCapabilityNames.shellLifecycle }), route: route)
         do {
             try await workspace.rename(tab: dev, to: "taken")
             XCTFail("refused")

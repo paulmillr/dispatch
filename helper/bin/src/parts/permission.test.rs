@@ -499,6 +499,16 @@ fn a_takeover_onto_its_own_udp_open_epoch_keeps_the_grant_and_another_starts_fro
     assert_eq!(takeover(&["stats.sample", "shell.lifecycle"], &["stats.sample", "shell.lifecycle"], (60002, 2)), (BTreeSet::new(), denied, every));
 }
 
+/// Saving an edited file takes the grant that writes files, never the one that reads them.
+#[test]
+fn saving_a_file_needs_the_write_grant() {
+    let params = api::FilesSaveParams { path: b"/a".to_vec(), bytes: Vec::new(), expected: None }.encoded();
+    for (granted, allowed) in [("file.write", true), ("file.text", false), ("file.read", false)] {
+        let grants: Grants = std::rc::Rc::new(std::cell::RefCell::new(Some(BTreeSet::from([granted.to_owned()]))));
+        assert_eq!(super::allowed(&grants, commands::FilesSave::PART, commands::FilesSave::ID, &params), allowed, "{granted}");
+    }
+}
+
 #[test]
 fn remote_copy_in_never_grants_local_staging_operations() {
     struct Files(Grants);

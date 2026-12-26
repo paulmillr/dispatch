@@ -64,9 +64,17 @@ pub(super) fn open(parent: &File, name: &OsStr, mode: Option<u32>) -> io::Result
 
 /// Open an existing regular file for append through a pinned directory.
 pub(super) fn append(parent: &File, name: &OsStr) -> io::Result<File> {
+    existing(parent, name, if cfg!(target_os = "linux") { 0x400 } else { 0x8 })
+}
+
+/// Open an existing file for writing through a pinned directory, its contents left as they are.
+pub(super) fn writable(parent: &File, name: &OsStr) -> io::Result<File> {
+    existing(parent, name, 0)
+}
+
+fn existing(parent: &File, name: &OsStr, extra: i32) -> io::Result<File> {
     let name = component(name)?;
-    let flags = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY
-        | if cfg!(target_os = "linux") { 1 | 0x400 } else { 1 | 0x8 };
+    let flags = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | 1 | extra;
     unsafe extern "C" {
         fn openat(fd: i32, path: *const c_char, flags: i32, ...) -> i32;
     }
@@ -513,4 +521,34 @@ mod abi {
         assert!(!super::exists(&directory, OsStr::new("absent")).unwrap());
         fs::remove_dir_all(&root).unwrap();
     }
+}
+
+/// Gives `to` what `from` has beside its bytes, mode and owner: extended attributes and access control lists. False when
+/// a new file cannot have them all, so replacing `from` by `to` would lose some.
+#[cfg(target_os = "macos")]
+pub(super) fn carry(from: &File, to: &File) -> bool {
+    unsafe extern "C" {
+        fn fcopyfile(from: i32, to: i32, state: *mut c_void, flags: u32) -> i32;
+    }
+    const COPYFILE_ACL: u32 = 1;
+    const COPYFILE_XATTR: u32 = 4;
+    // SAFETY: two live descriptors and no state.
+    unsafe { fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), COPYFILE_ACL | COPYFILE_XATTR) == 0 }
+}
+
+/// Linux has no one call for it: a file with any attribute but its SELinux label (which a new file gets from its folder)
+/// is not carried.
+#[cfg(target_os = "linux")]
+pub(super) fn carry(from: &File, _to: &File) -> bool {
+    unsafe extern "C" {
+        fn flistxattr(fd: i32, list: *mut c_char, size: usize) -> isize;
+    }
+    let mut names = vec![0u8; 65_536];
+    // SAFETY: a live descriptor and a buffer of the size given.
+    let length = unsafe { flistxattr(from.as_raw_fd(), names.as_mut_ptr().cast(), names.len()) };
+    if length < 0 {
+        // EOPNOTSUPP: the file system keeps none.
+        return io::Error::last_os_error().raw_os_error() == Some(95);
+    }
+    names[..length as usize].split(|byte| *byte == 0).all(|name| name.is_empty() || name == b"security.selinux")
 }

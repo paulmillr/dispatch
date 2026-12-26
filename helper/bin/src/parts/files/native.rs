@@ -123,7 +123,7 @@ fn run(request:Request,transfers:&Mutex<Transfers>,tape:&crate::tape::Tape,secti
             if let F::UnpackClose(p) = &command && p.commit {
                 return Transfers::commit(transfers, &p.transfer, access);
             }
-            let publication=matches!(&command,F::Write(_));
+            let publication=matches!(&command,F::Write(_)|F::Save(_));
             let _guard=if matches!(&command,F::Move(_)) {Some(access.write().map_err(|_|io::Error::other("publication lock poisoned"))?)} else if publication {
                 Some(access.try_write().map_err(|e|match e {std::sync::TryLockError::WouldBlock=>io::ErrorKind::WouldBlock.into(),std::sync::TryLockError::Poisoned(_)=>io::Error::other("publication lock poisoned")})?)
             }else{None};

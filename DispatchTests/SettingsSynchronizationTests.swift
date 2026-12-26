@@ -535,7 +535,7 @@ final class SettingsSynchronizationTests: RecordedCase {
     }
 
     /// The sidebar's rows keep their height while a terminal connects (its spinner takes the activity's slot), and
-    /// "+ space" and "+ local" share one row as wide as the rows', in flat and tree order, flat and on glass.
+    /// "+ space" and "+ local" share one row as wide as the rows' in flat order, flat and on glass; tree order has neither.
     func testSidebarRowsKeepTheirHeightAndNewSpaceFitsInBothLayouts() async throws {
         try DesktopTestSupport.requireUnlocked()
         AppFont.register()
@@ -567,7 +567,7 @@ final class SettingsSynchronizationTests: RecordedCase {
         defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         let originalGlass = LiquidGlassStore.shared.enabled
         defer { AppReplay.retire { LiquidGlassStore.shared.enabled = originalGlass } }
-        // New Space is "+ space" and "+ local" under the list in either order, as tall as the glass track (28 points at
+        // New Space is "+ space" and "+ local" under the flat list, as tall as the glass track (28 points at
         // the 12.5 design base).
         let trackHeight = StripTab.glassTrackHeight(AppTypography(contentSize: controller.settings.values.fontSize))
         let height = controller.settings.values.sidebarMetrics.rowHeight
@@ -588,8 +588,8 @@ final class SettingsSynchronizationTests: RecordedCase {
                         .filter { abs($0.bounds.height - trackHeight) < 1 }
                     layoutDiagnostic = "glass=\(glass), order=\(order), rows=\(rows.map { $0.bounds.height })"
                         + ", buttons=\(buttons.map { $0.bounds.height })"
-                    return rows.count == 2 && rows.allSatisfy { abs($0.bounds.height - height) < 1 } && buttons.count == 2
-                        && Set(buttons.map { $0.accessibilityIdentifier() }) == ["sidebar-new-space", "host-new-space-local"]
+                    return rows.count == 2 && rows.allSatisfy { abs($0.bounds.height - height) < 1 }
+                        && buttons.map { $0.accessibilityIdentifier() }.sorted() == (order == .tree ? [] : ["host-new-space-local", "sidebar-new-space"])
                 }
                 let localTerminal = try XCTUnwrap(workspace.spaces.first?.tabs.first?.surfaceIDs.first)
                 for connecting in [true, false] {

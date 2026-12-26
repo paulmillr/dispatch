@@ -23,6 +23,10 @@ struct FilesPreviewActions {
 /// pinch or a double tap, a binary shows its kind and size with Share, a long text its head with Load all. On a phone's
 /// side no header: Back, "…" and ⓘ (the name and details) stand in a rail (`rail`), with the content's action at its
 /// foot as a tab's rail holds its mode's: Find for code, Outline for a rendered page.
+///
+/// Edit (the pencil beside Find, ⌘E) puts the editor (`MobileFileEditor`) in the text's place, Close and Save at the
+/// header's ends. Save alone writes. Close asks about unsaved edits; should the screen or the app go without asking, they
+/// are kept on the device (`FileEditRecovery`) and offered when the file is opened again.
 struct FilePreviewScreen: View {
     @State private var preview: FilePreview
     let host: TabsHost
@@ -31,7 +35,18 @@ struct FilePreviewScreen: View {
     let actions: FilesPreviewActions
     /// A folder's screen (the path turned out to be one): the listing, pushed.
     var folder: (() -> AnyView)?
+    /// The file was just made (New File): it opens in the editor. Asked once, when it has loaded.
+    var editsAtOnce: () -> Bool = { false }
     private let fonts: CodeFontStore
+    private let recovery: FileEditRecovery
+    @State private var editor: MobileFileEditor?
+    @State private var editorOpening = false
+    /// Close met unsaved edits.
+    @State private var leaving = false
+    /// Edits kept from before, offered over the text.
+    @State private var recovered: FileEditRecovery.Saved?
+    @State private var keyboard = HardwareKeyboard.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var fontSize: Double
     @State private var pinchBase: Double?
     @State private var wrap = true
@@ -64,13 +79,15 @@ struct FilePreviewScreen: View {
     @State private var infoShown = false
 
     init(preview: FilePreview, host: TabsHost, root: String?, actions: FilesPreviewActions, fonts: CodeFontStore = .standard,
-         folder: (() -> AnyView)? = nil) {
+         folder: (() -> AnyView)? = nil, editsAtOnce: @escaping () -> Bool = { false }, recovery: FileEditRecovery = .shared) {
         _preview = State(initialValue: preview)
         self.host = host
         self.root = root
         self.actions = actions
         self.fonts = fonts
         self.folder = folder
+        self.editsAtOnce = editsAtOnce
+        self.recovery = recovery
         _fontSize = State(initialValue: CodeFontSize.stored(fonts))
     }
 
@@ -88,28 +105,57 @@ struct FilePreviewScreen: View {
         // One structure upright and on its side, so turning the phone keeps the content's scroll and zoom.
         return HStack(spacing: sideways ? MobileLandscape.railGap : 0) {
             if sideways && leading { rail }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                banner
+                if let editor {
+                    FileEditorBody(editor: editor, fontSize: fontSize, numbers: lineNumbers, generation: editor.edit.generation,
+                                   save: save, finish: close)
+                } else {
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
             if sideways && !leading { rail }
         }
         .padding(leading ? .leading : .trailing, sideways ? MobileLandscape.railInset(island: island) : 0)
         .padding(leading ? .trailing : .leading, sideways ? MobileLandscape.contentInset : 0)
         .ignoresSafeArea(.container, edges: sideways ? .horizontal : [])
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-        .tabsPushedScreen()
+        .tabsPushedScreen(swipeBack: editor == nil)
         // Visible, not automatic, upright: turned back from its side the stack kept the bar hidden now and then.
         .toolbarVisibility(sideways ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             TabsScreenHeader(title: preview.name, column: column) {
-                TabsBackPill(label: actions.back, action: actions.pop)
+                if editor != nil { closeButton } else { TabsBackPill(label: actions.back, action: actions.pop) }
             } subtitle: {
-                Text(subtitle)
+                if let editor { editState(editor.edit) } else { Text(subtitle) }
             } trailing: {
-                if preview.content != .folder { menu }
+                if editor != nil { saveButton } else if preview.content != .folder { menu }
             }
         }
-        .task { await preview.load() }
+        .task {
+            await preview.load()
+            guard editor == nil, !Task.isCancelled else { return }
+            recovered = recovery.load(host: host.id, path: preview.path)
+            if recovered == nil, editsAtOnce() { edit() }
+        }
+        // The edited file on its host, as the app comes back and every few seconds while it is looked at: an agent may
+        // write it too.
+        .task(id: Watched(editor: editor.map(ObjectIdentifier.init), active: scenePhase == .active)) {
+            guard let edit = editor?.edit, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await edit.check()
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            }
+        }
+        .onChange(of: scenePhase) { if scenePhase == .background { keep() } }
+        .confirmationDialog("Save changes to “\(preview.name)”?", isPresented: $leaving, titleVisibility: .visible) {
+            if editor?.edit.savable == true, preview.connected { Button("Save") { save(thenClose: true) } }
+            Button("Discard Changes", role: .destructive, action: discard)
+            Button("Keep Editing", role: .cancel) {}
+        }
         .onDisappear {
+            keep()
             opening?.cancel()
             opening = nil
             saving?.cancel()
@@ -150,12 +196,17 @@ struct FilePreviewScreen: View {
 
     /// Back, "…" and ⓘ stacked on the island's side, the rail's discs, and the content's action at its foot: Find for
     /// code, Outline for a rendered Markdown page (held empty otherwise, so nothing above it moves).
-    private var rail: some View {
+    @ViewBuilder private var rail: some View {
+        if let editor { editRail(editor) } else { previewRail }
+    }
+
+    private var previewRail: some View {
         VStack(spacing: 8) {
             TabsBackDisc(back: actions.back, action: actions.pop)
             if preview.content != .folder { menu }
             infoButton
             Spacer(minLength: 0)
+            if !finding { editButton }
             if hasText && !finding {
                 findButton
             } else if case .markdown(let text, _) = preview.content, !showsSource {
@@ -196,6 +247,141 @@ struct FilePreviewScreen: View {
             .frame(maxWidth: 320, alignment: .leading)
             .padding(16)
             .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    // MARK: Editing
+
+    private struct Watched: Equatable {
+        let editor: ObjectIdentifier?
+        let active: Bool
+    }
+
+    private var closeButton: some View { FileEditDisc(symbol: "xmark", label: "Close editor", action: close) }
+
+    /// Save: the accent while there is something to save.
+    private var saveButton: some View {
+        let savable = editor?.edit.savable == true && preview.connected
+        return FileEditDisc(symbol: "checkmark", label: "Save", tinted: savable) { save() }
+            .disabled(!savable)
+            .opacity(savable ? 1 : 0.45)
+    }
+
+    private func editState(_ edit: FileEdit) -> some View {
+        HStack(spacing: 5) {
+            if edit.dirty { Circle().fill(Color.dispatchPink).frame(width: 7, height: 7).accessibilityHidden(true) }
+            Text(edit.saving ? "Saving…" : edit.dirty ? "Edited" : "No unsaved edits")
+        }
+    }
+
+    private func editRail(_ editor: MobileFileEditor) -> some View {
+        VStack(spacing: 8) {
+            closeButton
+            saveButton
+            Spacer(minLength: 0)
+            FileEditDisc(symbol: "magnifyingglass", label: "Find in file") {
+                editor.view.findInteraction?.presentFindNavigator(showingReplace: false)
+            }
+        }
+        .frame(width: MobileLandscape.railWidth)
+        .frame(maxHeight: .infinity)
+        .padding(.vertical, MobileLandscape.railMargin)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("editor-rail")
+    }
+
+    @ViewBuilder private var editButton: some View {
+        if preview.canEdit || preview.editRefusal != nil {
+            FileEditDisc(symbol: "pencil", label: "Edit", action: edit)
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(!preview.canEdit || !preview.connected || editorOpening)
+                .opacity(preview.canEdit && preview.connected ? 1 : 0.45)
+                .accessibilityHint(preview.editRefusal ?? "")
+                .accessibilityIdentifier("preview-edit")
+        }
+    }
+
+    /// Over the text: what happened to the edited file, or edits kept from before.
+    @ViewBuilder private var banner: some View {
+        if let editor {
+            let edit = editor.edit
+            let keep = FileEditBanner.Action(title: "Keep Mine") { edit.keepMine() }
+            switch edit.notice {
+            case .changed:
+                FileEditBanner(symbol: "exclamationmark.triangle", text: "Changed on disk",
+                               actions: [.init(title: "Reload") { Task { await edit.reload() } }, keep])
+            case .removed:
+                FileEditBanner(symbol: "exclamationmark.triangle", text: "Not on disk any more", actions: [keep])
+            case .failed(let message):
+                FileEditBanner(symbol: "exclamationmark.triangle", text: "Not saved: \(message)",
+                               actions: edit.savable && preview.connected ? [.init(title: "Try Again") { save() }] : [])
+            case nil:
+                if edit.dirty, !preview.connected {
+                    FileEditBanner(symbol: "wifi.slash", text: "\(host.name) is offline. Save when it is back.")
+                }
+            }
+        } else if let recovered {
+            FileEditBanner(symbol: "clock.arrow.circlepath", text: "Unsaved edits, \(recovered.date.formatted(date: Calendar.current.isDateInToday(recovered.date) ? .omitted : .abbreviated, time: .shortened))",
+                           actions: [.init(title: "Discard") {
+                               recovery.remove(host: host.id, path: preview.path)
+                               self.recovered = nil
+                           }, .init(title: "Restore") { restore(recovered) }])
+        }
+    }
+
+    private func edit() { open { try await preview.edit() } }
+    private func restore(_ saved: FileEditRecovery.Saved) { open { try await preview.restore(saved) } }
+
+    private func open(_ make: @escaping @MainActor () async throws -> FileEdit) {
+        guard editor == nil, !editorOpening else { return }
+        editorOpening = true
+        Task {
+            defer { editorOpening = false }
+            do {
+                let edit = try await make()
+                finding = false
+                recovered = nil
+                editor = MobileFileEditor(edit)
+            } catch {
+                problem = (error as? FilesSourceError)?.message ?? error.localizedDescription
+            }
+        }
+    }
+
+    private func save() { save(thenClose: false) }
+
+    private func save(thenClose: Bool) {
+        guard let editor else { return }
+        Task {
+            let whole = await editor.edit.save()
+            // What the preview shows once the editor goes, never an older text first.
+            if let revision = editor.edit.revision, preview.revision != revision {
+                await preview.saved(editor.edit.saved, revision: revision)
+            }
+            guard whole else { return }
+            recovery.remove(host: host.id, path: preview.path)
+            if thenClose, self.editor === editor { self.editor = nil }
+        }
+    }
+
+    private func close() {
+        guard let editor else { return }
+        if editor.edit.dirty { leaving = true } else { discard() }
+    }
+
+    private func discard() {
+        recovery.remove(host: host.id, path: preview.path)
+        editor = nil
+    }
+
+    /// The app or the screen goes without asking: unsaved edits are kept on the device.
+    private func keep() {
+        guard let editor else { return }
+        if let unsaved = editor.unsaved {
+            recovery.save(unsaved, host: host.id)
+        } else {
+            // Undone since an earlier copy: nothing to offer.
+            recovery.remove(host: host.id, path: preview.path)
         }
     }
 
@@ -384,13 +570,17 @@ struct FilePreviewScreen: View {
 
     /// Find at the trailing end of a text, its field in its place; anything else keeps the whole screen.
     @ViewBuilder private var bottomBar: some View {
-        if finding {
+        if let editor {
+            // Over the software keyboard; a hardware one has every key of it.
+            if !keyboard.attached { FileEditorKeyRow(view: editor.view) }
+        } else if finding {
             findBar
-        } else if hasText && !sideways {
-            // On its side Find is the rail's.
+        } else if (hasText || preview.canEdit) && !sideways {
+            // On its side these are the rail's.
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
-                findButton
+                editButton
+                if hasText { findButton }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 4)

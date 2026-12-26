@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The Commits tab: the log as a graph under the uncommitted-changes row, with the selected commit (or the uncommitted
 /// changes, shown like one: `GitUncommittedSummary`) beside it, read-only (F4a). `FilesHeader` carries its branch,
-/// search and filter, the list's footer the filter again by name (`GitLogFilterMenu`). The git data layer fills `log`,
+/// name and place, the list's footer the search and the filter (`GitLogFilterButton`). The git data layer fills `log`,
 /// `commitDetail`, `commitDiff`, `status`, `changesDiff` and `gitRefs`; this view asks through `logWanted`, `logScope`,
 /// `logRef`, `logTagged`, `logFilter`, `selectedCommit`, `commitFile` and `changesSelection`.
 struct GitCommitsView: View {
@@ -178,7 +178,7 @@ enum GitCommitsText {
 
 // MARK: Search
 
-/// The header's search on Commits: the git data layer runs it as `--grep` and `--author` on the tab's host, so what is
+/// The footer's search on Commits: the git data layer runs it as `--grep` and `--author` on the tab's host, so what is
 /// typed applies after a 300 ms pause rather than on every key. Opened from the search glyph it takes the keyboard;
 /// empty and left, it folds back (`fold`).
 struct GitCommitsFilterField: View {
@@ -220,13 +220,7 @@ struct GitCommitsFilterField: View {
                     .accessibilityIdentifier("git-commits-filter-clear")
             }
         }
-        .foregroundStyle(palette.detail)
-        .padding(.horizontal, 8)
-        .frame(minWidth: typography.expanded(110), maxWidth: typography.expanded(170), minHeight: typography.expanded(22),
-               maxHeight: typography.expanded(22))
-        // On the header's glass pill the field is the pill's; flat, it is its own well.
-        .background(RoundedRectangle(cornerRadius: 5).fill(LiquidGlassStore.shared.active ? .clear : palette.control))
-        .overlay { if !LiquidGlassStore.shared.active { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.controlBorder) } }
+        .modifier(FilesSearchWell(minimum: 110))
         .help("Search messages and authors · ⌘F")
         .task(id: draft) {
             // A key typed within the pause cancels this task and starts the next.
@@ -816,7 +810,7 @@ private struct GitWidthCap: Layout {
     }
 }
 
-/// The 24 pt line under the list: how much of the log is loaded, and the scope.
+/// The line under the list: how much of the log is loaded, then what acts on it, the search and the filter.
 private struct GitCommitsFooter: View {
     @Bindable var session: FilesSession
     @Environment(\.appTypography) private var typography
@@ -827,41 +821,26 @@ private struct GitCommitsFooter: View {
             Text(verbatim: GitCommitsText.footer(session.log, failed: session.logError != nil))
                 .accessibilityIdentifier("git-commits-footer-summary")
             Spacer(minLength: 0)
-            // Narrow lists keep the menu short: "All ▾", "Branch ▾", the shown branch's name.
-            ViewThatFits(in: .horizontal) {
-                filterMenu(short: false)
-                filterMenu(short: true)
+            HStack(spacing: 2) {
+                FilesSearchSlot(session: session, tab: .commits)
+                // Narrow lists keep a filter's name short: "All", "Tags", the shown branch's name.
+                ViewThatFits(in: .horizontal) {
+                    GitLogFilterButton(session: session)
+                    GitLogFilterButton(session: session, short: true)
+                }
             }
             .layoutPriority(1)
         }
         .lineLimit(1)
         .padding(.leading, 14)
-        .padding(.trailing, 12)
-        .frame(height: typography.expanded(24))
+        .padding(.trailing, 8)
+        .frame(height: typography.expanded(28))
         .font(typography, .caption)
         .foregroundStyle(palette.detail)
         .background(Chrome.window)
         .overlay(alignment: .top) { palette.separator.frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("git-commits-footer")
-    }
-
-    /// The filter by name: whose history shows, and whether only the tagged commits do.
-    private func filterMenu(short: Bool) -> some View {
-        Menu {
-            GitLogFilterMenu(session: session)
-        } label: {
-            // One text, so the menu keeps the chevron after the title and draws both in the footer's ink.
-            (Text(verbatim: GitLogFilterText.title(session, short: short) + " ")
-                + Text(Image(systemName: "chevron.down")).font(.system(size: typography.size(offset: -5), weight: .semibold)))
-                .font(typography, .caption)
-                .foregroundStyle(session.logFiltered ? Chrome.palette.accent : Chrome.palette.muted)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Show another branch, all branches or only tagged commits")
-        .accessibilityIdentifier("git-log-scope")
     }
 }
 
@@ -875,7 +854,7 @@ extension FilesSession {
 
 /// What the filter shows and offers, apart from the views so the fast tests read it.
 @MainActor enum GitLogFilterText {
-    /// The footer's name for the filter: "This branch", "All branches", "feature/login", with "Tags · " before it.
+    /// The filter's name: "This branch", "All branches", "feature/login", with "Tags · " before it.
     static func title(_ session: FilesSession, short: Bool) -> String {
         let shown: String
         if session.logScope == .all { shown = short ? "All" : "All branches" }
@@ -911,7 +890,7 @@ extension FilesSession {
     }
 }
 
-/// The Commits filter's menu, behind the header's filter button and the footer's name: the checked-out branch, all
+/// The Commits filter's menu, behind the footer's button: the checked-out branch, all
 /// branches, or another branch, local or remote, shown read-only (nothing is checked out); and only tagged commits,
 /// with any of them.
 struct GitLogFilterMenu: View {
@@ -963,10 +942,11 @@ struct GitLogFilterMenu: View {
     }
 }
 
-/// The header's filter button on Commits: the filter's menu, lit while it shows anything but the checked-out branch's
-/// whole history.
+/// The footer's filter button on Commits: the filter's menu, its glyph alone over the checked-out branch's whole history;
+/// over anything else lit, with what shows by name.
 struct GitLogFilterButton: View {
     let session: FilesSession
+    var short = false
     @Environment(\.appTypography) private var typography
     @State private var hovering = false
 
@@ -976,13 +956,16 @@ struct GitLogFilterButton: View {
         Menu {
             GitLogFilterMenu(session: session)
         } label: {
-            Text(Image(systemName: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"))
+            // One text: a menu's label otherwise leads with its image and takes the ink.
+            (Text(Image(systemName: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"))
                 .font(typography.symbol(.body))
+                + Text(verbatim: on ? " " + GitLogFilterText.title(session, short: short) : "").font(typography.font(.caption)))
                 .foregroundStyle(on ? palette.accent : palette.muted)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .padding(.horizontal, on ? 6 : 0)
         .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
         .background {
             if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }

@@ -166,25 +166,26 @@ final class GitCommitsPresentationTests: RecordedCase {
         XCTAssertEqual(session.commitFile, "src/routes/billing.ts")
 
         // The files header's row (34 pt at the 12.5 design base) as on every tab: the tab's name, the repository and its
-        // branch, the search and the details' toggle at the trailing end; the list starts right under it, and the scope
-        // menu sits in its footer.
+        // branch, the details' toggle at the trailing end; the list starts right under it, and its footer holds how much
+        // is loaded, the search and the filter.
         let header = try await frame("files-header", in: window)
         let title = try await frame("files-tab-title", in: window)
         let crumbs = try await frame("files-location", in: window)
-        let scope = try await frame("git-log-scope", in: window)
+        let summary = try await frame("git-commits-footer-summary", in: window)
         let footer = try await frame("git-commits-footer", in: window)
         let search = try await frame("files-search", in: window)
         let filter = try await frame("git-log-filter", in: window)
         let toggle = try await frame("files-views-toggle", in: window)
         let list = try await frame("git-commits-list", in: window)
         XCTAssertEqual(header.height, AppTypography().expanded(34), accuracy: 0.5)
-        XCTAssertLessThan(crumbs.maxX, search.minX)
+        XCTAssertLessThan(crumbs.maxX, toggle.minX)
+        XCTAssertLessThan(summary.maxX, search.minX)
         XCTAssertLessThanOrEqual(search.maxX, filter.minX + 0.5, "the filter follows the search")
-        XCTAssertLessThanOrEqual(filter.maxX, toggle.minX + 0.5)
-        XCTAssertEqual(filter.midY, header.midY, accuracy: 1)
+        XCTAssertEqual(search.midY, footer.midY, accuracy: 1)
         XCTAssertTrue(PresentationTestSupport.accessibilityLabels("git-log-filter", in: window).contains("All branches"))
-        XCTAssertEqual(scope.midY, footer.midY, accuracy: 1)
-        XCTAssertLessThanOrEqual(scope.maxX, footer.maxX)
+        XCTAssertEqual(filter.midY, footer.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(filter.maxX, footer.maxX + 0.5)
+        XCTAssertGreaterThan(filter.width, 60, "a filter names what shows beside its glyph")
         XCTAssertLessThan(title.maxX, crumbs.minX)
         XCTAssertTrue(PresentationTestSupport.accessibilityLabels("files-tab-title", in: window).contains("Commits"))
         XCTAssertGreaterThan(toggle.maxX, header.maxX - 12 - 40, "the toggle sits at the trailing end")
@@ -196,7 +197,7 @@ final class GitCommitsPresentationTests: RecordedCase {
         _ = try await frame("git-commits-filter", in: window)
     }
 
-    /// Another branch's tagged commits: the footer names the filter, the header's filter is lit, and the uncommitted
+    /// Another branch's tagged commits: the footer's filter is lit and names what shows, and the uncommitted
     /// row (HEAD's changes) gives way, as it does over the tagged commits of the checked-out branch.
     func testAFilteredLogNamesItsFilterWithoutTheUncommittedRow() async throws {
         let session = mockupSession()

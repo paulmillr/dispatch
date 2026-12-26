@@ -106,6 +106,8 @@ private struct FilePreviewDetail: View {
     enum Field: Hashable { case content, find }
 
     private var files: FilesCoordinator { TerminalRuntime.shared.files }
+    /// This file's editor, while it is edited.
+    private var editor: FileEditor? { session.editor.flatMap { $0.edit.path == preview.path ? $0 : nil } }
     private var focused: Bool { session.previewFocused }
 
     var body: some View {
@@ -113,6 +115,7 @@ private struct FilePreviewDetail: View {
             header
             // On glass the rule's room without the rule, so the title stays level with the list's column names.
             Rectangle().fill(LiquidGlassStore.shared.active ? Color.clear : theme.border).frame(height: 1)
+            if let editor { FileEditNotice(session: session, edit: editor.edit) }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .top) { FilesScrollEdge() }
@@ -132,6 +135,8 @@ private struct FilePreviewDetail: View {
                     return FileHexPreview.key(press, in: document)
                 }
         }
+        // Leaving the editor: the preview takes the keyboard it had.
+        .onChange(of: editor == nil) { _, left in if left { find.open = false; focus = .content } else { focus = nil } }
         .onChange(of: focus) { session.previewFocused = focus != nil || textFocused }
         .onChange(of: textFocused) { session.previewFocused = focus != nil || textFocused }
         .onChange(of: session.findRequest) {
@@ -182,6 +187,12 @@ private struct FilePreviewDetail: View {
                     .layoutPriority(1)
                     .help(TextRendering.visible(preview.path))
                     .accessibilityIdentifier("file-preview-name")
+                if editor?.edit.dirty == true {
+                    Circle().fill(Chrome.accent).frame(width: 7, height: 7).padding(.leading, 7)
+                        .accessibilityElement()
+                        .accessibilityLabel("Unsaved edits")
+                        .accessibilityIdentifier("file-edit-unsaved")
+                }
             }.layoutPriority(1)
             if !isFolder {
                 Button(action: copyPath) {
@@ -194,7 +205,8 @@ private struct FilePreviewDetail: View {
                 .accessibilityIdentifier("file-preview-copy-path")
                 .layoutPriority(1)
             }
-            Text(verbatim: TextRendering.visible(FilesFormatting.meta(preview, now: System.date())))
+            if editor != nil || (wrappable && !infoOnly) { viewOptions }
+            Text(verbatim: editor.map(editMeta) ?? TextRendering.visible(FilesFormatting.meta(preview, now: System.date())))
                 .font(typography, .body)
                 .foregroundStyle(theme.muted)
                 .lineLimit(1).truncationMode(.tail)
@@ -237,24 +249,66 @@ private struct FilePreviewDetail: View {
 
     @ViewBuilder private var controls: some View {
         HStack(spacing: 4) {
-            if wrappable {
-                Button { session.previewWrap = !wrap } label: {
-                    FileWrapGlyph().frame(width: 14, height: 14)
-                }
-                .buttonStyle(FilePreviewIconButtonStyle(on: wrap))
-                .help(wrap ? "Don’t wrap lines" : "Wrap lines")
-                .accessibilityLabel("Wrap lines")
-                .accessibilityValue(wrap ? "on" : "off")
-                .accessibilityIdentifier("file-preview-wrap")
-                Button { session.previewLineNumbers = !lineNumbers } label: {
-                    Image(systemName: "list.number").font(.system(size: 11))
-                }
-                .buttonStyle(FilePreviewIconButtonStyle(on: lineNumbers))
-                .help(lineNumbers ? "Hide line numbers" : "Show line numbers")
-                .accessibilityLabel("Line numbers")
-                .accessibilityValue(lineNumbers ? "on" : "off")
-                .accessibilityIdentifier("file-preview-line-numbers")
-            }
+            if let editor { editButtons(editor.edit) } else { previewButtons }
+        }
+    }
+
+    /// How the text shows, chosen once and kept for the tab: in a menu by the name, away from Edit and Save.
+    private var viewOptions: some View {
+        FilePreviewOptions(wrap: Binding(get: { wrap }, set: { session.previewWrap = $0 }),
+                           lineNumbers: Binding(get: { lineNumbers }, set: { session.previewLineNumbers = $0 }))
+            .layoutPriority(1)
+    }
+
+    /// Done, or Cancel and Save while there is something to save.
+    @ViewBuilder private func editButtons(_ edit: FileEdit) -> some View {
+        if edit.dirty {
+            let savable = edit.savable && session.editConnected
+            Button("Cancel") { session.finishEdit() }
+                .buttonStyle(FilePreviewButtonStyle())
+                .disabled(edit.saving)
+                .help("Back to the preview · ⌘E")
+                .accessibilityIdentifier("file-edit-cancel")
+            Button("Save") { session.saveEdit() }
+                .buttonStyle(FileSaveButtonStyle())
+                .disabled(!savable)
+                .keyboardShortcut(focused && savable ? KeyboardShortcut("s", modifiers: .command) : nil)
+                .help("Save · ⌘S")
+                .accessibilityIdentifier("file-edit-save")
+        } else {
+            Button("Done") { session.finishEdit() }
+                .buttonStyle(FilePreviewButtonStyle())
+                .help("Back to the preview · ⌘E")
+                .accessibilityIdentifier("file-edit-done")
+        }
+    }
+
+    private func editMeta(_ editor: FileEditor) -> String {
+        if editor.edit.saving { return "Saving…" }
+        if editor.edit.dirty { return "Edited" }
+        // The preview spells these out; the editor holds them as they are.
+        return editor.hidesCharacters ? "Has hidden characters" : TextRendering.visible(FilesFormatting.meta(preview, now: System.date()))
+    }
+
+    @ViewBuilder private var editButton: some View {
+        switch session.editAccess {
+        case .none: EmptyView()
+        case .allowed, .refused:
+            let refusal: String? = if case .refused(let why) = session.editAccess { why } else { nil }
+            Button { session.startEdit() } label: { Image(systemName: "pencil").font(.system(size: 12)) }
+                .buttonStyle(FilePreviewIconButtonStyle(on: false))
+                .disabled(refusal != nil || session.editorOpening)
+                .opacity(refusal == nil ? 1 : 0.4)
+                .keyboardShortcut(focused && refusal == nil ? KeyboardShortcut("e", modifiers: .command) : nil)
+                .help(refusal ?? "Edit · ⌘E")
+                .accessibilityLabel("Edit")
+                .accessibilityHint(refusal ?? "")
+                .accessibilityIdentifier("file-preview-edit")
+        }
+    }
+
+    @ViewBuilder private var previewButtons: some View {
+        Group {
             if rendered, case .markdown(let text) = preview.kind {
                 let document = FileMarkdownDocuments.document(text)
                 if !document.headings.isEmpty {
@@ -271,6 +325,7 @@ private struct FilePreviewDetail: View {
                 .accessibilityValue(rendered ? "on" : "off")
                 .accessibilityIdentifier("file-preview-rendered")
             }
+            editButton
         }
     }
 
@@ -315,10 +370,11 @@ private struct FilePreviewDetail: View {
         }
     }
 
-    private var findable: Bool { preview.findable && !infoOnly }
+    private var findable: Bool { editor != nil || preview.findable && !infoOnly }
 
     /// The preview is the text view (`FileTextDocument`): text, Markdown's source, a large file's first 64 KB.
     private var showsText: Bool {
+        if editor != nil { return true }
         guard !infoOnly else { return false }
         switch preview.kind {
         case .text: return true
@@ -359,7 +415,12 @@ private struct FilePreviewDetail: View {
     }
 
     @ViewBuilder private var content: some View {
-        if infoOnly { infoBody } else { kindBody }
+        if let editor {
+            FileEditorView(session: session, editor: editor, theme: theme, wrap: wrap, lineNumbers: lineNumbers,
+                           generation: editor.edit.generation, find: find, query: find.open ? find.query : "",
+                           current: find.current, step: find.step, focusChanged: textFocusChanged,
+                           wantsFocus: focus == .content, escape: escapeText)
+        } else if infoOnly { infoBody } else { kindBody }
     }
 
     /// Previews off: the file's kind, size and date, and Download…; nothing of it is read to show this.
@@ -407,7 +468,7 @@ private struct FilePreviewDetail: View {
                 loading
             }
         case .text(let text, let language):
-            FileTextPreview(owner: owner, content: .text(text, language: language), wrap: wrap, lineNumbers: lineNumbers,
+            FileTextPreview(owner: owner, revision: preview.revision, content: .text(text, language: language), wrap: wrap, lineNumbers: lineNumbers,
                             find: find, highlightsQuery: find.open, keeper: .init(preview: preview, key: .text),
                             focusChanged: textFocusChanged, wantsFocus: focus == .content, escape: escapeText)
         case .markdown(let text):
@@ -417,7 +478,7 @@ private struct FilePreviewDetail: View {
                     .environment(\.chatSearchQuery, find.open ? find.query : "")
                     .accessibilityIdentifier("file-preview-markdown")
             } else {
-                FileTextPreview(owner: owner, content: .text(text, language: "markdown"), wrap: wrap, lineNumbers: lineNumbers,
+                FileTextPreview(owner: owner, revision: preview.revision, content: .text(text, language: "markdown"), wrap: wrap, lineNumbers: lineNumbers,
                                 find: find, highlightsQuery: find.open, keeper: .init(preview: preview, key: .text),
                             focusChanged: textFocusChanged, wantsFocus: focus == .content, escape: escapeText)
             }
@@ -441,7 +502,7 @@ private struct FilePreviewDetail: View {
             if let head {
                 VStack(spacing: 0) {
                     headBar("First 64 KB of \(FilesFormatting.size(size))")
-                    FileTextPreview(owner: owner, content: .text(head, language: preview.name), wrap: wrap, lineNumbers: lineNumbers,
+                    FileTextPreview(owner: owner, revision: preview.revision, content: .text(head, language: preview.name), wrap: wrap, lineNumbers: lineNumbers,
                                     find: find, highlightsQuery: find.open, keeper: .init(preview: preview, key: .head),
                             focusChanged: textFocusChanged, wantsFocus: focus == .content, escape: escapeText)
                 }
@@ -643,6 +704,63 @@ extension FilePreviewButtonStyle {
                                    in: RoundedRectangle(cornerRadius: 5))
                     .contentShape(RoundedRectangle(cornerRadius: 5))
             }
+        }
+    }
+}
+
+/// The text's view choices, Wrap Lines and Line Numbers, behind "…".
+private struct FilePreviewOptions: View {
+    @Environment(\.chatTheme) private var theme
+    @Binding var wrap: Bool
+    @Binding var lineNumbers: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            Toggle("Wrap Lines", isOn: $wrap)
+            Toggle("Line Numbers", isOn: $lineNumbers)
+        } label: {
+            // Text, as the outline's button: a menu's image label takes the tint instead of its own colour.
+            Text(Image(systemName: "ellipsis")).font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.ink.opacity(0.6))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(minWidth: 22, minHeight: 22)
+        .background {
+            let fill = hovering ? theme.ink.opacity(0.08) : Color.clear
+            if LiquidGlassStore.shared.active { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 4).fill(fill) }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .help("Wrap lines, line numbers")
+        .accessibilityLabel("View options")
+        .accessibilityIdentifier("file-preview-options")
+    }
+}
+
+/// Save: the accent while there is something to save, `FilePreviewButtonStyle`'s size.
+struct FileSaveButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
+
+    private struct Styled: View {
+        @Environment(\.appTypography) private var typography
+        @Environment(\.chatTheme) private var theme
+        @Environment(\.isEnabled) private var enabled
+        let configuration: Configuration
+
+        var body: some View {
+            let shape = LiquidGlassStore.shared.active ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: 5))
+            configuration.label
+                .font(typography, .body, weight: .semibold)
+                .foregroundStyle(enabled ? Chrome.window : theme.ink.opacity(0.4))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 11)
+                .frame(height: 22)
+                .background(enabled ? Chrome.accent.opacity(configuration.isPressed ? 0.8 : 1) : theme.ink.opacity(0.07), in: shape)
+                .contentShape(shape)
         }
     }
 }

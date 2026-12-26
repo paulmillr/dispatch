@@ -80,14 +80,14 @@ public struct HostIntegrationScope: Hashable, Codable, Sendable {
 
 /// Independently selected helper features. Single canonical capability mapping shared by Mac and iOS.
 public enum HostIntegrationFeature: String, Codable, CaseIterable, Sendable {
-    /// `files` lists, reads and copies out; `filesWrite` adds writing into the account's files (copy in, drop, paste).
+    /// `files` lists, reads and copies out; `filesWrite` adds writing into the account's files (the editor, copy in, drop, paste).
     case statistics, files, filesWrite, chat, hooks, git, tmux, udp
 
     public var title: String {
         switch self {
         case .statistics: "Stats"
         case .files: "Files"
-        case .filesWrite: "Copy files in"
+        case .filesWrite: "Edit and copy in files"
         case .chat: "Chat transcripts"
         case .hooks: "Agent hooks"
         case .git: "Git metadata"
@@ -165,11 +165,10 @@ public struct HostGrant: Codable, Equatable, Sendable {
         return values
     }
 
-    /// Full iOS capability set (full profile + hooks + UDP, without general `file.write`), sorted canonically.
+    /// Full iOS capability set (full profile + hooks + UDP), sorted canonically.
     public static let mobileAllCapabilities: [String] =
         capabilities(.full, hooks: true)
             .union([Capability.udp])
-            .subtracting([Capability.fileWrite])
             .sorted()
 
     /// Whether a capability belongs to the Chat / hooks group (dropped when a host's Chat switch is off).
@@ -177,7 +176,7 @@ public struct HostGrant: Codable, Equatable, Sendable {
         capability.hasPrefix("agent.") || capability == Capability.hooksConfigure
     }
 
-    private static let mobileFileCapabilities: Set<String> = [Capability.fileRead, Capability.fileText, Capability.gitRead]
+    private static let mobileFileCapabilities: Set<String> = [Capability.fileRead, Capability.fileText, Capability.fileWrite, Capability.gitRead]
 
     /// Computes the sorted capability list for an iOS host's per-host switches.
     public static func mobileCapabilities(chat: Bool, files: Bool = true, udp: Bool = false) -> [String] {
@@ -197,6 +196,7 @@ public struct HostGrant: Codable, Equatable, Sendable {
             (Capability.agentInspect, "Chat"),
             (Capability.hooksConfigure, "Hooks"),
             (Capability.fileRead, "File reads"),
+            (Capability.fileWrite, "File edits"),
             (Capability.gitRead, "Git"),
             (Capability.udp, "UDP"),
         ]
@@ -376,7 +376,7 @@ public struct HostIntegrationDraft: Equatable, Sendable {
             switch self {
             case .stats: "Stats"
             case .files: "Files"
-            case .filesWrite: "Copy files in"
+            case .filesWrite: "Edit and copy in files"
             case .chat: "Chat"
             case .udp: "UDP transport"
             case .agent(.codex): "Codex"

@@ -283,6 +283,7 @@ final class FilesOutlineView: NSOutlineView {
         case [.command] where event.keyCode == 125: controller.openSelection()
         case [.command] where key == "r": controller.refresh()
         case [.command] where key == "f": controller.find()
+        case [.command] where key == "e": controller.edit()
         case [.command, .option] where event.keyCode == 8: controller.copyPaths()
         case [.command, .shift] where event.keyCode == 47: controller.toggleHidden()
         default: return super.performKeyEquivalent(with: event)
@@ -707,6 +708,9 @@ final class FilesOutlineView: NSOutlineView {
         pasteboard.setString(text, forType: .string)
     }
 
+    /// ⌘E: the previewed file's editor.
+    func edit() { session?.toggleEdit() }
+
     func paste() {
         guard let session else { return }
         TerminalRuntime.shared.files.paste(session.id)
@@ -770,6 +774,11 @@ final class FilesOutlineView: NSOutlineView {
         guard let node = item as? Node, let tableColumn, let style else { return nil }
         switch tableColumn.identifier {
         case Self.nameColumn:
+            if node.row.kind == .naming {
+                let cell = outlineView.makeView(withIdentifier: FilesNamingCell.reuse, owner: nil) as? FilesNamingCell ?? FilesNamingCell()
+                cell.configure(style: style, session: session)
+                return cell
+            }
             let cell = outlineView.makeView(withIdentifier: FilesNameCell.reuse, owner: nil) as? FilesNameCell ?? FilesNameCell()
             cell.configure(node.row, style: style)
             return cell
@@ -863,6 +872,9 @@ final class FilesOutlineView: NSOutlineView {
             menu.addItem(item)
         }
         add(single?.isDirectory == true ? "Open" : "Preview", #selector(menuOpen), enabled: single != nil)
+        add("Edit", #selector(menuEdit), key: "e", enabled: single.map { session?.canEdit($0) == true } == true)
+        menu.addItem(.separator())
+        add("New File", #selector(menuNewFile), enabled: session?.source.map { !$0.readOnly } == true && root != nil)
         menu.addItem(.separator())
         add("Copy", #selector(menuCopyFiles), key: "c", enabled: !targets.isEmpty)
         add("Copy Path", #selector(menuCopy), key: "c", modifiers: [.command, .option], enabled: !targets.isEmpty)
@@ -882,6 +894,16 @@ final class FilesOutlineView: NSOutlineView {
     }
 
     @objc private func menuOpen() { openSelection() }
+    @objc private func menuEdit() {
+        guard let row = primaryRow else { return }
+        session?.edit(row)
+    }
+    /// In the clicked folder, beside the clicked file, or in the list's own folder.
+    @objc private func menuNewFile() {
+        guard let session, let outline, let root else { return }
+        let row = node(at: outline.clickedRow)?.row
+        session.beginNewFile(in: row.map { $0.isDirectory ? $0.id : $0.parent } ?? root)
+    }
     @objc private func menuCopy() { copyPaths() }
     @objc private func menuCopyFiles() { copyFiles() }
     @objc private func menuCopyScp() {
@@ -1034,6 +1056,8 @@ final class FilesNameCell: FilesCell {
     static let reuse = NSUserInterfaceItemIdentifier("files-name")
     private let icon = NSImageView()
     private let badge = NSImageView()
+    /// Unsaved edits, after the name.
+    private let dot = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private var row: FilesRow?
     private var style: FilesOutlineStyle?
@@ -1045,7 +1069,7 @@ final class FilesNameCell: FilesCell {
         badge.imageScaling = .scaleProportionallyDown
         label.lineBreakMode = .byTruncatingMiddle
         label.maximumNumberOfLines = 1
-        for view in [icon, badge, label] { addSubview(view) }
+        for view in [icon, badge, label, dot] { addSubview(view) }
         textField = label
         imageView = icon
     }
@@ -1061,14 +1085,17 @@ final class FilesNameCell: FilesCell {
         let symbol: String? = switch row.kind {
         case .entry: row.isDirectory ? "folder" : "doc"
         case .error: "exclamationmark.triangle"
-        case .loading, .empty, .truncated: nil
+        case .loading, .empty, .truncated, .naming: nil
         }
         icon.image = symbol.flatMap { FilesSymbols.image($0, size: style.iconSize) }
         icon.isHidden = symbol == nil
         badge.image = row.entry?.kind == .symlink
             ? FilesSymbols.image("arrow.up.right", size: style.iconSize * 0.55, weight: .bold) : nil
         badge.isHidden = badge.image == nil
-        setAccessibilityLabel(row.entry?.kind == .symlink ? "\(visibleTitle), symbolic link" : visibleTitle)
+        dot.isHidden = !row.edited
+        dot.image = row.edited ? FilesSymbols.image("circle.fill", size: 7) : nil
+        dot.contentTintColor = style.accent
+        setAccessibilityLabel(visibleTitle + (row.entry?.kind == .symlink ? ", symbolic link" : "") + (row.edited ? ", unsaved edits" : ""))
         recolor()
         needsLayout = true
     }
@@ -1092,11 +1119,96 @@ final class FilesNameCell: FilesCell {
             x = size + 7
         }
         let height = ceil(label.intrinsicContentSize.height)
-        let available = max(0, bounds.width - x - 4)
+        let available = max(0, bounds.width - x - 4 - (dot.isHidden ? 0 : 14))
         // The cell's size, not the intrinsic one: that leaves out the 2 pt the label draws on each side, and every
         // name came out a character short, middle-truncated ("bill…g.ts").
         let width = min(available, ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width))
         label.frame = NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
+        dot.frame = NSRect(x: x + width + 6, y: (bounds.height - 7) / 2, width: 7, height: 7)
+    }
+}
+
+/// A new file's row: its name in a field. Return makes the file (`FilesSession.createFile`), Esc or a click elsewhere
+/// drops it; a name that will not do stays to be changed, with why under the list.
+final class FilesNamingCell: FilesCell, NSTextFieldDelegate {
+    static let reuse = NSUserInterfaceItemIdentifier("files-naming")
+    private let icon = NSImageView()
+    let field = NSTextField()
+    private weak var session: FilesSession?
+    private var style: FilesOutlineStyle?
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.reuse
+        icon.imageScaling = .scaleProportionallyDown
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.controlSize = .small
+        field.placeholderString = "Name"
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = self
+        field.setAccessibilityIdentifier("files-new-name")
+        field.setAccessibilityLabel("New file's name")
+        addSubview(icon)
+        addSubview(field)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(style: FilesOutlineStyle, session: FilesSession?) {
+        self.style = style
+        self.session = session
+        icon.image = FilesSymbols.image("doc", size: style.iconSize)
+        icon.contentTintColor = style.icon
+        field.font = style.nameFont
+        needsLayout = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        // After the outline has placed the row.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window, field.currentEditor() == nil else { return }
+            field.stringValue = ""
+            window.makeFirstResponder(field)
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            session?.createFile(field.stringValue)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            leave()
+            return true
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            return true
+        default:
+            return false
+        }
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if session?.newFile?.problem != nil { session?.newFile?.problem = nil }
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) { session?.cancelNewFile() }
+
+    private func leave() {
+        let session = session
+        session?.cancelNewFile()
+        session?.focusRequest = System.uuid()
+    }
+
+    override func layout() {
+        super.layout()
+        guard let style else { return }
+        icon.frame = NSRect(x: 0, y: (bounds.height - style.iconSize) / 2, width: style.iconSize, height: style.iconSize)
+        let height = min(bounds.height, ceil(field.intrinsicContentSize.height)), x = style.iconSize + 4
+        field.frame = NSRect(x: x, y: (bounds.height - height) / 2, width: max(60, min(260, bounds.width - x - 4)), height: height)
     }
 }
 

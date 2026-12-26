@@ -214,9 +214,9 @@ struct SSHHostsSettings: View {
             .opacity(on ? 1 : 0.75)
     }
 
-    /// A chip's words: the choice's title, Copy files in shortened.
+    /// A chip's words: the choice's title, Edit and copy in files shortened.
     private static func chipLabel(_ choice: HostIntegrationDraft.Choice) -> String {
-        choice == .filesWrite ? "Copy in" : choice.title
+        choice == .filesWrite ? "Edit and copy in" : choice.title
     }
 
     /// A choice in accessibility identifiers.
@@ -301,7 +301,7 @@ struct SSHHostsSettings: View {
                     featureSwitch(choice, entry, draft)
                     separator
                 }
-                // The agents' hooks sit under Chat and need it, as Copy files in does Files.
+                // The agents' hooks sit under Chat and need it, as Edit and copy in files does Files.
                 option("Agent hooks", detail: "chat hooks · attention", indented: true, nested: true) {
                     HStack(spacing: 4) {
                         ForEach(HostHookAgent.allCases, id: \.self) { agent in
@@ -316,7 +316,7 @@ struct SSHHostsSettings: View {
             .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsControlStyle.border) }
     }
 
-    /// A feature's switch; Copy files in sits under Files and needs it.
+    /// A feature's switch; Edit and copy in files sits under Files and needs it.
     private func featureSwitch(_ choice: HostIntegrationDraft.Choice, _ entry: Entry, _ draft: HostIntegrationDraft) -> some View {
         let nested = choice == .filesWrite
         return option(choice.title, detail: choice.detail, indented: true, nested: nested) {

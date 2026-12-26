@@ -50,6 +50,8 @@ import Foundation
     var preview: FilePreviewState? {
         didSet {
             guard oldValue !== preview else { return }
+            // The editor belongs to its file; one with unsaved edits is never left without asking (`leaveEdit`).
+            if let editor, editor.edit.path != preview?.path, !editor.edit.dirty { self.editor = nil }
             replacedPreview = oldValue.map(ObjectIdentifier.init)
             if preview == nil || drawnImage?.owner != replacedPreview { drawnImage = nil }
         }
@@ -64,9 +66,20 @@ import Foundation
         guard let drawnImage, drawnImage.owner == replacedPreview else { return nil }
         return drawnImage
     }
-    /// The preview's wrap button, for this tab; nil wraps.
+    /// The previewed file while it is edited, in the preview's place (FilesSession+Edit.swift). Kept, with its unsaved
+    /// edits, while the tab shows something else.
+    var editor: FileEditor?
+    /// The file's text is being read to edit it.
+    var editorOpening = false
+    /// Why the file could not be edited, until the alert that says so is closed.
+    var editProblem: String?
+    /// Unsaved edits are about to be left: asked first.
+    var leaving: FileLeave?
+    /// A new file whose name is being typed in the list.
+    var newFile: NewFileDraft?
+    /// The preview's wrap choice, for this tab; nil wraps.
     var previewWrap: Bool?
-    /// The preview's line numbers button, for this tab; nil shows them.
+    /// The preview's line numbers choice, for this tab; nil shows them.
     var previewLineNumbers: Bool?
     /// The preview's eye button, for this tab and every Markdown file it shows; nil shows Markdown rendered.
     var previewRendered: Bool?
@@ -221,7 +234,7 @@ import Foundation
         }
     }
 
-    /// The host a copy in was just refused on, because its grant has Files without Copy files in: shown over the
+    /// The host a copy in was just refused on, because its grant has Files without Edit and copy in files: shown over the
     /// list while attempts keep coming (a drag hovering, ⌘V again), then gone (`FilesWriteRefusal`).
     var writeRefusal: String?
     /// Counts refused attempts without re-rendering: the overlay stays while it keeps changing.

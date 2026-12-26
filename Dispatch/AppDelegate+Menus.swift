@@ -95,6 +95,9 @@ extension AppDelegate {
         add(file, "New Local Space", #selector(newLocalSpace), "N", [.command, .shift], target: self)
         add(file, "New Tab", #selector(newTab), "t", target: self)
         file.addItem(.separator())
+        // The file edited in Files.
+        add(file, "Save", #selector(saveEditedFile), "s", target: self)
+        file.addItem(.separator())
         add(file, "Rename Space…", #selector(renameSpace), target: self)
         add(file, "Rename Tab…", #selector(renameTab), target: self)
         file.addItem(.separator())

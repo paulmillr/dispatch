@@ -57,15 +57,16 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
     `SpaceSidebar.spaceGroup`), a row each, its title on one line. A split has a row per pane or window group: the tab it
     shows, led by the pane's place in the layout, with its ⌘ digit. Only the focused pane lists its other tabs,
     under the one it showed as it took focus, whose row stays put (`PaneLead`); another says "+1", after the most urgent
-    mark among them. A server window's panes are lines under its row. The tray ends
-    with New Tab. With two tabs or more the space's row has the layout picker before its shortcut (Nautical: beside New
-    Tab). Showing
+    mark among them. A server window's panes are lines under its row. With two
+    tabs or more the space's row has the layout picker before its shortcut, and while the pointer is over the space or
+    its tabs a + before that, New Tab; its room is kept, so nothing shifts. Nautical has both on a line after the tabs. Showing
     another space moves the tray. The rail's tray is the same list as chips.
   - While its tray is open a space's row shows no activity: its tabs' rows carry it.
-  - A search lists the spaces alone. In tree order a host's heading has a + under the pointer.
+  - A search lists the spaces alone. In tree order a host's heading has a + under the pointer, New Space
+    there; flat order has "+ space" and "+ local" under the list instead.
   - An offline host's heading has one ✕, after its name, that removes the host and its cached spaces from the sidebar
     (`HostInformationButton`); the host's mark at the end only opens its widget.
-  - The widget's color row picks the host's color (`HostColorPicker`): Automatic, one of eight, or No color, which
+  - The widget's color row picks the host's color (`HostColorPicker`): one of eight, or No color, which
     draws the host in gray wherever its color shows. Logins on one machine share the choice.
   - Hover on headings comes from an AppKit tracking area (`PointerTracker`): the heading's AppKit controls hide it from
     SwiftUI's `onHover`.
@@ -141,7 +142,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
 | ⌥⌘⏎ | The other send: steer by default, queue when Settings makes ordinary send steer. Holding ⌥⌘ shows it on the button |
 | ⏎ or Tab with the command list open | Takes the highlighted command, unless the draft already is it |
 | ↑ in an empty compact draft | Selects a queued message: then ⌥⌘⏎ sends it, E edits it, ⌘⌫ deletes it |
-| ⌘E, or a multiline paste | Editor mode |
+| ⌘E, or a multiline paste | Editor mode (in Files ⌘E edits the previewed file) |
 | Esc | Leaves a queue selection or edit first. While the agent works, two presses within a second stop it; while idle it leaves editor mode |
 | ⇧⌘⏎, ⇧⌘⌫ | Allow Once and Deny the newest pending permission card, from anywhere in the pane |
 | ⏎, Esc in a question form | Next, then Send Answers; Skip while nothing is answered |
@@ -168,8 +169,21 @@ A row under the pointer shows its buttons but takes no keys. The tab and space s
   - Under 900 pt, diffs wrap and number their lines in one gutter.
 - **Commit detail.** A summary (three lines, then More) and the files stand over the picked file's diff. The line
   between them drags, and its height holds for the tab and for tabs without one.
-- **Preview.** Wrap and line numbers are the preview's buttons, hidden files the list header's eye (⇧⌘.); each holds
-  for the tab. Text whose encoding can be told shows as text with the encoding named; other bytes show as hex.
+- **Preview.** Wrap Lines and Line Numbers are in the "…" menu by the file's name, hidden files the list header's eye
+  (⇧⌘.); each holds for the tab. Text whose encoding can be told shows as text with the encoding named; other bytes show as hex.
+- **Editing.** The pencil at the preview's end, ⌘E, or Edit in the list's menu, puts the editor in the text's place on the same rows, for text up to
+  2 MB with no line over 100 KB; where it cannot, the pencil is off and its help says why.
+  - The header ends in Done; with something to save, a dot by the name (in the list too), Cancel and Save (⌘S, File ›
+    Save). Save is off while it could not run: the host away, a version on disk to answer for, a save running.
+  - Leaving unsaved edits for another file, Cancel and ⌘E ask: Save, Don't Save, Cancel. Another folder in the list, an
+    empty selection and the tab's other modes keep them without asking. Closing the tab and quitting name the file.
+  - A version written by someone else replaces the text at once while nothing is unsaved; else a bar offers Reload or Keep
+    Mine. A file that is gone comes back only with Keep Mine and Save.
+  - Return keeps the indentation, Tab and ⇧Tab step the file's own (`FileIndent.unit`), ⌘F finds. Nothing is corrected or
+    completed. Characters that do not show are kept, and the header says there are some.
+- **New File** is in the list's menu: in the clicked folder, beside the clicked file, or in the shown folder. Its name is
+  typed in the list; Return makes it and opens the editor, Esc drops it, and a name that will not do says why under the
+  list.
 - **Markdown preview.** A Markdown file opens rendered, in a column at most 36 em wide; the eye button switches the tab
   to source. A heading's chevron folds its section, and the outline button lists the headings. Find shows every
   section while it has a query.
@@ -177,7 +191,10 @@ A row under the pointer shows its buttons but takes no keys. The tab and space s
   keyboard, else filters the list. A signature reads "Verified", "Signed · key not certified" or "Checking…".
 - **Copying out.** Copy (⌘C), Copy Path (⌥⌘C), Copy scp Command (a host's rows, `FilesScpCommand`), Download…, and
   Reveal in Finder for this Mac's rows. A drag within a list copies only with ⌥; a plain one is refused and says so.
-- **Commits' filter** (`GitLogFilterMenu`). The current branch, all branches, another branch, or Only tagged commits.
+- **A list's tools are with the list** (`FilesSearchSlot`). Files' column header has hidden files and the search before the
+  sorts; the log's footer has the search and the filter. ⌘F opens the shown list's.
+- **Commits' filter** (`GitLogFilterMenu`). Its glyph alone over the checked-out branch, lit and by name over anything
+  else. The current branch, all branches, another branch, or Only tagged commits.
   It is kept with the tab.
 - **Uncommitted changes.** Commits' first row while the working tree has changes and the log shows the checked-out
   branch or all branches. Its files are grouped Staged, Unstaged and Untracked; a path changed in two areas is listed

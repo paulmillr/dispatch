@@ -46,6 +46,45 @@ final class FilesSourceTests: RecordedCase {
         }
     }
 
+    /// The editor's saves through this Mac's helper: over the version opened, from the version a save made, never over
+    /// another program's edit, and a new file only where none is.
+    @MainActor func testEditsAreSavedOverTheVersionOpenedOnly() async throws {
+        let file = root.appendingPathComponent("notes.txt")
+        try await System.write(Data("one\r\n".utf8), to: file)
+        let source: HelperFilesSource = source
+        let edit = try await FileEdit.open(file.path) { source }
+        func type(_ text: String) {
+            edit.current = { text }
+            edit.edited(text as NSString)
+        }
+        for text in ["two\n", "two and three\n"] {
+            type(text)
+            let saved = await edit.save()
+            XCTAssertTrue(saved, "\(String(describing: edit.notice))")
+            let read = try await source.read(file.path, offset: 0, length: nil, revision: nil)
+            XCTAssertEqual(read.data, Data(text.replacingOccurrences(of: "\n", with: "\r\n").utf8))
+            XCTAssertEqual(read.revision, edit.revision)
+        }
+        try await System.write(Data("theirs\n".utf8), to: file)
+        type("mine\n")
+        let refused = await edit.save()
+        XCTAssertFalse(refused)
+        XCTAssertEqual(edit.notice, .changed)
+        let theirs = try await source.read(file.path, offset: 0, length: nil, revision: nil).data
+        XCTAssertEqual(theirs, Data("theirs\n".utf8))
+        edit.keepMine()
+        let kept = await edit.save()
+        XCTAssertTrue(kept)
+
+        let made = root.appendingPathComponent("new.txt").path
+        let first = try await source.save(made, data: Data(), expected: nil)
+        XCTAssertEqual(first.size, 0)
+        do {
+            _ = try await source.save(made, data: Data(), expected: nil)
+            XCTFail("made twice")
+        } catch let error as FilesSourceError { XCTAssertEqual(error, .exists(made)) }
+    }
+
     func testReadsWholeFilesAndRevisionGuardedWindows() async throws {
         let file = root.appendingPathComponent("rollout.bin"), bytes = pattern(300_000)
         try await System.write(bytes, to: file)

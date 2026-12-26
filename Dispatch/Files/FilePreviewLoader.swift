@@ -115,12 +115,17 @@ import ImageIO
         guard let revision = preview.revision, revision.kind == .file, let parent = FilesPath.parent(preview.path),
               let listing = listings[FilesPath.normalized(parent)]?.listing ?? listings[parent]?.listing,
               let entry = listing.entries.first(where: { $0.name == preview.name }), entry.kind == .file else { return nil }
+        return differs(entry, from: revision) ? entry : nil
+    }
+
+    /// The listed file is another version than `revision`: another size or modification time.
+    static func differs(_ entry: FileEntry, from revision: FileRevision) -> Bool {
         let moved: Bool = switch (entry.modified, revision.modified) {
         case let (listed?, read?): abs(listed.timeIntervalSince(read)) > 0.001
         case (nil, nil): false
         default: true
         }
-        return entry.size != revision.size || moved ? entry : nil
+        return entry.size != revision.size || moved
     }
 
     /// "Show first 64 KB" of text too large to show; bytes that are not text after all show as hex.

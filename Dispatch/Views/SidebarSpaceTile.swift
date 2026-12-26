@@ -82,24 +82,20 @@ struct SidebarEntry: Equatable {
     }
 }
 
-/// A row's disc: the host's icon on a circle (glass on Liquid Glass), plain on the selected row's fill.
+/// The host's icon, bare in a disc's room: a row is its own ground.
 /// A row leads with it in flat order; grouped by host, its group's heading has HostHeadingMark.
 struct HostDisc: View {
     let host: HostRecord
     let metrics: SidebarMetrics
-    var selected = false
     var body: some View {
         HostGlyph(host: host, size: metrics.hostIconSize)
             .foregroundStyle(host.tint?.foreground ?? Chrome.palette.secondary)
             .frame(width: metrics.discSize, height: metrics.discSize)
-            .background { if selected { Circle().fill(host.tint?.glassWash ?? Chrome.palette.hover) } }
-            .liquidGlass(in: Circle(), fallback: selected ? nil : Chrome.palette.hover, tint: host.tint?.glassWash,
-                         enabled: !selected)
     }
 }
 
 /// The end of a host's tree heading, the button that opens its widget: its icon dimmed, so New Space is the sidebar's
-/// one raised circle; under the pointer the icon brightens on HostDisc's circle, which is the button's area either way.
+/// one raised circle; under the pointer the icon brightens on a glass circle, which is the button's area either way.
 struct HostHeadingMark: View {
     let host: HostRecord
     let metrics: SidebarMetrics
@@ -120,6 +116,23 @@ struct HostHeadingMark: View {
     }
 }
 
+/// The heading's +, beside the mark and alike under the pointer: it brightens on the same glass circle.
+struct HostHeadingPlus: View {
+    let host: HostRecord
+    let metrics: SidebarMetrics
+    @State private var hovering = false
+
+    var body: some View {
+        Image(systemName: "plus").font(.system(size: metrics.shortcutSize, weight: .semibold))
+            .foregroundStyle(hovering ? Chrome.ink : Chrome.palette.secondary.opacity(0.7))
+            .frame(width: metrics.discSize, height: metrics.discSize)
+            .liquidGlass(in: Circle(), fallback: Chrome.palette.hover, tint: host.tint?.glassWash, enabled: hovering)
+            .allowsHitTesting(false)
+            // The new-space control over it takes the pointer from SwiftUI's onHover.
+            .background(PointerTracker { hovering = $0 })
+    }
+}
+
 /// One space in the sidebar.
 struct SidebarSpaceTile: View {
     let entry: SidebarEntry
@@ -133,9 +146,9 @@ struct SidebarSpaceTile: View {
     var selection: Namespace.ID?
     /// Vertical tabs: its tabs are open under it. They carry the activity, and the tray they share the selection's fill.
     var open = false
-    /// Leaves room before the shortcut for the layout picker, which the row lays over it (`SpaceSidebar.rowContent`): the
-    /// row's own click and drag would take the picker's.
-    var layoutSlot = false
+    /// Leaves room before the shortcut for this many controls (New Tab, the layout picker), which the row lays over it
+    /// (`SpaceSidebar.rowContent`): the row's own click and drag would take theirs.
+    var controls = 0
     @State private var hovered = false
     @Environment(\.pointerOver) private var pointerOver
 
@@ -183,17 +196,17 @@ struct SidebarSpaceTile: View {
             if !metrics.hostInHeader, !open {
                 activity
             }
-            if layoutSlot {
-                Color.clear.frame(width: Self.layoutSide, height: Self.layoutSide)
-                    .anchorPreference(key: LayoutSlot.self, value: .bounds) { $0 }
+            if controls > 0 {
+                Color.clear.frame(width: Self.controlSide * CGFloat(controls), height: Self.controlSide)
+                    .anchorPreference(key: ControlSlot.self, value: .bounds) { $0 }
             }
             shortcutLabel.fixedSize()
         }
     }
 
-    static let layoutSide: CGFloat = 24
-    /// Where the row's layout picker goes.
-    struct LayoutSlot: PreferenceKey {
+    static let controlSide: CGFloat = 24
+    /// Where the row's controls go.
+    struct ControlSlot: PreferenceKey {
         static let defaultValue: Anchor<CGRect>? = nil
         static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
     }
@@ -204,9 +217,9 @@ struct SidebarSpaceTile: View {
             .fixedSize()
     }
 
-    /// The disc: the host's icon, plain on the selected row's fill.
+    /// The host's icon.
     private var disc: some View {
-        HostDisc(host: host, metrics: metrics, selected: selected)
+        HostDisc(host: host, metrics: metrics)
             .help(host.id == .local ? "Local" : host.details)
             .accessibilityLabel(host.id == .local ? "Local" : "\(host.name) · \(host.system?.label ?? "Remote host, OS unavailable")")
     }

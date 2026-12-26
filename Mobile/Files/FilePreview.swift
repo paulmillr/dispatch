@@ -104,6 +104,44 @@ final class FilePreview {
         }
     }
 
+    /// The host answers now.
+    var connected: Bool { source() != nil }
+
+    /// Text that `FileEdit` takes: all of it is read again to be edited, whatever part of it shows.
+    var canEdit: Bool {
+        switch content {
+        case .text, .markdown: (size ?? .max) <= FileEdit.limit
+        default: false
+        }
+    }
+
+    /// Why text cannot be edited here; nil when it can, or there is no text.
+    var editRefusal: String? {
+        switch content {
+        case .text, .markdown: canEdit ? nil : FileEdit.tooLarge
+        default: nil
+        }
+    }
+
+    func edit() async throws -> FileEdit { try await FileEdit.open(path, source: editSource) }
+
+    func restore(_ saved: FileEditRecovery.Saved) async throws -> FileEdit {
+        try await FileEdit.restore(saved.text, format: saved.format, edited: saved.edited, path: path, source: editSource)
+    }
+
+    private var editSource: @MainActor () -> (any FileEditSource)? { { [source] in source() } }
+
+    /// The editor saved: the preview is the file as it now is, without reading it back.
+    func saved(_ text: String, revision: FileRevision) async {
+        self.revision = revision
+        if case .markdown = content {
+            await show(.markdown(text, truncated: false), text: text, language: "markdown")
+        } else {
+            let language = CodeSyntax.language(name)
+            await show(.text(text, language: language, truncated: false), text: text, language: language)
+        }
+    }
+
     static func decide(name: String, size: UInt64, head: Data) -> Kind {
         switch FilePreviewContent.kind(name: name, size: size, head: head, imageLimit: imageLimit) {
         case .image: return .image

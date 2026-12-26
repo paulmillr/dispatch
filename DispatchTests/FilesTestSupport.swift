@@ -38,7 +38,7 @@ final class FakeFilesSource: FilesSource, @unchecked Sendable {
     let endpoint: FilesEndpoint
     var home: String?
     var hostLabel: String?
-    /// A host whose grant has Files without Copy files in.
+    /// A host whose grant has Files without Edit and copy in files.
     var readOnly = false
     /// Waited before every call through `System.sleep`, so tests that replay stay deterministic.
     var latency: Duration?
@@ -276,6 +276,27 @@ final class FakeFilesSource: FilesSource, @unchecked Sendable {
             let node = Node(kind: .file, data: data, modified: System.date(), mode: mode ?? 0o644, inode: allocate())
             directory.children[existing ?? name] = node
             return revision(of: node)
+        }
+    }
+
+    /// As the helper saves an edited file: over the expected revision only, in the same node's place.
+    func save(_ path: String, data: Data, expected: FileRevision?) async throws -> FileRevision {
+        try await enter("save", path)
+        return try lock.withLock {
+            let (parent, name) = split(path)
+            guard let directory = node(at: parent), directory.kind == .directory else { throw FilesSourceError.notFound(parent) }
+            guard let existing = key(in: directory, name), let current = resolved(at: path) else {
+                guard expected == nil else { throw FilesSourceError.notFound(path) }
+                let node = Node(kind: .file, data: data, modified: System.date(), inode: allocate())
+                directory.children[name] = node
+                return revision(of: node)
+            }
+            guard let expected else { throw FilesSourceError.exists(path) }
+            guard revision(of: current) == expected else { throw FilesSourceError.changed(path) }
+            current.data = data
+            current.modified = current.modified.addingTimeInterval(1)
+            _ = existing
+            return revision(of: current)
         }
     }
 

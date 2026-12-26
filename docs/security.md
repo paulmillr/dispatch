@@ -558,14 +558,14 @@ option, or no terminal, runs your own `mosh` unchanged.
   default) chooses what happens the first time you connect: off asks with a sheet, on grants the sheet's defaults
   without one.
 - The sheet, headed with the account and host the grant is for (`Connect to deploy@web`), offers Stats, Files (which
-  also covers Git and [copying files in](#files-you-copy-in)), Agents (one box for Chat and the Codex, Claude, Pi and
+  also covers Git, [editing files](#files-you-edit) and [copying files in](#files-you-copy-in)), Agents (one box for Chat and the Codex, Claude, Pi and
   Antigravity hooks), and UDP transport. On a new host every box is checked but UDP transport. tmux comes with
   the helper. Return answers the sheet only once it has shown for 0.3 s, so a Return typed after `ssh host` never
   accepts the grant. The sheet and Settings › Hosts both say that Stats goes on recording after you disconnect
   ([Stats recorder](#what-the-helper-reads)).
 - With **Agents** off the grant has neither Chat nor hooks: the host's helper reads no agent's conversation, sends
   agents nothing and edits none of their configuration.
-- Settings › Hosts has Copy files in, Chat and each agent's hooks apart. Hooks need Chat: turning Chat off turns them
+- Settings › Hosts has Edit and copy in files, Chat and each agent's hooks apart. Hooks need Chat: turning Chat off turns them
   off, and turning one on turns Chat on. When these differ, the sheet's Files or Agents box shows a dash, and saving
   without touching it keeps them as they are: a host that only reads gains no writing.
 - For `ssh`, the sheet comes before the login: only `ssh -G` has run by then.
@@ -671,10 +671,31 @@ Every grant includes the host's identity and running the login's shell. The rest
     the preview. Files being read are kept in plain text in the Mac's `~/.dispatch/cache/` while in use.
 - **Git** through the same grant: [below](#git).
 
+### Files you edit
+
+Edit and copy in files (`file.write`) lets the helper create and replace files as you: for the editor here, on the Mac
+and the iPhone, and for the Mac's [copies](#files-you-copy-in). Commands to create folders, move or remove trees are
+local only.
+
+- **Only what you save.** The editor writes on Save (⌘S), and New File makes an empty file under the name you typed.
+  Nothing is written while you type, when you leave, or by itself. A tab whose shell went to another host never saves
+  there.
+- **Only over what you read** (`files.save`). A save names the version of the file the text came from, and the helper
+  refuses once the file is another: a version an agent or program wrote meanwhile is replaced only after you chose Keep
+  Mine for that version. New File never replaces anything.
+- **The file stays what it was.** Its mode, owner, extended attributes, encoding, byte-order mark and line endings are
+  kept, and a symlink's target is written. A file whose bytes would not come back the same is not edited, nor one over
+  2 MB. A file you may not write is refused, even where its folder would let it be replaced.
+- **How it is written.** The new contents replace the file in one step. A file with another hard link, another owner,
+  attributes a new file cannot have (on Linux any but an SELinux label), or on a file system without that step is written
+  in place instead, and its old contents are put back if that fails. A crash in the middle of such a write can leave the
+  file cut short.
+- **Unsaved edits** are in memory only on the Mac: closing the tab, quitting and logging out ask first. The iPhone keeps
+  them [on the device](#data-on-the-phone).
+
 ### Files you copy in
 
-Copy files in (`file.write`) lets the helper create and replace files as you. The iPhone is never granted it. Commands
-to create folders, move or remove trees are local only.
+This takes Edit and copy in files (`file.write`) too. The iPhone copies nothing in.
 
 - **Staging.** A file is written under a temporary name beside its target, then renamed into place. Folders and many
   files arrive as one archive, unpacked in a new hidden `.dispatch-copy-…` folder (0700) inside the destination and
@@ -1240,6 +1261,7 @@ can use them. The saved chat history is class B.
 | Launch cache | `cache.sqlite` | Per host the last identity, OS and homes, multiplexers, space, tab and pane names and folders, and Agents' rows with at most 280 characters of the last message and the conversation's title; for a plain SSH host its shell tabs' numbers, titles and times, never their screens. No full transcript or SSH credential fields, but previews and names are not scrubbed and can contain sensitive text. Unreadable, it is deleted and rebuilt |
 | Files being read | `Library/Caches/dispatch-helper/` | A host's file or image while the app reads it, in plain text; removed once released |
 | Activity | `cache.sqlite` | When each pane last changed (seen live), at most 400 panes per host and 60 days |
+| Unsaved edits | `file-edits/<host>/<sha256 of the path>.json` | The path and whole text of a file edited in Files and left unsaved as the app or its screen went; class B. Gone once saved or discarded, with the host, and after 30 days |
 | Chat history | `chat-history/<host>/<sha256 of the pane>.chat` | With Keep history on this iPhone: what each chat showed, compressed; class B, at most 32 MiB per chat and 512 MiB in all |
 | Decision history | `Safety/decisions.tsv` | [Decision history](#decision-history) |
 | Chat log | `chat-log/` | As the Mac's [chat log](#data-stored-on-your-mac), while Settings › Privacy & data › Keep a chat log is on (on); turning it off deletes it. It leaves the phone only when you share it from there |
@@ -1330,10 +1352,9 @@ helper connection.
 The helper, its upload, its checks, its limits and what it reads and changes are the Mac's
 ([the helper on the remote host](#the-helper-on-the-remote-host)). What differs:
 
-- **The grant** has everything the Mac's full features have, with hooks and without `file.write` (hooks, attachments and
-  shell commands can still write): `agent.events`, `agent.inspect`, `agent.pi`, `agent.pi.configure`, `agent.queue`,
+- **The grant** has everything the Mac's full features have, with hooks: `agent.events`, `agent.inspect`, `agent.pi`, `agent.pi.configure`, `agent.queue`,
   `agent.side`, `agent.submit`, `agent.version`, `backend.register`, `cancel`, `events`, `file.read`, `file.text`,
-  `git.read`, `hooks.configure`, `host.identity`, `input.window`,
+  `file.write`, `git.read`, `hooks.configure`, `host.identity`, `input.window`,
   `shell.lifecycle`, `stats.ping`, `stats.processes`, `stats.sample`, `tmux.pane`. The Chat and Files & git switches
   take capabilities out of it; only the **UDP transport** switch (off) adds `udp`. The New host sheet says so in short
   before the first connection, and in full under **What the helper can do**; a test fails if a capability has no words
@@ -1357,13 +1378,15 @@ earlier stay in the agents' config, inert while no Dispatch connection routes th
 `dispatch-helper uninstall-hooks` removes them.
 
 **Files & git switch, per host (on; a saved host without the choice counts as off).** Off, the helper refuses Git and
-general file listings and reads; Chat can still retrieve its own attachments. On:
+general file listings, reads and saves; Chat can still retrieve its own attachments. On:
 
 - Files lists and reads what you open, and for a name search the folders below the shown one (at most 400, never `.git`
   or `node_modules`), only while the app is in the foreground. A file opens with its first 256 KB, the whole on Load
   all.
 - Spaces, Files and Commits run the read-only commands of [Git](#git), a signed commit you open included, and re-read an
-  open repository every 15 s (30 s in Low Power or Low Data Mode). Nothing writes to the host.
+  open repository every 15 s (30 s in Low Power or Low Data Mode). None of them writes to the host.
+- The editor and New File save [as on the Mac](#files-you-edit). While a file is edited on screen its version is asked
+  every 5 s.
 - Share writes the file to the app's temporary folder and deletes it when the sheet closes (what a quit left goes at the
   next launch). Save to Photos asks iOS for add-only access. Ask and Attach to chat store a copy on the host, as any
   [attachment](#attachments).

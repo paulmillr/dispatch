@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Over the list of a host whose grant has Files without Copy files in, while a drop or paste is being refused: what
+/// Over the list of a host whose grant has Files without Edit and copy in files, while a drop or paste is being refused: what
 /// is off, and where to turn it on; or, for rows dragged within their own list, that Files copies only, with ⌥. It
 /// takes no clicks, so the drag beneath it still ends where it is.
 struct FilesWriteRefusal: View {
@@ -42,7 +42,7 @@ struct FilesWriteRefusal: View {
     }
 
     private func notice(_ host: String) -> some View {
-        notice(title: "Copying in is off for \(host)", detail: "Turn on Copy files in under Settings › Hosts, then reconnect.",
+        notice(title: "Copying in is off for \(host)", detail: "Turn on Edit and copy in files under Settings › Hosts, then reconnect.",
                symbol: "nosign", identifier: "files-write-refused")
     }
 
@@ -69,7 +69,7 @@ struct FilesWriteRefusal: View {
     }
 }
 
-/// The header's mark for a host that lists and reads but takes no copies.
+/// The header's mark for a host that lists and reads but takes no edits or copies.
 struct FilesReadOnlyTag: View {
     @Environment(\.appTypography) private var typography
 
@@ -80,7 +80,7 @@ struct FilesReadOnlyTag: View {
             .padding(.horizontal, 6).padding(.vertical, 1)
             .overlay { Capsule().strokeBorder(Chrome.palette.detail.opacity(0.5)) }
             .fixedSize()
-            .help("Copy files in is off for this host. Turn it on under Settings › Hosts, then reconnect.")
+            .help("Edit and copy in files is off for this host. Turn it on under Settings › Hosts, then reconnect.")
             .accessibilityIdentifier("files-read-only")
     }
 }

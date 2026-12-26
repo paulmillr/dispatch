@@ -256,13 +256,104 @@ fn recorded_windows_and_failures() {
     client.close();
 }
 
+/// files.save: replaces only the revision the text was edited from, creates only where nothing is, and leaves everything
+/// about the file but its bytes as it was: mode, symlink, hard links, attributes.
+#[test]
+fn an_edited_file_is_saved_over_its_own_revision_only() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    if isolation::isolated() { return; }
+    let root = scratch("operations-save");
+    let mut client = Client::new();
+    let bytes = |path: &Path| path.as_os_str().as_encoded_bytes().to_vec();
+    let mut save = |path: &Path, text: &[u8], expected: Option<api::FilesRevision>| client.request::<commands::FilesSave>(api::FilesSaveParams { path: bytes(path), bytes: text.to_vec(), expected });
+    let failed = |result: Result<api::FilesRevision, Outcome>, code: &str| assert!(matches!(&result, Err(Outcome::Error(e)) if e.starts_with(code)), "{code}: {result:?}");
+    let read = |path: &Path| std::fs::read(path).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o7777;
+
+    // Created, then saved again from the revision each save answers with.
+    let path = root.join("run.sh");
+    let first = save(&path, b"one", None).unwrap();
+    assert_eq!((first.clone(), read(&path)), (revision(&path), b"one".to_vec()));
+    failed(save(&path, b"two", None), "exists");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    failed(save(&path, b"two", Some(first)), "changed");
+    let second = save(&path, b"two", Some(revision(&path))).unwrap();
+    assert_eq!((second.clone(), read(&path), mode(&path)), (revision(&path), b"two".to_vec(), 0o750));
+
+    // Rewritten in place meanwhile (the same inode, as an agent's edit): refused, and the other edit stays.
+    std::fs::write(&path, b"theirs").unwrap();
+    assert_eq!(revision(&path).inode, second.inode);
+    failed(save(&path, b"mine", Some(second.clone())), "changed");
+    assert_eq!(read(&path), b"theirs");
+    std::fs::remove_file(&path).unwrap();
+    failed(save(&path, b"mine", Some(second)), "not_found");
+
+    // Through a symlink: the target changes, the link stays.
+    let (target, link) = (root.join("target"), root.join("link"));
+    std::fs::write(&target, b"old").unwrap();
+    symlink("target", &link).unwrap();
+    save(&link, b"new", Some(revision(&target))).unwrap();
+    assert_eq!((read(&target), std::fs::read_link(&link).unwrap()), (b"new".to_vec(), PathBuf::from("target")));
+    failed(save(&link, b"new", None), "exists");
+
+    // A hard link's other name sees the edit: written in place, shorter than before.
+    let (one, two) = (root.join("one"), root.join("two"));
+    std::fs::write(&one, b"longer contents").unwrap();
+    std::fs::hard_link(&one, &two).unwrap();
+    let inode = revision(&one).inode;
+    let saved = save(&one, b"short", Some(revision(&one))).unwrap();
+    assert_eq!((saved.clone(), saved.inode, read(&two)), (revision(&one), inode, b"short".to_vec()));
+
+    // A folder nothing can be made in still has files that can be written; a read-only file cannot (root may do both).
+    let folder = root.join("locked");
+    std::fs::create_dir(&folder).unwrap();
+    let (inside, fixed) = (folder.join("a"), root.join("fixed"));
+    std::fs::write(&inside, b"a").unwrap();
+    std::fs::write(&fixed, b"fixed").unwrap();
+    std::fs::set_permissions(&fixed, std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    save(&inside, b"b", Some(revision(&inside))).unwrap();
+    assert_eq!(read(&inside), b"b");
+    if std::fs::OpenOptions::new().write(true).open(&fixed).is_err() {
+        failed(save(&folder.join("new"), b"", None), "permission_denied");
+        failed(save(&fixed, b"mine", Some(revision(&fixed))), "permission_denied");
+        assert_eq!((read(&fixed), mode(&fixed)), (b"fixed".to_vec(), 0o444));
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Never a folder, and nothing is left beside the files.
+    failed(save(&folder, b"", Some(revision(&folder))), "changed");
+    client.close();
+    let mut left: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["fixed", "link", "locked", "one", "target", "two"]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// An extended attribute (on a Mac also what Finder tags and quarantine are) survives a save.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_saved_file_keeps_its_extended_attributes() {
+    if isolation::isolated() { return; }
+    let root = scratch("operations-save-attributes");
+    let path = root.join("a.txt");
+    std::fs::write(&path, b"old").unwrap();
+    let attribute = |arguments: &[&str]| std::process::Command::new("/usr/bin/xattr").args(arguments).arg(&path).output().unwrap();
+    assert!(attribute(&["-w", "com.example.note", "kept"]).status.success());
+    let mut client = Client::new();
+    client.request::<commands::FilesSave>(api::FilesSaveParams { path: path.as_os_str().as_encoded_bytes().to_vec(), bytes: b"new".to_vec(), expected: Some(revision(&path)) }).unwrap();
+    client.close();
+    assert_eq!((std::fs::read(&path).unwrap(), attribute(&["-p", "com.example.note"]).stdout), (b"new".to_vec(), b"kept\n".to_vec()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn malformed_operations_fail_as_calls() {
     if isolation::isolated() { return; }
     let root = scratch("malformed-operations");
     let helper = Helper::fixture(false);
     let mut files = Files::new(helper,&root.join("cache")).unwrap();
-    for command in [commands::FilesSummary::ID,commands::FilesWrite::ID,commands::FilesPack::ID,commands::FilesPackDrop::ID,commands::FilesUnpackOpen::ID,commands::FilesUnpackWrite::ID,commands::FilesUnpackClose::ID,
+    for command in [commands::FilesSummary::ID,commands::FilesWrite::ID,commands::FilesSave::ID,commands::FilesPack::ID,commands::FilesPackDrop::ID,commands::FilesUnpackOpen::ID,commands::FilesUnpackWrite::ID,commands::FilesUnpackClose::ID,
         commands::FilesMkdir::ID,commands::FilesMove::ID,commands::FilesRemove::ID] {
         let mut out = Out::default();files.call(1,command,&[0xff],0,&mut out);
         assert_eq!(out.envelopes,vec![Envelope::Result(api::EnvelopeResult { route:0,call:1,outcome:Outcome::Error("files operation params do not read".into()) })]);

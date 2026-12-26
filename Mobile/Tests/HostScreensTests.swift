@@ -259,14 +259,14 @@ final class HostScreensTests: RecordedCase {
         XCTAssertFalse(off.contains(NewHostSheet.helperSummary), "\(off)")
     }
 
-    /// Edit host holds every setting of the host: the switches, Color (Automatic until picked) and, last, Remove host;
+    /// Edit host holds every setting of the host: the switches, Color (the one it has) and, last, Remove host;
     /// New host has neither Color nor Remove.
     func testEditHostHasColorAndRemove() async throws {
         let (sessions, session) = sessions([.hold])
         let edit = Self.labels(try await spoken(NewHostSheet(editing: session.host), sessions: sessions) { elements in
             Self.labels(elements).contains("Remove host")
         })
-        XCTAssertTrue(edit.contains { $0.hasPrefix("Color") && $0.contains("Automatic") }, "\(edit)")
+        XCTAssertTrue(edit.contains { row in row.hasPrefix("Color") && HostColor.allCases.contains { row.contains($0.title) } }, "\(edit)")
         for row in ["Name", "Address", "Port", "Username", "Helper", "Chat", "Files & git", "UDP transport"] { XCTAssertTrue(edit.contains(row), "\(row) in \(edit)") }
         let new = Self.labels(try await spoken(NewHostSheet(), sessions: sessions) { elements in
             Self.labels(elements).contains("Helper")

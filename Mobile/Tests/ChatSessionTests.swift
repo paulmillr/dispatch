@@ -528,12 +528,12 @@ final class ChatSessionTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(30)) { chat.working }
         let route = try XCTUnwrap(chat.route)
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentSubmit }), route: route)
+                                    .init(capabilities: TestSupport.reading.filter { $0 != Api.PermissionCapabilityNames.agentSubmit }), route: route)
         chat.stop()
         XCTAssertTrue(chat.stopping)
         try await TestSupport.eventually(timeout: .seconds(20)) { !chat.stopping && chat.failure != nil }
         XCTAssertTrue(chat.working)
-        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: HelperGrant.capabilities), route: route)
+        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: TestSupport.reading), route: route)
         try await TestSupport.release(barrier)
     }
 
@@ -763,12 +763,12 @@ final class ChatSessionTests: RecordedCase {
         let held = try await AppHelper.call(Api.Commands.ChatQueueAdd.self, .init(chat: id, text: "Also cover invoice.paid"), route: route)
         try await TestSupport.eventually { chat.queue.count == 1 }
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentQueue }), route: route)
+                                    .init(capabilities: TestSupport.reading.filter { $0 != Api.PermissionCapabilityNames.agentQueue }), route: route)
         chat.removeQueued(chat.queueRows[0])
         XCTAssertTrue(chat.queueRows.isEmpty, "The row goes at once")
         try await TestSupport.eventually { chat.failure != nil && !chat.queueBusy }
         XCTAssertEqual(chat.queueRows.map(\.id), ["helper:" + held.id], "Refused: back")
-        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: HelperGrant.capabilities), route: route)
+        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: TestSupport.reading), route: route)
         try await TestSupport.release(barrier)
     }
 
@@ -987,11 +987,11 @@ final class ChatSessionTests: RecordedCase {
         try await TestSupport.eventually { chat.queue.count == 2 }
         // A real refusal, with the queue and conversation still readable; no scripted helper response.
         _ = try await AppHelper.call(Api.Commands.PermissionSet.self,
-                                    .init(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.agentQueue }), route: route)
+                                    .init(capabilities: TestSupport.reading.filter { $0 != Api.PermissionCapabilityNames.agentQueue }), route: route)
         chat.moveQueued(from: 1, to: 0)
         try await TestSupport.eventually { chat.failure != nil && !chat.queueBusy }
         XCTAssertEqual(chat.queue.map(\.id), ids)
-        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: HelperGrant.capabilities), route: route)
+        _ = try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: TestSupport.reading), route: route)
         try await TestSupport.release(barrier)
     }
 
@@ -2279,7 +2279,7 @@ extension ChatSessionTests {
 
     func testModelReadbackFailurePreservesTheReportedSelection() async throws {
         // Opt out of UDP only for this real SSH carrier fault; every feature grant remains intact.
-        let route = try await TestSupport.open(capabilities: HelperGrant.capabilities.filter { $0 != Api.PermissionCapabilityNames.udp }).route
+        let route = try await TestSupport.open(capabilities: TestSupport.reading.filter { $0 != Api.PermissionCapabilityNames.udp }).route
         let row = try await TestSupport.claude("Say hello for the case", route: route)
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:\(row.terminal ?? 0)"), hostName: "fixture",
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))

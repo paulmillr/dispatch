@@ -5,9 +5,9 @@ import XCTest
 
 final class HostGrantLifecycleTests: XCTestCase {
     func testMobileCapabilitiesMatchCanonicalCapabilityList() {
-        let expected = "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,git.read,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp"
+        let expected = "agent.events,agent.inspect,agent.pi,agent.pi.configure,agent.queue,agent.side,agent.submit,agent.version,backend.register,cancel,events,file.read,file.text,file.write,git.read,hooks.configure,host.identity,input.window,shell.lifecycle,stats.ping,stats.processes,stats.sample,tmux.pane,udp"
         XCTAssertEqual(HostGrant.mobileAllCapabilities.joined(separator: ","), expected)
-        XCTAssertFalse(HostGrant.mobileAllCapabilities.contains(Api.PermissionCapabilityNames.fileWrite))
+        XCTAssertTrue(HostGrant.mobileAllCapabilities.contains(Api.PermissionCapabilityNames.fileWrite))
         XCTAssertTrue(HostGrant.mobileAllCapabilities.contains(Api.PermissionCapabilityNames.gitRead))
 
         // Default iOS host switches: chat on, files on, UDP off
@@ -22,17 +22,18 @@ final class HostGrantLifecycleTests: XCTestCase {
         XCTAssertTrue(chatOff.contains(Api.PermissionCapabilityNames.tmuxPane))
         XCTAssertTrue(chatOff.contains(Api.PermissionCapabilityNames.fileRead))
 
-        // Files off removes file.read, file.text, git.read
+        // Files off removes file.read, file.text, file.write, git.read
         let filesOff = HostGrant.mobileCapabilities(chat: true, files: false, udp: false)
         XCTAssertFalse(filesOff.contains(Api.PermissionCapabilityNames.fileRead))
         XCTAssertFalse(filesOff.contains(Api.PermissionCapabilityNames.fileText))
+        XCTAssertFalse(filesOff.contains(Api.PermissionCapabilityNames.fileWrite))
         XCTAssertFalse(filesOff.contains(Api.PermissionCapabilityNames.gitRead))
         XCTAssertTrue(filesOff.contains(Api.PermissionCapabilityNames.agentInspect))
 
         XCTAssertEqual(HostGrant.mobileSummary([]), "Restricted · SSH only")
         XCTAssertEqual(
             HostGrant.mobileSummary(Set(HostGrant.mobileAllCapabilities)),
-            "Stats, tmux, Chat, Hooks, File reads, Git, UDP"
+            "Stats, tmux, Chat, Hooks, File reads, File edits, Git, UDP"
         )
     }
 

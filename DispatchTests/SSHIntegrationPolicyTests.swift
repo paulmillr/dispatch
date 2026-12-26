@@ -198,7 +198,7 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         XCTAssertTrue(HostIntegrationFeature.statistics.capabilities.contains("stats.processes"))
     }
 
-    /// Files lists, reads and copies out; writing is Copy files in, on by default and nested under Files: turning
+    /// Files lists, reads and copies out; writing is Edit and copy in files, on by default and nested under Files: turning
     /// Files off turns it off, turning it on turns Files on. Saved grants keep what they allowed and stay current.
     func testCopyFilesInIsItsOwnFeatureUnderFiles() throws {
         XCTAssertFalse(HostIntegrationFeature.files.capabilities.contains("file.write"))
