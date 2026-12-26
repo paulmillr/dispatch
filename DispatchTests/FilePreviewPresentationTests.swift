@@ -295,7 +295,7 @@ final class FilePreviewPresentationTests: RecordedCase {
     }
 
     /// Markdown opens rendered (Settings › Files › Render Markdown) and set for reading: a centred column of larger
-    /// prose whose source lines flow, six sizes of heading. The eye is the tab's choice, for the next file too.
+    /// prose whose source lines flow, six sizes of heading. Its source button is the tab's choice, for the next file too.
     func testMarkdownOpensRenderedInAReadingColumnAndTheEyeIsTheTabsChoice() async throws {
         guard #available(macOS 26, *) else { throw XCTSkip("Before macOS 26 the prose is SwiftUI text, with no view to measure") }
         let source = FakeFilesSource.mockupAPI()
@@ -304,7 +304,7 @@ final class FilePreviewPresentationTests: RecordedCase {
         let (window, session) = try host(source, preview: guide, size: NSSize(width: 1_000, height: 620))
         try await TestSupport.eventually { if case .markdown = session.preview?.kind { return true }; return false }
         try await TestSupport.eventually(diagnostic: "Markdown did not open rendered") { text(Self.opening, in: window) != nil }
-        XCTAssertNil(session.previewRendered, "Markdown shows rendered until the eye says otherwise")
+        XCTAssertNil(session.previewRendered, "Markdown shows rendered until the source button says otherwise")
 
         let reading = FileMarkdownStyle.typography(TerminalRuntime.shared.preferences).prose
         let measure = FileMarkdownStyle.measure(reading)
@@ -328,27 +328,27 @@ final class FilePreviewPresentationTests: RecordedCase {
         XCTAssertEqual(headings[0], reading.pointSize(offset: FileMarkdownStyle.headingOffset(1, reading)), accuracy: 0.01)
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("file-preview-outline", in: window).isEmpty,
                        "The header offers the file's outline")
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("file-preview-wrap", in: window).isEmpty,
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("file-preview-options", in: window).isEmpty,
                       "Nothing to wrap while rendered")
         let rendered = try await PresentationTestSupport.capture(window, named: "file-preview-markdown-rendered", in: "files-audit")
         XCTAssertFalse(try rendered.reads(["# Guide"]), "The heading renders without its marker")
         try PresentationTestSupport.assertText("The billing service takes a charge request", in: rendered)
 
-        try click("file-preview-rendered", in: window)
-        try await TestSupport.eventually(diagnostic: "The eye did not show the source") { line(1, in: window) != nil }
+        try click("file-preview-source", in: window)
+        try await TestSupport.eventually(diagnostic: "The button did not show the source") { line(1, in: window) != nil }
         XCTAssertEqual(session.previewRendered, false)
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("file-preview-outline", in: window).isEmpty,
                       "No outline over the source")
         let shown = try await PresentationTestSupport.capture(window, named: "file-preview-markdown-source", in: "files-audit")
         try PresentationTestSupport.assertText("# Guide", in: shown)
 
-        // The next Markdown file on this tab opens as the last was left, and the eye brings it back rendered.
+        // The next Markdown file on this tab opens as the last was left, and the button brings it back rendered.
         show(base + "/README.md", from: source, in: session)
         try await TestSupport.eventually(diagnostic: "README.md did not open as source") {
             session.preview?.name == "README.md" && line(1, in: window) != nil && text("The billing service.", in: window) == nil
         }
-        try click("file-preview-rendered", in: window)
-        try await TestSupport.eventually(diagnostic: "The eye did not render README.md") { text("The billing service.", in: window) != nil }
+        try click("file-preview-source", in: window)
+        try await TestSupport.eventually(diagnostic: "The button did not render README.md") { text("The billing service.", in: window) != nil }
         XCTAssertEqual(session.previewRendered, true)
     }
 

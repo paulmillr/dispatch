@@ -30,7 +30,7 @@ struct RetainedTabView: Codable {
         var previewWidth: CGFloat?
         /// The commit summary's height (`FilesSession.detailSummaryHeight`); absent from older saves.
         var detailSummaryHeight: CGFloat? = nil
-        /// The eye's choice for Markdown (`FilesSession.previewRendered`); nil shows it rendered, as older saves do.
+        /// The source button's choice for Markdown (`FilesSession.previewRendered`); nil shows it rendered, as older saves do.
         var previewRendered: Bool? = nil
         var changesSelection: String?
         var diffMode: GitDiffMode

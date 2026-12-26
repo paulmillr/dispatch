@@ -184,9 +184,9 @@ A row under the pointer shows its buttons but takes no keys. The tab and space s
 - **New File** is in the list's menu: in the clicked folder, beside the clicked file, or in the shown folder. Its name is
   typed in the list; Return makes it and opens the editor, Esc drops it, and a name that will not do says why under the
   list.
-- **Markdown preview.** A Markdown file opens rendered, in a column at most 36 em wide; the eye button switches the tab
-  to source. A heading's chevron folds its section, and the outline button lists the headings. Find shows every
-  section while it has a query.
+- **Markdown preview.** A Markdown file opens rendered, in a column at most 36 em wide; the `</>` button, lit on
+  source, switches the tab to source. A heading's chevron folds its section, and the outline button lists the headings.
+  Find shows every section while it has a query.
 - **Diffs.** The header copies the whole diff, a hunk's right click the hunk. ⌘F finds in a diff while it has the
   keyboard, else filters the list. A signature reads "Verified", "Signed · key not certified" or "Checking…".
 - **Copying out.** Copy (⌘C), Copy Path (⌥⌘C), Copy scp Command (a host's rows, `FilesScpCommand`), Download…, and

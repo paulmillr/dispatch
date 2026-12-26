@@ -81,7 +81,7 @@ import Foundation
     var previewWrap: Bool?
     /// The preview's line numbers choice, for this tab; nil shows them.
     var previewLineNumbers: Bool?
-    /// The preview's eye button, for this tab and every Markdown file it shows; nil shows Markdown rendered.
+    /// The preview's source button (`</>`), for this tab and every Markdown file it shows; nil shows Markdown rendered.
     var previewRendered: Bool?
     /// The sections folded in rendered Markdown (`FileMarkdownDocument.Heading.id`), by the file's path: a file comes
     /// back as it was left while the tab shows others.

@@ -317,13 +317,14 @@ private struct FilePreviewDetail: View {
             }
             if case .markdown = preview.kind {
                 Button { session.previewRendered = !rendered } label: {
-                    Image(systemName: "eye").font(.system(size: 11))
+                    // The iPhone's Show source glyph; the eye is the list's, for hidden files.
+                    Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 11))
                 }
-                .buttonStyle(FilePreviewIconButtonStyle(on: rendered))
-                .help(rendered ? "Show the Markdown source" : "Show the Markdown rendered")
-                .accessibilityLabel("Rendered")
-                .accessibilityValue(rendered ? "on" : "off")
-                .accessibilityIdentifier("file-preview-rendered")
+                .buttonStyle(FilePreviewIconButtonStyle(on: !rendered))
+                .help(rendered ? "Show source" : "Show rendered")
+                .accessibilityLabel("Show source")
+                .accessibilityValue(rendered ? "off" : "on")
+                .accessibilityIdentifier("file-preview-source")
             }
             editButton
         }
