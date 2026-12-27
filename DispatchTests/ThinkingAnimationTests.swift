@@ -294,7 +294,9 @@ final class ThinkingAnimationTests: RecordedCase {
             .init(id: "tool-2", kind: .tool, text: "git diff", title: "Shell")
         ]
         let group = try XCTUnwrap(session.transcriptRows.compactMap(\.group).first)
-        XCTAssertEqual(group.children.compactMap { $0.item?.id }, ["tool-1"])
+        XCTAssertEqual(group.children.compactMap { $0.item?.id }, ["tool-1", "middle-summary", "tool-2"],
+                       "A summary between tools is one of the message's steps")
+        XCTAssertEqual(group.steps.map(\.kind), [.other, .think, .other])
         XCTAssertTrue(session.transcriptRows.contains { $0.item?.text == "Answer" })
         session.setGroupExpanded(group, true)
         XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["reason", "reason", "answer", "tool-1", "middle-summary", "tool-2"])
@@ -429,11 +431,16 @@ final class ThinkingAnimationTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(10)) {
             session.busy && session.turns.flatMap(\.items).contains { $0.kind == .reasoning && $0.text.contains("two files changed") }
         }
-        try await Task.sleep(for: .milliseconds(900))
-        let reported = try await PresentationTestSupport.capture(window, named: "real-codex-reported-summary", in: "thinking-animation-validation")
-        XCTAssertFalse(try reported.text().contains("two files changed"))
-        XCTAssertTrue(session.visibleTranscriptRows.contains { $0.item?.kind == .reasoning })
-        try await TestSupport.eventually(timeout: .seconds(10)) { !session.busy }
+        // Two requests of over five seconds each (the fixture's DISPATCH_THINKING_ANIMATION).
+        try await TestSupport.eventually(timeout: .seconds(30)) { !session.busy }
+        // The summary is a step of the turn's group, beside the tool.
+        let children = session.transcriptRows.compactMap(\.group).flatMap(\.children).compactMap { $0.item?.kind }
+        XCTAssertEqual(children, [.reasoning, .tool])
+        var reported = ""
+        try await TestSupport.eventually(diagnostic: reported) {
+            reported = try await PresentationTestSupport.capture(window, named: "real-codex-reported-summary", in: "thinking-animation-validation").text()
+            return reported.contains("1 step, 1 thought")
+        }
         XCTAssertFalse(AgentWorkingState(session).visible)
         XCTAssertEqual(session.turns.flatMap(\.items).filter { $0.kind == .reasoning }.map(\.text),
                        ["two files changed, one new; tests green before commit"])
@@ -465,8 +472,8 @@ final class ThinkingAnimationTests: RecordedCase {
         let thinking = rows.filter { $0.topCandidates(1).first?.string.contains("thinking") == true }
         XCTAssertEqual(thinking.count, 1, "Only the working indicator is visible")
         let text = try later.text()
-        XCTAssertFalse(text.contains("Checking"), text)
-        XCTAssertTrue(text.contains("Reasoning summary"), text)
+        XCTAssertTrue(text.contains("Checking the supplied summary"), text)
+        XCTAssertFalse(text.contains("Reasoning summary"), text)
         XCTAssertFalse(text.contains("Working"), text)
         let box = try XCTUnwrap(thinking.first).boundingBox
         let content = try XCTUnwrap(window.contentView)
@@ -495,11 +502,10 @@ final class ThinkingAnimationTests: RecordedCase {
         session.busy = false; session.turns[0].ended = .now
         try await Task.sleep(for: .milliseconds(100))
         let done = try await PresentationTestSupport.capture(window, named: "thinking-complete", in: "thinking-animation-validation")
-        XCTAssertFalse(try done.text().contains(summary))
-        XCTAssertTrue(try done.text().contains("Reasoning summary"))
+        XCTAssertTrue(try done.text().contains("Checking the supplied summary"))
         XCTAssertFalse(try done.text().contains("thinking"))
         let disclosure = try XCTUnwrap(done.recognizedText().first {
-            $0.topCandidates(1).first?.string.contains("Reasoning summary") == true
+            $0.topCandidates(1).first?.string.contains("Checking the supplied summary") == true
         }).boundingBox
         let disclosurePoint = NSPoint(x: disclosure.midX * content.bounds.width,
                                       y: (content.isFlipped ? 1 - disclosure.midY : disclosure.midY) * content.bounds.height)
@@ -507,12 +513,19 @@ final class ThinkingAnimationTests: RecordedCase {
         try await Task.sleep(for: .milliseconds(150))
         let revealed = try await PresentationTestSupport.capture(window, named: "reasoning-summary-expanded", in: "thinking-animation-validation")
         XCTAssertTrue(try revealed.text().contains(summary))
+        let shownAt = try XCTUnwrap(revealed.recognizedText().first {
+            $0.topCandidates(1).first?.string.contains("Checking the supplied summary") == true
+        }).boundingBox
+        XCTAssertLessThan(shownAt.midY, disclosure.midY - disclosure.height / 2, "Opened, the text moves under the step's row")
         let editor = try XCTUnwrap(PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: content).first)
         XCTAssertEqual(editor.displayedPlaceholder, "Reply…")
         try PresentationTestSupport.click(window, at: content.convert(disclosurePoint, to: nil))
         try await Task.sleep(for: .milliseconds(150))
-        let visible = try await PresentationTestSupport.capture(window).text()
-        XCTAssertFalse(visible.contains(summary))
+        let again = try await PresentationTestSupport.capture(window)
+        let closed = try XCTUnwrap(again.recognizedText().first {
+            $0.topCandidates(1).first?.string.contains("Checking the supplied summary") == true
+        }).boundingBox
+        XCTAssertEqual(closed.midY, disclosure.midY, accuracy: disclosure.height / 2, "Closed, it is the row's headline again")
     }
 
     func testHiddenThinkingStopsAndReducedMotionKeepsReasoningHidden() async throws {

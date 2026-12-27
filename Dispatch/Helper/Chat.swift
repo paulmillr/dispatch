@@ -124,6 +124,12 @@ final class ChatLink {
   private var showing: Task<Void, Never>?
   private var shown = false
   private var published: [HelperChat.Record] = []
+  /// The chat's blocks when `published` was, by root: more of them after these hold what was sealed since (`replace`).
+  private var publishedBlocks: [[UInt8]] = []
+  private var sealing: Task<Void, Never>?
+  /// The most blocks read before the records go on (each a round trip, 16 KiB or a longer record): past them the newest
+  /// page shows at once, and the history before it is read as the reader asks.
+  private static let sealedAtMost = 8
   private var asked: Set<String> = []
   /// Idle waits for the output children named by its records, as upstream delivered their text inline.
   private var pendingIdle: Api.ChatValue?
@@ -601,6 +607,7 @@ final class ChatLink {
       // As the old app: key = the agent's launch key (agentID), session = its conversation once known; before that the
       // binding is provisional (""), so its drafts and presentation stay its own, not every unnamed chat's with this number.
       published = converted(records)
+      publishedBlocks = listing?.blocks ?? []
       receive?(.history(Self.history(value, pane: pane, records: converted(records), earlier: earlier, pending: false)))
       receive?(.queue(Self.queue(value), value.queueError.map { HelperFailure(code: "queue", message: $0) }))
       interactions(value)
@@ -608,7 +615,7 @@ final class ChatLink {
     }
     pendingIdle = nil
     if value.setup == nil {
-      if !value.busy && keys(records, source).keys.contains(where: { texts[$0] == nil }) {
+      if !value.busy && (sealing != nil || keys(records, source).keys.contains(where: { texts[$0] == nil })) {
         pendingIdle = value
       } else { receive?(.state(Self.state(value))) }
     }
@@ -715,17 +722,62 @@ final class ChatLink {
     }
   }
 
-  /// The open records again, once shown: as they changed, or as a text they name was read.
-  private func replace() {
+  /// The open records again, once shown: as they changed, or as a text they name was read. A block sealed since the last
+  /// time took records out of them, the shown ones and any that came with the seal: it is read first, and the shown
+  /// records go on from it. Without it the open records can share nothing with the shown ones, as another branch's do,
+  /// and the chat would be cleared. `sealing` false: its block could not be read.
+  private func replace(sealing reads: Bool = true) {
     guard shown, let records else { return }
-    let next = converted(records), previous = published
-    published = next
+    let blocks = listing?.blocks ?? []
+    var sealedSince: [Api.ChatRecord] = []
+    var earlier = earlier
+    if reads, case .chat? = source, blocks.count > publishedBlocks.count, blocks.starts(with: publishedBlocks),
+       blocks.count - publishedBlocks.count <= Self.sealedAtMost {
+      let added = publishedBlocks.count..<blocks.count
+      guard added.allSatisfy({ sealed[blocks[$0]] != nil }) else { return seal(added.map { ($0, blocks[$0]) }) }
+      sealedSince = added.flatMap { sealed.removeValue(forKey: blocks[$0]) ?? [] }
+      earlier = before(added.lowerBound)
+    }
+    let open = converted(records), next = converted(sealedSince) + open, previous = published
+    (published, publishedBlocks) = (open, blocks)
     if previous.count <= next.count && zip(previous, next).allSatisfy({ $0.id == $1.id }) {
       let changed = next.enumerated().compactMap { index, record in
         previous.indices.contains(index) && previous[index] == record ? nil : record
       }
       if !changed.isEmpty { receive?(.records(changed)) }
     } else { receive?(.replacement(.init(records: next, earlier: earlier, state: nil, snapshot: nil))) }
+  }
+
+  /// Reads blocks the chat sealed since its records were shown, with their texts, then shows the records (`replace`); what
+  /// comes meanwhile waits for them, so the records stay in order.
+  private func seal(_ blocks: [(index: Int, root: [UInt8])]) {
+    guard sealing == nil, let source else { return }
+    let epoch = AppHelper.objects.epoch
+    sealing = operations.run(owner: self) { [self] in
+      var read = true
+      do {
+        for (index, root) in blocks where sealed[root] == nil {
+          let records = try await first(source.key(.block(.init(index: UInt32(index)))), Self.records)
+          // A text kept from before its record was final is read again.
+          let final = Set(published.lazy.filter(\.completed).map(\.id))
+          for name in keys(records.filter { !final.contains($0.id) }, source).keys { texts[name] = nil }
+          await fill(records, source)
+          sealed[root] = records
+        }
+      } catch { read = false }
+      sealing = nil
+      guard !closed, !Task.isCancelled, self.source == source, AppHelper.objects.epoch == epoch else { return }
+      replace(sealing: read)
+      releaseIdle()
+    }
+  }
+
+  /// The idle state that waited for the records before it (`pendingIdle`), once they are shown whole.
+  private func releaseIdle() {
+    guard let idle = pendingIdle, idle == value, waiting == nil, sealing == nil, let source, let records,
+          keys(records, source).keys.allSatisfy({ texts[$0] != nil }) else { return }
+    pendingIdle = nil
+    receive?(.state(Self.state(idle)))
   }
 
   /// An archived page shown whole once read, as one page (the old reader's): its sealed blocks (each read once, by its
@@ -824,11 +876,7 @@ final class ChatLink {
         self.texts[name] = Self.shown(text)
         self.replace()
         // Records and their text travel independently. Apply the filled records before releasing their idle state.
-        if let idle = self.pendingIdle, idle == self.value, self.waiting == nil,
-           let records = self.records, self.keys(records, source).keys.allSatisfy({ self.texts[$0] != nil }) {
-          self.pendingIdle = nil
-          self.receive?(.state(Self.state(idle)))
-        }
+        self.releaseIdle()
       }
       guard let object else { return }
       // Its record (or its chat) went while it opened, or a later read took its place: it closes now.

@@ -219,9 +219,12 @@ final class ChatComposerTests: RecordedCase {
         XCTAssertEqual(session.draft, "Confirmed")
         session.busy = false; session.draft = ""
         try await TestSupport.eventually { editor.string.isEmpty && editor.displayedPlaceholder == "Reply…" }
-        let snapshot = try await PresentationTestSupport.capture(window, named: "stable-reply-placeholder", in: "chat-motion-validation")
-        XCTAssertFalse(try snapshot.text().contains("A later reasoning summary"))
-        XCTAssertTrue(try snapshot.text().contains("Reasoning summary"))
+        // The summary joins the step group, whose live step folds away with the turn.
+        var text = ""
+        try await TestSupport.eventually(diagnostic: text) {
+            text = try await PresentationTestSupport.capture(window, named: "stable-reply-placeholder", in: "chat-motion-validation").text()
+            return text.contains("1 thought") && !text.contains("A later reasoning summary")
+        }
     }
 
     func testLocalCaretTracksNativeGeometryEditingAndFocus() async throws {

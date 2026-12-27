@@ -91,13 +91,19 @@ final class ChatPendingReplyTests: RecordedCase {
         XCTAssertTrue(session.replyHaloOwnsActivity)
     }
 
-    func testReasoningSummaryShowsAboveItAndTheReplyTakesItOver() async throws {
+    func testReasoningSummaryTakesItOverAsAStep() async throws {
         let session = sentSession()
         let pending = try await shown(session)
         session.insert(.init(id: "summary", kind: .reasoning, text: "**Inspecting the reconnect test**", completed: true),
                        turnID: "turn-2")
-        XCTAssertEqual(session.pendingReply, pending, "A summary is its own disclosure row, not the reply's bubble")
+        XCTAssertNil(session.pendingReply, "A summary is a step, as a tool: it takes the placeholder's row")
         XCTAssertEqual(session.transcriptRows.last?.id, pending.id)
+        XCTAssertEqual(session.transcriptRows.last?.item?.id, "summary")
+    }
+
+    func testNarrationTakesItOver() async throws {
+        let session = sentSession()
+        let pending = try await shown(session)
         session.insert(.init(id: "claude-thinking", kind: .reasoning, text: "Checking where the server stops."), turnID: "turn-2")
         XCTAssertNil(session.pendingReply, "Claude's narration is a bubble: it takes the placeholder's row")
         XCTAssertEqual(session.transcriptRows.last?.id, pending.id)

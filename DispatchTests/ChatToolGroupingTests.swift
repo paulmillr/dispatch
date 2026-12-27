@@ -170,6 +170,44 @@ final class ChatToolGroupingTests: RecordedCase {
         }
     }
 
+    /// Codex reports short reasoning headlines between its tools: steps of the message, never rows that split its group.
+    func testReasoningSummariesAreStepsOfTheMessage() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let coordinator = ChatCoordinator(enabled: false)
+        let session = coordinator.session(for: System.uuid())
+        session.active = true; session.showChat = true; session.busy = true; session.activeTurnID = "turn"
+        func summary(_ id: String, _ text: String) -> ChatItem { .init(id: id, kind: .reasoning, text: text, title: "Reasoning summary", completed: true) }
+        session.turns = [.init(id: "turn", items: [
+            .init(id: "reply", kind: .assistant, text: "Checking the importer."), tool("one"), tool("two"),
+            summary("first", "**Planning the next step**"), summary("second", "**Reviewing the parser**")])]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close(); coordinator.stop() } }
+        window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
+            .preferredColorScheme(.dark))
+        window.makeKeyAndOrderFront(nil)
+        func shows(_ texts: [String], named name: String) async throws {
+            var text = ""
+            try await TestSupport.eventually(diagnostic: text) {
+                text = try await PresentationTestSupport.capture(window, named: name, in: "chat-group-validation").text()
+                return texts.allSatisfy(text.contains)
+            }
+            XCTAssertFalse(text.contains("Reasoning summary"), text)
+        }
+        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["reply", "second"], "Live, the newest one is the current step")
+        try await shows(["2 steps, 2 thoughts", "Reviewing the parser"], named: "summary-live")
+        session.insert(tool("three"), turnID: "turn")
+        XCTAssertEqual(session.visibleTranscriptRows.last?.timeline?.replaced?.item.id, "second", "and hands its place to the next step")
+        session.insert(tool("four"), turnID: "turn")
+        session.busy = false; session.turns[0].ended = .now
+        XCTAssertEqual(session.transcriptRows.count, 1)
+        let group = try XCTUnwrap(session.transcriptRows.first?.group)
+        XCTAssertEqual(group.children.compactMap { $0.item?.id }, ["one", "two", "first", "second", "three", "four"])
+        try await shows(["4 steps, 2 thoughts"], named: "summary-collapsed")
+        session.setGroupExpanded(group, true)
+        try await shows(["Planning the next step", "Reviewing the parser"], named: "summary-opened")
+    }
+
     /// An opened group's step names share one column, wide enough for the common names in the chat's font.
     /// Measured as the step's header draws its name (semibold `detail`), in every chat font: the regular face's width
     /// cut "Search" to "Sear…" in San Francisco.

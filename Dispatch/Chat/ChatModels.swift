@@ -41,6 +41,8 @@ struct ChatItem: Identifiable, Equatable, Sendable {
     /// Claude's and Pi's thinking reads as progress notes, so it is shown
     /// inline like a message instead of behind a disclosure.
     var isNarration: Bool { kind == .reasoning && (source?.inline_reasoning ?? id.hasPrefix("claude-")) }
+    /// Work under a message, never a message of its own: a tool, or a reasoning summary (Codex's short headlines).
+    var isStep: Bool { kind == .tool || kind == .reasoning && !isNarration }
 
     static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.text == rhs.text && lhs.title == rhs.title &&
@@ -853,7 +855,9 @@ final class ChatSession: Identifiable {
             guard let item = row.item ?? row.approval?.item else {
                 return row.approval.map { [ChatSearch.Document(id: row.id, row: row.id, label: "Permission", text: $0.operation)] } ?? []
             }
-            var fields = [("title", "Tool", item.title), ("text", item.kind == .tool ? "Tool input" : "Message", item.text),
+            // A thought's title is never shown.
+            var fields = [("title", "Tool", item.kind == .reasoning ? "" : item.title),
+                          ("text", item.kind == .tool ? "Tool input" : "Message", item.text),
                           ("output", "Tool output", item.output)]
             if let patch = item.patch, !patch.documents.isEmpty {
                 fields.removeAll { $0.0 == "text" }
@@ -1407,10 +1411,10 @@ final class ChatSession: Identifiable {
             tools.removeAll(keepingCapacity: true)
         }
         for item in items {
-            let time = item.kind == .tool ? nil : replyTime(item, turnID: turn.id)
+            let time = item.isStep ? nil : replyTime(item, turnID: turn.id)
             let row = ChatTranscriptRow(id: item.rowID ?? "\(turn.id.utf8.count):\(turn.id):\(item.id)", item: item, approval: nil,
                                         turnID: turn.id, replyTime: item.kind == .assistant ? time : nil, time: time)
-            if item.kind == .tool || (folded && item.isNarration) { tools.append(row); toolRevisions.insert(item.presentationID) }
+            if item.isStep || (folded && item.isNarration) { tools.append(row); toolRevisions.insert(item.presentationID) }
             else { flushTools(); rows.append(row) }
         }
         flushTools()
@@ -1892,9 +1896,8 @@ final class ChatSession: Identifiable {
     /// the follow revision.
     func insert(_ item: ChatItem, turnID: String, at date: Date = Date(), historical: Bool = false, fileOffset: UInt64? = nil) {
         var item = item
-        // The new turn's first bubble content takes over the placeholder's row; content before it shows skips it. A
-        // reasoning summary (its own disclosure row, not a bubble) shows above it instead.
-        if !historical, item.kind == .assistant || item.kind == .tool || item.isNarration {
+        // The new turn's first bubble content takes over the placeholder's row; content before it shows skips it.
+        if !historical, item.kind == .assistant || item.isStep || item.isNarration {
             if let pending = pendingReply, turnID != pending.afterTurn {
                 item.rowID = item.rowID ?? pending.id
                 pendingReply = nil
@@ -1917,7 +1920,7 @@ final class ChatSession: Identifiable {
         }
         // An acknowledged optimistic prompt already animated under its rowID.
         if result.added, !historical, showChat, atBottom, !loadingHistory, item.rowID == nil {
-            if item.kind == .tool { transcriptArrivals.recordHandoff("\(turnID.utf8.count):\(turnID):\(item.id)") }
+            if item.isStep { transcriptArrivals.recordHandoff("\(turnID.utf8.count):\(turnID):\(item.id)") }
             // A burst's later rows enter without motion; the document pins them to the bottom directly.
             if transcriptArrivals.admitsMotion() {
                 transcriptArrivals.record("\(turnID.utf8.count):\(turnID):\(item.id)")

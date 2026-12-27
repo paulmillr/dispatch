@@ -280,6 +280,7 @@ impl Parser {
             if let Some(notification)=Self::notification(&root){self.notified(notification);continue}
             if let Some(title)=Self::title(&root) {self.value.title=title.or(self.value.title.take());continue}
             let Some(id)=text(&root,"uuid") else {continue};
+            self.located(&root,&mut items);
             let parent=text(&root,"parentUuid");
             let records=self.parse(&root,id);
             let turn=if Self::user(&root) {Some(text(&root,"promptId").unwrap_or(id).to_owned())} else {
@@ -318,6 +319,26 @@ impl Parser {
         let items=merged;
         let visible=items.iter().filter(|(_,item)|!matches!(item.record.kind,ChatKind::TURN_STARTED|ChatKind::TURN_ENDED|ChatKind::OUTPUT)).count();
         Ok(crate::chat::Parsed {items,value:self.value.clone(),context:(self.turn!="history").then(||self.turn.clone()),configuration:self.configured.clone(),visible,goal:None,agents:self.launched.clone(),clocks:Vec::new()})
+    }
+    /// Claude Code keeps a pasted image's data in the user's entry and names its file in a hidden one after it, of the same
+    /// prompt (`[Image: source: <path>]`, a text block per image): the images shown for that prompt get their stored paths,
+    /// so a client that did not send them can read them. Any other path stays out, as in the text (`stored`).
+    fn located(&self,root:&Json,items:&mut [(u64,chat::Item)]) {
+        if text(root,"type")!=Some("user")||!yes(root.get("isMeta")) {return}
+        let Some(turn)=text(root,"promptId") else {return};
+        let blocks=root.get("message").and_then(|message|message.get("content")).and_then(Json::list).unwrap_or_default();
+        let paths=blocks.iter().filter_map(|block|text(block,"text")?.strip_prefix("[Image: source: ")?.strip_suffix(']')).collect::<Vec<_>>();
+        if paths.is_empty()||paths.len()!=blocks.len() {return}
+        let Some((_,item))=items.iter_mut().rev().find(|(_,item)|item.record.kind==ChatKind::USER&&item.record.turn.as_deref()==Some(turn)) else {return};
+        let mut images=item.record.content.iter_mut().filter_map(|content|match content {
+            messages::api::ChatContent::File(file) if file.image&&file.path.is_none()=>Some(file),_=>None,
+        }).collect::<Vec<_>>();
+        if images.len()!=paths.len() {return}
+        for (file,path) in images.iter_mut().zip(paths) {
+            if let Some((_,name))=super::attachments::stored(&self.attachments,path) {
+                file.path=Some(path.as_bytes().to_vec());file.name=Some(name.into());
+            }
+        }
     }
     fn route(&mut self,id:&str,turn:&str,records:Vec<chat::Item>,offset:u64,out:&mut Vec<(u64,chat::Item)>) {
         if !self.parents.contains_key(id) {self.order.push_back(id.into());}

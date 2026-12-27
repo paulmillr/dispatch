@@ -230,8 +230,8 @@ with each app.
     every 0.25 s (`ChatSession.TranscriptHold.reading`); off while testing.
 - **Reply placeholder.** The empty bubble shown while an acknowledged prompt waits for its reply
   (`ChatSession.pendingReply`). The turn's first reply, tool step or narration takes the placeholder's row ID, so it
-  fills the same row without a second entrance; a reasoning summary shows above it. Content of an earlier turn never
-  takes it over, and a turn that ends, a failed prompt or a reset removes it. Lights and fades: [mac_ui](mac_ui.md#chat).
+  fills the same row without a second entrance. Content of an earlier turn never takes it over, and a turn that ends, a
+  failed prompt or a reset removes it. Lights and fades: [mac_ui](mac_ui.md#chat).
 - **Thinking fold.** Once a turn ends on a reply, its Claude or Pi thinking folds with its tools into one collapsed
   step group (`ChatSession.foldsThinking`, off under XCTest). A turn stopped or failed before a reply keeps its
   thinking. A reader scrolled up inside the turn holds the fold until they return to the end; a step or group they

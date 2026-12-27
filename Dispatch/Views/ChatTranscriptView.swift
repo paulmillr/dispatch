@@ -534,7 +534,7 @@ private struct ChatTranscriptRowView: View {
     @MotionReduced private var reduceMotion
     /// The bubble's border: the reading column, or the chat's width once extended (animated as it changes).
     private var bubbleWidth: CGFloat {
-        theme.radioLog ? ChatRadioLog.messageWidth(contentWidth, theme: theme) + 32 - (row.item?.kind == .tool ? 10 : 0)
+        theme.radioLog ? ChatRadioLog.messageWidth(contentWidth, theme: theme) + 32 - (row.item?.isStep == true ? 10 : 0)
             : fullWidth ? contentWidth : column
     }
     private var column: CGFloat { min(contentWidth, theme.typography.characterWidth * 80) }
@@ -564,7 +564,7 @@ private struct ChatTranscriptRowView: View {
         }
     }
     private var isBubble: Bool {
-        row.placeholder || row.group != nil || row.item?.kind == .assistant || row.item?.kind == .tool || row.item?.isNarration == true
+        row.placeholder || row.group != nil || row.item?.kind == .assistant || row.item?.isStep == true || row.item?.isNarration == true
     }
     var body: some View {
         Group {
@@ -619,7 +619,7 @@ private struct ChatTranscriptRowView: View {
             ChatRadioLog.line(time: row.bubbleStart ? row.time : nil, info: messageInfo(row.bubbleStart ? row.time : nil),
                               station: row.bubbleStart ? HarbourRadio.callSign(for: session.id) : nil, theme: theme) {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let item = row.item, item.kind == .tool {
+                    if let item = row.item, item.isStep {
                         // A manoeuvre logs under its message on a rule down its leading edge.
                         itemView(item).padding(.leading, 8)
                             .overlay(alignment: .leading) { Rectangle().fill(theme.border).frame(width: 2) }
@@ -730,12 +730,18 @@ private struct ChatTranscriptRowView: View {
     /// The step the current one replaced, as it was shown: its header line on its own dot, and as the live step, no
     /// time.
     private func replacedStep(_ replaced: ChatTranscriptRow.Replaced) -> some View {
-        ChatToolCard(item: replaced.item, expanded: .constant(false), directory: directory, embedded: true,
-                     titleColumn: theme.typography.stepTitleWidth)
-            .padding(.leading, ChatStepRail.width + Self.railSpacing)
-            .overlay(alignment: .leading) {
-                ChatStepRail(timeline: .init(step: replaced.step, first: true, last: true, current: true))
+        Group {
+            if replaced.item.kind == .reasoning {
+                ChatThoughtStep(text: replaced.item.text, expanded: .constant(false), titleColumn: theme.typography.stepTitleWidth)
+            } else {
+                ChatToolCard(item: replaced.item, expanded: .constant(false), directory: directory, embedded: true,
+                             titleColumn: theme.typography.stepTitleWidth)
             }
+        }
+        .padding(.leading, ChatStepRail.width + Self.railSpacing)
+        .overlay(alignment: .leading) {
+            ChatStepRail(timeline: .init(step: replaced.step, first: true, last: true, current: true))
+        }
     }
 
     @ViewBuilder private func itemView(_ item: ChatItem) -> some View {
@@ -754,49 +760,17 @@ private struct ChatTranscriptRowView: View {
         case .notice:
             Text(ChatSearchHighlight.text(AttributedString(item.text), query: query, theme: theme) + AttributedString(ChatNoticeFold.count(row.repeats)))
                 .font(theme.typography.detail).foregroundStyle(theme.muted)
-        case .reasoning where item.isNarration && row.timeline != nil:
-            // A thought folded into its turn's steps: a step's row, its text under it when opened.
-            let open = session.expanded.contains(row.id)
-            VStack(alignment: .leading, spacing: 4) {
-                Button { expansion.wrappedValue.toggle() } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: "brain").frame(width: 14)
-                        Text("Think").fontWeight(.semibold).foregroundStyle(theme.ink).lineLimit(1)
-                            .frame(width: theme.typography.stepTitleWidth, alignment: .leading)
-                        if !open {
-                            Text(ChatThinkingFold.headline(item.text)).lineLimit(1).truncationMode(.middle)
-                        }
-                        Spacer(minLength: 0)
-                        if let seconds = row.timeline?.step.seconds { Text(ChatTranscript.elapsed(seconds)).opacity(0.75).fixedSize() }
-                        Color.clear.frame(width: 14, height: 1)  // A step's status: a thought has none to report.
-                        Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).frame(width: 8)
-                    }.font(theme.typography.detail).foregroundStyle(theme.muted).padding(.vertical, 4)
-                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
-                }.buttonStyle(.plain).accessibilityLabel("Think").accessibilityValue(open ? "Expanded" : "Collapsed")
-                if open { ChatMarkdown(text: item.text, color: theme.muted).foregroundStyle(theme.muted).padding(.leading, 23).padding(.bottom, 4) }
-            }
-        case .reasoning where item.isNarration:
+        case .reasoning where item.isStep || row.timeline != nil:
+            // A reasoning summary, or a thought folded into its turn's steps.
+            ChatThoughtStep(text: item.text, expanded: expansion,
+                            elapsed: theme.radioLog || row.timeline?.running == true ? nil : row.timeline?.step.seconds,
+                            titleColumn: row.timeline == nil || theme.radioLog ? nil : theme.typography.stepTitleWidth)
+        case .reasoning:
             // Thinking streamed in (Pi's) types out as a reply does; a posted thought (Claude Code's) shows at once.
             ChatTypedMarkdown(text: item.text, rowID: row.id, reveals: session.typingReveals, live: streaming != nil,
                               ended: item.completed || streaming != .newest, posts: ChatTypingReveals.posts(session.agentID),
                               color: theme.muted)
                 .foregroundStyle(theme.muted)
-        case .reasoning:
-            VStack(alignment: .leading, spacing: 6) {
-                Button { expansion.wrappedValue.toggle() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: session.expanded.contains(row.id) ? "chevron.down" : "chevron.right")
-                            .frame(width: 8)
-                        Text("Reasoning summary")
-                        Spacer(minLength: 0)
-                    }.font(theme.typography.detail).foregroundStyle(theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
-                }.buttonStyle(.plain).accessibilityLabel("Reasoning summary")
-                    .accessibilityValue(session.expanded.contains(row.id) ? "Expanded" : "Collapsed")
-                if session.expanded.contains(row.id) { ChatMarkdown(text: item.text) }
-            }
         case .tool:
             ChatToolCard(item: item, expanded: toolExpansion(item), directory: directory, embedded: true,
                          layouts: session.toolLayouts, layoutWidth: max(0, bubbleWidth - 32 - railWidth),
@@ -831,6 +805,36 @@ private struct ChatTranscriptRowView: View {
         Binding(get: { session.expanded.contains(row.id) }, set: {
             if $0 { session.expanded.insert(row.id) } else { session.expanded.remove(row.id) }
         })
+    }
+}
+
+/// A thought among its turn's steps: a step's row with its headline, its text under it when opened.
+private struct ChatThoughtStep: View {
+    @Environment(\.chatTheme) private var theme
+    let text: String
+    @Binding var expanded: Bool
+    var elapsed: TimeInterval? = nil
+    /// The title's width among other steps; its own when it stands alone.
+    var titleColumn: CGFloat? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "brain").frame(width: 14)
+                    Text("Think").fontWeight(.semibold).foregroundStyle(theme.ink).lineLimit(1)
+                        .frame(width: titleColumn, alignment: .leading)
+                    if !expanded { Text(ChatThinkingFold.headline(text)).lineLimit(1).truncationMode(.middle) }
+                    Spacer(minLength: 0)
+                    if let elapsed { Text(ChatTranscript.elapsed(elapsed)).opacity(0.75).fixedSize() }
+                    Color.clear.frame(width: 14, height: 1)  // A step's status: a thought has none to report.
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 8)
+                }.font(theme.typography.detail).foregroundStyle(theme.muted).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
+            }.buttonStyle(.plain).accessibilityLabel("Think").accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded { ChatMarkdown(text: text, color: theme.muted).foregroundStyle(theme.muted).padding(.leading, 23).padding(.bottom, 4) }
+        }
     }
 }
 
