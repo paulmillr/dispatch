@@ -24,6 +24,20 @@ final class ChatTranscriptTests: RecordedCase {
         XCTAssertEqual(transcript.rows[1].item.text, "Checking the retry path first.")
     }
 
+    /// The working row counts the steps since the turn's last message, whoever wrote it, as the Mac's live group does.
+    @MainActor func testTheLiveStepsStartAgainAfterAMessageSentMidTurn() throws {
+        var transcript = MobileTranscript()
+        func steps(after records: [[String: Any]]) throws -> [String] {
+            transcript.apply(try self.records(records), historical: false)
+            return ChatStep.current(try XCTUnwrap(transcript.openTurn), directory: nil).map(\.item.id)
+        }
+        func tool(_ id: String) -> [String: Any] { ChatFixture.record(id, "tool", turn: "t1", text: "ls") }
+        XCTAssertEqual(try steps(after: [ChatFixture.record("t1:started", "turn_started", turn: "t1"),
+                                         ChatFixture.record("ask", "user", turn: "t1", text: "Fix it"), tool("a"), tool("b")]), ["a", "b"])
+        XCTAssertEqual(try steps(after: [ChatFixture.record("steer", "user", turn: "t1", text: "Only the tests")]), [])
+        XCTAssertEqual(try steps(after: [tool("c")]), ["c"])
+    }
+
     /// A background agent's repeated reports fold into the first one's row, as on the Mac (`ChatNoticeFold`).
     func testRepeatedAdjacentNoticesFoldIntoTheirFirstRow() throws {
         let waiting = "Agent \"Fixture run\" is waiting on its own background work"

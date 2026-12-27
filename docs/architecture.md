@@ -196,6 +196,17 @@ with each app.
   driving each agent's own panel. So what decides how a message goes reads the turn (`busy`, `turnRunning`), never the
   indicator. Shells show as working only in the chat itself: a server can run for hours, so the radar, the iPhone's rows
   and the watch count the agent's own work (`agentWorks`).
+- **One reading of a chat.** What a chat's records mean is decided once, in files the Mac, the iPhone and the watch
+  share; each keeps its own views, disclosure, scrolling and queue.
+  - `ChatTurnBlock` reads a turn as messages with the steps under each. A message, a prompt sent mid-turn or a notice
+    starts the next steps. `ChatItem.row(in:)` names an item's row everywhere.
+  - `ChatTranscript` merges records. `gone(from:in:)` says what a page that reads the conversation again proves gone;
+    the rest stays, with the earlier pages read. A page that shares nothing is another branch.
+  - `ChatPromptBoundary` is what the conversation held at a send: only a record it did not hold can be the prompt's.
+    Times are compared on the agent's machine, never with this device's clock.
+  - `ChatThinkingFold.Held` and `Timers` keep a finished turn's thinking until each app lets it fold.
+  - `ChatRetry.next(after:)` says when a refused message goes again. The queues stay apart: the iPhone's survives a
+    launch without a connection, the Mac's hands rows to the host and can type them itself.
 - **Chat text.** `DispatchCore` parses it for both apps into blocks (`ChatMarkdownBlock`, `IncrementalMarkdownDocument`
   while it streams) and inline Markdown with only web links active (`ChatMarkdownPolicy.inline`). Inline math
   (`ChatInlineMath`) is approximate: `$…$` and `\(…\)` by pandoc's rule, so prices and shell variables stay text, never

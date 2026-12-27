@@ -273,6 +273,33 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(helper.requests("chat.send").count, 2)
     }
 
+    /// A page that reads the conversation again merges, as on the Mac: the earlier pages the user read stay, and only what
+    /// the page proves gone leaves. One that shares nothing is another branch.
+    func testAPageReadAgainKeepsTheEarlierPagesRead() async throws {
+        let helper = ScriptedHelper()
+        script(helper)
+        func turn(_ id: String) -> [[String: Any]] {
+            [ChatFixture.record("\(id):started", "turn_started", turn: id), ChatFixture.record("user-\(id)", "user", turn: id, text: "Ask \(id)"),
+             ChatFixture.record("reply-\(id)", "assistant", turn: id, text: "Done \(id)."), ChatFixture.record("\(id):ended", "turn_ended", turn: id)]
+        }
+        func page(_ turns: [String], earlier: String? = "cursor") throws -> HelperChat.Page {
+            .init(records: try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(withJSONObject: turns.flatMap(turn))),
+                  earlier: earlier, state: nil, snapshot: nil)
+        }
+        let chat = try await opened(helper, records: ["a", "b", "c", "d"].flatMap(turn))
+        func shown() -> [String] { chat.transcript.turns.map(\.id) }
+        chat.receive(page: try page(["c", "d", "e"]))
+        XCTAssertEqual(shown(), ["a", "b", "c", "d", "e"], "the page starts later than what was read")
+        chat.receive(page: try page(["c", "e"]))
+        XCTAssertEqual(shown(), ["a", "b", "c", "e"], "gone from within the page's range")
+        chat.receive(page: try page([], earlier: nil))
+        XCTAssertEqual(shown(), ["a", "b", "c", "e"], "an empty read proves nothing")
+        chat.receive(page: try page(["c", "e"], earlier: nil))
+        XCTAssertEqual(shown(), ["c", "e"], "the page reaches the start")
+        chat.receive(page: try page(["x"]))
+        XCTAssertEqual(shown(), ["x"], "another branch")
+    }
+
     private let conversation = "00000000-0000-4000-8000-000000000201"
 
     /// The phone's session of a conversation started with `prompt` on the fixture's host, open.

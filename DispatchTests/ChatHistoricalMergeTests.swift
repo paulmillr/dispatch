@@ -147,7 +147,7 @@ final class ChatHistoricalMergeTests: RecordedCase {
         for target in [actual, expected] {
             target.active = true; target.awaitingPromptAck = true
             target.optimisticPrompt = ChatItem(id: "pending", kind: .user, text: "New prompt")
-            target.promptBoundary = .local(Date(timeIntervalSince1970: 50))
+            target.promptBoundary = .init(said: .init(rows: [(id: "earlier", time: 50_000)]))
         }
         let records: [ChatRecord] = [
             record("old-start", turn: "old", time: 10, action: .started),
@@ -173,7 +173,7 @@ final class ChatHistoricalMergeTests: RecordedCase {
         target.model = "live-model"
         target.activeTurnID = "live"; target.busy = true; target.awaitingPromptAck = true
         target.optimisticPrompt = ChatItem(id: "pending", kind: .user, text: "Repeated prompt")
-        target.promptBoundary = .firstRemoteTurn
+        target.promptBoundary = .init([])
         let records: [ChatRecord] = [
             record("start", time: 2, action: .started),
             record("user", time: 3, action: .item(ChatItem(id: "old-user", kind: .user, text: "Repeated prompt"))),

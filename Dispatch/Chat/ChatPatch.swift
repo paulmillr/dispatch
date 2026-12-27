@@ -164,7 +164,7 @@ extension ChatPatch {
                 let match = pairing(previous, item)
                 if match.collapse {
                     var merged = item
-                    merged.rowID = previous.rowID ?? "\(turnID.utf8.count):\(turnID):\(previous.id)"
+                    merged.rowID = previous.row(in: turnID)
                     result[result.count - 1] = merged
                     continue
                 }
