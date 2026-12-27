@@ -104,25 +104,25 @@ final class NativeChatTranscriptTests: RecordedCase {
     func testAFoldTickBeforeNewRowsAreLaidOutWaitsForTheirPass() throws {
         let fixture = try Fixture(count: 12, following: true)
         defer { AppReplay.retire { fixture.close() } }
-        fixture.document.prepareThinkingFold(first: "row-8", reply: "row-11", autoplay: false)
-        fixture.ids = (0..<8).map { "row-\($0)" } + ["group", "row-11"]
+        fixture.document.prepareStepsFold(under: "row-7", through: "row-10", autoplay: false)
+        fixture.ids = (0..<8).map { "row-\($0)" } + ["row-11"]
         fixture.update()
-        XCTAssertTrue(fixture.document.thinkingFoldStarted)
-        fixture.document.setThinkingFoldProgress(0.25)
+        XCTAssertTrue(fixture.document.stepsFoldStarted)
+        fixture.document.setStepsFoldProgress(0.25)
 
         // Enough rows above the group that its new index is past the end of the old positions.
         fixture.ids = (0..<5).map { "earlier-\($0)" } + fixture.ids
         fixture.update(layout: false)
         let before = fixture.document.mountedRows.mapValues(\.frame)
-        fixture.document.setThinkingFoldProgress(0.5)
-        fixture.document.setThinkingFoldProgress(1)
+        fixture.document.setStepsFoldProgress(0.5)
+        fixture.document.setStepsFoldProgress(1)
         XCTAssertEqual(fixture.document.mountedRows.mapValues(\.frame), before, "Nothing moves by the old positions")
-        XCTAssertTrue(fixture.document.thinkingFoldActive, "The tick after the pass ends it")
+        XCTAssertTrue(fixture.document.stepsFoldActive, "The tick after the pass ends it")
 
         fixture.scroll.layoutSubtreeIfNeeded()
         fixture.document.layoutTranscript()
-        fixture.document.setThinkingFoldProgress(1)
-        XCTAssertFalse(fixture.document.thinkingFoldActive)
+        fixture.document.setStepsFoldProgress(1)
+        XCTAssertFalse(fixture.document.stepsFoldActive)
         XCTAssertEqual(fixture.position.isAtBottom(tolerance: 1), true)
         assertPresentedRowsAreMeasured(fixture)
     }
@@ -132,8 +132,8 @@ final class NativeChatTranscriptTests: RecordedCase {
         defer { AppReplay.retire { fixture.close() } }
         fixture.ids = (0..<5).map { "earlier-\($0)" } + fixture.ids
         fixture.update(layout: false)
-        fixture.document.prepareThinkingFold(first: "row-8", reply: "row-11", autoplay: false)
-        XCTAssertFalse(fixture.document.thinkingFoldActive)
+        fixture.document.prepareStepsFold(under: "row-7", through: "row-10", autoplay: false)
+        XCTAssertFalse(fixture.document.stepsFoldActive)
         fixture.scroll.layoutSubtreeIfNeeded()
         fixture.document.layoutTranscript()
         assertPresentedRowsAreMeasured(fixture)

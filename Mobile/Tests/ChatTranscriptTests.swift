@@ -10,7 +10,7 @@ final class ChatTranscriptTests: RecordedCase {
 
     /// Claude's thinking (`inline_reasoning`) is a row of its own, shown inline as on the Mac; a reasoning summary
     /// (Codex) stays in the live log.
-    func testClaudeThinkingIsARowAndSummariesAreNot() throws {
+    func testThinkingAndSummariesAreStepsInOneRow() throws {
         var thinking = ChatFixture.record("think-1", "reasoning", turn: "t1", text: "Checking the retry path first.")
         thinking["inline_reasoning"] = true
         let summary = ChatFixture.record("sum-1", "reasoning", turn: "t1", text: "**Planning**")
@@ -20,8 +20,52 @@ final class ChatTranscriptTests: RecordedCase {
         var transcript = MobileTranscript()
         transcript.apply(try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(withJSONObject: records)),
                          historical: true)
-        XCTAssertEqual(transcript.rows.map(\.kind.label), ["user", "thinking", "agent"])
-        XCTAssertEqual(transcript.rows[1].item.text, "Checking the retry path first.")
+        XCTAssertEqual(transcript.rows.map(\.kind.label), ["user", "thoughts", "agent"])
+        XCTAssertEqual(transcript.turns[0].items.filter(\.isStep).map(\.text), ["Checking the retry path first.", "**Planning**"])
+    }
+
+    /// Thoughts are steps of the working row and of message details.
+    func testThoughtsAreStepsOfTheWorkingRow() throws {
+        var thought = ChatFixture.record("agy-s1-thinking", "reasoning", turn: "t1", text: "**Finding the importer**")
+        thought["inline_reasoning"] = true
+        var transcript = MobileTranscript()
+        transcript.apply(try records([ChatFixture.record("t1:started", "turn_started", turn: "t1"),
+                                      ChatFixture.record("ask", "user", turn: "t1", text: "Fix it"), thought,
+                                      ChatFixture.record("tool-1", "tool", turn: "t1", text: "ls")]), historical: false)
+        let turn = try XCTUnwrap(transcript.openTurn)
+        XCTAssertEqual(ChatStep.current(turn, directory: nil).map(\.item.id), ["agy-s1-thinking", "tool-1"])
+        XCTAssertEqual(ChatStep.current(turn, directory: nil).first?.title, "Finding the importer")
+    }
+
+    /// The thoughts under a message are one row: current while they are the open turn's newest work, then only counted.
+    @MainActor func testThoughtsUnderAMessageAreOneRow() throws {
+        var transcript = MobileTranscript()
+        func rows(after record: [String: Any]) throws -> [String] {
+            transcript.apply(try records([record]), historical: false)
+            return transcript.rows.map { row in
+                guard case .thoughts(let thoughts) = row.kind else { return row.kind.label }
+                return thoughts.items.map(\.text).joined(separator: "+") + (thoughts.current ? " now" : "")
+            }
+        }
+        func record(_ id: String, _ kind: String, _ text: String = "", at time: Int64 = 0) -> [String: Any] {
+            ChatFixture.record(id, kind, turn: "t1", text: text, time: 946_719_000_000 + time * 1000)
+        }
+        XCTAssertEqual(try rows(after: record("t1:started", "turn_started")), [])
+        XCTAssertEqual(try rows(after: record("ask", "user", "Fix it")), ["user"])
+        XCTAssertEqual(try rows(after: record("a", "reasoning", "One", at: 2)), ["user", "One now"])
+        let row = try XCTUnwrap(transcript.rows.last)
+        XCTAssertEqual(try rows(after: record("tool", "tool", "ls", at: 4)), ["user", "One now"], "it stays while its tools run")
+        XCTAssertEqual(try rows(after: record("b", "reasoning", "Two", at: 9)), ["user", "One+Two now"])
+        XCTAssertEqual(transcript.rows.last?.id, row.id, "the same bubble")
+        XCTAssertEqual(ChatThreadView.appended(transcript.rows, after: transcript.rows.first?.id), 0, "the jump button counts messages")
+        XCTAssertEqual(try rows(after: record("reply", "assistant", "Found it.", at: 10)), ["user", "One+Two", "agent"])
+        if case .thoughts(let thoughts) = transcript.rows[1].kind { XCTAssertEqual(ChatThoughtBubble.count(thoughts, live: false), "2 thoughts · 9s") }
+        XCTAssertEqual(try rows(after: record("c", "reasoning", "Three", at: 12)), ["user", "One+Two", "agent", "Three now"])
+        XCTAssertEqual(try rows(after: record("t1:ended", "turn_ended", at: 13)), ["user", "One+Two", "agent", "Three"])
+    }
+
+    @MainActor func testAThoughtReadsAsRunningText() {
+        XCTAssertEqual(ChatThoughtBubble.text("**Reading `Billing`**\n\n  Totals drift by a cent.\n"), "Reading Billing Totals drift by a cent.")
     }
 
     /// The working row counts the steps since the turn's last message, whoever wrote it, as the Mac's live group does.
@@ -59,7 +103,7 @@ final class ChatTranscriptTests: RecordedCase {
             + reports.enumerated().map { ChatFixture.record("notice-\($0.offset)", "notice", turn: "t1", text: $0.element) }
             + [ChatFixture.record("done", "assistant", turn: "t1", text: "All done.")]), historical: true)
         XCTAssertEqual(transcript.rows.map(\.item.id), ["done"])
-        let steps = ChatStep.steps(try XCTUnwrap(transcript.turns.first), directory: nil, reasoning: true)
+        let steps = ChatStep.steps(try XCTUnwrap(transcript.turns.first), directory: nil)
         XCTAssertEqual(steps.map(\.title), ["Run \"all\" tests · completed", "make · failed", "Review · finished", "Build failed", "CI · stream ended"])
         XCTAssertEqual(steps.map(\.failed), [false, true, false, false, false])
         XCTAssertEqual(steps.map(\.item.exitCode), [0, 2, nil, nil, nil])

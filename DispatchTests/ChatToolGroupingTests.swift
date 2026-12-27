@@ -121,17 +121,12 @@ final class ChatToolGroupingTests: RecordedCase {
         }
         let group = try XCTUnwrap(session.transcriptRows.last?.group)
         XCTAssertTrue(session.groupIsLive(group, turnID: "turn"))
-        XCTAssertEqual(session.groupDisclosure(group, turnID: "turn"), .current)
-        let current = session.visibleTranscriptRows.compactMap(\.timeline)
-        XCTAssertEqual(current.map(\.running), [true], "The live group shows its running step alone, without a time")
+        XCTAssertTrue(session.groupIsExpanded(group, turnID: "turn"))
+        let listed = session.visibleTranscriptRows.compactMap(\.timeline)
+        XCTAssertEqual(listed.map(\.running), [false, false, true], "Only its last step is still running")
+        XCTAssertEqual(listed.map(\.step.seconds), [1, 2, 7], "Finished steps keep their times")
 
         session.setGroupExpanded(group, true)
-        let opened = session.visibleTranscriptRows.compactMap(\.timeline)
-        XCTAssertEqual(opened.map(\.running), [false, false, true], "Opened, only its last step is still running")
-        XCTAssertEqual(opened.map(\.step.seconds), [1, 2, 7], "Finished steps keep their times")
-        XCTAssertEqual(session.groupDisclosure(group, turnID: "turn"), .all)
-        XCTAssertTrue(session.groupIsLive(group, turnID: "turn"))
-
         session.busy = false
         XCTAssertFalse(session.groupIsLive(group, turnID: "turn"))
         XCTAssertEqual(session.visibleTranscriptRows.compactMap(\.timeline).map(\.running), [false, false, false],
@@ -140,7 +135,7 @@ final class ChatToolGroupingTests: RecordedCase {
     }
 
     /// Collapsed, the live group's header waits for the turn to end before it shows the steps' time, as it does
-    /// showing the current step.
+    /// listing them.
     func testCollapsedLiveGroupShowsNoTimeUntilTheTurnEnds() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let session = ChatSession(id: System.uuid())
@@ -152,7 +147,7 @@ final class ChatToolGroupingTests: RecordedCase {
             session.insert(tool(id), turnID: "turn", at: date.addingTimeInterval(seconds))
         }
         let group = try XCTUnwrap(session.transcriptRows.last?.group)
-        XCTAssertEqual(session.groupDisclosure(group, turnID: "turn"), .collapsed)
+        XCTAssertFalse(session.groupIsExpanded(group, turnID: "turn"))
         XCTAssertTrue(session.groupIsLive(group, turnID: "turn"))
         let window = makeWindow()
         defer { window.close(); window.contentView = nil }
@@ -176,11 +171,45 @@ final class ChatToolGroupingTests: RecordedCase {
         let items = [item("prompt", .user), item("a", .tool), item("claude-thought", .reasoning), item("b", .tool), item("summary", .reasoning),
                      item("claude-empty", .reasoning, ""), item("reply", .assistant), item("c", .tool), item("steer", .user),
                      item("d", .tool), item("notice", .notice), item("final", .assistant)]
-        func read(folding: Bool) -> [String] {
-            ChatTurnBlock.blocks(items, foldingThoughts: folding).map { ($0.message?.id ?? "-") + ":" + $0.steps.map(\.id).joined(separator: ",") }
+        XCTAssertEqual(ChatTurnBlock.blocks(items).map { ($0.message?.id ?? "-") + ":" + $0.steps.map(\.id).joined(separator: ",") }, ["prompt:", "-:a,claude-thought,b,summary", "reply:c", "steer:", "-:d", "notice:", "final:"])
+    }
+
+    /// Whichever agent thinks, and however it reports it, one group lists the thoughts and tools as it works and folds with
+    /// the turn.
+    func testThoughtsAreStepsListedWhileTheAgentWorks() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        for (agent, prefix, inline) in [("claude", "claude-", true), ("pi", "", true), ("codex", "", false), ("agy", "agy-", true)] {
+            let coordinator = ChatCoordinator(enabled: false)
+            let session = coordinator.session(for: System.uuid())
+            session.agentID = agent; session.active = true; session.showChat = true; session.busy = true; session.activeTurnID = "turn"
+            func thought(_ id: String, _ text: String) throws -> ChatItem {
+                let record = try JSONDecoder().decode(HelperChat.Record.self, from: JSONSerialization.data(withJSONObject: [
+                    "id": prefix + id, "turn": "turn", "kind": "reasoning", "text": text, "title": "Thinking", "output": "",
+                    "blocks": [], "completed": true, "documents": [], "inline_reasoning": inline]))
+                guard case .item(let item)? = record.display(at: .now)?.action else { throw CancellationError() }
+                return item
+            }
+            session.turns = [.init(id: "turn", items: [.init(id: "prompt", kind: .user, text: "Fix the importer"),
+                try thought("first", "**Finding the importer**\n\nI will list the folder first."), tool("one"),
+                try thought("second", "The parser drops the last line."), tool("two")])]
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close(); coordinator.stop() } }
+            window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: false, floatingSwitch: false)
+                .preferredColorScheme(.dark))
+            window.makeKeyAndOrderFront(nil)
+            XCTAssertEqual(session.transcriptRows.count, 2, "the prompt and one group: \(agent)")
+            XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id },
+                           ["prompt", prefix + "first", "one", prefix + "second", "two"], "every step while it works: \(agent)")
+            var text = ""
+            try await TestSupport.eventually(diagnostic: text) {
+                text = try await PresentationTestSupport.capture(window, named: "\(agent)-live", in: "chat-group-validation").text()
+                return ["2 steps, 2 thoughts", "Finding the importer", "The parser drops"].allSatisfy(text.contains)
+            }
+            session.insert(.init(id: "reply", kind: .assistant, text: "Fixed.", completed: true), turnID: "turn")
+            session.noteTurnEnded("turn"); session.busy = false; session.turns[0].ended = .now
+            XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["prompt", "reply"], agent)
         }
-        XCTAssertEqual(read(folding: false), ["prompt:", "-:a", "claude-thought:b,summary", "reply:c", "steer:", "-:d", "notice:", "final:"])
-        XCTAssertEqual(read(folding: true), ["prompt:", "-:a,claude-thought,b,summary", "reply:c", "steer:", "-:d", "notice:", "final:"])
     }
 
     /// Codex reports short reasoning headlines between its tools: steps of the message, never rows that split its group.
@@ -207,10 +236,9 @@ final class ChatToolGroupingTests: RecordedCase {
             }
             XCTAssertFalse(text.contains("Reasoning summary"), text)
         }
-        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["reply", "second"], "Live, the newest one is the current step")
+        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["reply", "one", "two", "first", "second"], "Listed while it works")
         try await shows(["2 steps, 2 thoughts", "Reviewing the parser"], named: "summary-live")
         session.insert(tool("three"), turnID: "turn")
-        XCTAssertEqual(session.visibleTranscriptRows.last?.timeline?.replaced?.item.id, "second", "and hands its place to the next step")
         session.insert(tool("four"), turnID: "turn")
         session.busy = false; session.turns[0].ended = .now
         XCTAssertEqual(session.transcriptRows.count, 1)
@@ -516,20 +544,16 @@ final class ChatToolGroupingTests: RecordedCase {
         let row = try XCTUnwrap(session.transcriptRows.first)
         let group = try XCTUnwrap(row.group)
         XCTAssertEqual(row.item?.id, "message")
-        // Live, the group shows only the step the agent is on; the next one replaces it.
-        XCTAssertEqual(session.groupDisclosure(group, turnID: "turn"), .current)
-        XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message", "two"])
+        // Live, the group lists every step so far.
+        XCTAssertTrue(session.groupIsExpanded(group, turnID: "turn"))
+        XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message", "one", "two"])
         XCTAssertFalse(session.visibleTranscriptRows[0].bubbleEnd)
         XCTAssertFalse(session.visibleTranscriptRows[1].bubbleStart)
-        XCTAssertTrue(session.visibleTranscriptRows[1].bubbleEnd)
-        let current = try XCTUnwrap(session.visibleTranscriptRows[1].timeline)
-        XCTAssertTrue(current.current && current.first && current.last)
+        XCTAssertTrue(session.visibleTranscriptRows[2].bubbleEnd)
         session.turns[0].items.append(tool("three"))
-        XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message", "three"])
-        session.setGroupExpanded(group, true)
-        XCTAssertEqual(session.groupDisclosure(group, turnID: "turn"), .all, "Opening a live group shows every step")
-        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.timeline.map { [$0.first, $0.last, $0.current] } },
-                       [[true, false, false], [false, false, false], [false, true, false]])
+        XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message", "one", "two", "three"])
+        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.timeline.map { [$0.first, $0.last, $0.running] } },
+                       [[true, false, false], [false, false, false], [false, true, true]])
         session.turns[0].items.removeLast()
         session.setGroupExpanded(group, false)
         XCTAssertEqual(session.visibleTranscriptRows.count, 1)
@@ -543,7 +567,7 @@ final class ChatToolGroupingTests: RecordedCase {
         XCTAssertEqual(restored.expandedToolGroups, session.expandedToolGroups)
         session.expandedToolGroups = []
         session.busy = true
-        XCTAssertEqual(session.visibleTranscriptRows.count, 2)
+        XCTAssertEqual(session.visibleTranscriptRows.count, 4)
         session.busy = false
         XCTAssertEqual(session.visibleTranscriptRows.count, 1, "Automatic expansion ends with the turn")
     }
@@ -566,14 +590,14 @@ final class ChatToolGroupingTests: RecordedCase {
 
 extension ChatToolGroupingTests {
     /// Sending shows the agent busy before its new turn starts, while the active turn is still the ended one: that
-    /// turn's newest group stays closed instead of showing its last step until the new turn's start hides it again.
+    /// turn's newest group stays closed instead of listing its steps until the new turn's start hides them again.
     func testEndedTurnGroupStaysClosedWhileNextPromptStarts() throws {
         let session = ChatSession(id: System.uuid())
         session.activeTurnID = "turn"; session.busy = true
         session.turns = [ChatTurn(id: "turn", items: [
             ChatItem(id: "message", kind: .assistant, text: "Updating the handler."), tool("one"), tool("two")])]
         let group = try XCTUnwrap(session.transcriptRows.first?.group)
-        XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message", "two"])
+        XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message", "one", "two"])
         session.turns[0].ended = Date(timeIntervalSince1970: 1_750_000_000)
         session.busy = false
         XCTAssertEqual(session.visibleTranscriptRows.map { $0.item?.id }, ["message"])
@@ -820,7 +844,7 @@ extension ChatToolGroupingTests {
         let window = makeWindow()
         defer { window.close(); window.contentView = nil }
         mount(session, in: window)
-        let disclosure = session.groupDisclosure(group, turnID: grouped.turnID)
+        let expanded = session.groupIsExpanded(group, turnID: grouped.turnID)
         // Beside a group's steps, and under a reply of its own.
         for row in [grouped, final] {
             // The bubble is an element of its own (VoiceOver names its author first), so the time is found by its label
@@ -839,7 +863,7 @@ extension ChatToolGroupingTests {
             }
             // The record the time showed before is under Record, closed.
             XCTAssertTrue(PresentationTestSupport.accessibilityFrames("chat-message-record", in: try XCTUnwrap(popover)).isEmpty)
-            XCTAssertEqual(session.groupDisclosure(group, turnID: grouped.turnID), disclosure, "The time is not the steps' header")
+            XCTAssertEqual(session.groupIsExpanded(group, turnID: grouped.turnID), expanded, "The time is not the steps' header")
             popover?.close()
             try await TestSupport.eventually(diagnostic: "The raw message closes") { !(popover?.isVisible ?? false) }
         }

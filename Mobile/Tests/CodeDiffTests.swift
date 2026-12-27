@@ -47,7 +47,7 @@ final class CodeDiffTests: RecordedCase {
 
     func testRecordedClaudeEditsBecomeFilesWithCounts() throws {
         let turns = try claudeTurns()
-        let steps = ChatStep.steps(turns[1], directory: "/work/app", reasoning: false).filter { $0.kind == .patch }
+        let steps = ChatStep.steps(turns[1], directory: "/work/app").filter { $0.kind == .patch }
         let changes = DiffChanges(items: steps.map(\.item), directory: "/work/app")
         XCTAssertEqual(changes.files.map(\.title), ["src/lib/idempotent.ts", "src/routes/invoices.ts"])
         XCTAssertEqual(changes.files.map(\.additions), [2, 2])
@@ -69,7 +69,7 @@ final class CodeDiffTests: RecordedCase {
 
     func testTheSameFileAcrossTwoPatchesIsOneSection() throws {
         let turns = try claudeTurns()
-        let patches = turns.flatMap { ChatStep.steps($0, directory: "/work/app", reasoning: false) }.filter { $0.kind == .patch }
+        let patches = turns.flatMap { ChatStep.steps($0, directory: "/work/app") }.filter { $0.kind == .patch }
         let changes = DiffChanges(items: patches.map(\.item), directory: "/work/app")
         XCTAssertEqual(changes.files.map(\.title), ["src/lib/idempotent.ts", "src/routes/invoices.ts"])
         XCTAssertEqual(changes.files[0].hunks.count, 2, "Both edits of idempotent.ts, in order")

@@ -118,11 +118,15 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   activity where the reply will be, while the footer's dims; one light moves at a time. Scrolled out of view, it hands
   the activity back to the footer. Not for a steered message, with Reduce Motion or in the radio log. In Low Power Mode
   nothing laps (`MotionRate.decorates`).
-- **Reasoning summaries.** Codex's are steps, never messages (`ChatItem.isStep`): each joins the step group around it
-  as a Think row with its headline, and opening the row shows the whole text.
-- **Thinking fold.** The group's header counts thoughts apart ("4 steps, 1 thought"). It folds 1.2 s after the turn
-  ends; Reduce Motion, Low Power Mode and turns out of view fold without animation.
-- **Typed reveal.** Codex's and Pi's streamed replies, and Pi's thinking, type about 0.3 s behind what has arrived,
+- **Steps.** An agent's thoughts and tools are steps of its message, never messages (`ChatItem.isStep`), whichever agent
+  wrote them. A thought is a Think row with its headline, and opening the row shows the whole text; the group's header
+  counts thoughts apart ("4 steps, 1 thought").
+  - Settings' Tool steps says when a group lists its steps: Collapsed, While working (the default) or All steps. While
+    working, the turn's newest group lists every step so far. It folds 1.2 s after the turn ends, or once the agent
+    takes steps under a newer message.
+  - A reader scrolled up to the steps keeps them until they are back at the end, and an opened step keeps its group
+    open. Reduce Motion, Low Power Mode and turns out of view fold without animation.
+- **Typed reveal.** Codex's and Pi's streamed replies type about 0.3 s behind what has arrived,
   faster as more waits, pausing at punctuation, with an accent caret. A Claude Code or Antigravity message that would
   type within 2 s does so too; a longer one shows at once. Code shows by line and tables by row. Everything else shows
   at once: history, other turns, messages shown again, and everything with Reduce Motion.

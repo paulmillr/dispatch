@@ -183,14 +183,16 @@ struct ChatSearchMarker {
         return count
     }
 
-    /// The runs of text `row` draws, in order (Markdown's marks gone for the agent's text and thinking).
+    /// The runs of text `row` draws, in order (Markdown's marks gone for the agent's text).
     @MainActor static func runs(of row: ChatThreadRow) -> [String] {
         switch row.kind {
         case .user:
             return [row.item.text]
         case .notice:
             return [row.noticeText]
-        case .agent, .thinking:
+        case .thoughts:
+            return []  // Folded away: a match would show nowhere.
+        case .agent:
             var none = ChatSearchMarker(query: "", current: nil)
             return MobileChatMarkdownView.contents(row.item.text, marker: &none).blocks.flatMap { block -> [String] in
                 switch block {

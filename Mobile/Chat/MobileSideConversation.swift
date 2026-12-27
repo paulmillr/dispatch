@@ -42,7 +42,7 @@ final class MobileSideConversation: Identifiable {
     var readOnly: Bool { mode.readOnly }
 
     /// The fork's rows, then the questions on their way.
-    var rows: [ChatThreadRow] { transcript.rows(foldingThinking: false) }
+    var rows: [ChatThreadRow] { transcript.rows }
 
     /// The newest answer, for "Bring into main thread" and Copy.
     var lastAnswer: String? { transcript.lastAgentItem?.text }

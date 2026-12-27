@@ -3,16 +3,16 @@ import SwiftUI
 import XCTest
 @testable import DispatchApp
 
-/// A finished Claude turn's thinking folds into one step group in the real transcript document.
+/// The steps an agent worked on fold under their group's header in the real transcript document.
 @MainActor
-final class ThinkingFoldTests: RecordedCase {
+final class StepsFoldTests: RecordedCase {
     override func setUpCase() async throws {
-        ChatSession.foldsThinkingEnabled = true
-        ChatThinkingFold.delay = 1000  // These tests call the fold themselves, unless they say otherwise.
+        ChatSession.holdsStepsEnabled = true
+        ChatStepsFold.delay = 1000  // These tests call the fold themselves, unless they say otherwise.
     }
     override func tearDownCase() async throws {
-        ChatSession.foldsThinkingEnabled = false
-        ChatThinkingFold.delay = 1.2
+        ChatSession.holdsStepsEnabled = false
+        ChatStepsFold.delay = 1.2
     }
 
     private static let thoughts = [
@@ -40,7 +40,8 @@ final class ThinkingFoldTests: RecordedCase {
 
     private func makeSession(thoughts: Int, history: Bool, earlier: Int = 1, reply: Bool = true) -> ChatSession {
         let session = ChatSession(id: System.uuid())
-        session.sessionID = "thinking-fold-\(thoughts)"
+        session.sessionID = "steps-fold-\(thoughts)"
+        session.activeTurnID = "turn"; session.busy = true
         let date = Date(timeIntervalSince1970: 1_750_000_000)
         var at = date
         func next(_ seconds: TimeInterval = 4) -> Date { at = at.addingTimeInterval(seconds); return at }
@@ -67,6 +68,7 @@ final class ThinkingFoldTests: RecordedCase {
         session.noteTurnEnded("turn")
         let index = session.turn("turn", at: at, fileOffset: nil)
         session.turns[index].ended = next()
+        session.busy = false
         return session
     }
 
@@ -103,50 +105,79 @@ final class ThinkingFoldTests: RecordedCase {
         try await replyMounted(session, document)
         let before = try XCTUnwrap(document.mountedRows[reply]).frame.minY - clipTop(document)
 
-        session.attemptThinkingFold("turn", autoplay: false)
-        try await TestSupport.eventually(diagnostic: "the fold did not start") { document.thinkingFoldStarted }
-        let deltas = try XCTUnwrap(document.thinkingFoldDeltas())
+        session.foldSteps(try group(session), autoplay: false)
+        try await TestSupport.eventually(diagnostic: "the fold did not start") { document.stepsFoldStarted }
+        let deltas = try XCTUnwrap(document.stepsFoldDeltas())
         let start = try XCTUnwrap(document.mountedRows[reply]).frame.minY - clipTop(document)
         XCTAssertEqual(start, before, accuracy: 0.5, "The first frame shows the reply where it was")
         XCTAssertGreaterThanOrEqual(deltas.above, -(try XCTUnwrap(document.enclosingScrollView).contentView.bounds.height), "Clamped to the viewport")
-        for progress in stride(from: CGFloat(0), through: 1, by: 0.25) { document.setThinkingFoldProgress(progress) }
-        XCTAssertFalse(document.thinkingFoldActive)
+        for progress in stride(from: CGFloat(0), through: 1, by: 0.25) { document.setStepsFoldProgress(progress) }
+        XCTAssertFalse(document.stepsFoldActive)
         if pinned { XCTAssertEqual(deltas.below, 0, accuracy: 0.5, "A full window keeps the reply where it was") }
         document.layoutTranscript()
         let end = try XCTUnwrap(document.mountedRows[reply]).frame.minY - clipTop(document)
         XCTAssertEqual(end, before - deltas.below, accuracy: 0.5, "The reply ends where the layout puts it")
-        XCTAssertEqual(thoughtsShown(session), 0)
+        XCTAssertEqual(stepsShown(session), 0)
     }
 
     // MARK: When it folds
 
-    private func thoughtsShown(_ session: ChatSession) -> Int { session.transcriptRows.filter { $0.item?.isNarration == true }.count }
+    private func stepsShown(_ session: ChatSession) -> Int { session.visibleTranscriptRows.filter { $0.item?.isStep == true }.count }
+    private func group(_ session: ChatSession) throws -> String { try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first?.id) }
 
     func testAFinishedTurnFoldsOnItsOwnAfterTheReplySettles() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
-        ChatThinkingFold.delay = 0.3
+        ChatStepsFold.delay = 0.3
         let session = makeSession(thoughts: 3, history: false)
         let (window, document) = try mount(session)
         defer { window.close(); window.contentView = nil }
-        XCTAssertEqual(thoughtsShown(session), 3, "Held until the delay has passed")
+        XCTAssertEqual(stepsShown(session), 9, "Listed until the delay has passed")
         try await replyMounted(session, document)
-        try await TestSupport.eventually(diagnostic: "the turn did not fold") { self.thoughtsShown(session) == 0 && !document.thinkingFoldActive }
-        XCTAssertTrue(session.heldThinkingTurns.isEmpty)
+        try await TestSupport.eventually(diagnostic: "the turn did not fold") { self.stepsShown(session) == 0 && !document.stepsFoldActive }
+        XCTAssertTrue(session.heldSteps.isEmpty)
         XCTAssertEqual(session.transcriptRows.compactMap(\.group).count, 1)
     }
 
-    func testATurnThatEndedWithoutAReplyKeepsItsThinking() throws {
+    func testATurnThatEndedWithoutAReplyFoldsToo() throws {
         let session = makeSession(thoughts: 3, history: false, reply: false)
-        session.attemptThinkingFold("turn")
-        XCTAssertEqual(thoughtsShown(session), 3)
-        XCTAssertTrue(session.heldThinkingTurns.contains("turn"))
+        XCTAssertEqual(stepsShown(session), 9)
+        session.foldSteps(try group(session))
+        XCTAssertEqual(stepsShown(session), 0)
     }
 
-    func testAReplyRecordedAfterTheTurnEndedStillFolds() async throws {
-        ChatThinkingFold.delay = 0.05
-        let session = makeSession(thoughts: 3, history: false, reply: false)
-        session.insert(ChatItem(id: "late", kind: .assistant, text: "Done."), turnID: "turn", at: Date(timeIntervalSince1970: 1_750_001_000))
-        try await TestSupport.eventually(diagnostic: "the late reply did not fold the turn") { self.thoughtsShown(session) == 0 }
+    /// The helper's state can say the agent stopped before the record that ends its turn arrives.
+    func testAnIdleStateBeforeTheTurnsEndHoldsTheStepsOnce() throws {
+        let session = ChatSession(id: System.uuid())
+        session.activeTurnID = "turn"; session.busy = true
+        for id in ["one", "two"] { session.insert(.init(id: id, kind: .tool, text: "{}", title: "exec_command"), turnID: "turn") }
+        session.busy = false
+        XCTAssertEqual(stepsShown(session), 2, "Held")
+        session.foldSteps(try group(session))
+        session.noteTurnEnded("turn"); session.turns[0].ended = .now
+        XCTAssertEqual(stepsShown(session), 0, "Folded steps do not come back as the turn ends")
+    }
+
+    /// Within a turn, the steps of the message before leave once the agent works under a new one.
+    func testTheStepsBeforeANewMessagesStepsFold() throws {
+        let session = ChatSession(id: System.uuid())
+        session.activeTurnID = "turn"; session.busy = true
+        func insert(_ id: String, _ kind: ChatItem.Kind, _ text: String? = nil) {
+            session.insert(.init(id: id, kind: kind, text: text ?? id, title: kind == .tool ? "exec_command" : "", completed: true), turnID: "turn")
+        }
+        func shown() -> [String] { session.visibleTranscriptRows.compactMap { $0.item?.id } }
+        insert("first", .assistant); insert("a", .tool); insert("b", .reasoning)
+        insert("second", .assistant)
+        XCTAssertEqual(shown(), ["first", "a", "b", "second"])
+        XCTAssertTrue(session.heldSteps.isEmpty, "Nothing leaves while no newer step came")
+        insert("empty", .reasoning, "")
+        XCTAssertTrue(session.heldSteps.isEmpty, "A thought without text is no step yet")
+        insert("c", .tool)
+        XCTAssertEqual(shown(), ["first", "a", "b", "second", "c"], "They wait to fold")
+        session.foldSteps(try group(session))
+        XCTAssertEqual(shown(), ["first", "second", "c"])
+        insert("d", .tool)
+        XCTAssertEqual(shown(), ["first", "second", "c", "d"])
+        XCTAssertTrue(session.heldSteps.isEmpty)
     }
 
     func testHistoryIsFoldedAsItIsRead() {
@@ -154,10 +185,11 @@ final class ThinkingFoldTests: RecordedCase {
         let date = Date(timeIntervalSince1970: 1_750_000_000)
         session.insert(ChatItem(id: "p", kind: .user, text: "Hello"), turnID: "t", at: date, historical: true)
         session.insert(ChatItem(id: "claude-a", kind: .reasoning, text: "Thinking it over.", completed: true), turnID: "t", at: date, historical: true)
+        session.insert(ChatItem(id: "b", kind: .tool, text: "{}", title: "exec_command", completed: true), turnID: "t", at: date, historical: true)
         session.insert(ChatItem(id: "r", kind: .assistant, text: "Hi"), turnID: "t", at: date, historical: true)
         session.turns[session.turn("t", at: date, fileOffset: nil)].ended = date
-        XCTAssertEqual(thoughtsShown(session), 0)
-        XCTAssertTrue(session.heldThinkingTurns.isEmpty)
+        XCTAssertEqual(stepsShown(session), 0)
+        XCTAssertTrue(session.heldSteps.isEmpty)
     }
 
     func testAReaderInTheTurnHoldsTheFoldUntilTheyReturn() async throws {
@@ -167,28 +199,21 @@ final class ThinkingFoldTests: RecordedCase {
         defer { window.close(); window.contentView = nil }
         try await replyMounted(session, document)
         session.atBottom = false
-        session.attemptThinkingFold("turn")
-        XCTAssertEqual(thoughtsShown(session), 3, "Their rows are on screen")
-        ChatThinkingFold.delay = 0.05
+        session.foldSteps(try group(session))
+        XCTAssertEqual(stepsShown(session), 9, "Their rows are on screen")
         session.atBottom = true
-        try await TestSupport.eventually(diagnostic: "returning to the end did not fold") { self.thoughtsShown(session) == 0 }
+        try await TestSupport.eventually(diagnostic: "returning to the end did not fold") { self.stepsShown(session) == 0 }
     }
 
-    func testAnOpenedStepHoldsUntilTheNextTurnAndTheFoldStartsCollapsed() async throws {
-        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+    func testAnOpenedStepKeepsItsGroupOpen() throws {
         let session = makeSession(thoughts: 3, history: false)
-        let (window, document) = try mount(session)
-        defer { window.close(); window.contentView = nil }
-        try await replyMounted(session, document)
-        let group = try XCTUnwrap(session.transcriptRows.compactMap(\.group).first)
-        session.setGroupExpanded(group, true)
-        session.atBottom = true
-        session.attemptThinkingFold("turn")
-        XCTAssertEqual(thoughtsShown(session), 3, "Stays as the reader left it")
-        session.insert(ChatItem(id: "next", kind: .user, text: "Thanks"), turnID: "next-turn", at: Date(timeIntervalSince1970: 1_750_002_000))
-        XCTAssertEqual(thoughtsShown(session), 0, "The next turn lets it go")
-        let folded = try XCTUnwrap(session.transcriptRows.compactMap(\.group).first)
-        XCTAssertFalse(session.groupIsExpanded(folded, turnID: "turn"), "An opened group must not open the merged list")
+        let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
+        session.expanded.insert(group.children[3].id)
+        session.foldSteps(group.id)
+        XCTAssertEqual(stepsShown(session), 9, "Stays as the reader left it")
+        XCTAssertTrue(session.heldSteps.isEmpty)
+        session.setGroupExpanded(group, false)
+        XCTAssertEqual(stepsShown(session), 0, "until they close it")
     }
 
     /// The opened group: a thought is a step's row, and clicking one shows its text.
@@ -198,9 +223,9 @@ final class ThinkingFoldTests: RecordedCase {
         let (window, document) = try mount(session)
         defer { window.close(); window.contentView = nil }
         try await replyMounted(session, document)
-        session.attemptThinkingFold("turn", autoplay: false)
-        try await TestSupport.eventually(diagnostic: "the fold did not start") { document.thinkingFoldStarted }
-        document.setThinkingFoldProgress(1)
+        session.foldSteps(try group(session), autoplay: false)
+        try await TestSupport.eventually(diagnostic: "the fold did not start") { document.stepsFoldStarted }
+        document.setStepsFoldProgress(1)
         let row = try XCTUnwrap(session.transcriptRows.first { $0.group != nil })
         let group = try XCTUnwrap(row.group)
         session.setGroupExpanded(group, true)
@@ -226,9 +251,9 @@ final class ThinkingFoldTests: RecordedCase {
         defer { window.close(); window.contentView = nil }
         try await replyMounted(session, document)
         let passes = document.layoutPasses
-        session.attemptThinkingFold("turn")
-        try await TestSupport.eventually(diagnostic: "the fold did not run") { document.thinkingFoldStarted }
-        try await TestSupport.eventually(diagnostic: "the fold did not end") { !document.thinkingFoldActive }
+        session.foldSteps(try group(session))
+        try await TestSupport.eventually(diagnostic: "the fold did not run") { document.stepsFoldStarted }
+        try await TestSupport.eventually(diagnostic: "the fold did not end") { !document.stepsFoldActive }
         XCTAssertEqual(document.layoutPasses - passes, 1)
     }
 

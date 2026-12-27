@@ -75,7 +75,7 @@ final class ChatCoordinator {
     /// Settings › Chat mode: a tab whose terminal starts an agent shows Chat, or stays on its terminal.
     var agentStart = ChatAgentStart.chat
     /// Settings › Chat mode: how tool groups show until opened or closed; every chat takes it.
-    var toolSteps = ChatToolGroupDisclosure.current {
+    var toolSteps = ChatStepsListed.working {
         didSet { for session in sessions.values where session.toolSteps != toolSteps { session.toolSteps = toolSteps } }
     }
     /// The first queued message showed its steering tip (once, ever).

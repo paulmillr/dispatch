@@ -643,10 +643,10 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-chat-agent-start")
                         .help("For an agent started in the tab's terminal. The tab's Chat switch shows the other.")
                 }
-                cardOption("Tool steps", detail: "which tool groups start open", detailBelow: true) {
+                cardOption("Tool steps", detail: "when a turn's steps are listed", detailBelow: true) {
                     // A range, from none to every step, set as Line spacing is: a slider with a stop per choice.
                     stopSliderRow("Tool steps", identifier: "settings-chat-tool-steps", selection: $draft.chatToolSteps,
-                                  choices: [.collapsed, .current, .all], valueWidth: typography.expanded(84), title: \.title)
+                                  choices: [.collapsed, .working, .all], valueWidth: typography.expanded(92), title: \.title)
                 }
             }.accessibilityElement(children: .contain).accessibilityIdentifier("settings-agents")
             if let chatError = TerminalRuntime.shared.chat.error {

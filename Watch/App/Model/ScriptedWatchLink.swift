@@ -321,7 +321,6 @@ enum WatchFixtures {
             key: approval, generated: now, title: "Fix the flaky replay test", agent: "Claude Code", model: "opus 5.5",
             items: [
                 WatchItem(id: "a1", kind: .user, text: "The replay test fails one run in ten. Find out why.", time: ago(9), turn: "t1"),
-                WatchItem(id: "a2", kind: .thinking, text: "The failure looks timing related; checking the burst coalescing.", time: ago(8), turn: "t1"),
                 WatchItem(id: "a5", kind: .agent, text: "The coalescer dropped a frame when two bursts landed in one tick. I made it keep the newest. I'll run the replay suite to confirm the fix.",
                           time: ago(2), turn: "t1"),
             ],

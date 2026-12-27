@@ -140,7 +140,7 @@ enum WatchItemKind: String, WatchTolerantValue {
     case user
     /// The agent's message, Markdown flattened to text (`WatchText.plain`).
     case agent
-    /// Claude's inline thinking (`ChatItem.isNarration`): an agent bubble of its own, as the phone draws it.
+    /// Claude's or Pi's thinking: an agent bubble of its own. Only an older phone sends it; now it is a step.
     case thinking
     /// One tool call (`ChatStep`). Only an older phone sends these; the watch leaves them out, as the phone's thread does.
     case tool

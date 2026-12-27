@@ -29,7 +29,7 @@ struct ChatMessageDetails: View {
 
     var body: some View {
         let summary = turn.map(ChatTurnSummary.init)
-        let steps = turn.map { ChatStep.steps($0, directory: directory, reasoning: false, thinking: ChatThinkingFold.folds($0.items, ended: $0.ended)) } ?? []
+        let steps = turn.map { ChatStep.steps($0, directory: directory) } ?? []
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 quote
@@ -202,7 +202,7 @@ struct ChatMessageDetails: View {
         .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 7)
     }
 
-    /// "12", or "4 · 1 thought" with a folded turn's thinking among them.
+    /// "12", or "4 · 1 thought" with the turn's thoughts among them.
     static func stepCount(_ steps: [ChatStep]) -> String {
         let thoughts = steps.filter { $0.kind == .think }.count
         guard thoughts > 0 else { return "\(steps.count)" }

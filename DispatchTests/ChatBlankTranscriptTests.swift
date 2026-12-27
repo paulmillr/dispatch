@@ -229,7 +229,7 @@ final class ChatBlankTranscriptTests: RecordedCase {
         mount.sample()
         mount.coordinator.receiveHelper(.replacement(.init(records: records, earlier: "cursor", state: nil, snapshot: nil)), session: mount.session)
         XCTAssertEqual(mount.session.visibleTranscriptRows.map(\.id), rows)
-        XCTAssertEqual(mount.session.groupDisclosure(group, turnID: "live"), .all)
+        XCTAssertTrue(mount.session.groupIsExpanded(group, turnID: "live"))
         try await Task.sleep(for: .milliseconds(750))
         mount.stop()
         assertNoBlank(mount, "replacement")

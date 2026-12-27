@@ -320,8 +320,8 @@ struct Preferences: Codable, Equatable {
     var chatSendWhileWorking: ChatSendWhileWorking = .queue
     /// A tab whose terminal starts an agent shows Chat, or stays on the terminal (`ChatCoordinator.agentStart`).
     var chatAgentStart: ChatAgentStart = .chat
-    /// How tool groups show in the transcript until opened or closed (`ChatSession.toolSteps`).
-    var chatToolSteps: ChatToolGroupDisclosure = .current
+    /// When tool groups list their steps until opened or closed (`ChatSession.toolSteps`).
+    var chatToolSteps: ChatStepsListed = .working
     /// Chat dictation's engine, and the Whisper model it uses when Whisper is chosen (DictationModelStore downloads it,
     /// and Parakeet's).
     /// Chat's microphone beside Send. Off, the composer shows none.
@@ -451,7 +451,7 @@ struct Preferences: Codable, Equatable {
             .flatMap(ChatSendWhileWorking.init(rawValue:)) ?? chatSendWhileWorking
         chatAgentStart = try fields.decodeIfPresent(String.self, forKey: .chatAgentStart).flatMap(ChatAgentStart.init(rawValue:)) ?? chatAgentStart
         chatToolSteps = try fields.decodeIfPresent(String.self, forKey: .chatToolSteps)
-            .flatMap(ChatToolGroupDisclosure.init(rawValue:)) ?? chatToolSteps
+            .flatMap(ChatStepsListed.init(rawValue:)) ?? chatToolSteps
         dictationEnabled = try fields.decodeIfPresent(Bool.self, forKey: .dictationEnabled) ?? dictationEnabled
         dictationKey = try fields.decodeIfPresent(String.self, forKey: .dictationKey).flatMap(VoiceKey.init(rawValue:))
             ?? dictationKey

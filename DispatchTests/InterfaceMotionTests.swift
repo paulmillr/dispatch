@@ -82,31 +82,6 @@ final class InterfaceMotionTests: RecordedCase {
         XCTAssertNil(receipt("reply"), "A reply right after the prompt joins its entrance")
     }
 
-    func testLiveStepsHandOffFromTheStepLastShownEvenInABurst() throws {
-        let session = ChatSession(id: System.uuid())
-        session.showChat = true; session.busy = true; session.activeTurnID = "live"
-        func step(_ id: String) -> ChatItem { ChatItem(id: id, kind: .tool, text: "{}", title: "exec_command") }
-        func current() -> ChatTranscriptRow? { session.visibleTranscriptRows.last { $0.timeline?.current == true } }
-        session.insert(.init(id: "reply", kind: .assistant, text: "Looking"), turnID: "live")
-        session.insert(step("one"), turnID: "live")
-        session.insert(step("two"), turnID: "live")
-        XCTAssertEqual(current()?.item?.id, "two")
-        XCTAssertNil(current()?.timeline?.replaced, "A group's first shown step has nothing to hand off from")
-        session.insert(step("three"), turnID: "live")
-        let three = try XCTUnwrap(current())
-        XCTAssertEqual(three.timeline?.replaced?.item.id, "two")
-        XCTAssertNotNil(session.transcriptArrivals.handoff(for: three.id), "A step inside the burst interval still hands off")
-        XCTAssertNil(session.transcriptArrivals.receipt(for: three.id))
-        XCTAssertEqual(current()?.timeline?.replaced?.item.id, "two", "The step keeps what it replaced while it is current")
-        // Steps that arrive between two looks at the transcript were never shown: the next hands off from "three".
-        session.insert(step("four"), turnID: "live")
-        session.insert(step("five"), turnID: "live")
-        XCTAssertEqual(current()?.item?.id, "five")
-        XCTAssertEqual(current()?.timeline?.replaced?.item.id, "three")
-        session.setGroupExpanded(try XCTUnwrap(session.transcriptRows.last?.group), true)
-        XCTAssertTrue(session.visibleTranscriptRows.allSatisfy { $0.timeline?.replaced == nil }, "An opened group's steps don't hand off")
-    }
-
     func testSendFlightsLeaveFromTheTextAndSkipWhatCannotFly() throws {
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion sends without flights")
         let session = ChatSession(id: System.uuid())

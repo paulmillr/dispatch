@@ -468,7 +468,7 @@ struct ChatThreadView: View {
     }
 
     /// The corner of an agent reply (`ChatCorner.reply`): the ended turn's summary on its last one, else the reply's
-    /// time; none on Claude's or Pi's thinking. While the turn runs the working row tells the work.
+    /// time. While the turn runs the working row tells the work.
     private func corner(_ row: ChatThreadRow, summary: ChatTurnSummary?) -> ChatCorner? {
         guard case .agent = row.kind else { return nil }
         return ChatCorner.reply(time: row.time, summary: summary, now: today,
@@ -501,7 +501,7 @@ struct ChatThreadView: View {
     /// earlier page added above or a replaced transcript (`last` gone) add none.
     static func appended(_ rows: [ChatThreadRow], after last: String?) -> Int {
         guard let last, rows.last?.id != last, let index = rows.lastIndex(where: { $0.id == last }) else { return 0 }
-        return rows.count - 1 - index
+        return rows[(index + 1)...].count { !$0.isThoughts }
     }
 
     private struct SearchHistory: Equatable {
@@ -761,12 +761,9 @@ struct ChatThreadView: View {
                     readingFootnote(row)
                 }
             }
-        case .thinking:
-            // Claude's or Pi's thinking: an agent bubble of its own, in the same colours and font as its messages.
-            VStack(spacing: 5) {
-                agentBubble(row, summary: nil)
-                readingFootnote(row)
-            }
+        case .thoughts(let thoughts):
+            ChatThoughtBubble(thoughts: thoughts, live: thoughts.current && session.working,
+                              open: session.openedThoughts.contains(row.id)) { session.openedThoughts.formSymmetricDifference([row.id]) }
         case .notice:
             notice(row.noticeText, row: row.id)
                 .font(.caption)
@@ -804,7 +801,7 @@ struct ChatThreadView: View {
         focused = true
     }
 
-    /// An agent's message or thinking: the bubble with the turn's summary in the last one's corner, a reply's time beside
+    /// An agent's message: the bubble with the turn's summary in the last one's corner, a reply's time beside
     /// it on the swipe (`ChatCorner.swiped`, `ChatRevealReceived`; the bubble's value speaks it), the bubble tapped opens
     /// the message's details (M5b), and the long press's Copy, Reply, View Table(s) and Info. A table's expand button opens
     /// the reply's tables at that one; View Table(s) at the first.
@@ -839,14 +836,13 @@ struct ChatThreadView: View {
     }
 
     /// Whether a reply is in the live turn, and whether it may still stream there (its turn's newest item, not
-    /// complete): such a reply types out (`ChatTypingReveals`), and so does thinking that streams in (Pi's).
+    /// complete): such a reply types out (`ChatTypingReveals`).
     private func streaming(_ row: ChatThreadRow) -> (live: Bool, ended: Bool) {
-        let typed = switch row.kind { case .agent, .thinking: true; default: false }
-        guard typed, let open = session.transcript.openTurn, open.id == row.turnID else { return (false, true) }
+        guard case .agent = row.kind, let open = session.transcript.openTurn, open.id == row.turnID else { return (false, true) }
         return (true, row.item.completed || open.items.last?.id != row.item.id)
     }
 
-    /// A reply's corner and its time on the swipe (`ChatCorner.swiped`); a thinking bubble has neither.
+    /// A reply's corner and its time on the swipe (`ChatCorner.swiped`).
     private func swiped(_ row: ChatThreadRow, summary: ChatTurnSummary?) -> (corner: ChatCorner?, time: String?) {
         guard case .agent = row.kind else { return (nil, nil) }
         return ChatCorner.swiped(time: row.time, summary: summary, now: today,

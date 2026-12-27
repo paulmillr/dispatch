@@ -55,9 +55,8 @@ struct ChatTranscriptView: View {
             revision: { id in
                 // What the row closure below captures by value; a row keeps its root while this is unchanged.
                 rowsByID[id].map { row in
-                    let handoff = row.timeline?.replaced == nil ? nil : session.transcriptArrivals.handoff(for: row.id)
-                    return ChatTranscriptRowRevision(row, watch: watches[row.id], match: session.searchMatch, handoff: handoff,
-                        receipt: handoff == nil ? session.transcriptArrivals.receipt(for: row.id) : nil,
+                    ChatTranscriptRowRevision(row, watch: watches[row.id], match: session.searchMatch,
+                        receipt: session.transcriptArrivals.receipt(for: row.id),
                         streaming: ChatTypedMarkdown.streaming(row, in: typingTurn))
                 }
             },
@@ -87,12 +86,10 @@ struct ChatTranscriptView: View {
                                 .overlay { RoundedRectangle(cornerRadius: 6).stroke(theme.yellow, lineWidth: 1) }
                                 .padding(.bottom, 8).accessibilityIdentifier("chat-find-match")
                         }
-                        // A step taking over its group's shown step hands off in place instead of entering.
-                        let handoff = row.timeline?.replaced == nil ? nil : session.transcriptArrivals.handoff(for: row.id)
                         ChatTranscriptRowView(row: row, session: session, coordinator: coordinator, directory: directory,
-                            contentWidth: width, handoff: handoff, openedAt: openedAt,
+                            contentWidth: width,
                             streaming: ChatTypedMarkdown.streaming(row, in: typingTurn))
-                            .modifier(ChatArrivalMotion(receipt: handoff == nil ? session.transcriptArrivals.receipt(for: row.id) : nil,
+                            .modifier(ChatArrivalMotion(receipt: session.transcriptArrivals.receipt(for: row.id),
                                                         since: openedAt, reduceMotion: reduceMotion, grouped: true))
                     })
             } else { content = AnyView(EmptyView()) }
@@ -383,95 +380,6 @@ struct ChatArrivalMotion: ViewModifier {
     }
 }
 
-/// A live step taking over its group's one shown step, like an odometer: the step it replaced rolls up and out of the
-/// slot as the new one rolls in from below, the two a line apart. Pixels only, as an entrance: the row is laid out at its final size
-/// from the first frame, and the replaced step is drawn over it only while it leaves.
-struct ChatStepHandoff<Replaced: View>: ViewModifier {
-    let receipt: ChatTranscriptArrivals.Receipt?
-    let openedAt: TimeInterval
-    let reduceMotion: Bool
-    let distance: CGFloat
-    let replaced: () -> Replaced?
-    @State private var progress: Double
-
-    init(receipt: ChatTranscriptArrivals.Receipt?, since openedAt: TimeInterval, reduceMotion: Bool, distance: CGFloat,
-         replaced: @escaping () -> Replaced?) {
-        self.receipt = receipt; self.openedAt = openedAt; self.reduceMotion = reduceMotion
-        self.distance = distance; self.replaced = replaced
-        _progress = State(initialValue: receipt?.eligible(since: openedAt) == true ? 0 : 1)
-    }
-
-    func body(content: Content) -> some View {
-        // The replaced step goes to the effect even once the state reaches 1: the effect draws it while its own,
-        // interpolated progress is short of that.
-        content.transaction(value: progress) { $0.animation = nil }
-            .modifier(ChatStepHandoffEffect(progress: progress, distance: reduceMotion ? 0 : distance,
-                                            replaced: replaced()))
-            .onAppear {
-                guard receipt?.consume(since: openedAt) == true else { progress = 1; return }
-                // Linear in time: the effect eases each part on its own clock.
-                withAnimation(.linear(duration: reduceMotion ? 0.15 : ChatStepHandoffEffect<Replaced>.duration)) { progress = 1 }
-            }
-            .onDisappear { progress = 1 }
-    }
-}
-
-private struct ChatStepHandoffEffect<Replaced: View>: AnimatableModifier {
-    static var duration: Double { 0.34 }
-    nonisolated var progress: Double
-    let distance: CGFloat
-    let replaced: Replaced?
-    nonisolated var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        // One roll, so the slot is never empty; each line fades as it crosses the slot's edge.
-        let roll = Self.easeOut(progress)
-        content
-            .opacity(min(1, 0.15 + 1.4 * roll))
-            .offset(y: distance * (1 - roll))
-            .overlay(alignment: .topLeading) {
-                if let replaced, progress < 1 {
-                    replaced.opacity(max(0, 1 - 1.4 * roll)).offset(y: -distance * roll)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-            .clipShape(ChatStepHandoffClip(active: progress < 1 && distance > 0))
-    }
-
-    nonisolated static func easeOut(_ t: Double) -> Double { 1 - pow(1 - t, 3) }
-}
-
-/// A live group's shown step as the group closes (its turn ends, or a newer group takes over). The step's own row goes
-/// at once, so this draws the step again under the header, a row's height in all (the spacing above it included), and
-/// folds it away: the bubble shrinks instead of jumping, and the rows below follow it.
-struct ChatClosingStep<Step: View>: View {
-    let group: ChatToolGroup
-    let disclosure: ChatToolGroupDisclosure
-    let reduceMotion: Bool
-    @ViewBuilder let step: (ChatTranscriptRow.Replaced) -> Step
-    @State private var closing: ChatTranscriptRow.Replaced?
-    @State private var shown: Double = 1
-
-    var body: some View {
-        ChatFoldLayout(shown: shown) {
-            if let closing { step(closing).opacity(shown).allowsHitTesting(false).accessibilityHidden(true) }
-        }
-        .clipped()
-        .onChange(of: disclosure) { old, new in
-            guard old == .current, new == .collapsed, !reduceMotion,
-                  let item = group.children.last?.item, let last = group.steps.last else { return }
-            closing = .init(item: item, step: last); shown = 1
-            // The step's full height for the frame that removes its row, then the fold.
-            Task { @MainActor in
-                withAnimation(.timingCurve(0.33, 1, 0.68, 1, duration: 0.32)) { shown = 0 } completion: { closing = nil }
-            }
-        }
-    }
-}
-
 /// Its content's height times `shown`, the content pinned to the top (clip it).
 struct ChatFoldLayout: Layout {
     var shown: Double
@@ -488,14 +396,6 @@ struct ChatFoldLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
-}
-
-/// The slot's edges while steps roll through it; no clip otherwise, so a timeline rail can reach its neighbours.
-private struct ChatStepHandoffClip: Shape {
-    let active: Bool
-    nonisolated func path(in rect: CGRect) -> Path {
-        Path(active ? rect : rect.insetBy(dx: -10_000, dy: -10_000))
     }
 }
 
@@ -527,8 +427,6 @@ private struct ChatTranscriptRowView: View {
     let coordinator: ChatCoordinator
     let directory: String
     let contentWidth: CGFloat
-    var handoff: ChatTranscriptArrivals.Receipt? = nil
-    var openedAt: TimeInterval = .infinity
     /// The row is in the live turn (`newest`: its newest item, still streaming unless complete); nil otherwise.
     var streaming: ChatTypedMarkdown.Streaming? = nil
     @MotionReduced private var reduceMotion
@@ -564,7 +462,7 @@ private struct ChatTranscriptRowView: View {
         }
     }
     private var isBubble: Bool {
-        row.placeholder || row.group != nil || row.item?.kind == .assistant || row.item?.isStep == true || row.item?.isNarration == true
+        row.placeholder || row.group != nil || row.item?.kind == .assistant || row.item?.isStep == true
     }
     var body: some View {
         Group {
@@ -575,10 +473,10 @@ private struct ChatTranscriptRowView: View {
 
     /// Right-clicking a message's text (`ChatMessageMenu`): Copy Message, Reply and Extend Message on an agent's, Info.
     /// Extend Message is for the agent's bubbles, which span the column (a user's hugs its text, so its border's end is not known
-    /// before the text re-wraps), and not in the radio log, whose columns keep their measure. Tools, notices and
-    /// reasoning summaries keep their own.
+    /// before the text re-wraps), and not in the radio log, whose columns keep their measure. Steps and
+    /// notices keep their own.
     private var messageMenu: ChatMessageMenu? {
-        guard let item = row.item, item.kind == .assistant || item.kind == .user || item.isNarration else { return nil }
+        guard let item = row.item, item.kind == .assistant || item.kind == .user else { return nil }
         let agent = item.kind != .user
         return ChatMessageMenu(id: row.id, text: item.text, reply: agent ? { reply(to: item) } : nil,
                                info: messageInfo(row.time ?? row.replyTime),
@@ -652,20 +550,10 @@ private struct ChatTranscriptRowView: View {
                     if let item = row.item, let timeline = row.timeline {
                         itemView(item).padding(.leading, ChatStepRail.width + Self.railSpacing)
                             .overlay(alignment: .leading) { ChatStepRail(timeline: timeline) }
-                            .modifier(ChatStepHandoff(receipt: handoff, since: openedAt, reduceMotion: reduceMotion,
-                                                      distance: theme.typography.detailLineHeight + 8) {
-                                timeline.replaced.map(replacedStep)
-                            })
                     } else if let item = row.item { itemView(item) }
                     else if row.placeholder { ChatReplyPlaceholderStatus(session: session, coordinator: coordinator) }
                     if let group = row.group {
-                        VStack(alignment: .leading, spacing: 0) {
-                            groupHeader(group, replyTime: row.replyTime)
-                            // Its live step's row goes as the group closes; this folds the step away under the header.
-                            ChatClosingStep(group: group, disclosure: session.groupDisclosure(group, turnID: row.turnID),
-                                            reduceMotion: reduceMotion) { replacedStep($0).padding(.top, 6) }
-                        }
-                        .padding(.top, row.item == nil ? 0 : 4)
+                        groupHeader(group, replyTime: row.replyTime).padding(.top, row.item == nil ? 0 : 4)
                     } else if let replyTime = row.replyTime {
                         ChatReplyTime(date: replyTime, info: messageInfo(replyTime))
                             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -704,14 +592,14 @@ private struct ChatTranscriptRowView: View {
     /// The width a standard bubble's timeline rail takes beside its step (the radio log keeps its own rule).
     private var railWidth: CGFloat { row.timeline != nil && !theme.radioLog ? ChatStepRail.width + Self.railSpacing : 0 }
 
-    /// Clicking a closed group, or a live one showing just its current step, shows every step; clicking again closes it.
+    /// Clicking a closed group lists its steps; clicking again closes it.
     private func groupHeader(_ group: ChatToolGroup, replyTime: Date? = nil) -> some View {
-        let disclosure = session.groupDisclosure(group, turnID: row.turnID)
-        // Live whatever it shows (collapsed, the current step or all): its time waits for the turn to end.
+        let expanded = session.groupIsExpanded(group, turnID: row.turnID)
+        // Live whether or not it lists its steps: its time waits for the turn to end.
         let live = session.groupIsLive(group, turnID: row.turnID)
-        return ChatToolGroupHeader(group: group, replyTime: replyTime, replyInfo: messageInfo(replyTime), disclosure: disclosure,
+        return ChatToolGroupHeader(group: group, replyTime: replyTime, replyInfo: messageInfo(replyTime), expanded: expanded,
                                    live: live) {
-            session.setGroupExpanded(group, disclosure != .all)
+            session.setGroupExpanded(group, !expanded)
         }
     }
 
@@ -725,23 +613,6 @@ private struct ChatTranscriptRowView: View {
                                session: session, directory: directory,
                                reply: item.kind == .user ? nil : { reply(to: item) },
                                showTerminal: { coordinator.showTerminal(session) })
-    }
-
-    /// The step the current one replaced, as it was shown: its header line on its own dot, and as the live step, no
-    /// time.
-    private func replacedStep(_ replaced: ChatTranscriptRow.Replaced) -> some View {
-        Group {
-            if replaced.item.kind == .reasoning {
-                ChatThoughtStep(text: replaced.item.text, expanded: .constant(false), titleColumn: theme.typography.stepTitleWidth)
-            } else {
-                ChatToolCard(item: replaced.item, expanded: .constant(false), directory: directory, embedded: true,
-                             titleColumn: theme.typography.stepTitleWidth)
-            }
-        }
-        .padding(.leading, ChatStepRail.width + Self.railSpacing)
-        .overlay(alignment: .leading) {
-            ChatStepRail(timeline: .init(step: replaced.step, first: true, last: true, current: true))
-        }
     }
 
     @ViewBuilder private func itemView(_ item: ChatItem) -> some View {
@@ -760,17 +631,10 @@ private struct ChatTranscriptRowView: View {
         case .notice:
             Text(ChatSearchHighlight.text(AttributedString(item.text), query: query, theme: theme) + AttributedString(ChatNoticeFold.count(row.repeats)))
                 .font(theme.typography.detail).foregroundStyle(theme.muted)
-        case .reasoning where item.isStep || row.timeline != nil:
-            // A reasoning summary, or a thought folded into its turn's steps.
+        case .reasoning:
             ChatThoughtStep(text: item.text, expanded: expansion,
                             elapsed: theme.radioLog || row.timeline?.running == true ? nil : row.timeline?.step.seconds,
                             titleColumn: row.timeline == nil || theme.radioLog ? nil : theme.typography.stepTitleWidth)
-        case .reasoning:
-            // Thinking streamed in (Pi's) types out as a reply does; a posted thought (Claude Code's) shows at once.
-            ChatTypedMarkdown(text: item.text, rowID: row.id, reveals: session.typingReveals, live: streaming != nil,
-                              ended: item.completed || streaming != .newest, posts: ChatTypingReveals.posts(session.agentID),
-                              color: theme.muted)
-                .foregroundStyle(theme.muted)
         case .tool:
             ChatToolCard(item: item, expanded: toolExpansion(item), directory: directory, embedded: true,
                          layouts: session.toolLayouts, layoutWidth: max(0, bubbleWidth - 32 - railWidth),
@@ -824,7 +688,7 @@ private struct ChatThoughtStep: View {
                     Image(systemName: "brain").frame(width: 14)
                     Text("Think").fontWeight(.semibold).foregroundStyle(theme.ink).lineLimit(1)
                         .frame(width: titleColumn, alignment: .leading)
-                    if !expanded { Text(ChatThinkingFold.headline(text)).lineLimit(1).truncationMode(.middle) }
+                    if !expanded { Text(ChatStep.headline(text)).lineLimit(1).truncationMode(.middle) }
                     Spacer(minLength: 0)
                     if let elapsed { Text(ChatTranscript.elapsed(elapsed)).opacity(0.75).fixedSize() }
                     Color.clear.frame(width: 14, height: 1)  // A step's status: a thought has none to report.

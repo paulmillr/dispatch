@@ -139,7 +139,7 @@ final class WatchThreadBuilderTests: RecordedCase {
     /// a real approval).
     func testTheRowsStepAndQuestionComeFromTheSession() async throws {
         let chat = try await recordedThread()
-        let steps = chat.transcript.turns.flatMap { ChatStep.steps($0, directory: nil, reasoning: false) }
+        let steps = chat.transcript.turns.flatMap { ChatStep.steps($0, directory: nil) }
         let patch = try XCTUnwrap(steps.first { $0.kind == .patch })
         XCTAssertTrue(WatchSnapshotBuilder.phrase(patch).hasPrefix("Editing "))
         XCTAssertFalse(WatchSnapshotBuilder.phrase(patch).contains("/"), "a file by its name")
@@ -167,7 +167,7 @@ final class WatchThreadBuilderTests: RecordedCase {
     /// (upstream testTheRowsStepAndQuestionComeFromTheSession's working half, on its own conversation).
     func testTheRowsStepIsTheActivityWordBeforeAnyStep() async throws {
         let working = try await working()
-        XCTAssertNil(working.transcript.openTurn.flatMap { ChatStep.steps($0, directory: nil, reasoning: false).last })
+        XCTAssertNil(working.transcript.openTurn.flatMap { ChatStep.steps($0, directory: nil).last })
         // Upstream 82d7d1c: the row's words are the session's (its step, else its activity word), counted from the turn's start.
         XCTAssertNil(working.currentStep, "no step yet: the activity word, when the agent gives one")
         XCTAssertNotNil(working.clockStart)
@@ -188,7 +188,7 @@ final class WatchThreadBuilderTests: RecordedCase {
     func testTheSpacesLineIsTheWatchsStepWithoutTheTime() async throws {
         let chat = try await recordedThread()
         let expected = chat.transcript.openTurn.flatMap { turn in
-            let steps = ChatStep.steps(turn, directory: nil, reasoning: false)
+            let steps = ChatStep.steps(turn, directory: nil)
             return (steps.last(where: \.running) ?? steps.last).map(WatchSnapshotBuilder.phrase)
         }
         XCTAssertEqual(chat.currentStep, expected, "cached from the transcript")
@@ -267,17 +267,17 @@ final class WatchThreadBuilderTests: RecordedCase {
         XCTAssertEqual(form.parts.filter(\.multiple).count, 1)
     }
 
-    /// Claude's thinking is an item of its own (an agent bubble on the watch); the prompt being sent comes last
+    /// Claude's thinking is a step, which the watch's page leaves out, and the prompt being sent comes last
     /// (upstream testThinkingAndTheSendingPromptAreItems on a real Claude transcript; the other agents' hidden reasoning
     /// has no Claude record).
-    func testThinkingAndTheSendingPromptAreItems() async throws {
+    func testTheSendingPromptIsAnItemAndThinkingIsNot() async throws {
         let records: [[String: Any]] = [
             ["type": "user", "uuid": "u1", "promptId": "t1", "timestamp": "2000-01-01T09:30:00.000Z",
              "message": ["role": "user", "content": "Fix it"]],
             ["type": "assistant", "uuid": "r1", "timestamp": "2000-01-01T09:30:00.100Z",
              "message": ["role": "assistant", "model": "fable-5.1", "stop_reason": NSNull(),
                          "content": [["type": "thinking", "thinking": "Checking the **retry** path", "signature": "fixture"]]]],
-            // A turn still open, as 0.1.9's: one that ended on a reply moves its thinking to message details.
+            // A turn still open: its thinking is a step there too.
             ["type": "assistant", "uuid": "a1", "timestamp": "2000-01-01T09:30:00.300Z",
              "message": ["role": "assistant", "model": "fable-5.1", "stop_reason": NSNull(),
                          "content": [["type": "text", "text": "Done."]]]],
@@ -285,8 +285,8 @@ final class WatchThreadBuilderTests: RecordedCase {
         let chat = try await openedThread(records, rows: 3)
         XCTAssertNotNil(chat.send(text: "And add a test", steer: false))
         let page = WatchThreadBuilder.page(chat, row: nil)
-        XCTAssertEqual(page.items.map(\.kind), [.user, .thinking, .agent, .user])
-        XCTAssertEqual(page.items[1].text, "Checking the retry path")
+        XCTAssertEqual(page.items.map(\.kind), [.user, .agent, .user])
+        XCTAssertEqual(page.items[1].text, "Done.")
         XCTAssertEqual(page.items.last?.text, "And add a test")
         XCTAssertEqual(page.items.last?.id, chat.optimisticPrompt?.id)
     }
@@ -398,19 +398,16 @@ extension WatchThreadBuilderTests {
 }
 
 extension WatchThreadBuilderTests {
-    /// A session holding `records` as the helper's live records brought them (the link's path), each turn's thinking
-    /// folded as it is once the turn is read.
+    /// A session holding `records` as the helper's live records brought them (the link's path).
     private func received(_ records: [[String: Any]]) throws -> MobileChatSession {
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
         chat.receive(live: try records.map { try JSONDecoder().decode(HelperChat.Record.self, from: JSONSerialization.data(withJSONObject: $0)) })
-        for turn in Set(records.compactMap { $0["turn"] as? String }) { chat.attemptThinkingFold(turn) }
         return chat
     }
 
-    /// A finished turn's thinking leaves the page with its reply; a turn stopped before replying keeps it, its only
-    /// account.
-    func testAFinishedTurnsThinkingLeavesThePage() throws {
+    /// A thought is a step: never on the page, whether its turn replied or was stopped.
+    func testThinkingIsNotOnThePage() throws {
         var thinking = ChatFixture.record("claude-r1", "reasoning", turn: "t1", text: "Checking the retry path", time: 946_719_000_100)
         thinking["inline_reasoning"] = true
         let opening = [ChatFixture.record("t1:started", "turn_started", turn: "t1", time: 946_719_000_000),
@@ -421,7 +418,7 @@ extension WatchThreadBuilderTests {
         ])
         XCTAssertEqual(WatchThreadBuilder.page(finished, row: nil).items.map(\.kind), [.user, .agent])
         let stopped = try received(opening + [ChatFixture.record("t1:ended", "turn_ended", turn: "t1", time: 946_719_000_400)])
-        XCTAssertEqual(WatchThreadBuilder.page(stopped, row: nil).items.map(\.kind), [.user, .thinking], "No reply: its thinking is the only account")
+        XCTAssertEqual(WatchThreadBuilder.page(stopped, row: nil).items.map(\.kind), [.user])
     }
 
     /// A background agent's repeated reports are one item, as on the phone, timed by the newest so "seen" covers them all.

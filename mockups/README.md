@@ -45,7 +45,7 @@ for what they reach elsewhere, at the app's defaults. The terminal and chat colo
 a dependency, the build names it: add it to `Shims.swift`.
 
  **The kit** (`Kit/`) draws at the app's defaults (content size 14, icons sidebar, git branches hidden, Liquid Glass,
-chat in San Francisco, Tool steps at Current step), except that the sidebar's order is flat unless a screen sets
+chat in San Francisco, Tool steps at While working), except that the sidebar's order is flat unless a screen sets
 `tree`:
 
 | Piece | Draws |

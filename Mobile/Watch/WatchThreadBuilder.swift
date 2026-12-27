@@ -39,13 +39,11 @@ enum WatchThreadBuilder {
     }
 
     /// Per turn, its messages (`ChatTurnBlock`) as the thread's rows (`MobileTranscript.rows`), with their ids: the
-    /// user's and the agent's messages, Claude's or Pi's thinking until its turn ends on a reply (`ChatThinkingFold`),
-    /// notices; no tools. The turn's caption under its last agent message once it ended; the prompt being sent last.
+    /// user's and the agent's messages and notices; no steps. The turn's caption under its last agent message once it ended; the prompt being sent last.
     static func items(_ session: MobileChatSession, directory: String?) -> [WatchItem] {
         var result: [WatchItem] = []
         for turn in session.transcript.turns {
-            let messages = ChatTurnBlock.blocks(turn.items, foldingThoughts: ChatThinkingFold.folds(turn.items, ended: turn.ended))
-                .compactMap(\.message)
+            let messages = ChatTurnBlock.blocks(turn.items).compactMap(\.message)
             let lastAgent = messages.lastIndex { $0.kind == .assistant }
             for (index, item) in messages.enumerated() {
                 let id = item.row(in: turn.id)
@@ -66,8 +64,7 @@ enum WatchThreadBuilder {
                     } else {
                         result.append(text(.agent))
                     }
-                case .notice, .tool: result.append(text(.notice))
-                case .reasoning: result.append(text(.thinking))
+                case .notice, .tool, .reasoning: result.append(text(.notice))
                 }
             }
         }

@@ -869,11 +869,15 @@ extension ChatEndToEndTests {
         }
         let first = try XCTUnwrap(session.turns.first)
         XCTAssertEqual(first.items.filter { $0.kind == .user }.map(\.text), ["sleepy tool please thinking", "steered meanwhile"], diagnostic())
-        XCTAssertTrue(ChatThinkingFold.folds(first.items, ended: first.ended), "its thoughts fold: \(diagnostic())")
+        func thoughtsAreSteps() -> Bool {
+            let thoughts = session.turns.first?.items.filter { $0.kind == .reasoning } ?? []
+            return !thoughts.isEmpty && thoughts.allSatisfy(\.isStep)
+        }
+        XCTAssertTrue(thoughtsAreSteps(), "its thoughts are steps: \(diagnostic())")
         // The command it left running ends by itself: agy's word on that is another turn, and this one stays as it is.
         try await TestSupport.eventually(timeout: .seconds(30), diagnostic: diagnostic()) {
             !session.busy && session.shells.isEmpty && session.turns.count == 2 && session.turns.last?.ended != nil
         }
-        XCTAssertTrue(session.turns.first.map { ChatThinkingFold.folds($0.items, ended: $0.ended) } == true, diagnostic())
+        XCTAssertTrue(thoughtsAreSteps(), diagnostic())
     }
 }
