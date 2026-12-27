@@ -300,6 +300,28 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(shown(), ["x"], "another branch")
     }
 
+    /// A Codex without a queue Dispatch reaches answers `not_ready` for good: after a few tries the phone sends the queued
+    /// message itself, once Codex is idle, and once.
+    func testAMessageForACodexWithoutAQueueGoesOnceItIsIdle() async throws {
+        let helper = ScriptedHelper()
+        script(helper) { request in
+            switch request.method {
+            case "queue.add": .error(code: "not_ready", message: "The agent is not connected yet.")
+            case "chat.send": .result(ChatFixture.sent())
+            default: nil
+            }
+        }
+        let chat = try await opened(helper, records: [], state: ChatFixture.state(busy: true), key: "codex")
+        chat.drafts.edit(text: "after this turn")
+        chat.send()
+        try await TestSupport.eventually(timeout: .seconds(15)) { helper.requests("queue.add").count >= 4 }
+        XCTAssertEqual(helper.requests("chat.send").count, 0, "Codex still works")
+        XCTAssertEqual(chat.queueRows.map(\.text), ["after this turn"])
+        chat.receive(state: .init(busy: false, activity: "idle", compacting: false))
+        try await TestSupport.eventually(timeout: .seconds(10)) { chat.queueRows.isEmpty }
+        XCTAssertEqual(helper.requests("chat.send").map { $0.params["text"] as? String }, ["after this turn"])
+    }
+
     private let conversation = "00000000-0000-4000-8000-000000000201"
 
     /// The phone's session of a conversation started with `prompt` on the fixture's host, open.

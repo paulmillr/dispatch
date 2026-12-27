@@ -242,6 +242,8 @@ final class SSHCoordinator {
                     await previous?.value
                     guard let state, !Task.isCancelled, connections[id] === state, state.host?.route == host.route else { return }
                     do {
+                        // What this Mac queued there comes back while it still may ask for it.
+                        await runtime.chat.withdrawn(from: .remote(id), within: SSHLinkTimeout.reply(for: id, floor: 5))
                         let applied = try await SSHTimeout.run(SSHLinkTimeout.reply(for: id, floor: 5), "permissions") {
                             try await AppHelper.call(Api.Commands.PermissionSet.self, .init(capabilities: reduced.capabilities.sorted()), route: host.route)
                         }

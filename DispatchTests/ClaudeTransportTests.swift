@@ -198,6 +198,10 @@ final class ClaudeTransportTests: RecordedCase {
                     .suffix(4).contains { $0.lowercased().contains("esc to interrupt") }
         }
         session.draft = "do not automatically send after stop"; runtime.chat.queue(session)
+        // The host's while the turn still runs, so it goes without this Mac (helper/bin/tests/process/drain.rs).
+        try await TestSupport.eventually(diagnostic: "The host did not take the message: \(session.submissionFailure ?? "no failure")") {
+            session.queuedMessages.count == 1 && session.queuedMessages[0].native != nil
+        }
         session.draft = "keep my draft λ"
         try await TestSupport.eventually { app.window.firstResponder is ChatComposer.ComposerTextView }
         let editor = try XCTUnwrap(app.window.firstResponder as? ChatComposer.ComposerTextView)

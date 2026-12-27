@@ -59,10 +59,6 @@ struct ChatOutboxItem: Identifiable, Codable, Equatable, Sendable {
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
     }
 
-    /// A shell command (`!…`): the helper's queue refuses them (`shell_command`), so they stay on the device and run
-    /// by `chat.command` once they reach the head of an idle conversation's queue, as the Mac's local queue does.
-    var shell: Bool { ChatDeliveryPolicy.isShellCommand(text, isCommand: command) }
-
     var pauseReason: String? { state.pauseReason }
     var helperID: String? { state.helperID }
 }

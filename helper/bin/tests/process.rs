@@ -389,6 +389,8 @@ fn generated_api_streams_whole_values_across_frame_boundaries() {
 
 #[path = "process/attachments.rs"]
 mod attachments;
+#[path = "process/drain.rs"]
+mod drain;
 
 /// The tail of a shell command that writes the exit status of what ran before it to `path` whole: written beside it, then
 /// moved, so a reader that sees the file reads its value (a redirect creates the file empty before the status is in it).

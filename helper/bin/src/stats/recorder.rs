@@ -98,7 +98,7 @@ pub(crate) fn quit() -> io::Result<()> {
 /// is what the app saw. Never from a replay or a capture (nothing of it is on the tape), nor a helper whose home is not
 /// the account's own, a test's: nobody would end it.
 pub(crate) fn launch(tape: &Tape) {
-    if tape.replaying() || tape.recording() { return }
+    if tape.replaying() || tape.recording() || crate::drain::draining() { return }
     let asked = std::env::var_os(ASKED);
     let own = crate::process::test_root().is_none() && crate::process::home().ok().map(PathBuf::into_os_string) == crate::home_variable();
     if !own && asked.is_none() { return }

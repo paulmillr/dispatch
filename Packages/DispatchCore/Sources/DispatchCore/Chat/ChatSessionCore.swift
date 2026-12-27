@@ -139,7 +139,7 @@ public enum ChatDeliveryPolicy {
     public static let queueUploadRefusalCodes: Set<String> = [
         "invalid_input", "shell_command", "unavailable", "permission_denied", "expired",
         // Refused before the queue was touched (backend.rs `dispatch` checks the binding first).
-        "destination_changed", "setup", "busy",
+        "destination_changed", "setup", "busy", "not_ready",
     ]
 
     public static func isUncertainHelperCode(_ code: String) -> Bool {
@@ -155,6 +155,19 @@ public enum ChatDeliveryPolicy {
     /// Shell commands (`!…`) are refused by the helper queue (`shell_command`) and run locally via `chat.command` when idle.
     public static func isShellCommand(_ text: String, isCommand: Bool) -> Bool {
         isCommand && text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("!")
+    }
+
+    /// A queued command the app runs itself once it is first and the agent is idle: a shell command (`!…`), which no queue
+    /// takes, or any command of an agent with a queue of its own (Codex's holds messages only). Everything else is the
+    /// host's or the agent's to hold, so it goes also while the app is offline.
+    public static func runsFromApp(_ text: String, isCommand: Bool, nativeQueue: Bool) -> Bool {
+        isShellCommand(text, isCommand: isCommand) || nativeQueue && isCommand
+    }
+
+    /// Whether an agent that should have a queue of its own has none Dispatch reaches (a Codex started outside Dispatch, or
+    /// with a profile): it answers `not_ready` for good. After a few tries, seconds apart, the app sends the message itself.
+    public static func lacksQueue(nativeQueue: Bool, code: String?, attempts: Int) -> Bool {
+        nativeQueue && code == "not_ready" && attempts >= 3
     }
 
     /// Whether the remote helper's durable queue store persists this conversation's queue across helper restarts.

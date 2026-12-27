@@ -26,7 +26,7 @@ os.chdir(state / 'work')
 os.execvpe(pi, command(pi, '--extension', bridge), environment(state, port, home))
 "#;
 
-struct Client { app: App, serial: u64 }
+pub(super) struct Client { pub(super) app: App, pub(super) serial: u64 }
 impl Client {
     fn new() -> Self { Self { app: App::new(), serial: 0 } }
     fn ask<C: Call>(&mut self, params: Vec<u8>) -> Result<C::Result, Outcome> {
@@ -35,13 +35,13 @@ impl Client {
         let Envelope::Result(r) = self.app.take(|e| matches!(e, Envelope::Result(r) if r.call == self.serial)) else { unreachable!() };
         match r.outcome { Outcome::Ok(bytes) => Ok(C::read_result(&bytes).expect("typed result")), other => Err(other) }
     }
-    fn call<C: Call>(&mut self, params: Vec<u8>) -> C::Result { self.ask::<C>(params).unwrap_or_else(|e| panic!("{}: {e:?}", C::NAME)) }
+    pub(super) fn call<C: Call>(&mut self, params: Vec<u8>) -> C::Result { self.ask::<C>(params).unwrap_or_else(|e| panic!("{}: {e:?}", C::NAME)) }
     fn put(&mut self, name: &str, bytes: &[u8]) -> api::ChatAttachment {
         let stored = self.call::<commands::ChatAttachmentPut>(api::ChatAttachmentPutParams { name: name.into(), bytes: bytes.to_vec() }.encoded());
         assert_eq!(stored.size, bytes.len() as u64);
         stored
     }
-    fn open(&mut self) -> u32 {
+    pub(super) fn open(&mut self) -> u32 {
         // The scene's tmux runs at the default location, which is opened only when found (mux.find).
         let found = self.call::<commands::MuxFind>(api::MuxFindParams { kind: api::MuxKind::TMUX, key: String::new() }.encoded());
         self.call::<commands::MuxOpen>(api::MuxOpenParams { features: None, object: 10, key: api::MuxKey::Backend(api::MuxKeyBackend{id:found.id}) }.encoded());
@@ -67,7 +67,7 @@ impl Client {
         let record=records.records.iter().rev().find(|r|r.text==text && r.content==expected).unwrap();
         assert_eq!(record.content,expected);
     }
-    fn send(&mut self, chat:u32,text:&str,attachments:Vec<Vec<u8>>) -> Result<api::ChatSent,Outcome> {
+    pub(super) fn send(&mut self, chat:u32,text:&str,attachments:Vec<Vec<u8>>) -> Result<api::ChatSent,Outcome> {
         self.ask::<commands::ChatSend>(api::ChatSendParams{chat,text:text.into(),mode:api::ChatMode::PROMPT,attachments}.encoded())
     }
 }
@@ -77,7 +77,7 @@ fn tool(name:&str)->PathBuf {
         let local=checkout().join("build/test-tools/bin").join(name); if local.exists(){local}else{name.into()}
     })
 }
-fn scene(client:&Client, agent:&str)->Scene {
+pub(super) fn scene(client:&Client, agent:&str)->Scene {
     let root=&client.app.root;
     let tmux=isolation::tool("tmux");
     unsafe extern "C" {fn getuid()->u32;}
@@ -103,7 +103,7 @@ fn scene(client:&Client, agent:&str)->Scene {
 }
 fn denied<T:std::fmt::Debug>(answer:Result<T,Outcome>) {assert!(matches!(answer,Err(Outcome::Error(ref e)) if e.starts_with("permission_denied:")),"{answer:?}");}
 /// The fixture's request log once it holds `needle`: the agent may write its transcript before it asks the model.
-fn requested(client:&Client,needle:&str,what:&str)->String {
+pub(super) fn requested(client:&Client,needle:&str,what:&str)->String {
     let start=Instant::now();
     loop {
         let requests=std::fs::read_to_string(client.app.root.join("state/requests.jsonl")).unwrap_or_default();

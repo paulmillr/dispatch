@@ -1086,6 +1086,14 @@ final class MobileChatSession: Identifiable {
         switch refusal.meaning {
         case .passes:
             var retry = retries[id] ?? .message
+            if mode == "queue", !(error is ChatInputNotSent),
+               ChatDeliveryPolicy.lacksQueue(nativeQueue: nativeQueue, code: refusal.code, attempts: retry.attempts) {
+                unqueued.insert(id)
+                retries[id] = nil
+                outbox.update(id) { $0.state = .waiting }
+                drain(after: 0)
+                return true
+            }
             let delay = retry.next(after: refusal.code)
             retries[id] = retry
             if let delay {
@@ -1667,13 +1675,20 @@ final class MobileChatSession: Identifiable {
     /// that true looks again.
     private func drainWhenIdle() {
         guard phase == .verified, idle, queue.isEmpty,
-              queueItems.contains(where: { $0.shell && $0.state == .waiting }) else { return }
+              queueItems.contains(where: { runsHere($0) && $0.state == .waiting }) else { return }
         Task { await self.drainQueue() }
     }
 
+    /// A command the phone runs itself once it is first and the agent idle: no queue takes it.
+    private func runsHere(_ item: ChatOutboxItem) -> Bool {
+        unqueued.contains(item.id) || ChatDeliveryPolicy.runsFromApp(item.text, isCommand: item.command, nativeQueue: nativeQueue)
+    }
+    /// Messages for a Codex without a queue Dispatch reaches (`ChatDeliveryPolicy.lacksQueue`).
+    @ObservationIgnored private var unqueued: Set<UUID> = []
+
     /// Puts a device item into the helper's queue (`queue.add`). A failure after the request went out pauses it.
     private func mirror(_ id: UUID) async -> Bool {
-        guard let item = queueItems.first(where: { $0.id == id }), item.state == .waiting, !item.shell,
+        guard let item = queueItems.first(where: { $0.id == id }), item.state == .waiting, !runsHere(item),
               phase == .verified else { return false }
         let session = conversation
         let token = helperToken
@@ -1790,7 +1805,7 @@ final class MobileChatSession: Identifiable {
         adoptProcess()
         // Stop paused the device's items: nothing new goes ahead of them until Resume.
         let plan = ChatQueueReconciler.planDrain(
-            items: queueItems.map { .init(id: $0.id, state: $0.state, isShell: $0.shell) },
+            items: queueItems.map { .init(id: $0.id, state: $0.state, isShell: runsHere($0)) },
             hasStoppedPause: queueItems.contains(where: { $0.state == .paused(Self.stopped) }),
             nativeQueue: nativeQueue
         )
@@ -1817,12 +1832,12 @@ final class MobileChatSession: Identifiable {
         guard mirrored, let shellID = plan.shellCandidate, self.generation == generation,
               ChatQueueReconciler.canRunShell(
                   shellID,
-                  in: queueItems.map { .init(id: $0.id, state: $0.state, isShell: $0.shell) },
+                  in: queueItems.map { .init(id: $0.id, state: $0.state, isShell: runsHere($0)) },
                   isIdle: idle,
                   helperQueueEmpty: queue.isEmpty
               )
         else { return }
-        await runShell(shellID, generation: generation)
+        await runQueued(shellID, generation: generation)
     }
 
     /// Items queued before the agent was bound belong to the process the verified conversation names; an item typed for
@@ -1842,26 +1857,35 @@ final class MobileChatSession: Identifiable {
         }
     }
 
-    /// A queued shell command at the head of an idle conversation: `chat.command`, as the composer sends one.
-    private func runShell(_ id: UUID, generation: UUID) async {
+    /// What no queue takes, at the head of an idle conversation: a command (`chat.command`) or a message, as the composer
+    /// sends one.
+    private func runQueued(_ id: UUID, generation: UUID) async {
         guard let item = queueItems.first(where: { $0.id == id }), item.state == .waiting else { return }
         let session = conversation
-        lastCommand = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if item.command { lastCommand = item.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let sent = item.command ? nil : unsettled(item.text, item.attachments)
         outbox.update(id) { $0.state = .adding }
         inFlight.insert(id)
         defer { inFlight.remove(id) }
         let ticket = beginSending()
         defer { if sendTicket == ticket { sending = false } }
         do {
-            let outcome = try await linked(generation).command(item.text, session: session)
-            try outcome.confirmed()
+            if item.command {
+                let outcome = try await linked(generation).command(item.text, session: session)
+                try outcome.confirmed()
+                commandResult = outcome.result(agent: agentName)
+            } else {
+                try await linked(generation).send(item.text, mode: .prompt, attachments: item.attachments.attachmentPaths, session: session).confirmed()
+                // The next one waits for this turn.
+                starting = true
+            }
+            unqueued.remove(id)
             outbox.remove(id)
-            commandResult = outcome.result(agent: agentName)
             drainAgain = true
         } catch {
             // A command that may have run is the user's to judge: the transcript does not show every one.
-            if !refused(id, error, sent: nil, mode: "command",
-                        uncertain: "The host may have run this command. Check the thread, then send or discard it.") {
+            if !refused(id, error, sent: sent, mode: item.command ? "command" : "prompt",
+                        uncertain: "The host may have \(item.command ? "run this command" : "taken this message"). Check the thread, then send or discard it.") {
                 failure = explain(error)
             }
         }

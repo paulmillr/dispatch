@@ -23,7 +23,10 @@ ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / 'helper'
 AGENTS = ('claude', 'codex', 'pi', 'agy')
 # What the plans do not reach. Codex takes input over a channel of its own, which must run it as its terminal would.
-ALONE = {'codex': ('codex_takes_what_was_chosen_in_its_terminal', 'codex_stops_its_turn_and_stays'),
+ALONE = {'claude': ('drain::queued_messages_go_after_the_connection_ended', 'drain::queued_messages_go_after_the_helper_was_killed',
+                    'drain::queued_messages_go_while_the_chat_is_not_open', 'drain::a_stopped_queue_waits_for_the_user'),
+         'codex': ('codex_takes_what_was_chosen_in_its_terminal', 'codex_stops_its_turn_and_stays',
+                   'codex_sends_its_queue_with_nobody_connected'),
          'pi': ('pi_is_found_once_it_registers',)}
 
 
@@ -41,7 +44,7 @@ def build(env):
 def run(binary, name, env, limit):
     began = time.monotonic()
     try:
-        done = subprocess.run([binary, f'torture::{name}', '--exact', '--ignored', '--nocapture'], cwd=HELPER / 'bin', env=env,
+        done = subprocess.run([binary, name if '::' in name else f'torture::{name}', '--exact', '--ignored', '--nocapture'], cwd=HELPER / 'bin', env=env,
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
         # A name that matches no test passes with none run.
         code, text = done.returncode if '1 passed' in done.stdout or done.returncode else 1, done.stdout
@@ -80,7 +83,9 @@ def main():
     tools = ROOT / 'build/test-tools/bin'
     if missing := [name for name in (*(args.agents or AGENTS), 'tmux') if not (tools / name).exists()]:
         parser.error('not installed: ' + ', '.join(missing) + ' (python3 scripts/setup-test-tools.py)')
-    env = dict(os.environ, PATH=str(ROOT / 'build/rust/bin') + os.pathsep + os.environ['PATH'], CARGO_HOME=str(ROOT / 'build/cargo'))
+    env = dict(os.environ, PATH=str(ROOT / 'build/rust/bin') + os.pathsep + os.environ['PATH'], CARGO_HOME=str(ROOT / 'build/cargo'),
+               # The devices' helpers start the queue drainer, as shipped ones do.
+               DISPATCH_QUEUE_DRAIN='1')
     env.pop('TMUX', None)
     binary = Path(build(env))
     # As helper/.cargo/config.toml sets them: a short root, since a socket's path is at most 104 bytes.

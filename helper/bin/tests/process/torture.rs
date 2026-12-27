@@ -653,6 +653,38 @@ fn codex_stops_its_turn_and_stays() {
     device.end(false);
 }
 
+/// Codex holds its own queue and goes on through it with no helper left, in order, each once.
+#[test] #[ignore = "real Codex: test/chat-torture.py"]
+fn codex_sends_its_queue_with_nobody_connected() {
+    const HELD: &str = "0123456789abcdef0123456789abcdef";
+    let account = Account::new("codex");
+    let mut device = Device::start(&account.root);
+    assert!(device.open(Duration::from_secs(90)), "{}", account.terminal.screen());
+    let call = device.send(format!("FIXTURE_BARRIER_{HELD} hold on"), api::ChatMode::PROMPT);
+    let answer = device.answer(call, Duration::from_secs(40));
+    assert!(matches!(&answer, Some(Outcome::Ok(bytes)) if api::ChatSent::decode(bytes).is_some_and(|s| s.written)), "{answer:?}");
+    let until = Instant::now() + Duration::from_secs(30);
+    while !account.state.join("barriers").join(HELD).join("accepted.json").exists() {
+        assert!(Instant::now() < until, "the turn did not start\n{}", account.terminal.screen());
+        device.pump(Duration::from_millis(50));
+    }
+    for number in [1, 2] {
+        let call = device.queue(format!("torture-{number}-end"));
+        let answer = device.answer(call, Duration::from_secs(40));
+        assert!(matches!(answer, Some(Outcome::Ok(_))), "{answer:?}");
+    }
+    device.end(false);
+    assert_eq!(account.truth().0, Vec::<usize>::new(), "Codex still works");
+    std::fs::write(account.state.join("barriers").join(HELD).join("release"), b"").unwrap();
+    let until = Instant::now() + Duration::from_secs(40);
+    while account.truth().0.len() < 2 {
+        assert!(Instant::now() < until, "the queue stayed: {:?}\n{}", account.truth(), account.terminal.screen());
+        io::wait(&[], Some(200));
+    }
+    io::wait(&[], Some(1500));
+    assert_eq!(account.truth(), (vec![1, 2], String::new()));
+}
+
 /// A Pi that registers only after it was looked at, and prints nothing since, is found all the same.
 #[test] #[ignore = "real Pi: test/chat-torture.py"]
 fn pi_is_found_once_it_registers() {

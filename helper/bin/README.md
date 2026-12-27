@@ -28,8 +28,9 @@ is no OpenSSH and no local terminal: a part only rebuilds what hosts send, and a
 - `dispatch-helper mosh [MOSH OPTIONS] HOST`: the same over stock mosh; options it does not take run the installed
   mosh.
 - Run by the helper itself or by its shells: `launch KEY ARGS` (also under the names in `assemble.rs` `TYPED`), `hook
-  KEY [ENDPOINT]`, `exec`, `tmux`, `askpass`, `mosh-view`, `mosh-client`, `stats-worker`, `stats-record`, `isolate`,
+  KEY [ENDPOINT]`, `exec`, `tmux`, `askpass`, `mosh-view`, `mosh-client`, `stats-worker`, `stats-record`, `queue-drain`, `isolate`,
   `uninstall`, `uninstall-hooks`.
+- `queue-drain` (`drain.rs`) sends the host's stored chat messages while no app has their chats open, until none is left.
 - `stats-record` (`stats/recorder.rs`) keeps the machine's last 15 minutes of CPU, memory and disk for `stats.history`, in
   memory, one process for an account. A helper whose client may read stats starts it and once an hour says it is still
   wanted; it outlives them, and ends a day after the last word. It never starts from a capture or a replay, nor from a

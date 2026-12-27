@@ -118,6 +118,7 @@ fn command(provider: Provider, args: &[OsString], text: &[String]) -> std::io::R
         },
         Some("stats-worker") => ended(crate::stats::worker(&args[1..])),
         Some("stats-record") => ended(crate::stats::recorder::record()),
+        Some("queue-drain") => ended(crate::drain::run()),
         Some("launch") => launch(&args[1..]).map(Done::Exit),
         Some("hook") => ended(hook(&text[1..])),
         Some("uninstall") => crate::uninstall::run(&args[1..], true).map(Done::Exit),

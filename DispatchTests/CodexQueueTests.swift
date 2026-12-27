@@ -167,7 +167,11 @@ final class CodexQueueTests: RecordedCase {
             } else { session.draft = text; runtime.chat.queue(session) }
         }
         for text in ["queue first", "queue second"] { try await enqueue(text) }
-        try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 2 && session.queuedMessages.allSatisfy { ($0.native != nil) == native } && !session.queueBusy }
+        func rows() -> String {
+            session.queuedMessages.map { "\($0.text): native=\($0.native?.id ?? "none") local=\($0.local) pending=\($0.pending) pause=\(String(describing: $0.pause))" }
+                .joined(separator: "; ") + " | busy=\(session.queueBusy) failure=\(session.submissionFailure ?? "none") route=\(session.helper?.route.session ?? "none") session=\(session.sessionID ?? "none")"
+        }
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: rows()) { session.queuedMessages.count == 2 && session.queuedMessages.allSatisfy { $0.native != nil } && !session.queueBusy }
         let first = session.queuedMessages[0].id, second = session.queuedMessages[1].id
         runtime.chat.editQueued(second, in: session); session.draft = "edited second"; runtime.chat.queue(session)
         try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.last?.text == "edited second" && !session.queueBusy }
@@ -178,6 +182,7 @@ final class CodexQueueTests: RecordedCase {
         // Reorder within the same owner. Mixed queues remain explicitly non-reorderable.
         try await enqueue("external queued message")
         try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.map(\.text) == ["edited second", "external queued message"] }
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: rows()) { runtime.chat.canReorderQueue(session) }
         XCTAssertTrue(runtime.chat.moveQueued(try XCTUnwrap(session.queuedMessages.last?.id), to: second, in: session))
         try await TestSupport.eventually(timeout: .seconds(10)) {
             session.queuedMessages.map(\.text) == ["external queued message", "edited second"] && !session.queueBusy
@@ -218,7 +223,7 @@ final class CodexQueueTests: RecordedCase {
             return runtime.chat.canInterrupt(session) && got
         }
         try await enqueue("steer from native queue")
-        try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 1 && (session.queuedMessages[0].native != nil) == native && !session.queueBusy }
+        try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 1 && session.queuedMessages[0].native != nil && !session.queueBusy }
         runtime.chat.sendNow(session, queuedID: try XCTUnwrap(session.queuedMessages.first?.id))
         try await TestSupport.eventually(timeout: .seconds(10), diagnostic: session.submissionFailure ?? "Steer did not remove its native entry") {
             session.queuedMessages.isEmpty && !session.queueBusy
@@ -238,7 +243,7 @@ final class CodexQueueTests: RecordedCase {
             return session.busy && !session.awaitingPromptAck && session.submissionID == nil && got2
         }
         try await enqueue("keep queued after terminal stop")
-        try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 1 && (session.queuedMessages[0].native != nil) == native && !session.queueBusy }
+        try await TestSupport.eventually(timeout: .seconds(10)) { session.queuedMessages.count == 1 && session.queuedMessages[0].native != nil && !session.queueBusy }
         session.draft = "keep this unfinished draft"
         XCTAssertTrue(runtime.chat.canInterrupt(session))
         XCTAssertTrue(runtime.chat.interrupt(session))

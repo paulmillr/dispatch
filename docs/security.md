@@ -603,9 +603,9 @@ option, or no terminal, runs your own `mosh` unchanged.
     a home cannot run. On the iPhone, a host with **Chat** on has hooks in its grant, so it is plain SSH unless you turn
     Chat off.
 - **When it fails**, the login opens the remote shell over the same connection and says why.
-- **How long it runs.** It is a child of `sshd`, not a daemon, and exits when the connection closes. There are two
-  exceptions: the server of the [UDP transport](#udp-transport), and the [stats recorder](#what-the-helper-reads), which
-  runs on after you disconnect.
+- **How long it runs.** It is a child of `sshd`, not a daemon, and exits when the connection closes. There are three
+  exceptions, which run on after you disconnect: the server of the [UDP transport](#udp-transport), the
+  [stats recorder](#what-the-helper-reads), and the queue drainer (below) while messages you queued wait.
 - **Finding your programs.** Started without a typed login (as the iPhone app does), it first runs your login shell once
   (`$SHELL -lc`, no input, at most 3 s) to learn its `PATH`, so tmux and agents are found where your shell finds
   them. Your profile runs; nothing is written. To that `PATH` it appends the package folders it knows (Homebrew's,
@@ -617,8 +617,19 @@ option, or no terminal, runs your own `mosh` unchanged.
 - **Queued chat messages** for Claude Code, Pi and Antigravity are kept on the host, in `~/.dispatch/state/queue/`
   (folder 0700, one file per conversation, 0600, full message text), until they are sent or you remove them. Every
   Dispatch connection to that host sees and edits the same queue. A message is sent only to the exact agent process and
-  conversation it was queued for, and only while a Dispatch helper serves that host. One that may have been sent when a
-  helper stopped is paused for you and never sent again automatically.
+  conversation it was queued for. One that may have been sent when a helper stopped is paused for you and never sent
+  again automatically.
+- **The queue drainer** sends them while you are offline, have quit Dispatch, or have left the chat. When the host stores
+  a message for an agent in tmux, its helper starts `dispatch-helper queue-drain`, a background process of your user, one
+  per account (a lock in that folder); this Mac included.
+  - *What it does:* it runs a helper of its own, opens tmux servers that already run and never starts one, and types each
+    message into its agent's terminal once the agent is idle, as Chat does. So an agent goes on working on what you queued
+    while nobody watches.
+  - *What it does not do:* it answers no approval and no question (they wait in the terminal and for your devices), takes
+    no part in agent hooks, opens no network port, and sends nothing you did not queue.
+  - *What holds it back:* Stop, a paused message, an edit under way, and turning Chat off for the connection.
+  - *When it ends:* about 20 seconds after nothing it can reach waits, after 24 hours at most, when Dispatch is uninstalled,
+    and with the account's processes on a host that ends them at logout. What still waits goes with your next connection.
 - **Clean-up.** Each helper start removes what no running helper holds: run folders of exited helpers, helper builds
   unused for a day, and attachment folders unchanged for a day that no queued message names.
 
@@ -808,6 +819,7 @@ This side does not trust a host's helper with the Mac or the phone.
     `state/attachments/`);
   - with the [UDP transport](#udp-transport): its server, with the terminals it runs, until it goes idle, and its
     `~/.dispatch/u<n>` socket and owner file while it runs;
+  - while queued messages wait: the [queue drainer](#the-helper-on-the-remote-host), and its lock file in `state/queue/`;
   - with Stats: the [stats recorder](#what-the-helper-reads), until 24 hours after the last connection, and its lock file
     and socket in `~/.dispatch/stats/`;
   - on a host whose home folder cannot run programs: the helper in `$XDG_RUNTIME_DIR/dispatch/bin/versions/`, until you

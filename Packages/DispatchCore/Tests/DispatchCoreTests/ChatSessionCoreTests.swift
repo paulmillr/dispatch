@@ -59,6 +59,14 @@ final class ChatSessionCoreTests: XCTestCase {
         XCTAssertTrue(ChatDeliveryPolicy.isShellCommand("  !git status", isCommand: true))
         XCTAssertFalse(ChatDeliveryPolicy.isShellCommand("/model", isCommand: true))
         XCTAssertFalse(ChatDeliveryPolicy.isShellCommand("!hello", isCommand: false))
+        // The app sends only what no queue takes; the rest goes also while it is offline.
+        XCTAssertTrue(ChatDeliveryPolicy.runsFromApp("!git status", isCommand: true, nativeQueue: false))
+        XCTAssertTrue(ChatDeliveryPolicy.runsFromApp("/compact", isCommand: true, nativeQueue: true), "Codex's queue holds messages only")
+        XCTAssertFalse(ChatDeliveryPolicy.runsFromApp("/compact", isCommand: true, nativeQueue: false))
+        XCTAssertFalse(ChatDeliveryPolicy.runsFromApp("go on", isCommand: false, nativeQueue: true))
+        XCTAssertFalse(ChatDeliveryPolicy.lacksQueue(nativeQueue: true, code: "not_ready", attempts: 2), "it may only be starting")
+        XCTAssertTrue(ChatDeliveryPolicy.lacksQueue(nativeQueue: true, code: "not_ready", attempts: 3))
+        XCTAssertFalse(ChatDeliveryPolicy.lacksQueue(nativeQueue: false, code: "not_ready", attempts: 9), "the host's store")
 
         XCTAssertTrue(ChatDeliveryPolicy.isHelperQueueStored(nativeQueue: false, conversation: "conv-1"))
         XCTAssertFalse(ChatDeliveryPolicy.isHelperQueueStored(nativeQueue: true, conversation: "conv-1"))

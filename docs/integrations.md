@@ -355,8 +355,12 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   - Steer adds the message to the running turn: Codex takes it as `turn/steer` and Claude Code as text typed mid-turn,
     both without stopping the turn; Pi takes it after the current tool, as part of the same turn. While the agent is idle the same key sends an
     ordinary prompt.
-  - When Codex's native queue exists (locally, or with the `agent.queue` grant over SSH), Chat mirrors it instead, and
-    an accepted entry never falls back to terminal input.
+  - *Who holds it.* The host, as soon as it takes the message, so it goes while this device is offline, asleep or elsewhere:
+    its queue store for Claude Code, Pi and Antigravity ([architecture](architecture.md), Held queues), Codex's own queue
+    for Codex (locally, or with the `agent.queue` grant over SSH). The Mac and the iPhone follow one rule
+    (`ChatDeliveryPolicy.runsFromApp`): the app itself sends only what no queue takes, shell commands (iPhone) and Codex's
+    commands, and on the Mac a message the host refused, once the agent is idle. An entry Codex took never falls back to
+    terminal input.
 - **Subagents:** while an agent's subagents run, the composer shows their count, and the count opens one row per
   agent: its task, its type, how long it has run, and for Claude its tokens (`agent-<id>.meta.json` and
   `agent-<id>.jsonl` beside the transcript). What the activity says then is in [architecture](architecture.md#chat),

@@ -88,6 +88,15 @@ with each app.
   shares, changed only by checked replaces, so what the host accepted survives the helper and every client sees one
   queue. Any helper bound to the agent sends the head item once a claim on it lands in the file; a claim whose helper
   is gone becomes an uncertain item.
+  - A helper sends only for the chats its app has open, and ends with its connection. So whoever stores a message for an
+    agent in tmux also starts the queue drainer (`helper/bin/src/drain.rs`), a headless client of an ordinary helper that
+    keeps those chats open until nothing waits. Sending depends on no device, and has one implementation.
+  - Codex holds its own queue in its App Server and sends it itself. An agent in a helper's own terminal ends with that
+    helper; over UDP that helper stays and sends.
+  - Turning Chat off (for a host, an agent or this Mac) takes back what this Mac handed over
+    (`ChatCoordinator.withdrawQueued`): the rows return here, paused, before the host's permissions change
+    (`withdrawn`). The host can only pause its own store, never what Codex holds. That takes a round trip, so
+    a row the agent takes meanwhile leaves the queue, and one that went unanswered is marked uncertain. Messages queued from another device stay on the host.
   - `ChatOperations.run` starts a task per call, so requests of one session reach the helper in any order: a row is
     marked pending when its upload is scheduled and checked again right before the call, and Stop waits for an upload
     on its way (`ChatSession.upload`), so the helper stops what it was just given.
