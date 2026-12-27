@@ -118,6 +118,8 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   activity where the reply will be, while the footer's dims; one light moves at a time. Scrolled out of view, it hands
   the activity back to the footer. Not for a steered message, with Reduce Motion or in the radio log. In Low Power Mode
   nothing laps (`MotionRate.decorates`).
+- **Reasoning summaries.** Codex's are steps, never messages (`ChatItem.isStep`): each joins the step group around it
+  as a Think row with its headline, and opening the row shows the whole text.
 - **Thinking fold.** The group's header counts thoughts apart ("4 steps, 1 thought"). It folds 1.2 s after the turn
   ends; Reduce Motion, Low Power Mode and turns out of view fold without animation.
 - **Typed reveal.** Codex's and Pi's streamed replies, and Pi's thinking, type about 0.3 s behind what has arrived,

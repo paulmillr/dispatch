@@ -181,6 +181,8 @@ final class ScriptedHelper {
     private var rows: UInt32?
     private var value = Api.ChatValue()
     private var records: [Api.ChatRecord]?
+    /// The records sealed in blocks, oldest first (`seal`).
+    private var blocks: [[Api.ChatRecord]] = []
     private var serial: UInt64 = 0
     private var ready: Task<Void, Never>?
 
@@ -245,6 +247,11 @@ final class ScriptedHelper {
             case .open:
                 rows = p.object
                 publishRows()
+            case .block(let key):
+                guard blocks.indices.contains(Int(key.index)) else { return .unsupported }
+                _ = reply(call, "chat.block", ["index": Int(key.index)])
+                serial += 1
+                emit(.chat(.records(.init(object: p.object, version: serial, records: .init(records: blocks[Int(key.index)])))))
             default: return .unsupported
             }
             return .ok([])
@@ -375,10 +382,20 @@ final class ScriptedHelper {
         emit(.chat(.records(.init(object: rows, version: serial, records: nil))))
     }
 
+    /// The helper's next version of the chat: `raw` follows the open records, and the first `count` of them all go into a
+    /// new block, as the helper seals them; a branch taken instead (`replacing`) keeps no block.
+    func publish(_ raw: [[String: Any]], sealing count: Int = 0, replacing: Bool = false) {
+        let all = (replacing ? [] : records ?? []) + raw.map(Self.record)
+        if replacing { blocks = [] }
+        if count > 0 { blocks.append(Array(all.prefix(count))) }
+        records = Array(all.dropFirst(count))
+        publishListing(); publishRows()
+    }
     private func publishListing() {
         guard let listing else { return }
         serial += 1
-        emit(.chat(.listing(.init(object: listing, version: serial, listing: .init(value: value)))))
+        let roots = blocks.indices.map { [UInt8($0)] }
+        emit(.chat(.listing(.init(object: listing, version: serial, listing: .init(blocks: roots, open: roots.last ?? [], value: value)))))
     }
     private func publishRows() {
         guard let rows, let records else { return }

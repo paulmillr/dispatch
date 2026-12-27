@@ -36,7 +36,9 @@ struct ChatToolGroupHeader: View {
                 .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(thoughts == 0 ? "\(group.children.count) tool runs" : "\(group.children.count - thoughts) tool runs, \(ChatTurnSummary.count(thoughts, "thought"))")
+            .accessibilityLabel(thoughts == 0 ? "\(group.children.count) tool runs"
+                : thoughts == group.children.count ? ChatTurnSummary.count(thoughts, "thought")
+                : "\(group.children.count - thoughts) tool runs, \(ChatTurnSummary.count(thoughts, "thought"))")
             .accessibilityValue(disclosure == .all ? "Expanded" : disclosure == .current ? "Current step" : "Collapsed")
             .accessibilityIdentifier("tool-group-header-\(group.id)")
             if let replyTime { ChatReplyTime(date: replyTime, info: replyInfo) }
@@ -50,7 +52,7 @@ struct ChatToolGroupHeader: View {
         }
     }
 
-    /// The thoughts folded into this group (`ChatThinkingFold`), told apart from its tools.
+    /// The group's thoughts (reasoning summaries, and thinking folded in: `ChatThinkingFold`), told apart from its tools.
     private var thoughts: Int { group.children.reduce(0) { $0 + ($1.item?.kind == .reasoning ? 1 : 0) } }
 
     /// "6 steps · 47s", "4 steps, 1 thought · 47s"; the time only when every step's is known and it is 5 s or more.

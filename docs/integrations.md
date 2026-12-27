@@ -291,7 +291,9 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
 - **Transcript:** a re-read of the same transcript file adds only records the chat lacks. History is replaced only
   when its file was replaced or shortened, or for another branch (Pi's tree). A replacement that shares records with
   the shown turns is merged, removing only what the page proves gone, so remaining rows, expanded groups and the
-  reading position stay. A conversation continued under a new id keeps its rows.
+  reading position stay. A conversation continued under a new id keeps its rows. The helper seals older records in
+  blocks as a chat grows, which can leave only a new message among the open ones: the link (`ChatLink.replace`) reads
+  the blocks sealed since it last showed the chat and goes on from them, so a seal is never taken for another branch.
 - **Background task reports (Claude Code):** each starts a turn of its own. A finished command or agent and a monitor's
   event show as that turn's step, with the outcome (`HelperChat.Record.taskReport`): in the Mac's step group, and on the
   iPhone in the working row and message details, not in the thread. An agent's interim "is waiting on its own background
@@ -607,10 +609,12 @@ bytes. Commands and side conversations take no attachments. What is stripped, wh
   Antigravity. A text that starts like a command is fenced for Claude Code and the Codex TUI as always; the path lines
   follow the fence, and paths alone are never fenced (both agents take `/a/b` as a message).
 - **Claude Code** 2.1.352 turns an image path line in that paste into `[Image #n]` before the text and sends the image
-  itself (`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`). Its transcript keeps only the image data (and a hidden `[Image:
-  source: …]` companion record), so history shows such an image without its stored copy: the sending Mac keeps its
-  composer thumbnail, other devices show a placeholder. Claude also drops the empty line before the path lines, so
-  after a native image the stored path lines are taken as attachments without it (`attachments.rs` `split`).
+  itself (`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`). Its transcript keeps only the image data; the path is in a
+  hidden `[Image: source: …]` record of the same prompt after it, a block per image. History takes the stored paths from
+  there (`claude.rs` `located`), so any device can read the host's copy. A message sent mid-turn has no such record: the
+  sending Mac keeps its composer thumbnail, other devices show a placeholder. Claude also drops the empty line before
+  the path lines, so after a native image the stored path lines are taken as attachments without it (`attachments.rs`
+  `split`).
 - **Codex:** the main TUI gets each image path pasted on its own (Codex 0.163 shows `[Image #n]`; a path with spaces
   is single-quoted, since a raw one stays text), then the text and Return. Native input (side threads, the native
   queue, a queued steer) carries `localImage` items. Rollouts keep the paths, so history names them directly.

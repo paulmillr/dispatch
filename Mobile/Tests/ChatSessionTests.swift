@@ -62,6 +62,34 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(chat.route(steer: false), .outbox)
     }
 
+    /// The helper seals a chat's older records in blocks as it goes on. A seal can leave only a new message among the open
+    /// records, which then share nothing with the shown ones: the conversation stays, with every record in its order.
+    func testABlockSealedWithANewMessageKeepsTheConversation() async throws {
+        let helper = ScriptedHelper()
+        script(helper)
+        let chat = MobileChatSession.scripted(helper)
+        try await TestSupport.eventually { helper.subscription("chat.open") != nil }
+        func turn(_ number: Int, answered: Bool = true) -> [[String: Any]] {
+            let turn = "t\(number)"
+            let asked = [ChatFixture.record("s\(number)", "turn_started", turn: turn), ChatFixture.record("u\(number)", "user", turn: turn, text: "Question \(number)")]
+            return answered ? asked + [ChatFixture.record("a\(number)", "assistant", turn: turn, text: "Answer \(number)"),
+                                       ChatFixture.record("e\(number)", "turn_ended", turn: turn)] : asked
+        }
+        func shown() -> [String] { chat.transcript.turns.flatMap(\.items).map(\.id) }
+        helper.notify(helper.subscription("chat.open")!, "chat.history", ChatFixture.history(records: turn(1)))
+        try await TestSupport.eventually { shown() == ["u1", "a1"] }
+        helper.publish(turn(2, answered: false), sealing: 4)
+        try await TestSupport.eventually(diagnostic: "\(shown())") { shown() == ["u1", "a1", "u2"] }
+        XCTAssertEqual(helper.requests("chat.block").map { $0.params["index"] as? Int }, [0])
+        // Records that came and were sealed in one step were never among the open ones: they are read from their block.
+        helper.publish(Array(turn(2).suffix(2)) + turn(3) + turn(4, answered: false), sealing: 8)
+        try await TestSupport.eventually(diagnostic: "\(shown())") { shown() == ["u1", "a1", "u2", "a2", "u3", "a3", "u4"] }
+        XCTAssertEqual(helper.requests("chat.block").map { $0.params["index"] as? Int }, [0, 1])
+        // Another branch is not the same conversation going on: it takes the place of what was shown.
+        helper.publish(turn(9), replacing: true)
+        try await TestSupport.eventually(diagnostic: "\(shown())") { shown() == ["u9", "a9"] }
+    }
+
     /// A chat whose listing the helper could not send (larger than its link carries) pauses with the too-large message
     /// and keeps what it showed, instead of showing an empty chat.
     func testAListingTooLargeForTheLinkPausesWithTheMessage() async throws {

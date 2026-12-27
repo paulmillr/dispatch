@@ -22,6 +22,35 @@ fn placeholders_before_the_text_stand_for_as_many_images() {
     }
 }
 
+/// Claude Code 2.1.355 names a pasted image's file in a hidden entry after the message, of the same prompt.
+#[test]
+fn claude_images_take_the_stored_paths_named_after_their_message() {
+    let root = Path::new("/home/user/.dispatch/attachments");
+    let session = "00000000-0000-4000-8000-000000000000";
+    let stored = |name: &str| format!("{}/0123456789abcdef0123456789abcdef/{name}", root.display());
+    let shown = |prompt: &str, sources: &[String]| {
+        let image = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"private"}}"#;
+        let user = format!(r#"{{"type":"user","uuid":"u","parentUuid":null,"promptId":"p","sessionId":"{session}","message":{{"role":"user","content":[{{"type":"text","text":"[Image #1] [Image #2] Compare"}},{image},{image}]}}}}"#);
+        let named = sources.iter().map(|path| format!(r#"{{"type":"text","text":"[Image: source: {path}]"}}"#)).collect::<Vec<_>>().join(",");
+        let meta = format!(r#"{{"type":"user","isMeta":true,"uuid":"m","parentUuid":"u","promptId":"{prompt}","sessionId":"{session}","message":{{"role":"user","content":[{named}]}}}}"#);
+        let page = claude::Parser::new(session, root).page([(0, user.as_bytes()), (1, meta.as_bytes())], None).unwrap();
+        let users = page.items.into_iter().filter(|(_, item)| item.record.kind == ChatKind::USER).map(|(_, item)| item.record).collect::<Vec<_>>();
+        assert_eq!(users.len(), 1, "the hidden entry is no message");
+        assert_eq!(users[0].text, "Compare");
+        users[0].content.iter().map(|content| match content {
+            ChatContent::File(file) => (file.image, file.path.clone().map(|path| String::from_utf8(path).unwrap()), file.name.clone()),
+            _ => panic!("not a file"),
+        }).collect::<Vec<_>>()
+    };
+    let (one, two, none) = (stored("one.png"), stored("two.png"), (true, None, None));
+    assert_eq!(shown("p", &[one.clone(), two.clone()]),
+        [(true, Some(one.clone()), Some("one.png".into())), (true, Some(two.clone()), Some("two.png".into()))]);
+    assert_eq!(shown("p", &["/etc/private.png".into(), two.clone()]), [none.clone(), (true, Some(two.clone()), Some("two.png".into()))],
+        "a file Dispatch did not store is never named");
+    assert_eq!(shown("p", &[one.clone()]), [none.clone(), none.clone()], "which image it names is unknown");
+    assert_eq!(shown("other", &[one, two]), [none.clone(), none], "another prompt's");
+}
+
 /// A harness's user message as history shows it, whichever harness wrote it: the native images (which keep only their
 /// data) and the stored path lines Dispatch sent become attachment blocks, images first; the text keeps neither, and
 /// an image alone is still a user message, with no text.
