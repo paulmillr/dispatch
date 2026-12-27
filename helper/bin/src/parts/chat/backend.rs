@@ -1334,7 +1334,7 @@ impl Backend {
             }
         }
         if let Some(native)=&self.native {
-            let allowed=!self.closing&&!self.clients.is_empty()&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
+            let allowed=!self.closing&&!self.clients.is_empty()&&!crate::drain::draining()&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
             let mut grants=if allowed&&self.enabled("claude"){self.hooked.iter().filter(|binding|self.live.get(&binding.chat).is_some_and(|live|!live.retired&&live.binding==**binding)).map(|binding|crate::hooks::Grant{harness:"claude".into(),binding:binding.clone(),sources:vec![binding.process.clone()]}).collect::<Vec<_>>()}else{Vec::new()};
             if allowed&&self.enabled("agy"){
                 grants.extend(self.live.values().filter(|live|!live.retired&&live.value.key=="agy"&&live.binding.session.is_some())

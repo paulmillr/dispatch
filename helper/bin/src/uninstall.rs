@@ -46,6 +46,8 @@ pub fn run(arguments: &[std::ffi::OsString], everything: bool) -> std::io::Resul
         .map(PathBuf::from)
         .or_else(|| home.clone())
         .map(|home| home.join(".dispatch"));
+    // The queue drainer runs a helper of its own: it ends first, or it would count as one still running.
+    if everything && !dry && let Err(error) = crate::drain::quit() { note!("the queue drainer: {error}"); }
     if everything && let Some(root) = &root {
         let running = running(root);
         if running > 0 {

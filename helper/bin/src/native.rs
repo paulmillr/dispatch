@@ -193,7 +193,7 @@ impl Native {
     fn search_step(&mut self)->io::Result<()>{
         let Some(worker)=self.search.as_mut()else{return Ok(())};let mut result=None;
         worker.drain(|done|{if let Some(value)=done.value{result=Some(value)}})?;
-        if let Some(result)=result{let (path,home)=result?;self.tmux.searched(&self.tape,&path)?;self.startup.searched(path,home);worker.close()?;}
+        if let Some(result)=result{let (path,home)=result?;self.tmux.searched(&self.tape,&path)?;let _=crate::drain::SEARCHED.set(path.clone());self.startup.searched(path,home);worker.close()?;}
         if worker.finish()?{self.search=None;self.startup.search_pending(false);}
         Ok(())
     }

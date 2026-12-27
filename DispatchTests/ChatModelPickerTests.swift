@@ -370,7 +370,7 @@ final class ChatModelPickerTests: RecordedCase {
                 let first = afterAccepted ? barrier.prompt + " accepted via \(backend)" : "cancel first queued via \(backend)"
                 let messages = [first, "cancel second queued via \(backend)"]
                 for message in messages { session.draft = message; runtime.chat.queue(session) }
-                XCTAssertNotNil(session.submissionID ?? session.queuedSubmissionID, "First queued delivery must have started")
+                XCTAssertTrue(session.submissionID != nil || session.queueBusy, "First queued delivery must have started")
                 XCTAssertEqual(session.queuedMessages.count, 2)
                 session.draft = "Keep typing after cancellation"
                 if afterAccepted {
@@ -389,6 +389,8 @@ final class ChatModelPickerTests: RecordedCase {
                 XCTAssertNil(session.submissionID)
                 XCTAssertNotNil(session.queuePaused)
                 if afterAccepted {
+                    // What the host held comes back within a round trip, while the agent still works on the first.
+                    try await wait { session.queuedMessages.map(\.text) == [messages[1]] && session.queuedMessages.allSatisfy(\.held) }
                     try await barrier.release()
                     try await barrier.completed()
                     try await fixture.waitForTurnCompletion(path: XCTUnwrap(transcript), sessionID: XCTUnwrap(session.sessionID), turn: XCTUnwrap(turn))
@@ -403,6 +405,7 @@ final class ChatModelPickerTests: RecordedCase {
                 let got = try await requests(fixture.state)
                 XCTAssertEqual(try got.count, before + (afterAccepted ? 1 : 0), "Revoked queued messages reached the agent via \(backend)")
                 XCTAssertEqual(session.queuedMessages.map(\.text), afterAccepted ? [messages[1]] : messages)
+                XCTAssertTrue(session.queuedMessages.allSatisfy(\.held), "What the host held came back")
                 XCTAssertEqual(session.draft, "Keep typing after cancellation")
                 XCTAssertFalse(session.draft.contains(first), "An accepted message must not come back into the draft")
                 if afterAccepted {

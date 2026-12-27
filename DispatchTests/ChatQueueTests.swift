@@ -120,6 +120,7 @@ final class ChatQueueTests: RecordedCase {
     func testQueueWaitsForBothIdleStateAndTurnCompletion() throws {
         for recordsFirst in [false, true] {
             let (chat, session) = try queuedFixture()
+            for index in session.queuedMessages.indices { session.queuedMessages[index].local = true }  // The host refused them.
             session.binding = .init(session: "original", transcript: nil, pid: 42, start: [1, 0], executable: "/bin/agent")
             session.showOptimisticPrompt("previous", at: Date(timeIntervalSince1970: 100))
             session.awaitingPromptAck = true
@@ -193,6 +194,23 @@ final class ChatQueueTests: RecordedCase {
         XCTAssertNil(session.queuePaused)
         XCTAssertNotNil(session.queueWaiting, "This fixture has no terminal, so it waits for one")
         XCTAssertEqual(session.queuedMessages.count, 2)
+    }
+
+    /// A row deleted while the host takes one is never sent: here at once while it is still this Mac's, else once the
+    /// host is done with it.
+    func testADeleteDuringAHandoverIsNeverLost() throws {
+        let (chat, session) = try queuedFixture()
+        let ids = session.queuedMessages.map(\.id)
+        // The host is taking the first.
+        session.queueBusy = true; session.queuedMessages[0].pending = true
+        chat.removeQueued(ids[1], from: session)
+        XCTAssertEqual(session.queuedMessages.map(\.id), [ids[0]], "still this Mac's: gone at once")
+        chat.removeQueued(ids[0], from: session)
+        XCTAssertEqual(session.queuedMessages.map(\.id), [ids[0]], "on its way: it goes with the host's answer")
+        session.queueBusy = false; session.queuedMessages[0].pending = false
+        chat.drainQueue(session)
+        XCTAssertEqual(session.queuedMessages.map(\.id), [])
+        XCTAssertTrue(session.removeAfterUpload.isEmpty)
     }
 
     func testFailedSendNowExplainsAndKeepsMessageQueued() throws {
@@ -745,7 +763,12 @@ final class ChatQueueTests: RecordedCase {
         try await TestSupport.eventually { session.sendFlight == nil }
         let queued = try await PresentationTestSupport.capture(app.window, named: "queued-messages", in: "chat-queue-validation")
         XCTAssertTrue(try queued.text().contains("queued"))
-        try await TestSupport.eventually(timeout: .seconds(25)) {
+        func state() -> String {
+            "queue=\(session.queuedMessages.map { "\($0.text) native=\($0.native?.paused ?? ($0.native == nil ? "none" : "held")) pause=\(String(describing: $0.pause)) pending=\($0.pending) local=\($0.local)" }) "
+                + "busy=\(session.busy) queueBusy=\(session.queueBusy) failure=\(session.submissionFailure ?? "none") waiting=\(session.queueWaiting ?? "none") "
+                + "attention=\(session.terminalAttention ?? "none") items=\(session.turns.flatMap(\.items).map { "\($0.kind.rawValue): \($0.text.prefix(60))" })"
+        }
+        try await TestSupport.eventually(timeout: .seconds(25), diagnostic: state()) {
             session.queuedMessages.isEmpty && !session.busy && session.turns.flatMap(\.items).contains {
                 $0.text == "Local fixture reply: queued second\nwith newline"
             }
@@ -1026,6 +1049,7 @@ extension ChatQueueTests {
             session.process = try XCTUnwrap(AgentProcess.capture(System.pid))
             // Terminal 0 is no helper terminal: the submission starts here and its call fails, which is all this needs.
             session.helper = HelperChat(terminal: 0)
+            session.helperNativeQueue = true  // Codex's queue takes no commands: this Mac sends them.
             let pid = UInt64(System.pid)
             session.binding = .init(session: "conversation", transcript: nil, pid: pid, start: [pid, 0], executable: "/bin/codex")
             return (chat, session)

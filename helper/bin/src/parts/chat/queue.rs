@@ -14,7 +14,7 @@ pub(super) struct Attachment {
     pub image: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Error {
+pub(crate) struct Error {
     pub code: &'static str,
     pub message: String,
 }
@@ -72,6 +72,10 @@ struct Line {
     holder: Option<u64>,
 }
 impl Line {
+    /// In the host's store, for an agent in tmux, and nothing holds its first message back.
+    fn sendable(&self) -> bool {
+        self.path.is_some() && self.mux == "tmux" && self.record.as_ref().is_some_and(Record::sendable)
+    }
     fn snapshot(&self) -> Vec<api::ChatQueued> {
         let mut items = self
             .record
@@ -442,10 +446,15 @@ impl Queues {
         line.running = false;
         let pending = line.pending.pop_front().expect("a running queue operation");
         let before = line.snapshot();
+        let sendable = line.sendable();
         if let Some(record) = record {
             line.record = record;
         }
         line.dirty = true;
+        // Stored and free to go: sent whoever stays connected, and whatever they show.
+        if !sendable && line.sendable() || pending.done.is_some() && matches!(pending.op, Op::Add { .. }) && line.sendable() {
+            crate::drain::launch(&self.tape);
+        }
         if before != line.snapshot()
             || pending.done.is_some() && pending.op != Op::Read && answer.is_ok()
         {

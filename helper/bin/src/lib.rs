@@ -72,6 +72,8 @@ pub(crate) mod reactor;
 
 #[cfg(feature = "local")]
 pub mod stats;
+#[cfg(feature = "local")]
+pub(crate) mod drain;
 
 #[cfg(feature = "local")]
 pub(crate) mod watch;

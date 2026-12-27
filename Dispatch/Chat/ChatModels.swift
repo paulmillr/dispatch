@@ -669,8 +669,10 @@ struct ChatQueuedMessage: Identifiable {
     var native: HelperChat.Queued? = nil
     /// Being added to the native queue.
     var pending: Bool = false
-    /// The host's queue store refused it: this Mac delivers it itself, as before the store.
+    /// The host's queue refused it: this Mac sends it itself.
     var local: Bool = false
+    /// This Mac handed it to the host's queue: turning Chat off takes it back (`ChatCoordinator.withdrawQueued`).
+    var handed: Bool = false
     /// Files it carries (`ChatDraft.attachments`); a native row's attachment previews as placeholders. Such a
     /// message is not edited here: the helper keeps attachment rows read-only, and an edit would drop them.
     var attachments: [ChatAttachment] = []
@@ -1513,6 +1515,8 @@ final class ChatSession: Identifiable {
     var helperNativeQueue: Bool = false
     /// Send now was asked for a row while the host was still taking it: sent once it holds it.
     var sendAfterUpload: UUID?
+    /// Rows deleted while the host was taking one (them or another): they go once it is done, and are never sent.
+    var removeAfterUpload: Set<UUID> = []
     var queueGeneration: UUID = System.uuid()
     var queueWaiting: String?
     /// The agent refused a queued row as not ready (its prompt not showing): the row stays queued, unpaused, and this
@@ -1557,6 +1561,7 @@ final class ChatSession: Identifiable {
         if replacing { queuedMessages.removeAll { !$0.held } }
         queueBusy = false; queueError = nil; helperQueueSnapshot = nil
         queueGeneration = System.uuid(); queueWaiting = nil; queueRetryAt = nil
+        sendAfterUpload = nil; removeAfterUpload = []
         for index in queuedMessages.indices where queuedMessages[index].pause != .uncertain {
             queuedMessages[index].pause = .destinationChanged
         }

@@ -41,10 +41,11 @@ extension ChatCoordinator {
             if status == nil, !disabled, !session.agentExited { session.agentExited = true }
             session.status = status ?? "\(session.agentTitle) exited. This transcript is read-only."
             if disabled {
-                session.helper?.close()
+                let helper = session.helper
                 session.helper = nil
                 suspendDiscovery(session, status: session.status!)
                 session.invalidateQueuedDestination()
+                if let helper { pending += [withdrawQueued(session, from: helper, closing: true)].compactMap { $0 } }
             }
         }
         return Task { for task in pending { await task.value } }
@@ -960,13 +961,7 @@ extension ChatCoordinator {
                     self.adoptTerminalTypeahead(session, afterRefusal: true)
                 } else if notReady && keep {
                     session.queueWaiting = refusal.code == "attention" ? error.localizedDescription : "Waiting for \(session.agentTitle)'s prompt…"
-                    let retry = ContinuousClock.now.advanced(by: .seconds(delay ?? 1))
-                    session.queueRetryAt = retry
-                    Task { @MainActor [weak self, weak session] in
-                        try? await Task.sleep(until: retry)
-                        guard let self, let session, session.queueRetryAt == retry else { return }
-                        self.drainQueue(session)
-                    }
+                    self.drainQueue(session, after: delay ?? 1)
                 } else { session.submissionFailure = keep ? notSentNow(error.localizedDescription) : error.localizedDescription }
             }
             guard session.helper === helper, session.submissionID == id else { return }
@@ -1490,8 +1485,9 @@ extension ChatCoordinator {
 
     /// chat.queue.add for a held row: its text, command flag and attachments.
     static func queue(_ row: ChatQueuedMessage, on helper: HelperChat) async throws -> HelperChat.Queued {
+        // Named: the row goes to the conversation it was typed for, never to one that took its place meanwhile.
         try await helper.delivering().queue(row.text, mode: .prompt, command: row.isCommand, attachments: row.attachments.attachmentPaths,
-                                        session: helper.route.session)
+                                        session: row.conversation)
     }
 
     // Native queue: same states as the old Codex queue, addressed by the helper's opaque id and revision.
@@ -1531,20 +1527,36 @@ extension ChatCoordinator {
         drainQueue(session)
     }
 
-    /// Whether the host's queue store keeps this conversation's queue: a helper-held queue (not
-    /// the agent's own) of a conversation the agent has named.
-    func storesQueue(_ session: ChatSession) -> Bool {
-        guard let helper = session.helper else { return false }
-        return ChatDeliveryPolicy.isHelperQueueStored(nativeQueue: session.helperNativeQueue, conversation: helper.route.session)
-            && helper.route.session == session.sessionID
+    /// Whether the host holds this conversation's queue, once the agent has named it: in its queue store, or for Codex in
+    /// Codex's own. What it holds goes without this Mac.
+    func hostHoldsQueue(_ session: ChatSession) -> Bool {
+        guard let helper = session.helper, helper.transcript == nil, session.binding != nil else { return false }
+        return session.sessionID?.isEmpty == false
     }
 
-    /// Hand the oldest held row to the host's queue store, one at a time and in order. The row
-    /// becomes the host's in place once accepted (on disk there); one the host refuses stays here
+    /// Whether this Mac sends `row` itself, once it is first and the agent idle: no queue takes it, or the host refused it.
+    func sendsQueued(_ row: ChatQueuedMessage, in session: ChatSession) -> Bool {
+        row.local || !hostHoldsQueue(session)
+            || ChatDeliveryPolicy.runsFromApp(row.text, isCommand: row.isCommand, nativeQueue: session.helperNativeQueue)
+    }
+
+    /// The queue goes on in `delay` seconds and not before, whatever else would move it.
+    private func drainQueue(_ session: ChatSession, after delay: Double) {
+        let retry = ContinuousClock.now.advanced(by: .seconds(delay))
+        session.queueRetryAt = retry
+        Task { @MainActor [weak self, weak session] in
+            try? await Task.sleep(until: retry)
+            guard let self, let session, session.queueRetryAt == retry else { return }
+            self.drainQueue(session)
+        }
+    }
+
+    /// Hand the oldest held row to the host's queue, one at a time and in order. The row
+    /// becomes the host's in place once accepted (kept there); one the host refuses stays here
     /// and this Mac sends it itself. True while an upload runs or starts.
     @discardableResult
     func uploadHeldQueue(_ session: ChatSession) -> Bool {
-        guard storesQueue(session), let helper = session.helper else { return false }
+        guard hostHoldsQueue(session), let helper = session.helper else { return false }
         if session.queueBusy { return session.queuedMessages.contains { $0.held && $0.pending } }
         // Pending without an upload running: one cancelled before it started.
         for index in session.queuedMessages.indices where session.queuedMessages[index].held && session.queuedMessages[index].pending {
@@ -1554,14 +1566,14 @@ extension ChatCoordinator {
             session.sendAfterUpload = nil
             if let row = session.queuedMessages.first(where: { $0.id == id }), row.pause == nil {
                 if row.native != nil { mutateHelperQueue(row, session: session, operation: "send"); return true }
-                if row.local { sendNow(session, queuedID: id); return true }
+                if sendsQueued(row, in: session) { sendNow(session, queuedID: id); return true }
             }
         }
         // Only the first held row, in order: one waiting for review (paused) or for this Mac
         // (local) keeps the rows behind it here, and a row being sent directly is not uploaded.
         guard session.binding != nil, session.editingQueuedID == nil, session.queuedSubmissionID == nil,
-              let row = session.queuedMessages.first(where: \.held),
-              !row.local, !row.pending, row.pause == nil, row.matches(session) else { return false }
+              let row = session.queuedMessages.first(where: \.held), !session.removeAfterUpload.contains(row.id),
+              !sendsQueued(row, in: session), !row.pending, row.pause == nil, row.matches(session) else { return false }
         // Pending from now on: Stop and Send now see the row is being handed over.
         if let index = session.queuedMessages.firstIndex(where: { $0.id == row.id }) { session.queuedMessages[index].pending = true }
         session.upload = changeHelperQueue(session, message: nil) { session in
@@ -1577,24 +1589,31 @@ extension ChatCoordinator {
             }
             let added: HelperChat.Queued
             do { added = try await Self.queue(row, on: helper) } catch {
-                // A refusal stored nothing: this Mac sends the row itself. Anything else (a reply lost
-                // with the connection, a storage error after the write) may hide an add the host kept
-                // and will send: never twice.
-                // The request never left: the row stays held and goes with the next connection.
-                let unsent = error is ChatInputNotSent
-                let uncertain = !unsent && ChatDeliveryPolicy.isQueueUploadUncertain(helperCode: (error as? HelperFailure)?.code)
+                // Anything but a refusal (a reply lost with the connection, a storage error after the write) may hide an
+                // add the host kept and will send: never twice. A refusal stored nothing: one that passes is tried again a
+                // little later (this runs again as soon as it failed), and for any other this Mac sends the row itself.
+                let refusal = ChatInputNotSent.refusal(error)
+                let nothing = error is ChatInputNotSent || !ChatDeliveryPolicy.isQueueUploadUncertain(helperCode: refusal.code)
                 session.log(.uploadFailed, code: ChatLog.reason(error))
+                var delay: Double?
                 update { row in
                     row.pending = false
-                    if unsent { return }
-                    if uncertain { row.pause = .uncertain } else { row.local = true }
+                    if !nothing { row.pause = .uncertain }
+                    // The request reached a helper: a lost connection says nothing about the agent.
+                    else if !(error is ChatInputNotSent), ChatDeliveryPolicy.lacksQueue(nativeQueue: session.helperNativeQueue, code: refusal.code,
+                                                                                        attempts: row.retry.attempts) { row.local = true }
+                    else if refusal.meaning == .passes { delay = row.retry.next(after: refusal.code); row.local = delay == nil }
+                    else if refusal.code == "destination_changed" { row.pause = .destinationChanged }
+                    else { row.local = true }
                 }
+                if let delay { self.drainQueue(session, after: delay); return }
                 throw error
             }
             update { row in
                 if let delivery = row.delivery { session.drafts.finish(delivery, success: true) }
                 row.delivery = nil
                 row.native = added
+                row.handed = true
                 row.pending = false
             }
         } failed: { _ in }
@@ -1671,6 +1690,66 @@ extension ChatCoordinator {
             let snapshot = try helper.linked().queued
             session.helperQueueSnapshot = snapshot
         } failed: { _ in }
+    }
+
+    /// Chat was turned off for this conversation: what this Mac handed to the host's queue, or to Codex's own, comes back
+    /// here, paused, so nothing goes to the agent without Chat. One the agent already took leaves the queue, and one whose
+    /// removal went unanswered may still be sent. `closing`: the helper chat closes after it.
+    @discardableResult
+    func withdrawQueued(_ session: ChatSession, from helper: HelperChat, closing: Bool) -> Task<Void, Never>? {
+        let upload = session.upload
+        guard upload != nil || session.queuedMessages.contains(where: \.handed) else {
+            if closing { helper.close() }
+            return nil
+        }
+        if closing { helper.receive = nil }
+        let task = operations.run(for: session.id) { [weak session] in
+            defer { if closing { helper.close() } }
+            // One being handed over just now is the host's once this returns.
+            await upload?.value
+            for row in session?.queuedMessages.filter(\.handed) ?? [] {
+                guard let session, let native = row.native else { continue }
+                let back = await Self.takeBack(native, from: helper)
+                guard let index = session.queuedMessages.firstIndex(where: { $0.id == row.id }) else { continue }
+                session.queuedMessages[index].handed = false
+                switch back {
+                case true?: session.queuedMessages[index].native = nil; session.queuedMessages[index].pause = .destinationChanged
+                case false?: session.queuedMessages.remove(at: index)
+                case nil: session.queuedMessages[index].pause = .uncertain
+                }
+            }
+        }
+        withdrawing[session.id] = (helper.endpoint, task)
+        return task
+    }
+
+    /// Removes `row` from the host's queue: false when the agent already took it, nil when that is not known. The queue
+    /// can have changed since its last value came (Codex counts one revision for all of it): asked again with the newest.
+    private static func takeBack(_ row: HelperChat.Queued, from helper: HelperChat) async -> Bool? {
+        for attempt in 0..<20 {
+            do {
+                let link = try helper.linked()
+                let current = link.queued.first { $0.id == row.id }
+                if attempt > 0, current == nil { return false }
+                try await link.edit(row.id, revision: current?.revision ?? row.revision, text: nil, session: helper.route.session)
+                return true
+            } catch let error as HelperFailure where ["stale", "expired"].contains(error.code) {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+            } catch { return nil }
+        }
+        return nil
+    }
+
+    /// Once the messages taken back from `endpoint` are back, or `limit` has passed: its permissions change after that.
+    func withdrawn(from endpoint: HelperWorkspace.Endpoint, within limit: Duration) async {
+        let taking = withdrawing.filter { $0.value.0 == endpoint }
+        guard !taking.isEmpty else { return }
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            for (_, task) in taking.values { task.cancel() }
+        }
+        for (session, (_, task)) in taking { await task.value; withdrawing[session] = nil }
+        timer.cancel()
     }
 
     /// One queue operation at a time; snapshots arriving meanwhile apply after it.

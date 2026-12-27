@@ -70,6 +70,8 @@ final class ChatCoordinator {
     /// All coordinators install into shared profiles; teardown joins the same queue.
     var integrationChanges: Task<Void, Never>? { Self.integrationTail }
     static var integrationTail: Task<Void, Never>?
+    /// Messages on their way back from a host's queue, by chat (`withdrawQueued`).
+    @ObservationIgnored var withdrawing: [UUID: (HelperWorkspace.Endpoint, Task<Void, Never>)] = [:]
     /// Settings › Chat mode's choice for Return while the agent works (`returnSteers`).
     var sendWhileWorking = ChatSendWhileWorking.queue
     /// Settings › Chat mode: a tab whose terminal starts an agent shows Chat, or stays on its terminal.
@@ -383,7 +385,10 @@ final class ChatCoordinator {
     func end(_ session: ChatSession, preservingPresentation: Bool = true) {
         if preservingPresentation { rememberRemotePresentation(session) }
         cancelSubmission(session)
-        if !preservingPresentation { session.invalidateQueuedDestination() }
+        if !preservingPresentation {
+            session.invalidateQueuedDestination()
+            if let helper = session.helper { withdrawQueued(session, from: helper, closing: false) }
+        }
         session.drafts.persist(flush: true)
         session.active = false; session.busy = false; session.subagents = []; session.shells = []; session.relinquish()
         if !preservingPresentation { session.setView(false, reason: "integration-disabled") }
@@ -624,11 +629,10 @@ final class ChatCoordinator {
     }
 
     func removeQueued(_ id: UUID, from session: ChatSession) {
-        guard session.queuedSubmissionID != id, !session.queueBusy else { return }
-        if let message = session.queuedMessages.first(where: { $0.id == id }), !message.held {
-            if message.native != nil { mutateHelperQueue(message, session: session, operation: "remove") }
-            return
-        }
+        guard session.queuedSubmissionID != id, let message = session.queuedMessages.first(where: { $0.id == id }) else { return }
+        // The host's, or on its way there: one change of the host's queue at a time, but never a delete that does nothing.
+        if session.queueBusy, !message.held || message.pending { session.removeAfterUpload.insert(id); return }
+        guard message.held else { mutateHelperQueue(message, session: session, operation: "remove"); return }
         if session.editingQueuedID == id { cancelQueuedEdit(session) }
         if let delivery = session.queuedMessages.first(where: { $0.id == id })?.delivery {
             session.drafts.forgetDelivery(delivery)
@@ -726,6 +730,11 @@ final class ChatCoordinator {
         where session.queuedMessages[index].held && session.queuedMessages[index].pause == nil && !session.queuedMessages[index].matches(session) {
             session.queuedMessages[index].pause = .destinationChanged
         }
+        if !session.queueBusy, session.active, let id = session.removeAfterUpload.popFirst() {
+            // This runs again once it is gone.
+            if session.queuedMessages.contains(where: { $0.id == id }) { removeQueued(id, from: session) } else { drainQueue(session) }
+            return
+        }
         // Until the helper has bound the agent, held rows stay here and wait for it.
         // Runs with every chat.state: an unchanged wait writes nothing (the queue view reads it).
         // A row the agent refused as not ready waits out its retry (the refusal's own wait says so meanwhile).
@@ -738,7 +747,7 @@ final class ChatCoordinator {
         if session.queueWaiting != waiting { session.queueWaiting = waiting }
         // The host keeps what it accepted and sends it even after this Mac disconnects.
         if uploadHeldQueue(session) { return }
-        if let row = session.queuedMessages.first, row.held, row.local || !storesQueue(session), row.pause == nil, !row.pending, row.matches(session),
+        if let row = session.queuedMessages.first, row.held, sendsQueued(row, in: session), row.pause == nil, !row.pending, row.matches(session),
            session.showChat, session.editingQueuedID == nil, !session.queueBusy,
            session.binding != nil, inputReady(session) {
             submit(session, queued: row)
