@@ -27,6 +27,8 @@ struct ChatSideScreen: View {
                          metrics: ChatCornerMetrics(column: column, measure: measure, size: typeSize))
     }
 
+    @State private var openedThoughts: Set<String> = []
+
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
@@ -46,11 +48,10 @@ struct ChatSideScreen: View {
                             .environment(\.openURL, MobileChatMarkdown.openURL)
                             .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = row.item.text } }
                         }
-                    case .thinking:
-                        // Thinking is an agent bubble of its own, as in the thread.
-                        ChatBubble(side: .agent) { MobileChatMarkdownView(text: row.item.text) }
-                            .environment(\.openURL, MobileChatMarkdown.openURL)
-                            .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = row.item.text } }
+                    case .thoughts(let thoughts):
+                        ChatThoughtBubble(thoughts: thoughts, live: thoughts.current && side.busy, open: openedThoughts.contains(row.id)) {
+                            openedThoughts.formSymmetricDifference([row.id])
+                        }
                     case .notice:
                         Text(row.item.text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                     }

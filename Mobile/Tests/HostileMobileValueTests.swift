@@ -27,7 +27,7 @@ final class HostileMobileValueTests: RecordedCase {
         hostile("mobile.records", seed: 0x0B11_E5EEE, cases: 150) { v in v.list(many: 60) { HostileValueTests.record(&$0) } } feed: { records in
             var transcript = MobileTranscript()
             transcript.apply(link.converted(records), historical: true)
-            _ = transcript.rows(foldingThinking: true)
+            _ = transcript.rows
             for turn in transcript.turns { _ = WatchThreadBuilder.summary(ChatTurnSummary(turn), directory: "/fixture") }
         }
     }

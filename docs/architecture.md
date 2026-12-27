@@ -198,13 +198,12 @@ with each app.
   and the watch count the agent's own work (`agentWorks`).
 - **One reading of a chat.** What a chat's records mean is decided once, in files the Mac, the iPhone and the watch
   share; each keeps its own views, disclosure, scrolling and queue.
-  - `ChatTurnBlock` reads a turn as messages with the steps under each. A message, a prompt sent mid-turn or a notice
+  - `ChatTurnBlock` reads a turn as messages with the steps, tools and thoughts, under each. A message, a prompt sent mid-turn or a notice
     starts the next steps. `ChatItem.row(in:)` names an item's row everywhere.
   - `ChatTranscript` merges records. `gone(from:in:)` says what a page that reads the conversation again proves gone;
     the rest stays, with the earlier pages read. A page that shares nothing is another branch.
   - `ChatPromptBoundary` is what the conversation held at a send: only a record it did not hold can be the prompt's.
     Times are compared on the agent's machine, never with this device's clock.
-  - `ChatThinkingFold.Held` and `Timers` keep a finished turn's thinking until each app lets it fold.
   - `ChatRetry.next(after:)` says when a refused message goes again. The queues stay apart: the iPhone's survives a
     launch without a connection, the Mac's hands rows to the host and can type them itself.
 - **Chat text.** `DispatchCore` parses it for both apps into blocks (`ChatMarkdownBlock`, `IncrementalMarkdownDocument`
@@ -240,15 +239,13 @@ with each app.
   - While the reader is more than two viewports above the end, records that change only the end reach the views at most
     every 0.25 s (`ChatSession.TranscriptHold.reading`); off while testing.
 - **Reply placeholder.** The empty bubble shown while an acknowledged prompt waits for its reply
-  (`ChatSession.pendingReply`). The turn's first reply, tool step or narration takes the placeholder's row ID, so it
+  (`ChatSession.pendingReply`). The turn's first reply or step takes the placeholder's row ID, so it
   fills the same row without a second entrance. Content of an earlier turn never takes it over, and a turn that ends, a
   failed prompt or a reset removes it. Lights and fades: [mac_ui](mac_ui.md#chat).
-- **Thinking fold.** Once a turn ends on a reply, its Claude or Pi thinking folds with its tools into one collapsed
-  step group (`ChatSession.foldsThinking`, off under XCTest). A turn stopped or failed before a reply keeps its
-  thinking. A reader scrolled up inside the turn holds the fold until they return to the end; a step or group they
-  opened holds it until the next turn. The merged group has its own identity and starts collapsed. The animation
-  (`prepareThinkingFold`) snapshots the rows once and measures nothing per frame. A tick between an update and its
-  layout pass moves nothing: the rows' indices are new and their positions still old.
+- **Steps fold.** A group the agent leaves (`ChatSession.holdSteps`: its turn ends, the agent goes idle, or newer steps
+  start under another message) keeps its steps listed until `foldSteps` lets them go; off under XCTest. The animation
+  (`prepareStepsFold`) snapshots the rows once and measures nothing per frame. A tick between an update and its layout
+  pass moves nothing: the rows' indices are new and their positions still old.
 - **Typed reveal.** A reply that streams into the live turn while its chat shows types out through a per-message clock
   (`ChatTypingClock`) instead of landing in bursts; a short whole message from Claude Code or Antigravity does too.
   What types and how it looks is in [mac_ui](mac_ui.md#chat).
@@ -262,7 +259,7 @@ with each app.
     The store forgets that reveal only after the last reader lets go, so another pane can keep typing.
   - On the Mac the link is the transcript view's own (`NSView.displayLink`), never a screen's
     (`NSScreen.displayLink`): a screen's link belongs to one display id, and once that id is gone it stays silent while
-    reporting itself unpaused, which froze every later reply at its first character. The thinking fold's link is the
+    reporting itself unpaused, which froze every later reply at its first character. The steps fold's link is the
     document's own for the same reason.
   - Only the block holding the caret changes from frame to frame (`ChatTypingStage`), so other blocks are not redrawn.
 - **Unread mark.** A tab's activity mark ranks a finished turn above work in progress, but output arriving while an

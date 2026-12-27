@@ -792,7 +792,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
         for words in ["Agents", "Codex", "Claude Code", "Antigravity", "set up on this Mac", "Set Up"] { XCTAssertTrue(text.contains(words), "\(words) in: \(text)") }
         XCTAssertFalse(text.contains("ready"), text)
         // Each option's detail stays on one line beside its control: a wrapped one reads as two.
-        for detail in ["does the other", "what a tab shows when an agent starts", "which tool groups start open"] {
+        for detail in ["does the other", "what a tab shows when an agent starts", "when a turn's steps are listed"] {
             XCTAssertTrue(text.contains(detail), "\(detail) on one line in: \(text)")
         }
     }

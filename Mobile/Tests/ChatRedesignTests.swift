@@ -1194,7 +1194,7 @@ extension ChatRedesignTests {
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
         _ = try await TestSupport.open(seed, row, route: route)
         try await TestSupport.eventually(timeout: .seconds(30)) {
-            seed.transcript.rows.contains { $0.kind == .thinking && $0.item.text == thought } && !seed.working
+            seed.transcript.turns.contains { $0.items.contains { $0.kind == .reasoning && $0.text == thought } } && !seed.working
         }
         addTeardownBlock { try await Self.nativeThread(seed, "restore") }
         seed.update(link: .disconnected, route: nil)
@@ -1208,10 +1208,11 @@ extension ChatRedesignTests {
         return chat
     }
 
-    func testTheSummarySitsInTheReplysCornerAndThinkingIsABubble() async throws {
+    func testTheSummarySitsInTheReplysCornerAndThinkingIsAStep() async throws {
         let thought = "Checking how retries reach the handler."
         let chat = try await openedThinking(thought)
-        XCTAssertTrue(chat.transcript.rows.contains { $0.kind == .thinking && $0.item.text == thought })
+        let turn = try XCTUnwrap(chat.transcript.turns.first { $0.items.contains { $0.text == thought } })
+        XCTAssertEqual(ChatStep.steps(turn, directory: nil).first { $0.kind == .think }?.title, thought, "message details list it")
         let summary = try XCTUnwrap(chat.transcript.rows.compactMap(\.kind.summary).first)
         let spoken = try XCTUnwrap(summary.spokenCorner(now: Date(), calendar: .autoupdatingCurrent))
 
@@ -1229,7 +1230,6 @@ extension ChatRedesignTests {
         try await TestSupport.eventually(diagnostic: "\(elements.compactMap(\.accessibilityLabel))") {
             elements = AccessibilityLabelTests.elements(in: window)
             return elements.contains { $0.accessibilityLabel?.hasPrefix("Stripe retries the same event") == true && $0.accessibilityValue == spoken }
-                && elements.contains { $0.accessibilityLabel == thought }
         }
         let reply = try XCTUnwrap(elements.first { $0.accessibilityLabel?.hasPrefix("Stripe retries the same event") == true })
         let label = try XCTUnwrap(reply.accessibilityLabel)
@@ -1238,17 +1238,8 @@ extension ChatRedesignTests {
         XCTAssertEqual(reply.accessibilityValue, spoken, "the corner is the reply's value")
         XCTAssertEqual(reply.accessibilityHint, "Shows the steps")
         XCTAssertFalse(elements.contains { $0.accessibilityLabel?.contains("+2 −1") == true }, "no element of its own")
-        XCTAssertFalse(elements.contains { $0.accessibilityLabel == thought && $0.accessibilityValue?.isEmpty == false },
-                       "thinking has no corner")
-
-        // The thinking's text sits on an agent bubble: the bubble's grey shows in its padding, left of the text.
-        let text = try XCTUnwrap(elements.first { $0.accessibilityLabel == thought }).accessibilityFrame
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        let probe = CGPoint(x: text.minX - 7, y: text.midY)
-        let canvas = UIColor(Color.canvas).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
-        XCTAssertNotEqual(Self.pixel(image, at: probe), Self.rgb(canvas), "a bubble behind the thinking, not the canvas")
+        XCTAssertFalse(elements.contains { $0.accessibilityLabel == thought }, "no message of its own")
+        XCTAssertTrue(elements.contains { $0.accessibilityLabel?.hasPrefix("1 thought") == true }, "counted in its bubble")
     }
 
     /// The 0...255 channels of `image` at `point`.
@@ -1446,75 +1437,75 @@ extension ChatRedesignTests {
     }
 }
 
-/// 019's thinking fold (ChatThinkingFold): a finished turn's thinking moves to its steps once it ended on a reply; a live
-/// turn's stays a moment, and while the reader is scrolled up, so rows do not move under them.
+/// Thoughts are steps in the thread's reading, whether the turn runs, ended on a reply or was stopped.
 extension ChatRedesignTests {
-    private func thought(_ id: String, _ text: String, turn: String, time: Int64) -> [String: Any] {
-        var record = ChatFixture.record(id, "reasoning", turn: turn, text: text, time: time)
-        record["inline_reasoning"] = true
-        return record
-    }
-    private func finishedTurn(reply: Bool = true) -> [[String: Any]] {
-        [ChatFixture.record("t:started", "turn_started", turn: "t", time: 946_719_000_000),
-         ChatFixture.record("u", "user", turn: "t", text: "Fix it", time: 946_719_000_001),
-         thought("claude-a", "Checking the **retry** path", turn: "t", time: 946_719_000_002)]
-            + (reply ? [ChatFixture.record("r", "assistant", turn: "t", text: "Done.", time: 946_719_000_003)] : [])
-            + [ChatFixture.record("t:ended", "turn_ended", turn: "t", time: 946_719_000_004)]
-    }
-    private func read(_ records: [[String: Any]]) throws -> MobileTranscript {
-        var transcript = MobileTranscript()
-        transcript.apply(try records.map(Self.record), historical: true)
-        return transcript
-    }
-    func testAFinishedTurnsThinkingMovesToItsStepsWhenRead() throws {
-        let transcript = try read(finishedTurn())
-        XCTAssertFalse(transcript.rows.contains { $0.kind == .thinking })
-        let turn = try XCTUnwrap(transcript.turns.last)
-        let steps = ChatStep.steps(turn, directory: nil, reasoning: false, thinking: ChatThinkingFold.folds(turn.items, ended: turn.ended))
-        XCTAssertEqual(steps.map(\.kind), [.think])
-        XCTAssertEqual(ChatMessageDetails.stepCount(steps), "1 thought")
-        XCTAssertEqual(steps.first?.title, "Checking the retry path", "Markdown's marks do not show in a step's one line")
-    }
-    func testAStoppedTurnKeepsItsThinking() throws {
-        XCTAssertTrue(try read(finishedTurn(reply: false)).rows.contains { $0.kind == .thinking })
-    }
-    func testASideConversationKeepsItsThinking() throws {
-        XCTAssertTrue(try read(finishedTurn()).rows(foldingThinking: false).contains { $0.kind == .thinking })
-    }
-    /// A session whose turn was at work, then ended live (the helper's live records, as the link delivers them).
-    private func endedLive() throws -> MobileChatSession {
+    /// While the agent works, the bubble under its message shows the current thought, which the next replaces; then it counts them.
+    func testTheThoughtBubbleShowsTheCurrentThoughtThenCountsThem() async throws {
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
-        let records = finishedTurn()
-        chat.receive(live: try records.dropLast(2).map(Self.record))
-        chat.receive(live: try records.suffix(2).map(Self.record))
-        XCTAssertNotNil(chat.transcript.turns.last?.ended, "the turn ended")
-        return chat
+        func record(_ id: String, _ kind: String, _ text: String = "", at time: Int64) throws -> HelperChat.Record {
+            var record = ChatFixture.record(id, kind, turn: "t", text: text, time: 946_719_000_000 + time)
+            if kind == "reasoning" { record["inline_reasoning"] = true }
+            return try Self.record(record)
+        }
+        chat.receive(live: [try record("t:started", "turn_started", at: 0),
+                            try record("u", "user", "Make billing webhook retries idempotent.", at: 1),
+                            try record("claude-m", "assistant", "invoice.paid has its own handler and bypasses the guard. Moving the check into shared middleware so both routes get it.", at: 2),
+                            try record("claude-a", "reasoning", "The guard keys on the attempt counter, which goes up on every retry.", at: 3)])
+        chat.receive(state: HelperChat.State(busy: true, activity: "working", compacting: false))
+        let window = try await threadWindow(chat)
+        window.frame.size.height = 700
+        defer { window.isHidden = true }
+        func thoughts() -> [String] {
+            // An element can be listed more than once: its labels, each once.
+            Set(AccessibilityLabelTests.elements(in: window).compactMap(\.accessibilityLabel)
+                .filter { $0.hasPrefix("Thinking: ") || $0.hasSuffix(" thoughts") }).sorted()
+        }
+        func picture(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(500))
+            let attachment = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            })
+            attachment.name = name; attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        try await TestSupport.eventually(diagnostic: "\(thoughts())") {
+            thoughts() == ["Thinking: The guard keys on the attempt counter, which goes up on every retry."]
+        }
+        chat.receive(live: [try record("tool", "tool", "ls", at: 4),
+                            try record("claude-b", "reasoning", "The fixture reuses one event id across cases. **It needs an id of its own per case**, or the second case finds the first one's row and passes for the wrong reason.", at: 5)])
+        try await TestSupport.eventually(diagnostic: "\(thoughts())") {
+            thoughts().count == 1 && thoughts()[0].hasPrefix("Thinking: The fixture reuses") && thoughts()[0].hasSuffix("1 earlier")
+        }
+        try await picture("thoughts-live")
+        chat.receive(live: [try record("claude-c", "reasoning", "One middleware can serve both routes if it reads the event id from the raw body.", at: 6)])
+        try await picture("thoughts-stack")
+        chat.openedThoughts = Set(chat.transcript.rows.filter(\.isThoughts).map(\.id))
+        try await picture("thoughts-opened")
+        chat.openedThoughts = []
+        chat.receive(live: [try record("claude-r", "assistant", "Both routes go through one guard now.", at: 7)])
+        try await TestSupport.eventually(diagnostic: "\(thoughts())") { thoughts() == ["3 thoughts"] }
+        try await picture("thoughts-finished")
     }
-    func testAFinishedLiveTurnHoldsItsThinkingThenLetsItGo() async throws {
-        ChatThinkingFold.delay = 0.2
-        defer { ChatThinkingFold.delay = 1.2 }
-        let chat = try endedLive()
-        XCTAssertTrue(chat.transcript.rows.contains { $0.kind == .thinking }, "The reply settles first")
-        try await TestSupport.eventually(diagnostic: "the thinking stayed") { !chat.transcript.rows.contains { $0.kind == .thinking } }
-    }
-    func testAReaderScrolledUpHoldsTheThinkingUntilTheyReturn() async throws {
-        ChatThinkingFold.delay = 1000
-        defer { ChatThinkingFold.delay = 1.2 }
-        let chat = try endedLive()
-        chat.readingPosition = ChatReadingPosition(row: "r", into: 0, last: "r")
-        chat.attemptThinkingFold("t")
-        XCTAssertTrue(chat.transcript.rows.contains { $0.kind == .thinking }, "Rows must not move under the reader")
-        chat.readingPosition = nil
-        try await TestSupport.eventually(diagnostic: "returning to the end did not fold") { !chat.transcript.rows.contains { $0.kind == .thinking } }
-    }
-    func testTheNextTurnEndsTheWait() async throws {
-        ChatThinkingFold.delay = 1000
-        defer { ChatThinkingFold.delay = 1.2 }
-        let chat = try endedLive()
-        chat.readingPosition = ChatReadingPosition(row: "r", into: 0, last: "r")
-        chat.receive(live: [try Self.record(ChatFixture.record("n:started", "turn_started", turn: "n", time: 946_719_000_010))])
-        try await TestSupport.eventually(diagnostic: "the next turn did not fold it") { !chat.transcript.rows.contains { $0.kind == .thinking } }
+
+    func testAThoughtIsAStepHoweverItsTurnStands() throws {
+        var thought = ChatFixture.record("claude-a", "reasoning", turn: "t", text: "Checking the **retry** path", time: 946_719_000_002)
+        thought["inline_reasoning"] = true
+        let running = [ChatFixture.record("t:started", "turn_started", turn: "t", time: 946_719_000_000),
+                       ChatFixture.record("u", "user", turn: "t", text: "Fix it", time: 946_719_000_001), thought]
+        let reply = ChatFixture.record("r", "assistant", turn: "t", text: "Done.", time: 946_719_000_003)
+        let ended = ChatFixture.record("t:ended", "turn_ended", turn: "t", time: 946_719_000_004)
+        for (records, rows) in [(running, ["u", "claude-a"]), (running + [ended], ["u", "claude-a"]), (running + [reply, ended], ["u", "claude-a", "r"])] {
+            let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
+                                         drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
+            chat.receive(live: try records.map(Self.record))
+            XCTAssertEqual(chat.transcript.rows.map(\.item.id), rows)
+            let steps = ChatStep.steps(try XCTUnwrap(chat.transcript.turns.last), directory: nil)
+            XCTAssertEqual(steps.map(\.kind), [.think])
+            XCTAssertEqual(ChatMessageDetails.stepCount(steps), "1 thought")
+            XCTAssertEqual(steps.first?.title, "Checking the retry path", "Markdown's marks do not show in a step's one line")
+            XCTAssertNil(chat.currentStep, "Spaces' line says tools; a thought has its own")
+        }
     }
 }
 

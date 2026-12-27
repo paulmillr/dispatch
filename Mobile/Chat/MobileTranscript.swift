@@ -16,9 +16,6 @@ struct MobileTranscript {
     /// Each ended turn's summary by the turn's own revision, shared by every revision and copy of this transcript (a
     /// summary is the turn's content's, whoever asks).
     private let summaries = Summaries()
-    /// Turns seen ending live whose thinking still shows, until the session lets them fold (`attemptThinkingFold`).
-    private var heldThoughts = ChatThinkingFold.Held()
-    var heldThinkingTurns: Set<String> { heldThoughts.turns }
 
     var isEmpty: Bool { transcript.isEmpty }
 
@@ -31,18 +28,13 @@ struct MobileTranscript {
     /// The turns and merge state, for the phone's saved copy.
     var saved: ChatTranscript { transcript }
 
-    mutating func releaseThinking(_ turnID: String) {
-        guard heldThoughts.release(turnID) else { return }
-        revision += 1
-    }
-
     /// Applies helper records. `historical`: a page (no live delivery state); `earlier`: an older page, prepended.
     /// `prepare` sees every item that is not from an earlier page before it is merged; `arrived` hears the row id of
     /// each reply a live record added, and whether it is complete (the typed reveal). Returns what was applied.
     @discardableResult
     mutating func apply(_ records: [HelperChat.Record], historical: Bool, earlier: Bool = false,
                         now: Date = Date(), prepare: (ChatItem, String) -> ChatItem = { item, _ in item },
-                        arrived: (String, _ completed: Bool, _ thought: Bool) -> Void = { _, _, _ in }) -> [Applied] {
+                        arrived: (String, _ completed: Bool) -> Void = { _, _ in }) -> [Applied] {
         var applied: [Applied] = []
         var batch: [ChatRecord] = []
         func merge(_ item: ChatItem, from record: ChatRecord) {
@@ -51,9 +43,7 @@ struct MobileTranscript {
                                         fileOffset: record.fileOffset))
             } else {
                 let insertion = transcript.insert(item, turnID: record.turnID, at: record.date, fileOffset: record.fileOffset)
-                if insertion.added, item.kind == .assistant || item.isNarration {
-                    arrived(item.row(in: record.turnID), item.completed, item.isNarration)
-                }
+                if insertion.added, item.kind == .assistant { arrived(item.row(in: record.turnID), item.completed) }
             }
         }
         for record in transcript.index.decode(records, historical: historical, earlier: earlier, now: now)
@@ -62,15 +52,11 @@ struct MobileTranscript {
             case .started:
                 if historical { batch.append(record) } else { transcript.turn(record.turnID, at: record.date, fileOffset: record.fileOffset) }
                 if !earlier { activeTurnID = record.turnID }
-                // A new turn ends the wait of the turns before it.
-                if !historical { for held in heldThoughts.ended(by: record.turnID) { heldThoughts.release(held) } }
                 applied.append(.started(record.turnID))
             case .ended:
                 if historical { batch.append(record) } else {
                     let index = transcript.turn(record.turnID, at: record.date, fileOffset: record.fileOffset)
-                    let ending = transcript.turns[index]
                     guard transcript.turns[index].finish(record) else { continue }
-                    _ = heldThoughts.ending(ending)
                 }
                 applied.append(.ended(record.turnID))
             case .item(let item):
@@ -111,7 +97,6 @@ struct MobileTranscript {
     mutating func readAgain(_ records: [HelperChat.Record], reachesStart: Bool, running: String?) -> Bool {
         guard let gone = ChatTranscript.gone(from: turns, in: records, reachesStart: reachesStart, running: running) else { return false }
         guard let left = ChatTranscript.drop(gone.turns, items: gone.items, turns: &transcript.turns, index: &transcript.index) else { return true }
-        for turn in left { heldThoughts.release(turn) }
         if let activeTurnID, left.contains(activeTurnID) { self.activeTurnID = nil }
         revision += 1
         return true
@@ -119,14 +104,6 @@ struct MobileTranscript {
 
     /// A transcript replaced in place (a Pi tree switch, `replace` records): the history goes, identity stays.
     mutating func clear() { self = MobileTranscript() }
-
-    /// The turns whose thinking was held for a live reader let it go at once: a transcript kept after its session
-    /// (`MobileChatSession.Kept`) has nobody to hold it for, and its next session has no fold scheduled.
-    mutating func releaseHeldThinking() {
-        guard !heldThinkingTurns.isEmpty else { return }
-        heldThoughts = .init()
-        revision += 1
-    }
 
     /// Whether `records` (a page of this conversation) continue what is here: one of its items is an item shown here,
     /// by the record's native id. A page that shares nothing may lie after a gap (more was written than one page
@@ -186,8 +163,8 @@ struct ChatThreadRow: Identifiable, Equatable {
         case user
         /// An agent message; `summary` is set on the last one of an ended turn.
         case agent(summary: ChatTurnSummary?)
-        /// Claude's and Pi's thinking (`inline_reasoning`, `ChatItem.isNarration`): an agent bubble of its own.
-        case thinking
+        /// The agent's thoughts since the message above, in one bubble (`ChatThoughtBubble`).
+        case thoughts(ChatThoughts)
         case notice
     }
     let id: String
@@ -198,15 +175,25 @@ struct ChatThreadRow: Identifiable, Equatable {
     let time: Date?
     /// How many adjacent notices with this text the row stands for (`ChatNoticeFold`).
     var repeats = 1
+    /// The agent's thoughts, not something it wrote to the user.
+    var isThoughts: Bool { if case .thoughts = kind { true } else { false } }
     /// What a notice row draws.
     var noticeText: String { item.text + ChatNoticeFold.count(repeats) }
 }
 
+/// The thoughts under one message, oldest first.
+struct ChatThoughts: Equatable {
+    var items: [ChatItem]
+    /// The open turn's newest work: its last thought is the current one.
+    var current: Bool
+    /// From the message (or the turn's start) to the last step under it; nil without times.
+    var elapsed: TimeInterval?
+}
+
 extension MobileTranscript {
-    /// A revision's rows, built once each way (`rows(foldingThinking:)`). Main actor only, as the transcript is.
+    /// A revision's rows, built once. Main actor only, as the transcript is.
     final class Memo: @unchecked Sendable {
-        var folded: [ChatThreadRow]?
-        var unfolded: [ChatThreadRow]?
+        var rows: [ChatThreadRow]?
     }
 
     /// Ended turns' summaries by the turn's id and its own revision (`ChatTurn.presentationRevision`, new with any
@@ -219,16 +206,12 @@ extension MobileTranscript {
     nonisolated(unsafe) static var rowBuilds = 0
     nonisolated(unsafe) static var summaryBuilds = 0
 
-    /// The thread's rows in order. A turn's caption goes under its last agent message once the turn has ended, and its
-    /// thinking moves to message details' steps once it has ended on a reply (`ChatThinkingFold`). Built once per
-    /// revision however often a pass reads them.
-    var rows: [ChatThreadRow] { rows(foldingThinking: true) }
-
-    /// `foldingThinking` false: every thought stays, where nothing else lists them (a side conversation has no details).
-    func rows(foldingThinking: Bool) -> [ChatThreadRow] {
-        if let rows = foldingThinking ? memo.folded : memo.unfolded { return rows }
-        let rows = buildRows(foldingThinking: foldingThinking)
-        if foldingThinking { memo.folded = rows } else { memo.unfolded = rows }
+    /// The thread's rows in order. A turn's caption goes under its last agent message once the turn has ended. Built once
+    /// per revision however often a pass reads them.
+    var rows: [ChatThreadRow] {
+        if let rows = memo.rows { return rows }
+        let rows = buildRows()
+        memo.rows = rows
         return rows
     }
 
@@ -241,7 +224,7 @@ extension MobileTranscript {
         return summary
     }
 
-    private func buildRows(foldingThinking: Bool) -> [ChatThreadRow] {
+    private func buildRows() -> [ChatThreadRow] {
         Self.rowBuilds += 1
         var rows: [ChatThreadRow] = []
         // Only the turns still here keep a summary.
@@ -250,23 +233,33 @@ extension MobileTranscript {
             summaries.byTurn = summaries.byTurn.filter { ids.contains($0.key) }
         }
         for turn in turns {
-            let items = turn.items
-            let folded = foldingThinking && ChatThinkingFold.folds(items, ended: turn.ended) && !heldThinkingTurns.contains(turn.id)
-            // The steps' own shaping (`ChatTurnSummary.displayed`) is not needed: only messages are rows here.
-            let messages = ChatTurnBlock.blocks(items, foldingThoughts: folded).compactMap(\.message)
-            let lastAgent = messages.lastIndex { $0.kind == .assistant }
-            for (index, item) in messages.enumerated() {
+            // The steps' own shaping (`ChatTurnSummary.displayed`) is not needed: tools are no rows here.
+            let blocks = ChatTurnBlock.blocks(turn.items)
+            let lastAgent = blocks.lastIndex { $0.message?.kind == .assistant }
+            for (index, block) in blocks.enumerated() {
+                defer { if let thoughts = thoughts(block, in: turn, last: index == blocks.count - 1) { rows.append(thoughts) } }
+                guard let item = block.message else { continue }
                 let kind: ChatThreadRow.Kind = switch item.kind {
                 case .user: .user
                 case .assistant: .agent(summary: index == lastAgent && turn.ended != nil ? summary(turn) : nil)
-                case .reasoning: .thinking
-                case .notice, .tool: .notice
+                case .notice, .tool, .reasoning: .notice
                 }
                 rows.append(.init(id: item.row(in: turn.id), kind: kind, item: item, turnID: turn.id,
                                   time: item.source?.time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) }))
             }
         }
         return ChatNoticeFold.fold(rows, text: { $0.kind == .notice ? $0.item.text : nil }) { first, _ in first.repeats += 1 }
+    }
+
+    private func thoughts(_ block: ChatTurnBlock, in turn: ChatTurn, last: Bool) -> ChatThreadRow? {
+        let items = block.steps.filter { $0.kind == .reasoning }
+        guard let first = items.first else { return nil }
+        func date(_ item: ChatItem?) -> Date? { item?.source?.time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+        let start = block.message == nil ? (turn.started.timeIntervalSince1970 > 0 ? turn.started : nil) : date(block.message)
+        let elapsed = start.flatMap { start in date(block.steps.last).map { $0.timeIntervalSince(start) } }
+        return .init(id: "thoughts:" + first.row(in: turn.id),
+                     kind: .thoughts(.init(items: items, current: last && turn.id == openTurn?.id, elapsed: elapsed)),
+                     item: first, turnID: turn.id, time: date(first))
     }
 
     /// The live turn: the active one while it has not ended.

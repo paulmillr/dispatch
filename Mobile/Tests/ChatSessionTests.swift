@@ -1933,7 +1933,7 @@ final class ChatSessionTests: RecordedCase {
 
 extension ChatThreadRow.Kind {
     var label: String {
-        switch self { case .user: "user"; case .agent: "agent"; case .thinking: "thinking"; case .notice: "notice" }
+        switch self { case .user: "user"; case .agent: "agent"; case .thoughts: "thoughts"; case .notice: "notice" }
     }
     var summary: ChatTurnSummary? {
         if case .agent(let summary) = self { return summary }

@@ -499,9 +499,8 @@ Observed CLI behaviour names the version it was seen in; the pinned versions are
   attach. A chat's title is its `/name`, else its first prompt as one line of at most 100 characters, the label Pi's
   own session list shows (`helper/bin/src/parts/chat/pi.rs` `first_prompt`, from the transcript's first 64 KiB).
 - **Turns.** Pi marks no turns: a message starts one unless the one before it still runs, that is, its last reply went
-  on with a tool call. So a message sent while Pi works joins the running turn, which ends, and folds its thinking,
-  once. The rule is written twice, for the transcript (`pi.rs` `Turn`) and for live events (`pi.js` `turnOf`). A
-  bridge from before it is corrected in the helper (`pi.rs` `Turns`). A message sent to a Pi that was killed while it
+  on with a tool call. So a message sent while Pi works joins the running turn, which ends once.
+  The rule is written twice, for the transcript (`pi.rs` `Turn`) and for live events (`pi.js` `turnOf`). A bridge from before it is corrected in the helper (`pi.rs` `Turns`). A message sent to a Pi that was killed while it
   worked joins the turn that never ended.
 - **Totals.** Its state carries the session's totals as Pi's footer adds them up (every entry, compactions included;
   input and output without cache reads and writes), so the activity details show Pi's tokens and, on a line under

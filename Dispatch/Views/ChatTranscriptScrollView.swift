@@ -26,9 +26,7 @@ struct ChatTranscriptRowRevision: Equatable {
     }
     private struct Step: Equatable {
         let step: ChatToolStep
-        let first: Bool, last: Bool, current: Bool, running: Bool
-        let replaced: UUID?
-        let replacedStep: ChatToolStep?
+        let first: Bool, last: Bool, running: Bool
     }
     private let item: UUID?
     private let approval: UUID?
@@ -43,14 +41,13 @@ struct ChatTranscriptRowRevision: Equatable {
     private let timeline: Step?
     private let watchDay: String?, watch: String?
     private let match: String?
-    private let handoff: ObjectIdentifier?
     private let receipt: ObjectIdentifier?
     private let streaming: ChatTypedMarkdown.Streaming?
 
-    /// `match` is the selected search match; only a match in this row counts. `handoff` and `receipt` are the row's
-    /// arrival receipts (`ChatTranscriptArrivals`), compared by identity.
+    /// `match` is the selected search match; only a match in this row counts. `receipt` is the row's arrival
+    /// (`ChatTranscriptArrivals`), compared by identity.
     init(_ row: ChatTranscriptRow, watch: (day: String?, watch: String)? = nil, match: ChatSearch.Match? = nil,
-         handoff: AnyObject? = nil, receipt: AnyObject? = nil, streaming: ChatTypedMarkdown.Streaming? = nil) {
+         receipt: AnyObject? = nil, streaming: ChatTypedMarkdown.Streaming? = nil) {
         item = row.item?.presentationID
         approval = row.approval?.id
         group = row.group?.presentationID
@@ -58,12 +55,10 @@ struct ChatTranscriptRowRevision: Equatable {
         bubbleStart = row.bubbleStart; bubbleEnd = row.bubbleEnd; signsOff = row.signsOff; placeholder = row.placeholder
         workedFor = row.workedFor; repeats = row.repeats; replyTime = row.replyTime; time = row.time
         timeline = row.timeline.map {
-            Step(step: $0.step, first: $0.first, last: $0.last, current: $0.current, running: $0.running,
-                 replaced: $0.replaced?.item.presentationID, replacedStep: $0.replaced?.step)
+            Step(step: $0.step, first: $0.first, last: $0.last, running: $0.running)
         }
         watchDay = watch?.day; self.watch = watch?.watch
         self.match = match.flatMap { $0.document.row == row.id ? "\($0.id)/\($0.range.length)" : nil }
-        self.handoff = handoff.map(ObjectIdentifier.init)
         self.receipt = receipt.map(ObjectIdentifier.init)
         self.streaming = streaming
     }
@@ -286,7 +281,7 @@ final class ChatTranscriptDocument: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { typing?.left(self); stopLookahead(); finishThinkingFold(); return }
+        guard window != nil else { typing?.left(self); stopLookahead(); finishStepsFold(); return }
         typing?.shows(in: self)
         mountedAt = CACurrentMediaTime()
         // Where the clip was before is no movement: placing it here would otherwise count as one and start the
@@ -425,7 +420,7 @@ final class ChatTranscriptDocument: NSView {
         if follow { travel = -1 }
         let visibleAnchor = position.restorationAnchor ?? requestedAnchor ?? keptAnchor()
         if abs(measuredWidth - width) > 0.5 {
-            finishThinkingFold()
+            finishStepsFold()
             measuredWidth = width
             heights.removeAll(keepingCapacity: true)
             startsDirty = true
@@ -508,7 +503,7 @@ final class ChatTranscriptDocument: NSView {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
         place(clipY: target.y, viewportHeight: viewportHeight, width: width, shown: shown)
-        startThinkingFoldIfReady(clipY: target.y, viewportHeight: viewportHeight)
+        startStepsFoldIfReady(clipY: target.y, viewportHeight: viewportHeight)
         let first = !didLayout
         didLayout = true
         lastClipY = scroll.contentView.bounds.minY
@@ -624,38 +619,37 @@ final class ChatTranscriptDocument: NSView {
         host.removeFromSuperview()
     }
 
-    // MARK: Thinking fold
+    // MARK: Steps fold
 
-    private struct ThinkingFold {
-        let first: String, reply: String
-        /// Where the first folded row and the reply were on screen before the rows changed.
-        let firstY: CGFloat, replyY: CGFloat
-        /// The folded rows the clip showed, at the moment before the rows changed.
+    private struct StepsFold {
+        /// The group's header row, which stays, and the last of the step rows under it, which go.
+        let head: String, last: String
+        /// Where the header and the row after the steps were on screen before the rows changed.
+        let headY: CGFloat, nextY: CGFloat
+        /// The step rows the clip showed, at the moment before the rows changed.
         let image: NSImage
         let autoplay: Bool
         var started = false
-        var groupID = ""
-        /// How far the rows above the group and the rows from the group down start from their places.
+        /// How far the rows through the header and those after it start from their places.
         var above: CGFloat = 0, below: CGFloat = 0
         var progress: CGFloat = 0
     }
     private final class FoldClip: NSView { override var isFlipped: Bool { true } }
     static let foldDuration: CFTimeInterval = 0.28
-    /// Of the fold's time: the snapshot is gone by this point, and the header fades in over this span.
+    /// Of the fold's time: the snapshot is gone by this point.
     private static let foldSnapshotEnd: CGFloat = 120.0 / 280
-    private static let foldHeaderSpan: ClosedRange<CGFloat> = (100.0 / 280)...(240.0 / 280)
-    private var thinkingFold: ThinkingFold?
+    private var stepsFold: StepsFold?
     private var foldClip: FoldClip?
     private var foldImage: NSImageView?
     private var foldLink: CADisplayLink?
     private var foldStart: CFTimeInterval = 0
-    var thinkingFoldStarted: Bool { thinkingFold?.started == true }
-    var thinkingFoldActive: Bool { thinkingFold != nil }
-    func thinkingFoldDeltas() -> (above: CGFloat, below: CGFloat)? { thinkingFold.map { ($0.above, $0.below) } }
+    var stepsFoldStarted: Bool { stepsFold?.started == true }
+    var stepsFoldActive: Bool { stepsFold != nil }
+    func stepsFoldDeltas() -> (above: CGFloat, below: CGFloat)? { stepsFold.map { ($0.above, $0.below) } }
 
     private func foldOffset(_ index: Int) -> CGFloat {
-        guard let fold = thinkingFold, fold.started, let group = indices[fold.groupID] else { return 0 }
-        return (index < group ? fold.above : fold.below) * (1 - Self.foldEased(fold.progress))
+        guard let fold = stepsFold, fold.started, let head = indices[fold.head] else { return 0 }
+        return (index <= head ? fold.above : fold.below) * (1 - Self.foldEased(fold.progress))
     }
 
     /// Whether any row from `first` through `last` is inside the clip.
@@ -666,33 +660,32 @@ final class ChatTranscriptDocument: NSView {
     }
     private static func foldEased(_ progress: CGFloat) -> CGFloat { 1 - pow(1 - progress, 3) }
 
-    /// Call just before the rows change: takes the picture of what is about to go and where it stands. Rows still
-    /// waiting for their layout pass stand nowhere yet: no picture, and the fold shows its end at once.
-    func prepareThinkingFold(first: String, reply: String, autoplay: Bool = true) {
-        guard !startsDirty, let scroll = enclosingScrollView, let firstIndex = indices[first], let replyIndex = indices[reply],
-              hosts[reply]?.isHidden == false else { return }
-        finishThinkingFold()
+    /// Call just before the step rows under `head`, through `last`, go: takes the picture of them and where they stand.
+    /// Rows still waiting for their layout pass stand nowhere yet: no picture, and the fold shows its end at once.
+    func prepareStepsFold(under head: String, through last: String, autoplay: Bool = true) {
+        guard !startsDirty, let scroll = enclosingScrollView, let headIndex = indices[head], let lastIndex = indices[last],
+              headIndex < lastIndex, lastIndex + 1 < starts.count else { return }
+        finishStepsFold()
         let clip = scroll.contentView.bounds
-        let top = max(clip.minY, starts[firstIndex]), bottom = starts[replyIndex]
-        guard bottom > top + 1 else { return }
-        let rect = NSRect(x: 0, y: top, width: bounds.width, height: bottom - top)
+        let top = max(clip.minY, starts[headIndex + 1]), next = starts[lastIndex + 1]
+        guard next > top + 1 else { return }
+        let rect = NSRect(x: 0, y: top, width: bounds.width, height: next - top)
         guard let rep = bitmapImageRepForCachingDisplay(in: rect) else { return }
         cacheDisplay(in: rect, to: rep)
         let image = NSImage(size: rect.size)
         image.addRepresentation(rep)
-        thinkingFold = ThinkingFold(first: first, reply: reply, firstY: starts[firstIndex] - clip.minY,
-                                    replyY: bottom - clip.minY, image: image, autoplay: autoplay)
+        stepsFold = StepsFold(head: head, last: last, headY: starts[headIndex] - clip.minY, nextY: next - clip.minY,
+                              image: image, autoplay: autoplay)
     }
 
     /// In the pass that first shows the new rows: starts the animation at the old picture, so no frame shows the end.
-    private func startThinkingFoldIfReady(clipY: CGFloat, viewportHeight: CGFloat) {
-        guard var fold = thinkingFold, !fold.started, indices[fold.first] == nil, let reply = indices[fold.reply], reply > 0 else { return }
-        fold.groupID = ids[reply - 1]
-        fold.below = fold.replyY - (starts[reply] - clipY)
-        // Never the folded rows' whole height: the same distance for 3 thoughts or 200.
-        fold.above = max(fold.firstY - (starts[reply - 1] - clipY), -viewportHeight)
+    private func startStepsFoldIfReady(clipY: CGFloat, viewportHeight: CGFloat) {
+        guard var fold = stepsFold, !fold.started, indices[fold.last] == nil, let head = indices[fold.head] else { return }
+        fold.below = fold.nextY - (starts[head + 1] - clipY)
+        // Never the folded rows' whole height: the same distance for 3 steps or 200.
+        fold.above = max(fold.headY - (starts[head] - clipY), -viewportHeight)
         fold.started = true
-        thinkingFold = fold
+        stepsFold = fold
         let clip = FoldClip()
         clip.clipsToBounds = true
         let imageView = NSImageView(image: fold.image)
@@ -700,7 +693,7 @@ final class ChatTranscriptDocument: NSView {
         clip.addSubview(imageView)
         addSubview(clip, positioned: .above, relativeTo: nil)
         foldClip = clip; foldImage = imageView
-        setThinkingFoldProgress(0)
+        setStepsFoldProgress(0)
         guard fold.autoplay else { return }
         foldStart = CACurrentMediaTime()
         // The view's own link, not a screen's: it stays with the window if its display changes or goes, where a
@@ -712,42 +705,39 @@ final class ChatTranscriptDocument: NSView {
     }
 
     @objc private func foldTick(_ link: CADisplayLink) {
-        setThinkingFoldProgress(CGFloat((CACurrentMediaTime() - foldStart) / Self.foldDuration))
+        setStepsFoldProgress(CGFloat((CACurrentMediaTime() - foldStart) / Self.foldDuration))
     }
 
-    /// Moves what the fold moves: row origins, the snapshot's clip and two opacities. Nothing is measured.
-    func setThinkingFoldProgress(_ progress: CGFloat) {
-        guard var fold = thinkingFold, fold.started else { return }
+    /// Moves what the fold moves: row origins, the snapshot's clip and its opacity. Nothing is measured.
+    func setStepsFoldProgress(_ progress: CGFloat) {
+        guard var fold = stepsFold, fold.started else { return }
         // Rows that changed under it (a turn removed, history replaced): the end state, now.
-        guard let group = indices[fold.groupID], let reply = indices[fold.reply] else { finishThinkingFold(); return }
+        guard let head = indices[fold.head] else { finishStepsFold(); return }
         // `update` replaces `indices` at once, `starts` only in the pass it asks for, and the display link can fire in
         // between: a new index can be past the end of the old positions. The first tick after that pass goes on.
         guard !startsDirty else { return }
         fold.progress = min(1, max(0, progress))
-        thinkingFold = fold
+        stepsFold = fold
         let remaining = 1 - Self.foldEased(fold.progress)
         for (id, host) in hosts where !host.isHidden {
             guard let index = indices[id], index + 1 < starts.count else { continue }
             host.setFrameOrigin(NSPoint(x: 22, y: starts[index] + foldOffset(index)))
         }
-        let span = Self.foldHeaderSpan
-        hosts[fold.groupID]?.alphaValue = min(1, max(0, (fold.progress - span.lowerBound) / (span.upperBound - span.lowerBound)))
         if let foldClip, let foldImage {
-            let top = starts[group] + fold.above * remaining, bottom = starts[reply] + fold.below * remaining
+            let next = starts[head + 1], top = next + fold.above * remaining, bottom = next + fold.below * remaining
             foldClip.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
             foldImage.frame = NSRect(x: 0, y: foldClip.bounds.height - fold.image.size.height,
                                      width: fold.image.size.width, height: fold.image.size.height)
             foldImage.alphaValue = max(0, 1 - fold.progress / Self.foldSnapshotEnd)
         }
-        if fold.progress >= 1 { finishThinkingFold() }
+        if fold.progress >= 1 { finishStepsFold() }
     }
 
-    private func finishThinkingFold() {
-        guard let fold = thinkingFold else { return }
+    private func finishStepsFold() {
+        guard stepsFold != nil else { return }
         foldLink?.invalidate(); foldLink = nil
         foldClip?.removeFromSuperview(); foldClip = nil; foldImage = nil
-        hosts[fold.groupID]?.alphaValue = 1
-        thinkingFold = nil
+        stepsFold = nil
         // Whatever was mid-flight goes back to its row.
         for (id, host) in hosts where !host.isHidden {
             if let index = indices[id], index + 1 < starts.count { host.setFrameOrigin(NSPoint(x: 22, y: starts[index])) }

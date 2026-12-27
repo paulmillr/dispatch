@@ -9,7 +9,7 @@ struct ChatToolGroupHeader: View {
     let group: ChatToolGroup
     var replyTime: Date? = nil
     var replyInfo: ChatMessageInfo? = nil
-    let disclosure: ChatToolGroupDisclosure
+    let expanded: Bool
     /// The live turn's newest group: its steps animate in, and its time waits for the turn to end.
     var live = false
     @State private var settling = false
@@ -22,9 +22,9 @@ struct ChatToolGroupHeader: View {
                     // A group that stops being live keeps the live chart while its color fades, then takes the static
                     // one that draws the same bars.
                     if live || settling {
-                        ChatLiveStepChart(steps: group.steps, disclosure: disclosure, width: theme.typography.characterWidth * 16)
+                        ChatLiveStepChart(steps: group.steps, expanded: expanded, width: theme.typography.characterWidth * 16)
                     } else {
-                        ChatStepChart(steps: group.steps, disclosure: disclosure, width: theme.typography.characterWidth * 16)
+                        ChatStepChart(steps: group.steps, expanded: expanded, width: theme.typography.characterWidth * 16)
                     }
                     // A live group's time waits for the turn to end, then fades in. (Its count doesn't roll: a numeric
                     // text transition kept a live turn's CPU twice as high while the agent waited.)
@@ -39,7 +39,7 @@ struct ChatToolGroupHeader: View {
             .accessibilityLabel(thoughts == 0 ? "\(group.children.count) tool runs"
                 : thoughts == group.children.count ? ChatTurnSummary.count(thoughts, "thought")
                 : "\(group.children.count - thoughts) tool runs, \(ChatTurnSummary.count(thoughts, "thought"))")
-            .accessibilityValue(disclosure == .all ? "Expanded" : disclosure == .current ? "Current step" : "Collapsed")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("tool-group-header-\(group.id)")
             if let replyTime { ChatReplyTime(date: replyTime, info: replyInfo) }
         }
@@ -52,7 +52,7 @@ struct ChatToolGroupHeader: View {
         }
     }
 
-    /// The group's thoughts (reasoning summaries, and thinking folded in: `ChatThinkingFold`), told apart from its tools.
+    /// The group's thoughts (`ChatItem.isStep`), told apart from its tools.
     private var thoughts: Int { group.children.reduce(0) { $0 + ($1.item?.kind == .reasoning ? 1 : 0) } }
 
     /// "6 steps · 47s", "4 steps, 1 thought · 47s"; the time only when every step's is known and it is 5 s or more.
@@ -96,12 +96,12 @@ struct ChatReplyTime: View {
 
 /// A tool group's steps as a run chart: one bar each, as wide as its share of the group's time (all equal when a time
 /// is unknown). Collapsed it stays grayscale, edits a shade stronger, so it doesn't compete with the message; opened
-/// it takes the steps' colors; live, only the current step's bar does. Drawn as one filled shape per shade present
+/// it takes the steps' colors. Drawn as one filled shape per shade present
 /// (a canvas would be its own layer in every header of a long history).
 struct ChatStepChart: View {
     @Environment(\.chatTheme) private var theme
     let steps: [ChatToolStep]
-    let disclosure: ChatToolGroupDisclosure
+    let expanded: Bool
     var width: CGFloat
     var height: CGFloat = 6
 
@@ -131,10 +131,10 @@ struct ChatStepChart: View {
 
     var body: some View {
         // The bars once per header, grouped by shade: one filled shape each.
-        let colored = Colored(disclosure), bars = Self.bars(steps, width: width)
+        let bars = Self.bars(steps, width: width)
         var shades: [Painted] = []
-        for (index, bar) in bars.enumerated() {
-            let shade = Shade(bar.step, colored: colored.colors(index, of: bars.count))
+        for bar in bars {
+            let shade = Shade(bar.step, colored: expanded)
             let rect = CGRect(x: bar.x, y: 0, width: bar.width, height: height)
             if let at = shades.firstIndex(where: { $0.shade == shade }) { shades[at].rects.append(rect) }
             else { shades.append(Painted(shade: shade, rects: [rect])) }
@@ -162,19 +162,6 @@ struct ChatStepChart: View {
             }
             return path
         }
-    }
-
-    /// Which bars take their color: all (opened), the last (the live step), or none (collapsed).
-    enum Colored: Equatable, Sendable {
-        case all, last, none
-        init(_ disclosure: ChatToolGroupDisclosure) {
-            switch disclosure {
-            case .all: self = .all
-            case .current: self = .last
-            case .collapsed: self = .none
-            }
-        }
-        nonisolated func colors(_ index: Int, of count: Int) -> Bool { self == .all || (self == .last && index == count - 1) }
     }
 
     static func color(_ step: ChatToolStep, colored: Bool, theme: ChatTheme) -> Color {
@@ -222,28 +209,24 @@ struct ChatLiveStepChart: View {
     @Environment(\.chatTheme) private var theme
     @MotionReduced private var reduceMotion
     let steps: [ChatToolStep]
-    let disclosure: ChatToolGroupDisclosure
+    let expanded: Bool
     var width: CGFloat
     var height: CGFloat = 6
     /// The step count the bars grow from, and how far they have grown (0 → 1).
     @State private var from: Int?
     @State private var progress: Double = 1
-    /// The bars last in color, which fade out over the gray when the chart stops coloring them (a turn ending).
-    @State private var lit: ChatStepChart.Colored = .last
 
     var body: some View {
-        let colored = ChatStepChart.Colored(disclosure)
         let target = ChatStepChart.bars(steps, width: width)
         let start = from.map { ChatStepChart.bars(Array(steps.prefix($0)), width: width) } ?? target
         // Every bar in gray, then the colored ones over it: a bar's color then fades rather than switching.
         return ZStack(alignment: .topLeading) {
-            layer(start: start, target: target, colored: .none, only: false)
-            layer(start: start, target: target, colored: colored == .none ? lit : colored, only: true)
-                .opacity(colored == .none ? 0 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: colored)
+            layer(start: start, target: target, colored: false)
+            layer(start: start, target: target, colored: true)
+                .opacity(expanded ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: expanded)
         }
         .frame(width: width, height: height, alignment: .topLeading)
-        .onChange(of: colored, initial: true) { _, new in if new != .none { lit = new } }
         .onChange(of: steps.count) { old, new in
             guard new > old, !reduceMotion else { from = nil; progress = 1; return }
             from = old; progress = 0
@@ -253,15 +236,15 @@ struct ChatLiveStepChart: View {
         .accessibilityHidden(true)
     }
 
-    /// One filled shape per shade present: every bar, or only those `colored` colors.
-    private func layer(start: [ChatStepChart.Bar], target: [ChatStepChart.Bar], colored: ChatStepChart.Colored, only: Bool) -> some View {
+    /// One filled shape per shade present.
+    private func layer(start: [ChatStepChart.Bar], target: [ChatStepChart.Bar], colored: Bool) -> some View {
         var shades: [ChatStepChart.Shade] = []
-        for (index, bar) in target.enumerated() where !only || colored.colors(index, of: target.count) {
-            let shade = ChatStepChart.Shade(bar.step, colored: colored.colors(index, of: target.count))
+        for bar in target {
+            let shade = ChatStepChart.Shade(bar.step, colored: colored)
             if !shades.contains(shade) { shades.append(shade) }
         }
         return ForEach(shades, id: \.self) { shade in
-            Growing(start: start, target: target, colored: colored, shade: shade, only: only, height: height, progress: progress)
+            Growing(start: start, target: target, colored: colored, shade: shade, height: height, progress: progress)
                 .fill(ChatStepChart.color(shade, theme: theme))
         }
     }
@@ -277,9 +260,7 @@ struct ChatLiveStepChart: View {
         nonisolated static func easeOut(_ t: CGFloat) -> CGFloat { 1 - pow(1 - min(1, max(0, t)), 3) }
 
         let start: [ChatStepChart.Bar], target: [ChatStepChart.Bar]
-        let colored: ChatStepChart.Colored, shade: ChatStepChart.Shade
-        /// Only the bars `colored` colors.
-        let only: Bool
+        let colored: Bool, shade: ChatStepChart.Shade
         let height: CGFloat
         var progress: Double
         nonisolated var animatableData: Double {
@@ -293,8 +274,7 @@ struct ChatLiveStepChart: View {
             let duration = Self.duration(adding: added), beat = Self.stagger(added) / duration
             let clock = CGFloat(progress), t = Self.easeOut(clock)
             let end = start.last.map { $0.x + $0.width } ?? 0
-            for (index, bar) in target.enumerated() where !only || colored.colors(index, of: target.count) {
-                guard ChatStepChart.Shade(bar.step, colored: colored.colors(index, of: target.count)) == shade else { continue }
+            for (index, bar) in target.enumerated() where ChatStepChart.Shade(bar.step, colored: colored) == shade {
                 var x = bar.x, width = bar.width
                 if !regrouped, clock < 1 {
                     if index < start.count {
@@ -333,7 +313,7 @@ struct ChatStepRail: View {
         // the dot's ring, so an open ring needs no fill to hide it.
         ZStack {
             Line(first: timeline.first, last: timeline.last, center: center, overhang: overhang).fill(theme.border)
-            Dot(center: center, filled: timeline.current).fill(color, style: FillStyle(eoFill: true))
+            Dot(center: center, filled: timeline.running).fill(color, style: FillStyle(eoFill: true))
         }
         .frame(width: Self.width)
         .accessibilityHidden(true)
@@ -351,7 +331,7 @@ struct ChatStepRail: View {
         }
     }
 
-    /// The step's dot, level with its header line: a disc for the current step, a ring for the others.
+    /// The step's dot, level with its header line: a disc for the step the agent is on, a ring for the others.
     private struct Dot: Shape {
         static let radius: CGFloat = 4
         let center: CGFloat, filled: Bool

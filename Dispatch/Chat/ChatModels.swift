@@ -53,11 +53,8 @@ struct ChatItem: Identifiable, Equatable, Sendable {
     /// Files a user message carries (`ChatAttachment`): the composer's while it is optimistic, the record's afterwards.
     var attachments: [ChatAttachment] = [] { didSet { presentationID = System.uuid() } }
     private(set) var presentationID = System.uuid()
-    /// Claude's and Pi's thinking reads as progress notes, so it is shown
-    /// inline like a message instead of behind a disclosure.
-    var isNarration: Bool { kind == .reasoning && (source?.inline_reasoning ?? id.hasPrefix("claude-")) }
-    /// Work under a message, never a message of its own: a tool, or a reasoning summary (Codex's short headlines).
-    var isStep: Bool { kind == .tool || kind == .reasoning && !isNarration }
+    /// Work under a message, never a message of its own: a tool or a thought.
+    var isStep: Bool { kind == .tool || kind == .reasoning }
     /// Its row in the thread, on every surface: the one it took over (a sent prompt's, the reply placeholder's), else its own.
     func row(in turn: String) -> String { rowID ?? Self.row(id, in: turn) }
     static func row(_ id: String, in turn: String) -> String { "\(turn.utf8.count):\(turn):\(id)" }
@@ -582,15 +579,23 @@ struct ChatSendFlight: Equatable {
     }
 }
 
-/// How much of a tool group the transcript shows: nothing but its header, the step the live turn is on, or all of it.
-/// How much of a tool group shows: none of its steps, only the one the agent is on, or all of them. Also Settings ›
-/// Chat mode's Tool steps, how groups start (`ChatSession.toolSteps`) until the user opens or closes one.
-enum ChatToolGroupDisclosure: String, Codable, TitledChoice, Sendable {
-    case collapsed, current, all
+/// Settings › Chat mode's Tool steps, when a group's steps are listed (`ChatSession.toolSteps`) until the user opens or
+/// closes it: never, while the agent works on them, or always.
+enum ChatStepsListed: String, Codable, TitledChoice, Sendable {
+    /// Saved as "current", the name it had while it showed the current step alone.
+    case collapsed, working = "current", all
     var id: Self { self }
     var title: String {
-        switch self { case .collapsed: "Collapsed"; case .current: "Current step"; case .all: "All steps" }
+        switch self { case .collapsed: "Collapsed"; case .working: "While working"; case .all: "All steps" }
     }
+}
+
+/// How the steps the agent worked on leave: they stay listed a moment, then fold under their group's header.
+enum ChatStepsFold {
+    /// A finished reply's landing motion ends first.
+    @MainActor static var delay: TimeInterval = 1.2
+    /// How soon steps the reader held fold once they are back at the end.
+    static let returnDelay: TimeInterval = 0.3
 }
 
 struct ChatTranscriptRow: Identifiable {
@@ -617,17 +622,8 @@ struct ChatTranscriptRow: Identifiable {
         let step: ChatToolStep
         let first: Bool
         let last: Bool
-        /// The live turn's current step, shown alone under its group's header.
-        let current: Bool
         /// The live group's last step, still running: it shows no time yet.
         var running = false
-        /// The step the current one replaced under its header, which it hands off from as it arrives.
-        var replaced: Replaced? = nil
-    }
-
-    struct Replaced {
-        let item: ChatItem
-        let step: ChatToolStep
     }
 
     /// How many adjacent notices with this text the row stands for (`ChatNoticeFold`).
@@ -778,20 +774,12 @@ struct ChatInputNotSent: LocalizedError {
         if receipts[id] == nil { receipts[id] = Receipt(time: now) }
     }
     func receipt(for id: String) -> Receipt? { receipts[id] }
-    /// A live step takes over its group's one shown step in place. That moves no other row, so it isn't held to the
-    /// burst interval: every step hands off, however quickly the next follows.
-    private var handoffs: [String: Receipt] = [:]
-    func recordHandoff(_ id: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        handoffs = handoffs.filter { now - $0.value.time < 0.5 }
-        if handoffs[id] == nil { handoffs[id] = Receipt(time: now) }
-    }
-    func handoff(for id: String) -> Receipt? { handoffs[id] }
     /// A group header that a live row just created enters with it instead of popping in above it.
     func recordGroup(_ id: String, forming children: [String], now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard children.contains(where: { receipts[$0].map { !$0.consumed && now - $0.time < 0.5 } == true }) else { return }
         record(id, now: now)
     }
-    func reset() { receipts.removeAll(); handoffs.removeAll(); lastMotion = -Double.infinity }
+    func reset() { receipts.removeAll(); lastMotion = -Double.infinity }
 }
 
 actor ChatSearch {
@@ -1036,7 +1024,7 @@ final class ChatSession: Identifiable {
     }
     var collapsedToolGroups: Set<String> = [] { didSet { cachedVisibleRows = nil; releaseTranscript(.reading) } }
     /// Settings › Chat mode's Tool steps (`ChatCoordinator.toolSteps`): how groups show until opened or closed.
-    var toolSteps: ChatToolGroupDisclosure = .current { didSet { if toolSteps != oldValue { cachedVisibleRows = nil; releaseTranscript(.reading) } } }
+    var toolSteps: ChatStepsListed = .working { didSet { if toolSteps != oldValue { cachedVisibleRows = nil; releaseTranscript(.reading) } } }
     var collapsedLiveTools: Set<String> = []
 
     /// The turn the agent is working on. A prompt shows the agent busy before its turn starts, while `activeTurnID`
@@ -1048,34 +1036,36 @@ final class ChatSession: Identifiable {
 
     func toolIsExpanded(_ row: ChatTranscriptRow) -> Bool {
         guard let item = row.item, item.kind == .tool else { return false }
-        let live = liveTurnID
-        let newestPatch = live != nil && row.turnID == live &&
-            turns.last(where: { $0.id == live })?.items.last(where: {
+        // A patch among steps about to fold stays open until they do.
+        let working = row.turnID != nil && row.turnID == liveTurnID || row.toolGroupID.map(heldSteps.contains) == true
+        let newestPatch = working &&
+            turns.last(where: { $0.id == row.turnID })?.items.last(where: {
                 $0.kind == .tool && ChatToolGroupHeader.category($0) == "Patch"
             })?.id == item.id
         return expanded.contains(row.id) || (newestPatch && !collapsedLiveTools.contains(row.id))
     }
 
-    /// A group the user opened shows all its steps, one they closed none. Otherwise Settings' Tool steps decides: by
-    /// default the live turn's newest group shows just the step the agent is on (the next step replaces it).
-    func groupDisclosure(_ group: ChatToolGroup, turnID: String?) -> ChatToolGroupDisclosure {
-        if expandedToolGroups.contains(group.id) { return .all }
-        if collapsedToolGroups.contains(group.id) { return .collapsed }
+    /// Whether a group's steps are listed: as the user opened or closed it, else as Settings' Tool steps says. By default
+    /// the live turn's newest group lists them while the agent works, and a moment longer (`heldSteps`).
+    func groupIsExpanded(_ group: ChatToolGroup, turnID: String?) -> Bool {
+        if expandedToolGroups.contains(group.id) { return true }
+        if collapsedToolGroups.contains(group.id) { return false }
         switch toolSteps {
-        case .all: return .all
-        case .current: return groupIsLive(group, turnID: turnID) ? .current : .collapsed
-        case .collapsed: return .collapsed
+        case .all: return true
+        case .working: return heldSteps.contains(group.id) || groupIsLive(group, turnID: turnID)
+        case .collapsed: return false
         }
     }
 
     /// The live turn's newest group: the agent is on its last step, so neither shows a time yet.
     func groupIsLive(_ group: ChatToolGroup, turnID: String?) -> Bool {
         guard let live = liveTurnID, turnID == live else { return false }
-        return transcriptRows.last(where: { $0.group != nil && $0.turnID == live })?.group?.id == group.id
+        return newestGroup(of: live)?.id == group.id
     }
 
-    func groupIsExpanded(_ group: ChatToolGroup, turnID: String?) -> Bool {
-        groupDisclosure(group, turnID: turnID) != .collapsed
+    /// The group of the turn's newest steps; nil when it has none, or its newest step stands alone.
+    private func newestGroup(of turnID: String) -> ChatToolGroup? {
+        transcriptRows.last { $0.turnID == turnID && ($0.group != nil || $0.item?.isStep == true) }?.group
     }
     func setGroupExpanded(_ group: ChatToolGroup, _ value: Bool) {
         atBottom = false; followRevision = nil
@@ -1087,38 +1077,24 @@ final class ChatSession: Identifiable {
     /// group never mounts thousands of tool cards inside an eager container.
     var visibleTranscriptRows: [ChatTranscriptRow] {
         let rows = transcriptRows
-        _ = busy; _ = activeTurnID; _ = expandedToolGroups; _ = collapsedToolGroups; _ = toolSteps
+        _ = busy; _ = activeTurnID; _ = expandedToolGroups; _ = collapsedToolGroups; _ = toolSteps; _ = heldSteps
         if let cachedVisibleRows { return cachedVisibleRows }
         var visible: [ChatTranscriptRow] = []
-        var shownNow: [String: ShownStep] = [:]
         for row in rows {
-            if let group = row.group, case let disclosure = groupDisclosure(group, turnID: row.turnID), disclosure != .collapsed {
-                var head = row; head.bubbleEnd = false
-                visible.append(head)
-                let shown = disclosure == .all ? group.children.indices : group.children.indices.suffix(1)
-                let live = disclosure == .current || groupIsLive(group, turnID: row.turnID)
-                for index in shown {
-                    var child = group.children[index]
-                    child.bubbleStart = false
-                    child.bubbleEnd = index == shown.last
-                    if group.steps.indices.contains(index) {
-                        child.timeline = .init(step: group.steps[index], first: index == shown.first, last: index == shown.last,
-                                               current: disclosure == .current, running: live && index == group.children.count - 1)
-                        if disclosure == .current, let item = child.item {
-                            // The step it replaced is the one these rows last showed, which in a burst isn't the one
-                            // before it. It stays the same while this step is the current one.
-                            let before = shownSteps[group.id]
-                            let replaced = before.flatMap { $0.current.item.id == item.id ? $0.replaced : $0.current }
-                            child.timeline?.replaced = replaced
-                            shownNow[group.id] = ShownStep(current: .init(item: item, step: group.steps[index]), replaced: replaced)
-                        }
-                    }
-                    visible.append(child)
+            guard let group = row.group, groupIsExpanded(group, turnID: row.turnID) else { visible.append(row); continue }
+            var head = row; head.bubbleEnd = false
+            visible.append(head)
+            let live = groupIsLive(group, turnID: row.turnID), last = group.children.count - 1
+            for (index, var child) in group.children.enumerated() {
+                child.bubbleStart = false
+                child.bubbleEnd = index == last
+                if group.steps.indices.contains(index) {
+                    child.timeline = .init(step: group.steps[index], first: index == 0, last: index == last, running: live && index == last)
                 }
-            } else { visible.append(row) }
+                visible.append(child)
+            }
         }
         cachedVisibleRows = visible
-        shownSteps = shownNow
         return visible
     }
     /// The rows and revision the transcript view shows. While its window is off screen (`holdTranscript`), the ones it
@@ -1191,16 +1167,9 @@ final class ChatSession: Identifiable {
         if visibleTranscriptRows.contains(where: { $0.id == id }) { return id }
         return transcriptRows.first { $0.group?.children.contains { $0.id == id } == true }?.id
     }
-    /// The step each live group shows alone, and the one it replaced there.
-    private struct ShownStep {
-        let current: ChatTranscriptRow.Replaced
-        let replaced: ChatTranscriptRow.Replaced?
-    }
-    @ObservationIgnored private var shownSteps: [String: ShownStep] = [:]
     var transcriptRows: [ChatTranscriptRow] {
         // Register dependencies, but flatten only when the conversation changes.
         let turns = turns, approvals = approvals, optimisticPrompt = optimisticPrompt, pendingReply = pendingReply
-        _ = heldThinkingTurns
         if let cachedRows { return cachedRows }
         var grouped = Dictionary(grouping: approvals, by: \.turnID)
         // A request can arrive before its tool call is read (Claude writes the call only after the reply). Once the
@@ -1302,67 +1271,55 @@ final class ChatSession: Identifiable {
         return date.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
     }
 
-    // MARK: Thinking fold
+    // MARK: Steps fold
 
-    /// Whether a finished turn's Claude or Pi thinking folds into its step group (off while testing, as
-    /// `readingHoldEnabled`: recorded tests read the thinking rows; its own tests turn it on).
-    static var foldsThinkingEnabled: Bool = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
-    /// The turns whose thinking waits until `attemptThinkingFold` lets it go.
-    private var heldThoughts = ChatThinkingFold.Held()
-    var heldThinkingTurns: Set<String> { heldThoughts.turns }
-    @ObservationIgnored private let thinkingFoldTimers = ChatThinkingFold.Timers()
+    /// Whether steps stay listed until `foldSteps` (off while testing, as `readingHoldEnabled`: they fold at once; the
+    /// fold's own tests turn it on).
+    static var holdsStepsEnabled: Bool = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
+    /// The groups the agent has left whose steps are still listed.
+    private(set) var heldSteps: Set<String> = [] { didSet { cachedVisibleRows = nil; releaseTranscript(.reading) } }
+    @ObservationIgnored private var stepsFolds: [String: Task<Void, Never>] = [:]
 
-    /// A turn folds when it ended on a reply: one stopped or failed mid-work keeps its thinking, the only account of it.
-    private static func foldsThinking(_ items: [ChatItem], ended: Date?) -> Bool {
-        foldsThinkingEnabled && ChatThinkingFold.folds(items, ended: ended)
+    private func holdSteps(_ group: ChatToolGroup?) {
+        guard Self.holdsStepsEnabled, toolSteps == .working, let group, !expandedToolGroups.contains(group.id),
+              !collapsedToolGroups.contains(group.id), !heldSteps.contains(group.id) else { return }
+        heldSteps.insert(group.id)
+        scheduleStepsFold(group.id, after: ChatStepsFold.delay)
     }
 
-    /// The live turn is about to end. Call before `ended` is set, so no row list shows it folded early.
+    /// The live turn is about to end. Call before `ended` is set, while its newest group is live.
     func noteTurnEnded(_ turnID: String) {
-        guard Self.foldsThinkingEnabled, let turn = turns.last(where: { $0.id == turnID }), heldThoughts.ending(turn) else { return }
-        scheduleThinkingFold(turnID, after: ChatThinkingFold.delay)
+        if turnID == liveTurnID { holdSteps(newestGroup(of: turnID)) }
     }
 
-    private func scheduleThinkingFold(_ turnID: String, after delay: TimeInterval) {
-        thinkingFoldTimers.schedule(turnID, after: delay) { [weak self] in self?.attemptThinkingFold(turnID) }
-    }
-
-    /// Whether the reader opened a step or the group of this turn: it stays as they left it until the next turn.
-    private func thinkingTurnHasOpenRows(_ turnID: String) -> Bool {
-        transcriptRows.contains { row in
-            guard row.turnID == turnID else { return false }
-            if let group = row.group, expandedToolGroups.contains(group.id) || group.children.contains(where: { expanded.contains($0.id) }) { return true }
-            return row.item?.kind == .tool && expanded.contains(row.id)
+    private func scheduleStepsFold(_ groupID: String, after delay: TimeInterval) {
+        stepsFolds[groupID]?.cancel()
+        stepsFolds[groupID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.foldSteps(groupID)
         }
     }
 
-    /// Folds a held turn if the reader allows it now: animated in a followed view, at once where nobody sees it, not
-    /// at all while they read its rows or have opened one. `autoplay` false leaves the animation to be stepped.
-    func attemptThinkingFold(_ turnID: String, autoplay: Bool = true) {
-        guard heldThinkingTurns.contains(turnID), let turn = turns.last(where: { $0.id == turnID }),
-              Self.foldsThinking(turn.items, ended: turn.ended), !thinkingTurnHasOpenRows(turnID) else { return }
-        let rows = visibleTranscriptRows.filter { $0.turnID == turnID }
-        guard isPresented, showChat, !transcriptHeld, let document = scrollPosition.transcriptDocument,
-              let first = rows.first(where: { $0.item?.isNarration == true || $0.item?.kind == .tool || $0.group != nil })?.id,
-              let reply = rows.last(where: { $0.item?.kind == .assistant })?.id else { foldThinking(turnID); return }
-        if !atBottom {
-            // A reader in this turn keeps it until they leave; one elsewhere sees nothing change.
-            guard !document.showsRows(from: first, through: reply) else { return }
-            foldThinking(turnID)
-            return
+    /// Folds a held group's steps: animated in a followed view, at once where nobody sees it. While the reader reads
+    /// them they stay until the view is back at the end, and with one of them open the group stays as if they had opened
+    /// it. `autoplay` false leaves the animation to be stepped.
+    func foldSteps(_ groupID: String, autoplay: Bool = true) {
+        stepsFolds.removeValue(forKey: groupID)?.cancel()
+        guard heldSteps.contains(groupID) else { return }
+        if let row = transcriptRows.first(where: { $0.group?.id == groupID }), let group = row.group, let last = group.children.last {
+            if group.children.contains(where: { expanded.contains($0.id) }) {
+                expandedToolGroups.insert(groupID)
+            } else if !groupIsLive(group, turnID: row.turnID), isPresented, showChat, !transcriptHeld,
+                      let document = scrollPosition.transcriptDocument {
+                if !atBottom {
+                    guard !document.showsRows(from: group.children[0].id, through: last.id) else { return }
+                } else if !MotionStore.reduced, !MotionRate.lowPower {
+                    document.prepareStepsFold(under: row.id, through: last.id, autoplay: autoplay)
+                }
+            }
         }
-        if !MotionStore.reduced, !MotionRate.lowPower {
-            document.prepareThinkingFold(first: first, reply: reply, autoplay: autoplay)
-        }
-        foldThinking(turnID)
-    }
-
-    private func foldThinking(_ turnID: String) {
-        thinkingFoldTimers.cancel(turnID)
-        displayedTurns[turnID] = nil
-        cachedRows = nil; cachedVisibleRows = nil
-        heldThoughts.release(turnID)
-        releaseTranscript(.reading)
+        heldSteps.remove(groupID)
     }
 
     private func preparedRows(for turn: ChatTurn, usedGroupIDs: inout Set<String>) -> TurnRows {
@@ -1375,9 +1332,8 @@ final class ChatSession: Identifiable {
         } else { items = displayedItems(turn.items, turnID: turn.id) }
         var rows: [ChatTranscriptRow] = []
         var groupIDs: Set<String> = [], toolRevisions: Set<UUID> = []
-        let folded = Self.foldsThinking(items, ended: turn.ended) && !heldThinkingTurns.contains(turn.id)
         func appendSteps(_ tools: [ChatTranscriptRow], hasMessage: Bool) {
-            guard tools.count >= 2 || hasMessage || folded else { rows.append(contentsOf: tools); return }
+            guard tools.count >= 2 || hasMessage else { rows.append(contentsOf: tools); return }
             // A split may reuse an old disclosure only once. A merge prefers
             // an opened disclosure, then a manually collapsed one, then any
             // prior identity. Inspect the candidates once in their row order.
@@ -1388,12 +1344,11 @@ final class ChatSession: Identifiable {
                 if expandedToolGroups.contains(id) { expanded = id; break }
                 if collapsed == nil, collapsedToolGroups.contains(id) { collapsed = id }
             }
-            // A fold starts collapsed: a group opened before it must not open the whole merged list.
-            let proposed = folded ? "thinking-fold:" + turn.id + ":" + tools[0].id : expanded ?? collapsed ?? first ?? ("tool-group:" + tools[0].id)
+            let proposed = expanded ?? collapsed ?? first ?? ("tool-group:" + tools[0].id)
             let id = usedGroupIDs.contains(proposed) ? "tool-group:" + System.uuid().uuidString : proposed
             usedGroupIDs.insert(id); groupIDs.insert(id)
             // A message row already shows its group; a new header row is new presentation.
-            if first == nil, !hasMessage, !folded { transcriptArrivals.recordGroup(id, forming: tools.map(\.id)) }
+            if first == nil, !hasMessage { transcriptArrivals.recordGroup(id, forming: tools.map(\.id)) }
             for tool in tools { toolGroupIdentities[tool.id] = id }
             let children = tools.map { row in var row = row; row.toolGroupID = id; return row }
             // Timed from the message the steps follow (or the turn's start), so the first step's bar has a width.
@@ -1418,7 +1373,7 @@ final class ChatSession: Identifiable {
             return ChatTranscriptRow(id: item.row(in: turn.id), item: item, approval: nil,
                                      turnID: turn.id, replyTime: item.kind == .assistant ? time : nil, time: time)
         }
-        for block in ChatTurnBlock.blocks(items, foldingThoughts: folded) {
+        for block in ChatTurnBlock.blocks(items) {
             if let message = block.message { rows.append(row(message)) }
             guard !block.steps.isEmpty else { continue }
             toolRevisions.formUnion(block.steps.map(\.presentationID))
@@ -1478,6 +1433,10 @@ final class ChatSession: Identifiable {
     var agentExited: Bool = false
     var busy: Bool = false { didSet {
         cachedVisibleRows = nil; releaseTranscript(.reading)
+        // The state can say the agent stopped before the record that ends its turn.
+        if !busy, oldValue, let activeTurnID, turns.last(where: { $0.id == activeTurnID })?.ended == nil {
+            holdSteps(newestGroup(of: activeTurnID))
+        }
         if !busy { submittedThinkingAt = nil; endPendingReply() }
         updateWorkingSince()
         if busy != oldValue { updateClock { $0.turn(running: busy, fromIdle: subagents.isEmpty && shells.isEmpty) } }
@@ -1715,7 +1674,7 @@ final class ChatSession: Identifiable {
         acknowledgeVisibleOutput()
         if atBottom {
             releaseTranscript(.reading)
-            if !oldValue { for held in heldThinkingTurns { scheduleThinkingFold(held, after: ChatThinkingFold.returnDelay) } }
+            if !oldValue { for held in heldSteps { scheduleStepsFold(held, after: ChatStepsFold.returnDelay) } }
         }
     } }
     var scrollToLatestRequest: UUID = System.uuid()
@@ -1889,29 +1848,23 @@ final class ChatSession: Identifiable {
                 }
             } else if let arm = replyArm, turnID != arm.afterTurn { replyArm = nil }
         }
-        // A new turn ends the wait of any turn before it; a reply recorded after its turn's end lets that turn fold.
-        if !historical, !heldThinkingTurns.isEmpty {
-            for held in heldThoughts.ended(by: turnID) { foldThinking(held) }
-        }
+        // The first steps under a new message: the group before it folds.
+        let written = turns.last { $0.id == turnID }?.items.last { $0.kind != .reasoning || !$0.text.isEmpty }
+        let left = !historical && turnID == liveTurnID && item.isStep && written?.isStep == false ? newestGroup(of: turnID) : nil
         let result = ChatTranscript.insert(item, turnID: turnID, at: date, historical: historical, fileOffset: fileOffset,
                                            turns: &turns, index: &transcriptIndex)
-        if !historical, item.kind == .assistant, heldThinkingTurns.contains(turnID) {
-            scheduleThinkingFold(turnID, after: ChatThinkingFold.delay)
-        }
+        if let left, !groupIsLive(left, turnID: turnID) { holdSteps(left) }
         // An acknowledged optimistic prompt already animated under its rowID.
         if result.added, !historical, showChat, atBottom, !loadingHistory, item.rowID == nil {
-            if item.isStep { transcriptArrivals.recordHandoff(ChatItem.row(item.id, in: turnID)) }
             // A burst's later rows enter without motion; the document pins them to the bottom directly.
             if transcriptArrivals.admitsMotion() {
                 transcriptArrivals.record(ChatItem.row(item.id, in: turnID))
                 scrollPosition.expectArrival()
             }
         }
-        // A streamed reply or thought that starts while the chat shows, or a short posted reply, types out from its
-        // first word.
-        if result.added, !historical, showChat, !loadingHistory, item.kind == .assistant || item.isNarration {
-            typingReveals.arrived(item.row(in: turnID), agent: agentID,
-                                  completed: item.completed, thought: item.isNarration)
+        // A streamed reply that starts while the chat shows, or a short posted one, types out from its first word.
+        if result.added, !historical, showChat, !loadingHistory, item.kind == .assistant {
+            typingReveals.arrived(item.row(in: turnID), agent: agentID, completed: item.completed)
         }
         // A record published again unchanged (the helper repeats a turn's records with its state) moves nothing:
         // no revision, so no transcript pass and no follow scroll for it.

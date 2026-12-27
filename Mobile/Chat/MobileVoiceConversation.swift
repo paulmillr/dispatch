@@ -298,7 +298,7 @@ final class MobileVoiceConversation {
         }
         // As the Mac's "response ready": an ended turn whose last word is the agent's.
         if !session.turnRunning, let turn = session.transcript.turns.last, turn.ended != nil,
-           let row = session.transcript.rows.last(where: { $0.turnID == turn.id }), case .agent = row.kind,
+           let row = session.transcript.rows.last(where: { $0.turnID == turn.id && !$0.isThoughts }), case .agent = row.kind,
            !row.item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             events.append(Event(key: "response-" + turn.id + ":" + row.id, text: spoken(row.item.text), row: row.id))
         }

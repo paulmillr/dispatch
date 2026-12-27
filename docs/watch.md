@@ -166,9 +166,9 @@ naming its mockup) follow it.
     with Connect (`refresh` with that host).
   - Spaces follows the snapshots and its 30-second clock only while it shows. Behind Agents it keeps what it showed and
     reads the model afresh when it comes back, so the snapshots working agents bring cost it nothing.
-- **Thread.** A page holds the phone's thread rows: messages (a reply's quote as a card, `WatchItem.quote`), Claude's or
-  Pi's thinking until its turn ends on a reply (`ChatThinkingFold`), and notices, repeats folded with a count. No tools:
-  an ended turn's caption counts its steps, and the watch hides those an older phone still sends. It opens at the newest
+- **Thread.** A page holds the phone's thread rows: messages (a reply's quote as a card, `WatchItem.quote`) and
+  notices, repeats folded with a count. No tools or thoughts: an ended turn's caption counts its steps, and the watch
+  hides the tools an older phone still sends. It opens at the newest
   turn, the page's earlier turns behind an "Earlier · N" row; the split stays where it was when the screen opened, so a
   message sent from it does not hide the answer just read. Opening fetches a page (40 items) and caches it; the cached
   page shows while a newer one loads, and goes when the snapshot no longer lists its conversation. A page on screen

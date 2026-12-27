@@ -6,7 +6,9 @@ import XCTest
     func testRemovedKeyboardSettingsAreIgnoredAndCurrentChoicesRoundTrip() throws {
         let old = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertEqual(old.chatAgentStart, .chat)
-        XCTAssertEqual(old.chatToolSteps, .current)
+        XCTAssertEqual(old.chatToolSteps, .working)
+        let saved = try JSONDecoder().decode(Preferences.self, from: Data(#"{"chatToolSteps":"current"}"#.utf8))
+        XCTAssertEqual(saved.chatToolSteps, .working, "the name earlier versions saved")
         var changed = Preferences()
         changed.chatAgentStart = .terminal
         changed.chatToolSteps = .all
@@ -57,12 +59,12 @@ import XCTest
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: nil)
         let session = chat.session(for: System.uuid())
         let group = ChatToolGroup(id: "g", children: [])
-        XCTAssertEqual(session.groupDisclosure(group, turnID: nil), .collapsed, "a finished group starts collapsed")
+        XCTAssertFalse(session.groupIsExpanded(group, turnID: nil), "a finished group starts collapsed")
         chat.toolSteps = .all
         XCTAssertEqual(session.toolSteps, .all, "every chat takes the setting")
-        XCTAssertEqual(session.groupDisclosure(group, turnID: nil), .all)
+        XCTAssertTrue(session.groupIsExpanded(group, turnID: nil))
         session.setGroupExpanded(group, false)
-        XCTAssertEqual(session.groupDisclosure(group, turnID: nil), .collapsed, "the user's choice wins")
+        XCTAssertFalse(session.groupIsExpanded(group, turnID: nil), "the user's choice wins")
         XCTAssertEqual(chat.session(for: System.uuid()).toolSteps, .all, "and new chats start with it")
     }
 }

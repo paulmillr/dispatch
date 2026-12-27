@@ -184,7 +184,7 @@ struct ChatMessageDetailsView: View {
     var body: some View {
         let turn = info.turn
         let summary = turn.map(ChatTurnSummary.init)
-        let steps = turn.map { ChatStep.steps($0, directory: info.directory, reasoning: false) } ?? []
+        let steps = turn.map { ChatStep.steps($0, directory: info.directory) } ?? []
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header

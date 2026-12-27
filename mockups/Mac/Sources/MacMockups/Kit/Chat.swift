@@ -5,8 +5,8 @@ import SwiftUI
 // rows do (ChatSession.preparedRows): tool steps right after an agent message join its bubble, under the text, with
 // the message's time at the end of their header; two or more steps after anything else are a bubble of their own (the
 // header alone); one such step is a lone tool card; a reply after steps is its own bubble with its time in the corner.
-// A group shows its steps as Settings › Tool steps does by default (Current step): the live turn's newest group only
-// the step the agent is on, every other group none. Then the composer, its footer carrying the agent's activity.
+// A group shows its steps as Settings › Tool steps does by default (While working): the live turn's newest group lists
+// every step so far, every other group none. Then the composer, its footer carrying the agent's activity.
 // Colours are ChatColors (the terminal scheme's), metrics ChatType's (ChatTypography's).
 
 struct ToolStep {
@@ -28,16 +28,16 @@ struct ToolStep {
     enum Kind { case edit, web, other }
 }
 
-/// How much of a tool group shows (ChatToolGroupDisclosure): its header alone, the step the agent is on, every step.
-enum StepsShown { case collapsed, current, all }
+/// How much of a tool group shows (ChatSession.groupIsExpanded): its header alone, or every step.
+enum StepsShown { case collapsed, all }
 
 enum ChatItem {
     /// The user's message (Markdown).
     case user(String)
     /// An agent message (Markdown) and its time.
     case agent(String, time: String? = nil)
-    /// Tool steps. `shown` nil: as the app shows them by default (the live turn's newest group its current step,
-    /// others collapsed); set, as the user opened or closed the group.
+    /// Tool steps. `shown` nil: as the app shows them by default (the live turn's newest group open, others
+    /// collapsed); set, as the user opened or closed the group.
     case tools([ToolStep], shown: StepsShown? = nil)
     /// "worked for 2m 10s" between two rules: after a turn of two minutes or more.
     case worked(String)
@@ -103,7 +103,7 @@ struct ChatPane: View {
             case .agent(let text, let time): out.append(.message(text, time: time, group: nil))
             case .tools(let steps, let shown):
                 let isLive = live && index == lastGroup
-                let group = ToolGroup(steps: steps, shown: shown ?? (isLive ? .current : .collapsed), live: isLive)
+                let group = ToolGroup(steps: steps, shown: shown ?? (isLive ? .all : .collapsed), live: isLive)
                 if case .message(let text, let time, nil)? = out.last {
                     out[out.count - 1] = .message(text, time: time, group: group)
                 } else if steps.count >= 2 {
@@ -190,7 +190,7 @@ struct AgentBubble: View {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, item in
                 ToolRow(step: item.step, column: true, rail: .init(kind: item.step.kind, failed: item.step.status == .failed,
                                                                   first: index == 0, last: index == shown.count - 1,
-                                                                  current: group?.shown == .current),
+                                                                  current: item.running),
                         running: item.running)
                     .padding(.top, 3).padding(.bottom, index == shown.count - 1 ? 12 : 3)
             }
@@ -201,13 +201,11 @@ struct AgentBubble: View {
         .overlay(shape.strokeBorder(colors.border, lineWidth: 1))
     }
 
-    /// The steps a group shows (ChatSession.visibleTranscriptRows): all, the last, or none; the live group's last step
-    /// runs.
+    /// The steps a group shows (ChatSession.visibleTranscriptRows): all or none; the live group's last step runs.
     static func shownSteps(_ group: ChatPane.ToolGroup) -> [(step: ToolStep, running: Bool)] {
         let indices: [Int]
         switch group.shown {
         case .collapsed: indices = []
-        case .current: indices = group.steps.indices.suffix(1).map { $0 }
         case .all: indices = Array(group.steps.indices)
         }
         return indices.map { index in
@@ -285,7 +283,7 @@ private struct RunChart: View {
         HStack(spacing: gap) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                 let share = total > 0 ? CGFloat((step.seconds ?? 0) / total) : 1 / CGFloat(steps.count)
-                let colored = group.shown == .all || (group.shown == .current && index == steps.count - 1)
+                let colored = group.shown == .all
                 RoundedRectangle(cornerRadius: 1.5).fill(Self.color(step, colored: colored))
                     .frame(width: minimum + free * share, height: 6)
             }

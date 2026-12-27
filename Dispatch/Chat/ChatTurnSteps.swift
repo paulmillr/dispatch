@@ -34,8 +34,7 @@ struct ChatStep: Identifiable, Equatable {
         let directory = directory ?? item.directory ?? ""
         if item.kind == .reasoning {
             kind = .think
-            let rawTitle = item.isNarration ? ChatThinkingFold.headline(item.text)
-                : item.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Thinking"
+            let rawTitle = Self.headline(item.text)
             title = TextRendering.visible(TextRendering.prefix(rawTitle, scalars: 512).text)
             detail = nil; additions = 0; deletions = 0; failed = false; running = !item.completed
             return
@@ -102,17 +101,21 @@ struct ChatStep: Identifiable, Equatable {
         }
     }
 
-    /// A turn's steps, in order: its tools as the caption counts them, and its reasoning summaries in the live log
-    /// (Claude's and Pi's thinking is a row of the thread itself until its turn folds: `thinking` lists it then).
-    static func steps(_ turn: ChatTurn, directory: String?, reasoning: Bool, thinking: Bool = false) -> [ChatStep] {
+    /// A turn's steps, in order: its tools and its thoughts.
+    static func steps(_ turn: ChatTurn, directory: String?) -> [ChatStep] {
         ChatTurnSummary.displayed(turn.items, turnID: turn.id)
-            .filter { $0.kind == .tool || reasoning && $0.kind == .reasoning && !$0.isNarration && !$0.text.isEmpty
-                || thinking && $0.isNarration && !$0.text.isEmpty }
+            .filter { $0.kind == .tool || $0.kind == .reasoning && !$0.text.isEmpty }
             .map { ChatStep($0, directory: directory) }
     }
 
-    /// The open turn's steps since its last message (the agent's, one sent mid-turn or a notice), with reasoning
-    /// summaries: the Mac's live tool group, which its header counts. The working row's count and log.
+    /// A thought's one line in a step list: its first line, without Markdown's code and bold marks.
+    static func headline(_ text: String) -> String {
+        (text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Thinking")
+            .replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+    }
+
+    /// The open turn's steps since its last message (the agent's, one sent mid-turn or a notice): the Mac's
+    /// live tool group, which its header counts. The working row's count and log.
     static func current(_ turn: ChatTurn, directory: String?) -> [ChatStep] {
         ChatTurnBlock.blocks(ChatTurnSummary.displayed(turn.items, turnID: turn.id)).last?.steps
             .map { ChatStep($0, directory: directory) } ?? []
@@ -126,76 +129,23 @@ extension String {
 /// A message of a turn and the steps under it: how every surface reads a turn (the Mac's bubbles with their step groups,
 /// the phone's thread and working row, the watch's thread).
 struct ChatTurnBlock {
-    /// What stands in the thread: the user's or the agent's message, Claude's or Pi's thinking, a notice. Nil for steps
-    /// with no message of the agent's above them (a turn's first ones, or those after a prompt sent mid-turn or a notice).
+    /// What stands in the thread: the user's or the agent's message, or a notice. Nil for steps with no message of the
+    /// agent's above them (a turn's first ones, or those after a prompt sent mid-turn or a notice).
     let message: ChatItem?
-    /// Tools and reasoning summaries, and once the turn's thinking folds (`ChatThinkingFold`), its thoughts, in order.
+    /// Tools and thoughts, in order, whichever agent wrote them.
     fileprivate(set) var steps: [ChatItem] = []
 
-    /// `items` in order (`ChatTurnSummary.displayed`, where the steps matter). Reasoning without text is left out.
-    static func blocks(_ items: [ChatItem], foldingThoughts folds: Bool = false) -> [ChatTurnBlock] {
+    /// `items` in order (`ChatTurnSummary.displayed`, where the steps matter). A thought without text is left out.
+    static func blocks(_ items: [ChatItem]) -> [ChatTurnBlock] {
         var blocks: [ChatTurnBlock] = []
         for item in items where item.kind != .reasoning || !item.text.isEmpty {
-            guard item.isStep || folds && item.isNarration else { blocks.append(.init(message: item)); continue }
-            if blocks.last.map({ $0.message == nil || $0.message?.kind == .assistant || $0.message?.isNarration == true }) != true {
+            guard item.isStep else { blocks.append(.init(message: item)); continue }
+            if blocks.last.map({ $0.message == nil || $0.message?.kind == .assistant }) != true {
                 blocks.append(.init(message: nil))
             }
             blocks[blocks.count - 1].steps.append(item)
         }
         return blocks
-    }
-}
-
-/// When a turn's Claude or Pi thinking leaves the thread, on every surface: the Mac folds it into the turn's step group,
-/// the phone into message details' steps, and the watch leaves it out.
-enum ChatThinkingFold {
-    /// The turn ended on a reply and has thinking to fold. One stopped or failed mid-work keeps it: the only account of it.
-    static func folds(_ items: [ChatItem], ended: Date?) -> Bool {
-        guard ended != nil, items.contains(where: { $0.isNarration && !$0.text.isEmpty }) else { return false }
-        return items.last { $0.kind == .assistant || $0.kind == .tool || $0.isNarration }?.kind == .assistant
-    }
-
-    /// How long a finished reply stands before its turn folds: its own landing motion ends first.
-    @MainActor static var delay: TimeInterval = 1.2
-    /// How soon a turn the reader held folds once they are back at the end.
-    static let returnDelay: TimeInterval = 0.3
-
-    /// The turns seen ending live whose thinking still shows, until each app lets them fold: every other turn that ended
-    /// on a reply is folded as it is read.
-    struct Held: Equatable {
-        private(set) var turns: Set<String> = []
-
-        /// `turn` is about to end live: with thoughts to fold, it holds them. Call before `ended` is set, so no row list
-        /// shows it folded early.
-        mutating func ending(_ turn: ChatTurn) -> Bool {
-            guard turn.ended == nil, turn.items.contains(where: { $0.isNarration && !$0.text.isEmpty }) else { return false }
-            return turns.insert(turn.id).inserted
-        }
-        /// The turns that wait no longer once `turn` goes on: a new turn ends the wait of those before it.
-        func ended(by turn: String) -> Set<String> { turns.subtracting([turn]) }
-        @discardableResult mutating func release(_ turn: String) -> Bool { turns.remove(turn) != nil }
-    }
-
-    /// One wait per held turn; asking again starts it over.
-    @MainActor final class Timers {
-        private var tasks: [String: Task<Void, Never>] = [:]
-
-        func schedule(_ turn: String, after delay: TimeInterval, _ fold: @escaping @MainActor () -> Void) {
-            tasks[turn]?.cancel()
-            tasks[turn] = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                self?.tasks[turn] = nil
-                fold()
-            }
-        }
-        func cancel(_ turn: String) { tasks.removeValue(forKey: turn)?.cancel() }
-    }
-
-    /// A thought's one line in a step list: its first line, without Markdown's code and bold marks.
-    static func headline(_ text: String) -> String {
-        (text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Thinking")
-            .replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
     }
 }
 

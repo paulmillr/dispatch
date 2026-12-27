@@ -141,14 +141,14 @@ final class ChatRenderingTests: RecordedCase {
         var transcript = MobileTranscript()
         transcript.apply(try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(
             withJSONObject: try ChatFixture.records("claude-thread"))), historical: true)
-        let steps = ChatStep.steps(transcript.turns[0], directory: "/work/app", reasoning: false)
+        let steps = ChatStep.steps(transcript.turns[0], directory: "/work/app")
         XCTAssertEqual(steps.map(\.kind.label), ["Read", "Search", "Patch", "Run", "Read"])
         XCTAssertEqual(steps.map(\.title), ["src/routes/billing.ts", "attempt · in src", "src/lib/idempotent.ts",
                                            "pnpm test billing", "src/lib/stripe.ts"])
         XCTAssertEqual(steps[2].detail, "+2 −1")
         XCTAssertEqual(steps[3].detail, "12 passed")
         // Another directory: paths fall back to the one the agent recorded.
-        XCTAssertEqual(ChatStep.steps(transcript.turns[1], directory: "/Users/me/elsewhere", reasoning: false).first?.title,
+        XCTAssertEqual(ChatStep.steps(transcript.turns[1], directory: "/Users/me/elsewhere").first?.title,
                        "src/routes/invoices.ts")
         // A patch that did not apply shows its state, not its counts (the Mac's tool card).
         var declined = try XCTUnwrap(transcript.turns[0].items.first { ChatStep($0, directory: nil).kind == .patch })

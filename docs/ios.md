@@ -525,10 +525,11 @@ The policies below are the ones a change must keep; the screens themselves are d
     the turn ends a busy state that ran through it keeps the row away. Busy work that starts after the end (another
     device's prompt) shows the row at once, a running background shell keeps it throughout, and a turn left open by an
     idle agent shows neither.
-  - *Thinking* leaves the thread once its turn ends on a reply (`ChatThinkingFold`, shared with the Mac and the watch);
-    message details list each thought. A turn stopped or failed before a reply keeps it, and so does a side
-    conversation, which has no details. A turn seen ending live holds its thoughts for 1.2 s; a reader scrolled up holds
-    them until they return to the end or the next turn starts, so rows never move under them.
+  - *Thinking* is a step, for every agent: the working row's log lists it while the turn runs, message details afterwards.
+    The thread keeps the thoughts under each message in one outlined bubble (`ChatThoughtBubble`). While the agent works
+    it shows the current one, which the next replaces, with the edges of those before it stacked behind; afterwards "4
+    thoughts · 1m 8s". A tap lists them all, kept open per session (`openedThoughts`). It never counts into the jump
+    button, and search leaves it out. A side conversation shows the same bubble, but no tools.
   - *Reply* puts the message's first sentence before the draft as one `> ` quote line (`ChatReplyQuote`, at most 140
     characters: the agent has the message already). A user's message that starts with a quote shows it as a card, so a
     reply read back from the transcript does too. A command goes without it.
@@ -587,7 +588,7 @@ The policies below are the ones a change must keep; the screens themselves are d
 - **Thread updates.** The helper's records apply to the session's transcript as they land (`MobileChatSession.latest`,
   which its own logic reads) and reach what the thread and the lists draw (`transcript`) at once for a turn's start or
   end, the user's own message, an approval or question (with everything held before it), a history or earlier page, a
-  step's full output, thinking folding away, a pause, and the thread appearing or following its end again. A record that
+  step's full output, a pause, and the thread appearing or following its end again. A record that
   only streams on waits for the next presentation (`presentSoon`), at most 0.25 s (`recordsHold`); the typed reveal
   runs about 0.3 s behind, so it never stops for one. So a reply streamed in many small records rebuilds the thread a few times a second, not once
   per record. The hold is off while testing (`recordsHoldEnabled`); its own tests turn it on per session
