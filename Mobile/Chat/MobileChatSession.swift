@@ -113,7 +113,7 @@ final class MobileChatSession: Identifiable {
     @ObservationIgnored var readingPosition: ChatReadingPosition? {
         didSet {
             guard readingPosition == nil, oldValue != nil else { return }
-            for turn in latest.heldThinkingTurns { scheduleThinkingFold(turn, after: 0.3) }
+            for turn in latest.heldThinkingTurns { scheduleThinkingFold(turn, after: ChatThinkingFold.returnDelay) }
         }
     }
     /// The open turn's current step as a phrase ("Editing Sidebar.tsx"), and when that turn started: Spaces' tab lines
@@ -238,25 +238,7 @@ final class MobileChatSession: Identifiable {
 
     // Sending.
     private(set) var optimisticPrompt: ChatItem? { didSet { if optimisticPrompt == nil { promptBoundary = nil } } }
-    /// What the conversation held when the prompt was sent, on the host's clock.
-    private struct PromptBoundary {
-        var users: Set<String> = []
-        var newest: Int64?
-
-        init(_ turns: [ChatTurn]) {
-            for item in turns.lazy.flatMap(\.items) {
-                if item.kind == .user { users.insert(item.source?.id ?? item.id) }
-                if let time = item.source?.time_ms { newest = max(newest ?? time, time) }
-            }
-        }
-
-        func precedes(_ item: ChatItem) -> Bool {
-            if users.contains(item.source?.id ?? item.id) { return false }
-            guard let newest, let time = item.source?.time_ms else { return true }
-            return time >= newest
-        }
-    }
-    @ObservationIgnored private var promptBoundary: PromptBoundary?
+    @ObservationIgnored private var promptBoundary: ChatPromptBoundary?
     private(set) var sending = false { didSet { reportSending() } }
     /// Stop went (`stop`): from the press until the agent is idle, so the row says so at once.
     private(set) var stopping = false
@@ -904,7 +886,14 @@ final class MobileChatSession: Identifiable {
     /// part of it the helper keeps open moves on, as when a prompt starts a turn: it can be the first to hold the prompt
     /// just sent.
     func receive(page: HelperChat.Page) {
+        // An empty read without a cursor (one that raced a write) proves nothing about what is shown.
+        if page.records.isEmpty, page.earlier == nil, !latest.isEmpty { return }
         seed = nil; seededLive = []
+        if latest.readAgain(page.records, reachesStart: page.earlier == nil, running: busy ? latest.openTurn?.id : nil) {
+            apply(page: page.records)
+            earlier = page.earlier
+            return
+        }
         // The messages sent here keep their rows and the thumbnails the composer made.
         let sent = Dictionary(latest.turns.flatMap(\.items).filter { $0.kind == .user && $0.rowID != nil }
             .map { ($0.source?.id ?? $0.id, $0) }, uniquingKeysWith: { $1 })
@@ -1054,18 +1043,10 @@ final class MobileChatSession: Identifiable {
         updateWorkingSince()
     }
 
-    /// How long a finished reply stands before its turn's thinking leaves the thread.
-    static var thinkingFoldDelay: TimeInterval = 1.2
-    @ObservationIgnored private var thinkingFoldTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private let thinkingFoldTimers = ChatThinkingFold.Timers()
 
-    private func scheduleThinkingFold(_ turn: String, after delay: TimeInterval = MobileChatSession.thinkingFoldDelay) {
-        thinkingFoldTasks[turn]?.cancel()
-        thinkingFoldTasks[turn] = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            self?.thinkingFoldTasks[turn] = nil
-            self?.attemptThinkingFold(turn)
-        }
+    private func scheduleThinkingFold(_ turn: String, after delay: TimeInterval = ChatThinkingFold.delay) {
+        thinkingFoldTimers.schedule(turn, after: delay) { [weak self] in self?.attemptThinkingFold(turn) }
     }
 
     /// Lets a held turn's thinking go, with a fade, once it ended on a reply and the reader is at the end. A reader
@@ -1084,7 +1065,7 @@ final class MobileChatSession: Identifiable {
         settle(item)
         guard let pending = optimisticPrompt,
               AgentInput.records(item, prompt: pending.text, attachments: pending.attachments),
-              promptBoundary?.precedes(item) != false else { return item }
+              promptBoundary?.accepts(item) != false else { return item }
         optimisticPrompt = nil
         return item.reconciled(with: pending)
     }
@@ -1127,7 +1108,7 @@ final class MobileChatSession: Identifiable {
         switch refusal.meaning {
         case .passes:
             var retry = retries[id] ?? .message
-            let delay = retry.next(ends: !ChatDeliveryPolicy.lastingCodes.contains(refusal.code ?? ""))
+            let delay = retry.next(after: refusal.code)
             retries[id] = retry
             if let delay {
                 outbox.update(id) { $0.state = .waiting }
@@ -1456,7 +1437,7 @@ final class MobileChatSession: Identifiable {
         pending.attachments = attachments
         if !steer {
             optimisticPrompt = pending
-            promptBoundary = PromptBoundary(latest.turns)
+            promptBoundary = ChatPromptBoundary(latest.turns)
             submittedAt = Date()
             awaitingAck = true
             updateWorkingSince()
@@ -1509,7 +1490,7 @@ final class MobileChatSession: Identifiable {
         let item = ChatOutboxItem(key: key, conversation: session, text: text, process: .init(binding), attachments: attachments)
         guard outbox.add(item) else { return false }
         var retry = ChatRetry.message
-        let delay = retry.next(ends: !ChatDeliveryPolicy.lastingCodes.contains(code ?? "")) ?? 1
+        let delay = retry.next(after: code) ?? 1
         retries[item.id] = retry
         drain(after: delay)
         return true

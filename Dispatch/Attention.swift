@@ -342,7 +342,7 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
                   let response = turn.items.last(where: { $0.kind == .assistant }) else { return nil }
             event = "Done"
             content.body = Self.preview(response.text)
-            rowID = response.rowID ?? "\(turn.id.utf8.count):\(turn.id):\(response.id)"
+            rowID = response.row(in: turn.id)
         }
         content.title = entry.title
         content.subtitle = event + " · " + entry.place

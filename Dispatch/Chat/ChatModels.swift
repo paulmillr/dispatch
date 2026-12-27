@@ -8,14 +8,29 @@ import Observation
 import CryptoKit
 import OSLog
 
-enum ChatPromptBoundary: Sendable {
-    case local(Date)
-    case firstRemoteTurn
+/// What a conversation held when a prompt was sent: only a record it did not hold can answer the prompt, so an earlier
+/// message with the same words, read again, never does. Times are compared on the agent's machine alone.
+struct ChatPromptBoundary: Sendable {
+    let said: ChatDeliveryEvidence
+    let turns: Set<String>
 
+    init(said: ChatDeliveryEvidence, turns: Set<String> = []) { (self.said, self.turns) = (said, turns) }
+    init(_ turns: [ChatTurn]) {
+        self.init(said: .init(rows: turns.flatMap(\.items).filter { $0.kind == .user }
+            .map { (id: $0.source?.id ?? $0.id, time: $0.source?.time_ms) }), turns: Set(turns.map(\.id)))
+    }
+
+    /// The user's row may be the prompt's.
+    func accepts(_ item: ChatItem) -> Bool { said.mayBeNew(id: item.source?.id ?? item.id, time: item.source?.time_ms) }
+
+    /// The record came after the prompt: a turn it opened, its row, or what followed.
     func accepts(_ record: ChatRecord) -> Bool {
-        switch self {
-        case .local(let date): return record.date >= date
-        case .firstRemoteTurn: return true
+        let time = record.date.timeIntervalSince1970 > 0 ? Int64(record.date.timeIntervalSince1970 * 1000) : nil
+        return switch record.action {
+        case .started: !turns.contains(record.turnID) && said.mayBeNew(id: "", time: time)
+        case .item(let item) where item.kind == .user:
+            item.source == nil ? said.mayBeNew(id: item.id, time: time) : accepts(item)
+        case .item, .ended, .commandOutput: true
         }
     }
 }
@@ -43,6 +58,9 @@ struct ChatItem: Identifiable, Equatable, Sendable {
     var isNarration: Bool { kind == .reasoning && (source?.inline_reasoning ?? id.hasPrefix("claude-")) }
     /// Work under a message, never a message of its own: a tool, or a reasoning summary (Codex's short headlines).
     var isStep: Bool { kind == .tool || kind == .reasoning && !isNarration }
+    /// Its row in the thread, on every surface: the one it took over (a sent prompt's, the reply placeholder's), else its own.
+    func row(in turn: String) -> String { rowID ?? Self.row(id, in: turn) }
+    static func row(_ id: String, in turn: String) -> String { "\(turn.utf8.count):\(turn):\(id)" }
 
     static func == (lhs: ChatItem, rhs: ChatItem) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.text == rhs.text && lhs.title == rhs.title &&
@@ -1289,12 +1307,10 @@ final class ChatSession: Identifiable {
     /// Whether a finished turn's Claude or Pi thinking folds into its step group (off while testing, as
     /// `readingHoldEnabled`: recorded tests read the thinking rows; its own tests turn it on).
     static var foldsThinkingEnabled: Bool = !System.testing && System.environment("XCTestConfigurationFilePath") == nil
-    /// How long a finished reply stands before its turn folds: its own landing motion ends first.
-    static var thinkingFoldDelay: TimeInterval = 1.2
-    /// Turns seen ending here whose thinking still shows, until `attemptThinkingFold` lets them go. Every other ended
-    /// turn with a final reply is folded as it is read.
-    private(set) var heldThinkingTurns: Set<String> = []
-    @ObservationIgnored private var thinkingFoldTimers: [String: DispatchWorkItem] = [:]
+    /// The turns whose thinking waits until `attemptThinkingFold` lets it go.
+    private var heldThoughts = ChatThinkingFold.Held()
+    var heldThinkingTurns: Set<String> { heldThoughts.turns }
+    @ObservationIgnored private let thinkingFoldTimers = ChatThinkingFold.Timers()
 
     /// A turn folds when it ended on a reply: one stopped or failed mid-work keeps its thinking, the only account of it.
     private static func foldsThinking(_ items: [ChatItem], ended: Date?) -> Bool {
@@ -1303,20 +1319,12 @@ final class ChatSession: Identifiable {
 
     /// The live turn is about to end. Call before `ended` is set, so no row list shows it folded early.
     func noteTurnEnded(_ turnID: String) {
-        guard Self.foldsThinkingEnabled, let turn = turns.last(where: { $0.id == turnID }), turn.ended == nil,
-              turn.items.contains(where: { $0.isNarration && !$0.text.isEmpty }) else { return }
-        heldThinkingTurns.insert(turnID)
-        scheduleThinkingFold(turnID, after: Self.thinkingFoldDelay)
+        guard Self.foldsThinkingEnabled, let turn = turns.last(where: { $0.id == turnID }), heldThoughts.ending(turn) else { return }
+        scheduleThinkingFold(turnID, after: ChatThinkingFold.delay)
     }
 
     private func scheduleThinkingFold(_ turnID: String, after delay: TimeInterval) {
-        thinkingFoldTimers[turnID]?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.thinkingFoldTimers[turnID] = nil
-            self?.attemptThinkingFold(turnID)
-        }
-        thinkingFoldTimers[turnID] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        thinkingFoldTimers.schedule(turnID, after: delay) { [weak self] in self?.attemptThinkingFold(turnID) }
     }
 
     /// Whether the reader opened a step or the group of this turn: it stays as they left it until the next turn.
@@ -1350,10 +1358,10 @@ final class ChatSession: Identifiable {
     }
 
     private func foldThinking(_ turnID: String) {
-        thinkingFoldTimers.removeValue(forKey: turnID)?.cancel()
+        thinkingFoldTimers.cancel(turnID)
         displayedTurns[turnID] = nil
         cachedRows = nil; cachedVisibleRows = nil
-        heldThinkingTurns.remove(turnID)
+        heldThoughts.release(turnID)
         releaseTranscript(.reading)
     }
 
@@ -1365,15 +1373,11 @@ final class ChatSession: Identifiable {
         if let cached = displayedTurns[turn.id], cached.itemsRevision == turn.itemsRevision {
             items = cached.displayedItems
         } else { items = displayedItems(turn.items, turnID: turn.id) }
-        var rows: [ChatTranscriptRow] = [], tools: [ChatTranscriptRow] = []
+        var rows: [ChatTranscriptRow] = []
         var groupIDs: Set<String> = [], toolRevisions: Set<UUID> = []
         let folded = Self.foldsThinking(items, ended: turn.ended) && !heldThinkingTurns.contains(turn.id)
-        func flushTools() {
-            guard !tools.isEmpty else { return }
-            let hasMessage = rows.last?.item.map { $0.kind == .assistant || $0.isNarration } == true && rows.last?.group == nil
-            guard tools.count >= 2 || hasMessage || folded else {
-                rows.append(contentsOf: tools); tools.removeAll(keepingCapacity: true); return
-            }
+        func appendSteps(_ tools: [ChatTranscriptRow], hasMessage: Bool) {
+            guard tools.count >= 2 || hasMessage || folded else { rows.append(contentsOf: tools); return }
             // A split may reuse an old disclosure only once. A merge prefers
             // an opened disclosure, then a manually collapsed one, then any
             // prior identity. Inspect the candidates once in their row order.
@@ -1408,16 +1412,18 @@ final class ChatSession: Identifiable {
             }
             if hasMessage { rows[rows.count - 1].group = group }
             else { rows.append(ChatTranscriptRow(id: id, item: nil, approval: nil, group: group, turnID: turn.id)) }
-            tools.removeAll(keepingCapacity: true)
         }
-        for item in items {
+        func row(_ item: ChatItem) -> ChatTranscriptRow {
             let time = item.isStep ? nil : replyTime(item, turnID: turn.id)
-            let row = ChatTranscriptRow(id: item.rowID ?? "\(turn.id.utf8.count):\(turn.id):\(item.id)", item: item, approval: nil,
-                                        turnID: turn.id, replyTime: item.kind == .assistant ? time : nil, time: time)
-            if item.isStep || (folded && item.isNarration) { tools.append(row); toolRevisions.insert(item.presentationID) }
-            else { flushTools(); rows.append(row) }
+            return ChatTranscriptRow(id: item.row(in: turn.id), item: item, approval: nil,
+                                     turnID: turn.id, replyTime: item.kind == .assistant ? time : nil, time: time)
         }
-        flushTools()
+        for block in ChatTurnBlock.blocks(items, foldingThoughts: folded) {
+            if let message = block.message { rows.append(row(message)) }
+            guard !block.steps.isEmpty else { continue }
+            toolRevisions.formUnion(block.steps.map(\.presentationID))
+            appendSteps(block.steps.map(row), hasMessage: block.message != nil)
+        }
         if turn.ended != nil, let last = rows.lastIndex(where: { $0.item?.kind == .assistant }) { rows[last].signsOff = true }
         // A turn read without times starts and ends at the epoch; its duration is unknown.
         if let ended = turn.ended, turn.started.timeIntervalSince1970 > 0, ended.timeIntervalSince(turn.started) >= 120 {
@@ -1709,7 +1715,7 @@ final class ChatSession: Identifiable {
         acknowledgeVisibleOutput()
         if atBottom {
             releaseTranscript(.reading)
-            if !oldValue { for held in heldThinkingTurns { scheduleThinkingFold(held, after: 0.3) } }
+            if !oldValue { for held in heldThinkingTurns { scheduleThinkingFold(held, after: ChatThinkingFold.returnDelay) } }
         }
     } }
     var scrollToLatestRequest: UUID = System.uuid()
@@ -1850,40 +1856,14 @@ final class ChatSession: Identifiable {
         revision += 1
     }
 
-    /// Every shown record's turn and id, as a replacement page names them.
-    var shownRecordIdentities: Set<ItemIdentity> {
-        var identities: Set<ItemIdentity> = []
-        for turn in turns {
-            for item in turn.items {
-                identities.insert(.init(turn: turn.id, item: item.source?.id ?? item.id))
-            }
-        }
-        return identities
-    }
-
     /// Turns and recorded items a replacement page proved gone (`items` by turn and record id), and what
     /// indexes them; a turn left without items goes too. The rest of the transcript and every presentation
     /// choice stay, so rows that remain keep their identity and place.
     func drop(turns ids: Set<String>, items: Set<ItemIdentity> = []) {
-        func gone(_ turn: ChatTurn, _ item: ChatItem) -> Bool {
-            ids.contains(turn.id) || item.source.map { items.contains(.init(turn: turn.id, item: $0.id)) } == true
-        }
-        var records: Set<String> = [], identities: Set<ItemIdentity> = [], emptied = ids
-        for turn in turns where ids.contains(turn.id) || items.contains(where: { $0.turn == turn.id }) {
-            let leaving = turn.items.filter { gone(turn, $0) }
-            for item in leaving {
-                records.insert(item.id); if let id = item.source?.id { records.insert(id) }
-                identities.insert(.init(turn: turn.id, item: item.id))
-            }
-            if leaving.count == turn.items.count { emptied.insert(turn.id) }
-        }
-        guard !records.isEmpty || !emptied.isEmpty else { return }
-        for index in turns.indices where !emptied.contains(turns[index].id) && items.contains(where: { $0.turn == turns[index].id }) {
-            let turn = turns[index]
-            turns[index].items.removeAll { gone(turn, $0) }
-        }
-        turns.removeAll { emptied.contains($0.id) }
-        transcriptIndex.forget(turns: emptied, items: identities, records: records)
+        // `turns` is observed: written only when something goes.
+        var kept = turns
+        guard let emptied = ChatTranscript.drop(ids, items: items, turns: &kept, index: &transcriptIndex) else { return }
+        turns = kept
         if let active = activeTurnID, emptied.contains(active) { activeTurnID = nil }
         revision += 1
     }
@@ -1897,7 +1877,7 @@ final class ChatSession: Identifiable {
     func insert(_ item: ChatItem, turnID: String, at date: Date = Date(), historical: Bool = false, fileOffset: UInt64? = nil) {
         var item = item
         // The new turn's first bubble content takes over the placeholder's row; content before it shows skips it.
-        if !historical, item.kind == .assistant || item.isStep || item.isNarration {
+        if !historical, item.kind == .assistant || item.kind == .tool || item.kind == .reasoning && !item.text.isEmpty {
             if let pending = pendingReply, turnID != pending.afterTurn {
                 item.rowID = item.rowID ?? pending.id
                 pendingReply = nil
@@ -1911,26 +1891,26 @@ final class ChatSession: Identifiable {
         }
         // A new turn ends the wait of any turn before it; a reply recorded after its turn's end lets that turn fold.
         if !historical, !heldThinkingTurns.isEmpty {
-            for held in heldThinkingTurns where held != turnID { foldThinking(held) }
+            for held in heldThoughts.ended(by: turnID) { foldThinking(held) }
         }
         let result = ChatTranscript.insert(item, turnID: turnID, at: date, historical: historical, fileOffset: fileOffset,
                                            turns: &turns, index: &transcriptIndex)
         if !historical, item.kind == .assistant, heldThinkingTurns.contains(turnID) {
-            scheduleThinkingFold(turnID, after: Self.thinkingFoldDelay)
+            scheduleThinkingFold(turnID, after: ChatThinkingFold.delay)
         }
         // An acknowledged optimistic prompt already animated under its rowID.
         if result.added, !historical, showChat, atBottom, !loadingHistory, item.rowID == nil {
-            if item.isStep { transcriptArrivals.recordHandoff("\(turnID.utf8.count):\(turnID):\(item.id)") }
+            if item.isStep { transcriptArrivals.recordHandoff(ChatItem.row(item.id, in: turnID)) }
             // A burst's later rows enter without motion; the document pins them to the bottom directly.
             if transcriptArrivals.admitsMotion() {
-                transcriptArrivals.record("\(turnID.utf8.count):\(turnID):\(item.id)")
+                transcriptArrivals.record(ChatItem.row(item.id, in: turnID))
                 scrollPosition.expectArrival()
             }
         }
         // A streamed reply or thought that starts while the chat shows, or a short posted reply, types out from its
         // first word.
         if result.added, !historical, showChat, !loadingHistory, item.kind == .assistant || item.isNarration {
-            typingReveals.arrived(item.rowID ?? "\(turnID.utf8.count):\(turnID):\(item.id)", agent: agentID,
+            typingReveals.arrived(item.row(in: turnID), agent: agentID,
                                   completed: item.completed, thought: item.isNarration)
         }
         // A record published again unchanged (the helper repeats a turn's records with its state) moves nothing:
@@ -1998,7 +1978,7 @@ final class ChatSession: Identifiable {
         var prompt = ChatItem(id: "pending-" + System.uuid().uuidString, kind: .user, text: text)
         prompt.attachments = attachments
         optimisticPrompt = prompt
-        optimisticPromptBoundary = .local(date)
+        optimisticPromptBoundary = ChatPromptBoundary(turns)
         followRevision = atBottom ? revision + 1 : nil
         revision += 1
     }

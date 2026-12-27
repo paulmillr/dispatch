@@ -517,7 +517,7 @@ The policies below are the ones a change must keep; the screens themselves are d
     (`ChatStopHold`; VoiceOver has Stop Now). The row then reads "stopping"; a refused stop, or an agent still working
     15 s later, gives it back.
   - *Working row.* It says what the Mac's activity says ([architecture](architecture.md), Agent activity) and counts the
-    steps since the agent last wrote. Its unfolded log keeps its height as steps come (`ChatStepWindow`): a window four
+    steps since the turn's last message. Its unfolded log keeps its height as steps come (`ChatStepWindow`): a window four
     steps tall, every step two lines. The plan's limits in it are read through `chat.limits`
     ([integrations](integrations.md#chat), Agent limits) as the row unfolds, only after Show Limits was accepted there
     for that agent, and at most every 10 minutes per host and agent.

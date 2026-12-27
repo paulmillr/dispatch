@@ -1492,15 +1492,15 @@ extension ChatRedesignTests {
         return chat
     }
     func testAFinishedLiveTurnHoldsItsThinkingThenLetsItGo() async throws {
-        MobileChatSession.thinkingFoldDelay = 0.2
-        defer { MobileChatSession.thinkingFoldDelay = 1.2 }
+        ChatThinkingFold.delay = 0.2
+        defer { ChatThinkingFold.delay = 1.2 }
         let chat = try endedLive()
         XCTAssertTrue(chat.transcript.rows.contains { $0.kind == .thinking }, "The reply settles first")
         try await TestSupport.eventually(diagnostic: "the thinking stayed") { !chat.transcript.rows.contains { $0.kind == .thinking } }
     }
     func testAReaderScrolledUpHoldsTheThinkingUntilTheyReturn() async throws {
-        MobileChatSession.thinkingFoldDelay = 1000
-        defer { MobileChatSession.thinkingFoldDelay = 1.2 }
+        ChatThinkingFold.delay = 1000
+        defer { ChatThinkingFold.delay = 1.2 }
         let chat = try endedLive()
         chat.readingPosition = ChatReadingPosition(row: "r", into: 0, last: "r")
         chat.attemptThinkingFold("t")
@@ -1509,8 +1509,8 @@ extension ChatRedesignTests {
         try await TestSupport.eventually(diagnostic: "returning to the end did not fold") { !chat.transcript.rows.contains { $0.kind == .thinking } }
     }
     func testTheNextTurnEndsTheWait() async throws {
-        MobileChatSession.thinkingFoldDelay = 1000
-        defer { MobileChatSession.thinkingFoldDelay = 1.2 }
+        ChatThinkingFold.delay = 1000
+        defer { ChatThinkingFold.delay = 1.2 }
         let chat = try endedLive()
         chat.readingPosition = ChatReadingPosition(row: "r", into: 0, last: "r")
         chat.receive(live: [try Self.record(ChatFixture.record("n:started", "turn_started", turn: "n", time: 946_719_000_010))])

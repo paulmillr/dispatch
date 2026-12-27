@@ -229,7 +229,7 @@ extension ChatCoordinator {
             if let previous = shown, previous != conversation {
                 // The same conversation under a new id (Claude continuing in a new file, a Codex resume) shares its
                 // records with the shown turns: they stay and merge, rather than clearing and refilling the transcript.
-                let continued = shares(page.records, with: session)
+                let continued = ChatTranscript.shares(page.records, with: session.turns)
                 ChatSession.viewLog.info("Chat conversation changed: pid=\(session.binding?.pid.map(String.init) ?? "none", privacy: .public)->\(page.binding.pid.map(String.init) ?? "none", privacy: .public) sameProcess=\(sameProcess) continued=\(continued) records=\(page.records.count) pending=\(page.history_pending) surface=\(session.id.uuidString, privacy: .public)")
                 rememberRemotePresentation(session)
                 session.helperTask?.cancel()
@@ -584,13 +584,6 @@ extension ChatCoordinator {
         }
     }
 
-    /// Whether helper records include one the transcript already shows (by turn and record id).
-    private func shares(_ records: [HelperChat.Record], with session: ChatSession) -> Bool {
-        guard !records.isEmpty, !session.turns.isEmpty else { return false }
-        let shown = session.shownRecordIdentities
-        return records.contains { shown.contains(.init(turn: $0.turn ?? "history", item: $0.id)) }
-    }
-
     /// A replacement is usually the shown conversation read again (a harness re-reading its file without a
     /// cache). Clearing it collapsed the reader's expanded groups, lost their place and preloaded history, and the
     /// mass row removal blanked the transcript. A page sharing a record with the shown turns merges: only turns it
@@ -599,33 +592,16 @@ extension ChatCoordinator {
     /// another branch (Pi's tree), which replaces the history.
     private func mergeReplacement(_ page: HelperChat.Page, session: ChatSession) -> Bool {
         if !page.records.isEmpty {
-            guard shares(page.records, with: session) else { return false }
-            let pageTurns = Set(page.records.map { $0.turn ?? "history" })
-            let pageItems = Set(page.records.map { ChatSession.ItemIdentity(turn: $0.turn ?? "history", item: $0.id) })
-            let shownTurns = session.turns.map(\.id)
-            let first = shownTurns.firstIndex { pageTurns.contains($0) }
-            let start = page.earlier == nil ? 0 : (first ?? shownTurns.count)
-            // A running turn's records can reach Chat before its file has them: a page cannot prove it gone. An
-            // ended turn is not running, whatever the busy state says while it catches up.
+            // An ended turn is not running, whatever the busy state says while it catches up.
             let running = session.busy ? session.turns.last { $0.id == session.activeTurnID && $0.ended == nil }?.id : nil
-            let proved = session.turns[start...].filter { $0.id != running }
-            let gone = Set(proved.map(\.id).filter { !pageTurns.contains($0) })
-            // Inside the page's range, a recorded item it lacks is gone too: another branch (Pi's tree) shares its
-            // ancestors' turns. A page that starts within a turn proves nothing about that turn's earlier items.
-            var goneItems: Set<ChatSession.ItemIdentity> = []
-            for turn in proved where pageTurns.contains(turn.id) && (page.earlier == nil || turn.id != first.map({ shownTurns[$0] })) {
-                for item in turn.items {
-                    if let record = item.source?.id, !pageItems.contains(.init(turn: turn.id, item: record)) {
-                        goneItems.insert(.init(turn: turn.id, item: record))
-                    }
-                }
-            }
+            guard let gone = ChatTranscript.gone(from: session.turns, in: page.records, reachesStart: page.earlier == nil,
+                                                 running: running) else { return false }
             let before = session.visibleTranscriptRows.count
             // As any page with records: the transcript is readable.
             session.loadingHistory = false; session.transcriptAvailable = true; session.status = nil
-            session.drop(turns: gone, items: goneItems)
+            session.drop(turns: gone.turns, items: gone.items)
             receiveHelper(page.records, session: session, historical: true)
-            ChatSession.viewLog.info("Chat transcript replacement merged: records=\(page.records.count) gone=\(gone.count)+\(goneItems.count) rows=\(before)->\(session.visibleTranscriptRows.count) surface=\(session.id.uuidString, privacy: .public)")
+            ChatSession.viewLog.info("Chat transcript replacement merged: records=\(page.records.count) gone=\(gone.turns.count)+\(gone.items.count) rows=\(before)->\(session.visibleTranscriptRows.count) surface=\(session.id.uuidString, privacy: .public)")
         } else if page.earlier == nil, !session.turns.isEmpty {
             // An empty read without a cursor (one that raced a write) proves nothing about earlier history.
             return true
@@ -814,7 +790,7 @@ extension ChatCoordinator {
         session.awaitingPromptAck = !command || ChatCommand(text)?.startsTurn == true
             || (["claude", "pi"].contains(session.agentID) && !opensTerminal
                 && !["/exit", "/quit"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines)))
-        session.promptBoundary = session.awaitingPromptAck ? .firstRemoteTurn : nil
+        session.promptBoundary = session.awaitingPromptAck ? ChatPromptBoundary(session.turns) : nil
         if command {
             session.commandResult = nil
             session.observedCommand = (title: text.trimmingCharacters(in: .whitespacesAndNewlines), output: nil)
@@ -945,14 +921,13 @@ extension ChatCoordinator {
                 // out; any other reason ends the tries after about a minute, and the row says it.
                 var delay: Double?
                 if refusal.meaning == .passes, waits || queued != nil && !attention && !arguments {
-                    let ends = !ChatDeliveryPolicy.lastingCodes.contains(refusal.code ?? "")
                     if let queued, let index = session.queuedMessages.firstIndex(where: { $0.id == queued.id }) {
-                        delay = session.queuedMessages[index].retry.next(ends: ends)
+                        delay = session.queuedMessages[index].retry.next(after: refusal.code)
                     } else if waits {
                         var row = ChatQueuedMessage(text: text, process: session.process, binding: session.binding, host: session.host,
                                                     delivery: delivery, conversation: session.sessionID,
                                                     generation: session.queueGeneration, attachments: attachments)
-                        delay = row.retry.next(ends: ends)
+                        delay = row.retry.next(after: refusal.code)
                         session.queuedMessages.append(row)
                     }
                     if delay == nil { session.log(.gaveUp, code: refusal.code, mode: how) }

@@ -59,6 +59,61 @@ struct ChatTranscript {
 
     var isEmpty: Bool { turns.allSatisfy { $0.items.isEmpty } }
 
+    /// Whether `records` hold an item `turns` show: the same conversation, read again.
+    static func shares(_ records: [HelperChat.Record], with turns: [ChatTurn]) -> Bool {
+        guard !records.isEmpty, !turns.isEmpty else { return false }
+        let page = Set(records.map { ItemIdentity(turn: $0.turn ?? "history", item: $0.id) })
+        return turns.contains { turn in turn.items.contains { page.contains(.init(turn: turn.id, item: $0.source?.id ?? $0.id)) } }
+    }
+
+    /// What a page that reads the conversation again proves gone from `turns`; nil when it shares nothing with them:
+    /// another branch (Pi's tree), which replaces the history. Turns it lacks are gone from the first one it holds on, or
+    /// all of them when it reaches the transcript's start. Inside its range a recorded item it lacks is gone too (another
+    /// branch shares its ancestors' turns), but a page that starts within a turn proves nothing of that turn's earlier
+    /// items. `running`: a turn whose records can reach the app before the agent's file has them.
+    static func gone(from turns: [ChatTurn], in records: [HelperChat.Record], reachesStart: Bool,
+                     running: String?) -> (turns: Set<String>, items: Set<ItemIdentity>)? {
+        guard shares(records, with: turns) else { return nil }
+        let pageTurns = Set(records.map { $0.turn ?? "history" })
+        let pageItems = Set(records.map { ItemIdentity(turn: $0.turn ?? "history", item: $0.id) })
+        let first = turns.firstIndex { pageTurns.contains($0.id) }
+        let proved = turns[(reachesStart ? 0 : first ?? turns.count)...].filter { $0.id != running }
+        var items: Set<ItemIdentity> = []
+        for turn in proved where pageTurns.contains(turn.id) && (reachesStart || turn.id != first.map({ turns[$0].id })) {
+            for item in turn.items {
+                if let record = item.source?.id, !pageItems.contains(.init(turn: turn.id, item: record)) {
+                    items.insert(.init(turn: turn.id, item: record))
+                }
+            }
+        }
+        return (Set(proved.map(\.id).filter { !pageTurns.contains($0) }), items)
+    }
+
+    /// Takes turns and recorded items (by turn and record id) out of `turns`, with what indexes them; a turn left without
+    /// items goes too. The turns that went; nil when nothing did.
+    static func drop(_ ids: Set<String>, items: Set<ItemIdentity>, turns: inout [ChatTurn], index: inout Index) -> Set<String>? {
+        func gone(_ turn: ChatTurn, _ item: ChatItem) -> Bool {
+            ids.contains(turn.id) || item.source.map { items.contains(.init(turn: turn.id, item: $0.id)) } == true
+        }
+        var records: Set<String> = [], identities: Set<ItemIdentity> = [], emptied = ids
+        for turn in turns where ids.contains(turn.id) || items.contains(where: { $0.turn == turn.id }) {
+            let leaving = turn.items.filter { gone(turn, $0) }
+            for item in leaving {
+                records.insert(item.id); if let id = item.source?.id { records.insert(id) }
+                identities.insert(.init(turn: turn.id, item: item.id))
+            }
+            if leaving.count == turn.items.count { emptied.insert(turn.id) }
+        }
+        guard !records.isEmpty || !emptied.isEmpty else { return nil }
+        for at in turns.indices where !emptied.contains(turns[at].id) && items.contains(where: { $0.turn == turns[at].id }) {
+            let turn = turns[at]
+            turns[at].items.removeAll { gone(turn, $0) }
+        }
+        turns.removeAll { emptied.contains($0.id) }
+        index.forget(turns: emptied, items: identities, records: records)
+        return emptied
+    }
+
     /// A steps summary's time ("2 steps · 47s"), or nil under 5 s: a time that short says nothing. A step's own time
     /// still shows.
     static func summaryElapsed(_ interval: TimeInterval?) -> String? {

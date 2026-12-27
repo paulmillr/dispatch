@@ -102,7 +102,7 @@ final class ChatQueueTests: RecordedCase {
             session.helper = HelperChat(terminal: 0)
             session.active = true; session.busy = true; session.activeTurnID = previous
             session.showOptimisticPrompt("steer this turn", at: Date(timeIntervalSince1970: 100))
-            session.awaitingPromptAck = true; session.promptBoundary = .local(Date(timeIntervalSince1970: 100))
+            session.awaitingPromptAck = true; session.promptBoundary = .init(said: .init(rows: [(id: "earlier", time: 100_000)]))
             chat.receiveHelper(.records([record("turn_started", "started", 99_000)]), session: session)
             XCTAssertTrue(session.awaitingPromptAck, "A prior start cannot acknowledge this input")
             XCTAssertEqual(session.activeTurnID, "running")
@@ -123,7 +123,7 @@ final class ChatQueueTests: RecordedCase {
             session.binding = .init(session: "original", transcript: nil, pid: 42, start: [1, 0], executable: "/bin/agent")
             session.showOptimisticPrompt("previous", at: Date(timeIntervalSince1970: 100))
             session.awaitingPromptAck = true
-            session.promptBoundary = .local(Date(timeIntervalSince1970: 100))
+            session.promptBoundary = .init(said: .init(rows: [(id: "earlier", time: 100_000)]))
             session.activeTurnID = "previous-turn"
             let records = HelperChat.Event.records([.init(id: "started", turn: "running", kind: "turn_started",
                 text: "", title: "", output: "", blocks: [], completed: true, exit_code: nil,
@@ -148,7 +148,7 @@ final class ChatQueueTests: RecordedCase {
     func testQueueDoesNotTreatStartAcknowledgementAsTurnCompletion() throws {
         let (chat, session) = try queuedFixture()
         session.binding = .init(session: "original", transcript: nil, pid: 42, start: [1, 0], executable: "/bin/agent")
-        session.awaitingPromptAck = true; session.promptBoundary = .firstRemoteTurn
+        session.awaitingPromptAck = true; session.promptBoundary = .init([])
         // Real full047 app journal: old idle, new turn start, then busy in the same read. Whatever drains the queue in
         // between (the send's own completion, mix52) finds the started turn busy, not the stale idle.
         for event in [HelperChat.Event.state(.init(busy: false, activity: nil, model: nil, model_label: nil,

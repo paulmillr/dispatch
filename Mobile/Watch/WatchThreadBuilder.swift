@@ -38,18 +38,17 @@ enum WatchThreadBuilder {
         return WatchCodec.fit(thread)
     }
 
-    /// Per turn, its displayed items (`ChatTurnSummary.displayed`) as the thread's rows (`MobileTranscript.rows`): the
+    /// Per turn, its messages (`ChatTurnBlock`) as the thread's rows (`MobileTranscript.rows`), with their ids: the
     /// user's and the agent's messages, Claude's or Pi's thinking until its turn ends on a reply (`ChatThinkingFold`),
     /// notices; no tools. The turn's caption under its last agent message once it ended; the prompt being sent last.
     static func items(_ session: MobileChatSession, directory: String?) -> [WatchItem] {
         var result: [WatchItem] = []
         for turn in session.transcript.turns {
-            let displayed = ChatTurnSummary.displayed(turn.items, turnID: turn.id)
-            let lastAgent = displayed.lastIndex { $0.kind == .assistant }
-            let folded = ChatThinkingFold.folds(displayed, ended: turn.ended)
-            for (index, item) in displayed.enumerated() {
-                // `MobileTranscript.rows`' id, so a row is the same item on the phone and in every page.
-                let id = item.rowID ?? "\(turn.id.utf8.count):\(turn.id):\(item.id)"
+            let messages = ChatTurnBlock.blocks(turn.items, foldingThoughts: ChatThinkingFold.folds(turn.items, ended: turn.ended))
+                .compactMap(\.message)
+            let lastAgent = messages.lastIndex { $0.kind == .assistant }
+            for (index, item) in messages.enumerated() {
+                let id = item.row(in: turn.id)
                 let time = item.source?.time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) }
                 func text(_ kind: WatchItemKind, caption: String? = nil) -> WatchItem {
                     WatchItem(id: id, kind: kind, text: WatchText.plain(item.text), time: time, turn: turn.id, caption: caption)
@@ -67,10 +66,8 @@ enum WatchThreadBuilder {
                     } else {
                         result.append(text(.agent))
                     }
-                case .notice: result.append(text(.notice))
-                case .reasoning where item.isNarration && !item.text.isEmpty:
-                    if !folded { result.append(text(.thinking)) }
-                case .tool, .reasoning: break
+                case .notice, .tool: result.append(text(.notice))
+                case .reasoning: result.append(text(.thinking))
                 }
             }
         }

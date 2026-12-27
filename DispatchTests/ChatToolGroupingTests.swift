@@ -170,6 +170,19 @@ final class ChatToolGroupingTests: RecordedCase {
         }
     }
 
+    /// The reading of a turn every surface builds on (`ChatTurnBlock`): each message with the steps after it.
+    func testATurnReadsAsMessagesWithTheirSteps() {
+        func item(_ id: String, _ kind: ChatItem.Kind, _ text: String = "text") -> ChatItem { .init(id: id, kind: kind, text: text) }
+        let items = [item("prompt", .user), item("a", .tool), item("claude-thought", .reasoning), item("b", .tool), item("summary", .reasoning),
+                     item("claude-empty", .reasoning, ""), item("reply", .assistant), item("c", .tool), item("steer", .user),
+                     item("d", .tool), item("notice", .notice), item("final", .assistant)]
+        func read(folding: Bool) -> [String] {
+            ChatTurnBlock.blocks(items, foldingThoughts: folding).map { ($0.message?.id ?? "-") + ":" + $0.steps.map(\.id).joined(separator: ",") }
+        }
+        XCTAssertEqual(read(folding: false), ["prompt:", "-:a", "claude-thought:b,summary", "reply:c", "steer:", "-:d", "notice:", "final:"])
+        XCTAssertEqual(read(folding: true), ["prompt:", "-:a,claude-thought,b,summary", "reply:c", "steer:", "-:d", "notice:", "final:"])
+    }
+
     /// Codex reports short reasoning headlines between its tools: steps of the message, never rows that split its group.
     func testReasoningSummariesAreStepsOfTheMessage() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()

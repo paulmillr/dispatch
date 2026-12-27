@@ -277,7 +277,8 @@ final class ChatTests: RecordedCase {
         let rowID = session.visibleTranscriptRows.last?.id
         XCTAssertEqual(session.visibleTranscriptRows.last?.item?.text, "repeat me")
         XCTAssertEqual(session.followRevision, session.revision)
-        session.awaitingPromptAck = true; session.promptBoundary = .local(now)
+        session.awaitingPromptAck = true; session.promptBoundary = .init(said: .init(rows: [
+            (id: "earlier", time: Int64(now.timeIntervalSince1970 * 1000))]))
         chat.apply([ChatRecord(key: "old", turnID: "old", date: now.addingTimeInterval(-10), action: .item(ChatItem(id: "old-user", kind: .user, text: "repeat me")))], to: session, earlier: false, historical: true)
         XCTAssertNotNil(session.optimisticPrompt, "Old identical messages cannot acknowledge the new send")
         chat.apply([ChatRecord(key: "start", turnID: "new", date: now, action: .started),
@@ -301,7 +302,7 @@ final class ChatTests: RecordedCase {
             let session = ChatSession(id: System.uuid()), chat = ChatCoordinator(enabled: true)
             session.showOptimisticPrompt("hello")
             let row = session.visibleTranscriptRows.last?.id
-            session.awaitingPromptAck = true; session.promptBoundary = .firstRemoteTurn
+            session.awaitingPromptAck = true; session.promptBoundary = .init([])
             chat.receiveHelper(.records(records), session: session)
             XCTAssertNil(session.optimisticPrompt)
             XCTAssertFalse(session.awaitingPromptAck)
@@ -325,7 +326,7 @@ final class ChatTests: RecordedCase {
                 session.active = true
                 session.showOptimisticPrompt("hello")
                 session.busy = true; session.optimisticPromptDelivered = delivered
-                session.awaitingPromptAck = true; session.promptBoundary = .firstRemoteTurn
+                session.awaitingPromptAck = true; session.promptBoundary = .init([])
                 let row = try XCTUnwrap(session.visibleTranscriptRows.last?.id), clock = session.submittedThinkingAt
                 chat.receiveHelper(.replacement(.init(records: first, earlier: nil, state: nil, snapshot: nil)), session: session)
                 XCTAssertEqual(session.visibleTranscriptRows.map(\.id), [row])
@@ -336,6 +337,33 @@ final class ChatTests: RecordedCase {
                 XCTAssertEqual(session.visibleTranscriptRows.map(\.id), [row])
             }
         }
+    }
+
+    /// An earlier message with the words just sent, read again, is not the prompt: the bubble waits for its own record.
+    func testAnEarlierMessageWithTheSameWordsReadAgainIsNotThePrompt() throws {
+        func turn(_ id: String, at time: Int64) throws -> [HelperChat.Record] {
+            try [("turn_started", ""), ("user", "yes"), ("assistant", "Done."), ("turn_ended", "")].map { kind, text in
+                try JSONDecoder().decode(HelperChat.Record.self, from: JSONSerialization.data(withJSONObject: [
+                    "id": kind + "-" + id, "turn": id, "kind": kind, "text": text, "title": "", "output": "", "blocks": [],
+                    "completed": true, "documents": [], "inline_reasoning": false, "time_ms": time]))
+            }
+        }
+        let session = ChatSession(id: System.uuid()), chat = ChatCoordinator(enabled: true)
+        session.active = true
+        let first = try turn("one", at: 946_700_000_000)
+        chat.receiveHelper(.page(.init(records: first, earlier: nil, state: nil, snapshot: nil)), session: session)
+        session.showOptimisticPrompt("yes")
+        session.busy = true; session.awaitingPromptAck = true; session.promptBoundary = ChatPromptBoundary(session.turns)
+        let bubble = try XCTUnwrap(session.optimisticPrompt?.id)
+        // Cleared, then read again whole.
+        session.turns = []; session.transcriptIndex = .init()
+        chat.receiveHelper(.page(.init(records: first, earlier: nil, state: nil, snapshot: nil)), session: session)
+        XCTAssertEqual(session.optimisticPrompt?.id, bubble)
+        XCTAssertTrue(session.awaitingPromptAck)
+        chat.receiveHelper(.records(try turn("two", at: 946_700_100_000)), session: session)
+        XCTAssertNil(session.optimisticPrompt)
+        XCTAssertFalse(session.awaitingPromptAck)
+        XCTAssertEqual(session.turns.last?.items.first?.rowID, bubble)
     }
 
     /// A question form's submitted answers reach the helper as chosen option indices or typed text, whatever
@@ -358,12 +386,12 @@ final class ChatTests: RecordedCase {
         session.active = true
         session.showOptimisticPrompt("hello")
         session.busy = true; session.awaitingPromptAck = true
-        session.promptBoundary = .firstRemoteTurn
+        session.promptBoundary = .init([])
         let pending = AgentWorkingState(session)
         let started = try XCTUnwrap(pending.started, "Pending sends need a stable local clock")
         let receivedAt = started.addingTimeInterval(5)
         for skew in [-15.0, 15.0] {
-            session.awaitingPromptAck = true; session.promptBoundary = .firstRemoteTurn
+            session.awaitingPromptAck = true; session.promptBoundary = .init([])
             let turn = "remote-\(skew)"
             chat.apply([.init(key: turn, turnID: turn, date: started.addingTimeInterval(skew), action: .started)],
                        to: session, earlier: false, historical: false)
@@ -1223,7 +1251,7 @@ extension ChatTests {
             session.showOptimisticPrompt(text, attachments: sent)
             let row = try XCTUnwrap(session.visibleTranscriptRows.last)
             XCTAssertEqual(row.item?.attachments, sent)
-            session.awaitingPromptAck = true; session.promptBoundary = .firstRemoteTurn
+            session.awaitingPromptAck = true; session.promptBoundary = .init([])
             chat.receiveHelper(.records([try userRecord("turn_started"), try userRecord("user", text, blocks: blocks)]), session: session)
             XCTAssertNil(session.optimisticPrompt, "\(blocks) confirms the send")
             XCTAssertFalse(session.awaitingPromptAck)
@@ -1242,7 +1270,7 @@ extension ChatTests {
                                ("", [])] as [(String, [[String: Any]])] {
             let session = ChatSession(id: System.uuid()), chat = ChatCoordinator(enabled: true)
             session.showOptimisticPrompt(text, attachments: sent)
-            session.awaitingPromptAck = true; session.promptBoundary = .firstRemoteTurn
+            session.awaitingPromptAck = true; session.promptBoundary = .init([])
             chat.receiveHelper(.records([try userRecord("turn_started"), try userRecord("user", text, blocks: blocks)]), session: session)
             XCTAssertNotNil(session.optimisticPrompt)
             XCTAssertEqual(session.visibleTranscriptRows.count, 2)

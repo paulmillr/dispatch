@@ -8,11 +8,11 @@ import XCTest
 final class ThinkingFoldTests: RecordedCase {
     override func setUpCase() async throws {
         ChatSession.foldsThinkingEnabled = true
-        ChatSession.thinkingFoldDelay = 1000  // These tests call the fold themselves, unless they say otherwise.
+        ChatThinkingFold.delay = 1000  // These tests call the fold themselves, unless they say otherwise.
     }
     override func tearDownCase() async throws {
         ChatSession.foldsThinkingEnabled = false
-        ChatSession.thinkingFoldDelay = 1.2
+        ChatThinkingFold.delay = 1.2
     }
 
     private static let thoughts = [
@@ -124,7 +124,7 @@ final class ThinkingFoldTests: RecordedCase {
 
     func testAFinishedTurnFoldsOnItsOwnAfterTheReplySettles() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
-        ChatSession.thinkingFoldDelay = 0.3
+        ChatThinkingFold.delay = 0.3
         let session = makeSession(thoughts: 3, history: false)
         let (window, document) = try mount(session)
         defer { window.close(); window.contentView = nil }
@@ -143,7 +143,7 @@ final class ThinkingFoldTests: RecordedCase {
     }
 
     func testAReplyRecordedAfterTheTurnEndedStillFolds() async throws {
-        ChatSession.thinkingFoldDelay = 0.05
+        ChatThinkingFold.delay = 0.05
         let session = makeSession(thoughts: 3, history: false, reply: false)
         session.insert(ChatItem(id: "late", kind: .assistant, text: "Done."), turnID: "turn", at: Date(timeIntervalSince1970: 1_750_001_000))
         try await TestSupport.eventually(diagnostic: "the late reply did not fold the turn") { self.thoughtsShown(session) == 0 }
@@ -169,7 +169,7 @@ final class ThinkingFoldTests: RecordedCase {
         session.atBottom = false
         session.attemptThinkingFold("turn")
         XCTAssertEqual(thoughtsShown(session), 3, "Their rows are on screen")
-        ChatSession.thinkingFoldDelay = 0.05
+        ChatThinkingFold.delay = 0.05
         session.atBottom = true
         try await TestSupport.eventually(diagnostic: "returning to the end did not fold") { self.thoughtsShown(session) == 0 }
     }

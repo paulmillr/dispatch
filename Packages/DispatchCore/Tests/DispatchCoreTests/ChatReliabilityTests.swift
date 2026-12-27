@@ -79,6 +79,9 @@ final class ChatReliabilityTests: XCTestCase {
     func testRetriesSlowDownAndEnd() {
         var retry = ChatRetry(delays: [1, 2], limit: 4)
         XCTAssertEqual([retry.next(), retry.next(), retry.next(), retry.next(), retry.next()], [1, 2, 2, 2, nil])
+        var refused = ChatRetry(delays: [1], limit: 1), waiting = refused
+        XCTAssertEqual([refused.next(after: "input"), refused.next(after: "input")], [1, nil], "then it waits for the user")
+        XCTAssertEqual([waiting.next(after: "busy"), waiting.next(after: "busy")], [1, 1], "the agent's own state is waited out")
         XCTAssertFalse(ChatRetry.reopens(code: "agent_exited"))
         XCTAssertFalse(ChatRetry.reopens(code: nil))
         XCTAssertTrue(ChatRetry.reopens(code: "helper"))
@@ -92,6 +95,11 @@ final class ChatReliabilityTests: XCTestCase {
         XCTAssertFalse(evidence.isNew(id: "d", time: nil))
         XCTAssertTrue(evidence.isNew(id: "d", time: 201))
         XCTAssertTrue(ChatDeliveryEvidence(rows: []).isNew(id: "a", time: nil))
+        // A prompt on its way: only a row known to be older is not it.
+        XCTAssertFalse(evidence.mayBeNew(id: "b", time: 200))
+        XCTAssertFalse(evidence.mayBeNew(id: "rollout-a", time: 100))
+        XCTAssertTrue(evidence.mayBeNew(id: "d", time: 200))
+        XCTAssertTrue(evidence.mayBeNew(id: "d", time: nil))
     }
 
     @MainActor func testTheWatchdogTellsAStuckStateAndNotALiveOne() async throws {

@@ -50,6 +50,12 @@ public struct ChatRetry: Equatable, Sendable {
         return delays[min(attempts, delays.count) - 1]
     }
 
+    /// Seconds until a message refused with `code`, for a reason that passes, goes again; nil once it waits for the user.
+    /// What the agent shows is waited out (`ChatDeliveryPolicy.lastingCodes`), any other reason only so often.
+    public mutating func next(after code: String?) -> Double? {
+        next(ends: !ChatDeliveryPolicy.lastingCodes.contains(code ?? ""))
+    }
+
     /// Whether a chat that failed to open with `code` can open by itself later. An agent that ended, a grant that is
     /// missing and a link that went have their own way back.
     public static func reopens(code: String?) -> Bool {
@@ -79,6 +85,12 @@ public struct ChatDeliveryEvidence: Equatable, Sendable {
         guard !known.contains(id) else { return false }
         guard let newest else { return true }
         return time.map { $0 > newest } ?? false
+    }
+
+    /// The looser reading, for a prompt known to be on its way: a row without a time, or as old as the newest one, may be it.
+    public func mayBeNew(id: String, time: Int64?) -> Bool {
+        guard !known.contains(id), let newest, let time else { return !known.contains(id) }
+        return time >= newest
     }
 }
 
