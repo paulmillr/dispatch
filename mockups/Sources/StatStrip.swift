@@ -1,37 +1,43 @@
 import SwiftUI
 
-// Three small-sheet designs without rings: the same header and Disconnect, different metric displays.
-
-/// A tiny sparkline of the last 15 minutes.
+/// A chart of the last 15 minutes, broken where nothing was sampled (the host slept).
 struct Sparkline: View {
     let bars: [Double?]
     var color: Color = hostTint
-    var filled = true
+    /// The sample a finger is on.
+    var scrub: Int? = nil
     var body: some View {
         Canvas { ctx, size in
-            let pts: [CGPoint] = bars.enumerated().compactMap { i, v in
-                guard let v else { return nil }
-                return CGPoint(x: size.width * Double(i) / Double(bars.count - 1), y: size.height - size.height * v / 100)
+            func point(_ i: Int, _ v: Double) -> CGPoint {
+                CGPoint(x: size.width * Double(i) / Double(bars.count - 1), y: size.height - size.height * v / 100)
             }
-            guard pts.count > 1 else { return }
-            var line = Path(); line.move(to: pts[0])
-            for p in pts.dropFirst() { line.addLine(to: p) }
-            if filled {
+            var runs: [[CGPoint]] = [[]]
+            for (i, value) in bars.enumerated() {
+                if let value { runs[runs.count - 1].append(point(i, value)) } else if !runs[runs.count - 1].isEmpty { runs.append([]) }
+            }
+            for run in runs where run.count > 1 {
+                var line = Path(); line.addLines(run)
                 var area = line
-                area.addLine(to: CGPoint(x: pts.last!.x, y: size.height)); area.addLine(to: CGPoint(x: pts[0].x, y: size.height)); area.closeSubpath()
+                area.addLine(to: CGPoint(x: run.last!.x, y: size.height)); area.addLine(to: CGPoint(x: run[0].x, y: size.height)); area.closeSubpath()
                 ctx.fill(area, with: .linearGradient(Gradient(colors: [color.opacity(0.35), color.opacity(0.02)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
             }
-            ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-            let last = pts.last!
-            ctx.fill(Path(ellipseIn: CGRect(x: last.x - 3, y: last.y - 3, width: 6, height: 6)), with: .color(color))
+            func dot(_ at: CGPoint) { ctx.fill(Path(ellipseIn: CGRect(x: at.x - 3, y: at.y - 3, width: 6, height: 6)), with: .color(color)) }
+            if let last = runs.last?.last { dot(last) }
+            if let scrub, let value = bars[scrub] {
+                let at = point(scrub, value)
+                ctx.fill(Path(CGRect(x: at.x - 0.5, y: 0, width: 1, height: size.height)), with: .color(.primary.opacity(0.6)))
+                dot(at)
+            }
         }
     }
 }
 
-/// B: one stat strip and one wide chart. Three numbers in a row like Stocks' key stats, the CPU history as a filled
+/// One stat strip and one wide chart (`StatStripCard`). Three numbers in a row like Stocks' key stats, the CPU history as a filled
 /// area under them with the live value's dot. Tapping a stat switches the chart.
 struct StatStripCard: View {
     var selected = 0
+    var scrub = false
     var body: some View {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -42,10 +48,10 @@ struct StatStripCard: View {
                     stat("Disk", "48", "GB", sub: "free · 90% used", warn: true)
                 }
                 .padding(.vertical, 12)
-                Sparkline(bars: selected == 1 ? MockStats.history.map { $0.map { 30 + $0 * 0.1 } } : MockStats.history).frame(height: 70)
+                Sparkline(bars: selected == 1 ? MockStats.history.map { $0.map { 30 + $0 * 0.1 } } : MockStats.history, scrub: scrub ? 40 : nil).frame(height: 70)
                     .padding(.horizontal, 16).padding(.bottom, 6)
                 HStack {
-                    Text(selected == 1 ? "Memory · 15 min" : "CPU · 15 min").font(.caption2).foregroundStyle(.tertiary)
+                    Text(selected == 1 ? "Memory · 15 min" : scrub ? "CPU 79% · 1:57 PM" : "CPU · 15 min").font(.caption2).foregroundStyle(.tertiary)
                     Spacer()
                     Text(selected == 1 ? "peak 36% · avg 33%" : "peak 82% · avg 31%").font(.caption2).foregroundStyle(.tertiary)
                 }

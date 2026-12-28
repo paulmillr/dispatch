@@ -1,36 +1,55 @@
 import SwiftUI
 
-// Terminal: search and Clear Screen.
+// Terminal: its screen, search, and the key capsule's menu.
 
+/// The dev tab's terminal: Source Code Pro 12 in the Dispatch scheme's colours, on black in both appearances.
 struct TerminalMock: View {
-    var dimmed = false
+    /// A line as runs of text and colour (nil: the foreground); the last one ends in the cursor.
+    struct Line {
+        var runs: [(String, Color?)]
+        var cursor = false
+        static let prompt = Line(runs: [], cursor: true)
+    }
+    static let dim = Color(white: 0.42), blue = Color(red: 0.49, green: 0.70, blue: 0.93), green = Color(red: 0.49, green: 0.83, blue: 0.63), yellow = Color(red: 0.89, green: 0.74, blue: 0.44)
+    static func hmr(_ time: String, _ path: String) -> Line { Line(runs: [("  " + time + " ", dim), ("hmr ", green), ("update " + path, nil)]) }
+    static let dev: [Line] = [
+        Line(runs: [("~/src/app", green), (" $ pnpm dev", nil)]), Line(runs: [(" ", nil)]),
+        Line(runs: [("  vite", green), (" v6.1.0  ready in ", nil), ("412", yellow), (" ms", nil)]),
+        Line(runs: [("  ➜  ", dim), ("Local:   ", nil), ("http://localhost:5173/", blue)]),
+        Line(runs: [("  ➜  ", dim), ("Network: ", nil), ("http://10.0.0.12:5173/", blue)]), Line(runs: [(" ", nil)]),
+        hmr("09:37:40", "src/theme.ts"), hmr("09:37:41", "src/components/Sidebar.tsx"), hmr("09:38:02", "src/theme.ts"),
+        Line(runs: [("  09:38:09 ", dim), ("[vite] ", nil), ("warning", yellow), (": src/theme.ts has no default export", nil)]),
+        hmr("09:38:12", "src/components/Toggle.tsx"), .prompt,
+    ]
+    var lines = Self.dev
     var highlight: String? = nil
-    let lines = ["~/src/web $ pnpm dev", "", "  vite v6.1.0  ready in 412 ms", "  ➜  Local:   http://localhost:5173/",
-                 "  ➜  Network: http://10.0.0.12:5173/", "", "  09:37:40 hmr update src/theme.ts",
-                 "  09:37:41 hmr update src/components/Sidebar.tsx", "  09:38:02 hmr update src/theme.ts",
-                 "  09:38:09 [vite] warning: src/theme.ts has no default export", "  09:38:12 hmr update src/components/ThemeToggle.tsx", "▯"]
+    /// From the pane's top, as a terminal that has not filled its screen.
+    var top = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Spacer()
+            if !top { Spacer() }
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                lineView(line).frame(height: 20)
+                HStack(spacing: 0) {
+                    Text(attributed(line)).font(.terminal(12)).fixedSize(horizontal: false, vertical: true)
+                    if line.cursor { Rectangle().strokeBorder(Color.primary, lineWidth: 1).frame(width: 7.2, height: 14) }
+                }
             }
+            if top { Spacer() }
         }
-        .padding(.horizontal, 12).padding(.bottom, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: top ? .topLeading : .bottomLeading)
         .background(Color.black)
+        .environment(\.colorScheme, .dark)
     }
-    @ViewBuilder private func lineView(_ line: String) -> some View {
-        let font = Font.system(size: 13, design: .monospaced)
-        if let highlight, let r = line.range(of: highlight) {
-            HStack(spacing: 0) {
-                Text(String(line[..<r.lowerBound])).font(font)
-                Text(highlight).font(font).foregroundStyle(.black).background(Color.caution)
-                Text(String(line[r.upperBound...])).font(font)
-            }
-        } else {
-            Text(line).font(font).foregroundStyle(line.hasPrefix("~") ? Color.added : .primary)
+
+    private func attributed(_ line: Line) -> AttributedString {
+        var text = line.runs.reduce(into: AttributedString()) { text, run in
+            var part = AttributedString(run.0); part.foregroundColor = run.1 ?? Color(white: 0.85); text += part
         }
+        if let highlight, let range = text.range(of: highlight) {
+            text[range].backgroundColor = Self.yellow; text[range].foregroundColor = .black
+        }
+        return text
     }
 }
 
@@ -43,7 +62,7 @@ struct TerminalSearchScreen: View {
                     HStack(spacing: 8) {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            Text("theme.ts").font(.system(size: 16, design: .monospaced)).lineLimit(1).fixedSize()
+                            Text("theme.ts").font(.terminal(16)).lineLimit(1).fixedSize()
                             Spacer(minLength: 4)
                             Text("2 of 3").font(.subheadline).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -59,6 +78,7 @@ struct TerminalSearchScreen: View {
                         Text("Done").font(.body.weight(.semibold)).foregroundStyle(Color.dispatchPink).fixedSize()
                             .padding(.horizontal, 12).frame(height: 44).glassEffect(.regular.interactive(), in: Capsule())
                     }
+                    .environment(\.colorScheme, .dark)
                     .padding(.horizontal, 12).padding(.bottom, 4)
                 }
                 .navigationBarTitleDisplayMode(.inline)
@@ -67,50 +87,20 @@ struct TerminalSearchScreen: View {
     }
 }
 
-/// T2: the key bar's overflow: a long-press on the keyboard key (or the ellipsis) shows Clear Screen, Search, Paste.
+/// T2: the key capsule's menu.
 struct TerminalMenuScreen: View {
     var body: some View {
         NavigationStack {
             TerminalMock()
-                .overlay(alignment: .bottomTrailing) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        row("Search", "magnifyingglass")
-                        row("Paste", "doc.on.clipboard")
-                        row("Select all", "selection.pin.in.out")
-                        Divider().padding(.vertical, 4)
-                        row("Clear screen", "clear", note: "⌘K on a keyboard")
-                        row("Reset terminal", "arrow.counterclockwise")
-                    }
-                    .padding(.vertical, 6)
-                    .frame(width: 250)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
-                    .padding(.trailing, 12).padding(.bottom, 70)
-                }
-                .safeAreaBar(edge: .bottom) {
-                    HStack(spacing: 0) {
-                        ForEach(["Ctrl", "Esc", "Tab", "Alt"], id: \.self) { k in
-                            Text(k).font(.system(size: 17, design: .monospaced)).frame(maxWidth: .infinity)
-                        }
-                        Image(systemName: "dpad").font(.system(size: 20)).frame(maxWidth: .infinity)
-                        Image(systemName: "ellipsis.circle").font(.system(size: 20)).foregroundStyle(Color.dispatchPink).frame(maxWidth: .infinity)
-                    }
-                    .frame(height: 50).padding(.horizontal, 8)
-                    .glassEffect(.regular, in: Capsule())
-                    .padding(.horizontal, 12).padding(.bottom, 4)
-                }
+                .safeAreaBar(edge: .bottom) { KeyBar(menuOpen: true) }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { CapsuleTabHeader(title: "dev", subtitle: AnyView(TabSubtitle(shell: "pnpm")), state: ModeButtonState(shown: .terminal, agent: false)) }
         }
-    }
-    private func row(_ title: String, _ symbol: String, note: String? = nil) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.body)
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            Image(systemName: symbol).font(.body)
+        .overlay(alignment: .bottomTrailing) {
+            MenuMock(groups: [
+                [.init(title: "Search", symbol: "magnifyingglass"), .init(title: "Paste", symbol: "doc.on.clipboard"), .init(title: "Select all", symbol: "selection.pin.in.out")],
+                [.init(title: "Clear screen", symbol: "clear", note: "⌘K on a keyboard"), .init(title: "Reset terminal", symbol: "arrow.counterclockwise")],
+            ]).padding(.trailing, 12).padding(.bottom, 6)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 }

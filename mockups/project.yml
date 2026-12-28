@@ -27,6 +27,10 @@ targets:
       - path: Sources
       - path: ../Mobile/App/Assets.xcassets
         name: Assets.xcassets
+      # The terminal's font and those Settings lists (App.swift registers them).
+      - path: ../Dispatch/Resources/Fonts
+        type: folder
+        buildPhase: resources
   # Turns an iPad simulator to landscape (simctl cannot; XCUIDevice can, and it sticks).
   MockupsRotate:
     type: bundle.ui-testing

@@ -70,11 +70,20 @@ struct FilesUnavailableScreen: View {
 struct Bubble: View {
     let text: String
     let user: Bool
-    var body: some View { MessageBubble(user: user) { Text(text) } }
+    var waiting = false
+    var body: some View { MessageBubble(user: user, waiting: waiting) { Text(text) } }
+}
+
+extension EnvironmentValues {
+    /// The thread's column: the phone's 402 points less its margins.
+    @Entry var bubbleColumn: CGFloat = 370
 }
 
 struct MessageBubble<Content: View>: View {
     let user: Bool
+    /// Waiting to be sent: the bubble alone fades, its text stays readable.
+    var waiting = false
+    @Environment(\.bubbleColumn) private var column
     @ViewBuilder var content: Content
     var body: some View {
         HStack(spacing: 0) {
@@ -84,12 +93,12 @@ struct MessageBubble<Content: View>: View {
                 .lineSpacing(2)
                 .foregroundStyle(user ? Color("BubbleUserText") : .primary)
                 .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(user ? Color("BubbleUser") : Color.bubbleAgent,
+                .background(user ? Color("BubbleUser").opacity(waiting ? 0.55 : 1) : Color.bubbleAgent,
                             in: UnevenRoundedRectangle(cornerRadii: user
                                 ? .init(topLeading: 20, bottomLeading: 20, bottomTrailing: 6, topTrailing: 20)
                                 : .init(topLeading: 20, bottomLeading: 6, bottomTrailing: 20, topTrailing: 20),
                                 style: .continuous))
-                .frame(maxWidth: 370 * (user ? 0.78 : 0.86), alignment: user ? .trailing : .leading)
+                .frame(maxWidth: column * (user ? 0.78 : 0.86), alignment: user ? .trailing : .leading)
                 .fixedSize(horizontal: false, vertical: true)
             if !user { Spacer(minLength: 0) }
         }

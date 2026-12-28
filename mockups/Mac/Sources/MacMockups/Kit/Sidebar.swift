@@ -1,7 +1,8 @@
 import SwiftUI
 
 // The main window's sidebar at the app's defaults (SpaceSidebar.swift, SidebarSpaceTile.swift, NewSpaceButton.swift):
-// icons style, flat order (the app's default is tree: `tree`), 264 wide. Metrics at content size 14 (AppTypography.expanded = ×1.12).
+// icons style, grouped by host (`tree`; false: one flat list), 264 wide; with Vertical tabs the shown space's tabs under
+// its row (`tabs`); folded to the rail (Rail.swift). Metrics at content size 14 (AppTypography.expanded = ×1.12).
 
 struct SpaceItem: Identifiable {
     var id: String { name }
@@ -17,8 +18,10 @@ struct SpaceItem: Identifiable {
 
 struct SidebarModel {
     var spaces: [SpaceItem]
-    /// Tree order: spaces under a header per host (the tree toggle lit).
-    var tree = false
+    /// Grouped by host, the app's default: spaces under a heading per host.
+    var tree = true
+    /// Settings › General › Vertical tabs: the selected space's tabs, listed under its row.
+    var tabs: [SidebarTabItem]? = nil
     /// The footer's machines, local first; defaults to the hosts the spaces use.
     var footer: [MockHost]?
     var width: CGFloat = 264
@@ -35,7 +38,7 @@ struct Sidebar: View {
                 Self.treeList(model)
             } else {
                 VStack(spacing: 2) {
-                    ForEach(model.spaces) { SpaceRow(space: $0) }
+                    ForEach(model.spaces) { SpaceGroup(space: $0, tabs: model.tabs, lead: .host) }
                     // "+ local" joins "+ space" while a remote host is connected (SpaceSidebar.newSpaceButtons).
                     NewSpaceRow(local: model.hosts.contains { !$0.local && !$0.offline }).padding(.top, 4)
                 }
@@ -49,7 +52,7 @@ struct Sidebar: View {
             ForEach(model.groups, id: \.0) { host, spaces in
                 VStack(spacing: 2) {
                     TreeGroupHeader(host: host)
-                    ForEach(spaces) { SpaceRow(space: $0, lead: .activity) }
+                    ForEach(spaces) { SpaceGroup(space: $0, tabs: model.tabs, lead: .activity) }
                 }
                 .opacity(host.offline ? 0.65 : 1)
             }
@@ -119,13 +122,12 @@ extension SidebarColumn {
     }
 }
 
-/// The traffic lights' row (SpaceSidebar.windowRow, headerControls), icons only: the sidebar toggle and the tree toggle,
-/// then at the end the shortcuts button and, in tree order, New Space (a glass circle, as New Tab inside a space, ending
-/// where the rows' shortcuts do; flat order has "+ space" under its list); tight, the shortcuts button goes. No mode menu: the sidebar is the spaces, or inside one its tabs,
-/// never a list of every tab. On glass each control is a GlassPanelControl (a track-sized
-/// square, a capsule when lit); flat, a 24-point square with a 4-point corner.
+/// The traffic lights' row (SpaceSidebar.windowRow, headerControls), icons only: the sidebar toggle, the grouping toggle
+/// (the glyph of the order shown, never in the accent), then at the end the shortcuts button; tight, that one goes. New
+/// Space is "+ space" under the flat list, and a heading's + under the pointer in tree order. On glass each control is a
+/// GlassPanelControl (a track-sized square); flat, a 24-point square.
 struct SidebarTopRow: View {
-    var tree = false
+    var tree = true
     private var p: SidebarPalette { Chrome.palette }
     private var t: AppTypography { Mock.typography }
     var body: some View {
@@ -135,7 +137,7 @@ struct SidebarTopRow: View {
         HStack(spacing: 0) {
             // SidebarToggle: inside the glass panel one of the header's controls (in `detail`), flat a plain glyph.
             if glass {
-                control(Image(systemName: "sidebar.left"), lit: false)
+                control(Image(systemName: "sidebar.left"))
             } else {
                 Image(systemName: "sidebar.left").font(.system(size: 14)).foregroundStyle(p.ink).frame(width: 22, height: 20)
             }
@@ -144,7 +146,7 @@ struct SidebarTopRow: View {
                 row(shortcuts: false)
             }
         }
-        // New Space ends at the rows' shortcuts: the list's 10 and a row's 10.
+        // The shortcuts button ends at the rows' shortcuts: the list's 10 and a row's 10.
         .padding(.leading, Mock.controlsInset).padding(.trailing, 20)
         .frame(height: height)
         // headerGap: max(rowSpacing, glassRowInset) − (row − controls) / 2.
@@ -153,53 +155,34 @@ struct SidebarTopRow: View {
 
     private func row(shortcuts: Bool) -> some View {
         HStack(spacing: 4) {
-            control(HostTreeGlyph().frame(width: t.size(offset: -0.5), height: t.size(offset: -0.5)), lit: tree)
+            let side = t.size(offset: -0.5)
+            if tree { control(HostTreeGlyph().frame(width: side, height: side)) }
+            else { control(Image(systemName: "list.bullet").resizable().scaledToFit().fontWeight(.medium).frame(width: side, height: side)) }
             Spacer(minLength: 8)
             if shortcuts {
                 // ShortcutSheetButton: flat, its glyph in the shortcut font.
-                if Mock.glass { control(Image(systemName: "keyboard"), lit: false) }
-                else { control(Image(systemName: "keyboard").font(t.shortcut()), lit: false) }
+                if Mock.glass { control(Image(systemName: "keyboard")) }
+                else { control(Image(systemName: "keyboard").font(t.shortcut())) }
             }
-            if tree { NewSpaceCircle() }
         }
+        .padding(.leading, 4)
     }
 
     /// GlassPanelControl on glass; flat, SpaceSidebar.headerButton (the shortcuts button draws the same).
-    @ViewBuilder private func control(_ label: some View, lit: Bool) -> some View {
+    @ViewBuilder private func control(_ label: some View) -> some View {
         if Mock.glass {
             let size = StripTab.glassTrackHeight(t)
-            // On: the accent, no fill (the capsule is the pointer's).
-            label.font(.system(size: 14)).frame(width: size, height: size)
-                .foregroundStyle(lit ? Chrome.accent : p.detail)
+            label.font(.system(size: 14)).frame(width: size, height: size).foregroundStyle(p.detail)
         } else {
-            label.font(t.symbol(.body)).frame(width: 24, height: 24)
-                .foregroundStyle(lit ? Chrome.accent : p.detail)
+            label.font(t.symbol(.body)).frame(width: 24, height: 24).foregroundStyle(p.detail)
         }
-    }
-}
-
-/// NewSpaceButton: a plus in a glass circle as tall as the strip's track (SidebarGlassCircle); flat, the sidebar's
-/// action fill. Right-click lists the hosts.
-struct NewSpaceCircle: View {
-    var body: some View {
-        let p = Chrome.palette, side = StripTab.glassTrackHeight(Mock.typography)
-        Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(p.secondary)
-            .frame(width: side, height: side)
-            .background {
-                if Mock.glass {
-                    Circle().fill(GlassTone.track).overlay(Circle().stroke(GlassTone.trackEdge, lineWidth: 0.5))
-                        .shadow(color: GlassTone.shadow, radius: 2, y: 1)
-                } else {
-                    Circle().fill(p.sidebarAction)
-                }
-            }
     }
 }
 
 /// A host's heading in tree order, as the app draws it (SpaceSidebar.hostGroup with `hostInHeader`): the name in
 /// capitals (HostHeadingText: semibold 11, spaced 8%, in the host's colour or the host label tone) 10 in, "offline"
 /// after it when it is, and at the end the host's icon dimmed (HostHeadingMark, at rest), centred under the header's
-/// New Space. 32 tall: the mark's 25 and about 3 points above and below.
+/// last control. 32 tall: the mark's 25 and about 3 points above and below.
 struct TreeGroupHeader: View {
     let host: MockHost
     var body: some View {
@@ -321,10 +304,14 @@ struct SpaceRow: View {
     /// disc being in the group's heading (the app's `hostInHeader`).
     var lead = Lead.host
     enum Lead { case host, activity }
+    /// Vertical tabs: the row of the open tray, without a fill or activity of its own (the tabs' rows carry it), with the
+    /// layout picker before its shortcut when it has two tabs or more.
+    var open = false
+    var picker = false
     private var p: SidebarPalette { Chrome.palette }
     var body: some View {
         let tint = space.host.tint
-        let activity = space.activity == .quiet ? Activity.none : space.activity
+        let activity = space.activity == .quiet || open ? Activity.none : space.activity
         HStack(spacing: lead == .host ? 9 : 8) {
             if lead == .host {
                 HostDiscMark(host: space.host, selected: space.selected)
@@ -340,6 +327,9 @@ struct SpaceRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if lead == .host { activity.glyph() }
+            if picker {
+                Image(systemName: PaneLayout.single.symbol).font(.system(size: 13.5)).foregroundStyle(p.muted).frame(width: 24, height: 24)
+            }
             Text(space.shortcut.map { "⇧⌘\($0)" } ?? "·")
                 .font(.system(size: 11.5).monospacedDigit()).tracking(0.75).foregroundStyle(p.secondary.opacity(0.5))
         }
@@ -349,11 +339,63 @@ struct SpaceRow: View {
         .frame(height: 33)
         // SidebarMetrics.icons' 13, nested on glass: glassRadius (16 − 6) − glassRowInset (4).
         .background(RoundedRectangle(cornerRadius: Mock.glass ? 6 : 13).fill(
-            space.selected ? (tint.map { $0.foreground.opacity(0.16) } ?? p.selection) : space.hovered ? p.hover : .clear))
+            open ? .clear : space.selected ? (tint.map { $0.foreground.opacity(0.16) } ?? p.selection) : space.hovered ? p.hover : .clear))
     }
 }
 
-/// The tree toggle's glyph, SpaceSidebar's HostTreeGlyph as drawn there: a parent dot over two child rings on a 20-unit
+/// A tab in the vertical tabs' list (SpaceTabRow).
+struct SidebarTabItem: Identifiable {
+    var id: String { title }
+    var title: String
+    var agent = false
+    var activity = Activity.none
+    var shortcut: Int?
+    var selected = false
+}
+
+/// A space's row and, with Vertical tabs, the shown space's tabs under it in the one tray the two share
+/// (SpaceSidebar.spaceGroup, SpaceTabsList): the tray in the host's colour at 8% or the ink at 6%.
+struct SpaceGroup: View {
+    let space: SpaceItem
+    let tabs: [SidebarTabItem]?
+    let lead: SpaceRow.Lead
+    var body: some View {
+        if space.selected, let tabs {
+            VStack(spacing: 0) {
+                SpaceRow(space: space, lead: lead, open: true, picker: tabs.count > 1)
+                VStack(spacing: 2) { ForEach(tabs) { SidebarTabRow(tab: $0) } }.padding([.horizontal, .bottom], 3)
+            }
+            .background(RoundedRectangle(cornerRadius: Mock.glass ? 6 : 13)
+                .fill(space.host.tint?.foreground.opacity(0.08) ?? Chrome.ink.opacity(0.06)))
+        } else {
+            SpaceRow(space: space, lead: lead)
+        }
+    }
+}
+
+/// SpaceTabRow: the activity in its 14-point column, the tab's kind (the chat bubble, the terminal), its title, semibold
+/// while selected, and its ⌘ digit; the kind's glyph under the space's name. Selected, the ink at 10%.
+struct SidebarTabRow: View {
+    let tab: SidebarTabItem
+    var body: some View {
+        let p = Chrome.palette
+        HStack(spacing: 7) {
+            tab.activity.glyph().frame(width: 14)
+            Image(systemName: tab.agent ? "text.bubble" : "terminal").font(.system(size: 12.5)).foregroundStyle(p.muted).frame(width: 18)
+            Text(tab.title).font(Font(AppFont.native(size: 13.5, semibold: tab.selected))).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let shortcut = tab.shortcut {
+                Text("⌘\(shortcut)").font(.system(size: 11.5).monospacedDigit()).tracking(0.7).foregroundStyle(p.secondary.opacity(0.5))
+            }
+        }
+        .foregroundStyle(tab.selected ? p.ink : p.secondary)
+        .padding(.leading, 10).padding(.trailing, 7)
+        .frame(height: 33)
+        .background(RoundedRectangle(cornerRadius: Mock.glass ? 4 : 10).fill(tab.selected ? Chrome.ink.opacity(0.1) : .clear))
+    }
+}
+
+/// The grouping toggle's glyph, SpaceSidebar's HostTreeGlyph as drawn there: a parent dot over two child rings on a 20-unit
 /// grid.
 struct HostTreeGlyph: View {
     var body: some View {

@@ -3,23 +3,26 @@ import SwiftUI
 // The tab header as the app ships it (2026-11-10, `TabScreenHeader`, `TabsTitleCapsuleView`), as Messages heads a
 // conversation: Back alone in its glass circle with the needs-you count; beside it one glass capsule holding the host's
 // glyph on a disc of its colour, the tab's title and host · folder under it, one line each; the mode button alone on
-// the right (B7's). A tap on the capsule opens the tab's one menu (`TabMenuItems`): on Chat Model (the model and effort
-// under it), Search, the host's Stats, Side Conversation; the pane picker when there are several; Rename…, Move to,
-// Close Tab (Detach is the rows').
+// the right (B7's). A tap on the capsule opens the tab's one menu (`TabMenuItems`), headed by the tab's name and host: on
+// Chat Model (the model and effort under it), Side conversation, Search, the host's Stats; the pane picker when there are
+// several; Rename…, Move to, Close Tab (Detach is the rows'). A space's screen heads itself the same way, with its branch.
 
 /// The capsule: the host's disc, the title over host · folder.
 struct TitleCapsuleMock: View {
     let title: String
     var subtitle: AnyView = AnyView(TabSubtitle())
+    var branch: String? = nil
+    private var name: Text {
+        guard let branch else { return Text(title) }
+        return Text("\(Text(title))  \(Text(branch).font(.caption.weight(.semibold)).foregroundStyle(.secondary))")
+    }
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "apple.logo")
-                .font(.system(size: 18))
-                .foregroundStyle(hostTint)
+            HostGlyphMock(size: 18)
                 .frame(width: 36, height: 36)
                 .background(hostTint.opacity(0.18), in: Circle())
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                name.font(.subheadline.weight(.semibold)).lineLimit(1)
                 subtitle.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -37,15 +40,16 @@ struct CapsuleTabHeader: ToolbarContent {
     let state: ModeButtonState
     /// In the mode button's place (conversation mode's waveform).
     var trailing: AnyView? = nil
-    /// False beside the Duo's sidebar, where Back would return.
-    var back = true
+    /// Back's needs-you count.
+    var count: Int? = 2
+    var branch: String? = nil
     /// The bar's room for Back and the capsule: the phone's width less its margins and the mode button.
     var room: CGFloat = 402 - 52 - 52
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             HStack(spacing: 12) {
-                if back { BackPill(count: 2).fixedSize() }
-                TitleCapsuleMock(title: title, subtitle: subtitle).layoutPriority(1)
+                BackPill(count: count).fixedSize()
+                TitleCapsuleMock(title: title, subtitle: subtitle, branch: branch).layoutPriority(1)
                 Spacer(minLength: 0)
             }
             .frame(width: room, alignment: .leading)
@@ -54,10 +58,11 @@ struct CapsuleTabHeader: ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             if let trailing { trailing } else { ModeToggle(state: state) }
         }
+        .sharedBackgroundVisibility(trailing == nil ? .automatic : .hidden)
     }
 }
 
-/// Chat shown (the Duo's cover, V4).
+/// Chat shown.
 struct CapsuleChatScreen: View {
     var title = "Billing webhook retries"
     var body: some View {
@@ -81,61 +86,22 @@ struct CapsuleMenuScreen: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             CapsuleChatScreen()
-            Color.black.opacity(0.18).ignoresSafeArea().allowsHitTesting(false)
-            TabMenuMock()
-                // Under the capsule's leading edge, as the system opens a menu from its button (iPhone Air's 874 points).
-                .padding(.leading, 76)
-                .padding(.top, 58)
+            // Over the capsule, as the system opens a menu from its button.
+            MenuMock(header: "Billing webhook retries · mba2", groups: [
+                [.init(title: "Model", symbol: "cpu", note: "fable 5.1 · high")],
+                [.init(title: "Side conversation", symbol: "bubble.left.and.text.bubble.right"), .init(title: "Search", symbol: "magnifyingglass"),
+                 .init(title: "Stats", symbol: "gauge.with.dots.needle.33percent")],
+                [.init(title: "Rename…", symbol: "pencil"), .init(title: "Move to", symbol: "rectangle.portrait.and.arrow.right", chevron: true),
+                 .init(title: "Close Tab", symbol: "xmark")],
+            ])
+            .padding(.leading, 70)
         }
-    }
-}
-
-/// The menu (`TabMenuItems`): the glyph first, as the system draws a menu's labels.
-struct TabMenuMock: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            item("Model", "cpu", subtitle: "opus-5.5 · high")
-            divider
-            item("Search", "magnifyingglass")
-            item("Stats", "gauge.with.dots.needle.33percent")
-            item("Side Conversation", "bubble.left.and.text.bubble.right")
-            divider
-            Text("Billing webhook retries · mba2").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 2)
-            item("Rename…", "pencil")
-            item("Move to", "rectangle.portrait.and.arrow.right", chevron: true)
-            item("Close Tab", "xmark")
-        }
-        .padding(.vertical, 10)
-        .frame(width: 250, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 0.5).padding(.horizontal, 20).padding(.vertical, 6)
-    }
-
-    private func item(_ title: String, _ symbol: String, subtitle: String? = nil, chevron: Bool = false) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).font(.body).frame(width: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.body)
-                if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
-            }
-            Spacer(minLength: 0)
-            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
-        }
-        .foregroundStyle(Color.primary)
-        .padding(.horizontal, 20)
-        .frame(minHeight: 44)
-        .padding(.vertical, subtitle == nil ? 0 : 4)
     }
 }
 
 /// B8d: a long title (a Claude tab named after its prompt): one line, cut, host · folder still under it.
 struct CapsuleLongTitleScreen: View {
     var body: some View {
-        CapsuleChatScreen(title: "See how we can speed-up sha3 without writing new code yet")
+        CapsuleChatScreen(title: "See how we can speed up the build without writing new code yet")
     }
 }

@@ -25,7 +25,7 @@ enum MockFiles {
         .init(name: "Header.tsx", dir: false, size: "3.0 KB", age: "2d", depth: 2),
         .init(name: "hooks", dir: true, size: "", age: "25m", depth: 1),
         .init(name: "styles", dir: true, size: "", age: "25m", depth: 1),
-        .init(name: "theme.ts", dir: false, size: "1.8 KB", age: "25m", depth: 1),
+        .init(name: "theme.ts", dir: false, size: "854 B", age: "25m", depth: 1),
         .init(name: "main.tsx", dir: false, size: "912 B", age: "2d", depth: 1),
         .init(name: "tests", dir: true, size: "", age: "1h"),
         .init(name: "package.json", dir: false, size: "1.4 KB", age: "2d"),

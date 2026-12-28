@@ -8,7 +8,7 @@ extension MockFiles {
         .init(name: "styles", dir: true, size: "2 items", age: "25m"),
         .init(name: "app.tsx", dir: false, size: "2.4 KB", age: "2d"),
         .init(name: "main.tsx", dir: false, size: "912 B", age: "2d"),
-        .init(name: "theme.ts", dir: false, size: "1.8 KB", age: "25m"),
+        .init(name: "theme.ts", dir: false, size: "854 B", age: "25m"),
         .init(name: "types.d.ts", dir: false, size: "3.1 KB", age: "6d"),
         .init(name: "vite-env.d.ts", dir: false, size: "38 B", age: "3w"),
     ]
@@ -64,11 +64,11 @@ struct FileRow: View {
     }
 }
 
-/// F2: a file, pushed from the listing.
+/// F2: a file, pushed from the listing: long lines wrap, the pencil edits it.
 struct FilePreviewScreen: View {
     var body: some View {
         PushedShell(back: "Files", title: "theme.ts") {
-            Text("src · 1.8 KB · 25m ago · TypeScript")
+            Text("src · 854 B · 25m ago · TypeScript")
         } trailing: {
             Menu {
                 Button("Wrap lines", systemImage: "text.alignleft") {}
@@ -83,15 +83,17 @@ struct FilePreviewScreen: View {
             }
             .buttonStyle(.plain)
         } content: {
-            ScrollView([.vertical, .horizontal]) {
+            ScrollView {
                 CodeBlock(lines: MockFiles.themeSource.components(separatedBy: "\n"), language: "ts")
                     .padding(.vertical, 8)
             }
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 10) {
                     Spacer()
-                    Image(systemName: "magnifyingglass").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: Circle())
+                    ForEach(["pencil", "magnifyingglass"], id: \.self) { symbol in
+                        Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                            .glassEffect(.regular.interactive(), in: Circle())
+                    }
                 }
                 .padding(.horizontal, 16).padding(.bottom, 4)
             }
@@ -107,11 +109,11 @@ struct CodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                 HStack(alignment: .top, spacing: 12) {
-                    Text("\(index + 1)").foregroundStyle(.tertiary).frame(width: 28, alignment: .trailing)
-                    Text(Syntax.color(line)).lineLimit(1)
+                    Text("\(index + 1)").foregroundStyle(.tertiary).frame(width: 24, alignment: .trailing)
+                    Text(Syntax.color(line)).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(.system(size: 12.5, design: .monospaced))
-                .frame(height: 19)
+                .font(.terminal(12))
+                .padding(.vertical, 1.5)
                 .padding(.horizontal, 12)
             }
         }

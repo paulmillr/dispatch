@@ -1,8 +1,8 @@
 import SwiftUI
 
-// The Agents tab (A1, A2), as the app draws it (`AgentsScreen` in Mobile/Agents/AgentsScreen.swift; docs/ios.md,
-// Agents): one row per agent conversation across hosts, Needs you first, then Working, Recent, and the rows of hosts not
-// reached now under Offline; chips All · Needs you · Unread; the row's menu; the empty states.
+// Agents, the root's second section (`AgentsScreen` in Mobile/Agents/AgentsScreen.swift; docs/ios.md, Agents): one row per
+// agent conversation across hosts, Needs you first, then Working, Recent, and the rows of hosts not reached now under
+// Offline; what to show and how to group it in the bar's menu; a held row's menu; the empty states.
 
 /// One conversation's row data (`ChatConversation` with its `MobileComposition.status` line).
 struct MockAgent: Identifiable {
@@ -16,13 +16,16 @@ struct MockAgent: Identifiable {
     var muted = false
     /// A host not reached now: the row is what the phone last saw, dimmed whole.
     var stale = false
+    /// A working agent's step by its kind only, led by the kind's symbol.
+    var symbol: String? = nil
     var id: String { name }
 
-    /// The gutter dot (`ChatConversation.dot`): blue needs you or unread, amber working; none when muted unless it waits.
+    /// The gutter dot (`ChatConversation.dot`): blue needs you or unread; none when muted unless it waits. A working agent
+    /// has the thread's working glyph instead.
     var dot: Color? {
         switch state {
         case .needsYou: .stateUnread
-        case .working: muted ? nil : .stateWorking
+        case .working: nil
         case .unread: muted ? nil : .stateUnread
         case .idle: nil
         }
@@ -44,8 +47,8 @@ enum MockAgents {
         .init(name: "Release notes", state: .needsYou, line: "Which changelog format should I use?", host: "studio", folder: "docs", time: "3:36 AM"),
     ]
     static let working: [MockAgent] = [
-        .init(name: "Sidebar theme toggle", state: .working, line: "Editing file… · 48s", host: "mba2", folder: "app", time: "now"),
-        .init(name: "Invoice export", state: .working, line: "Running shell command… · 3m", host: "studio", folder: "billing", time: "3:38 AM"),
+        .init(name: "Sidebar theme toggle", state: .working, line: "Patch · 4 steps", host: "mba2", folder: "app", time: "48s", symbol: "pencil.line"),
+        .init(name: "Invoice export", state: .working, line: "Run · 11 steps · 2 agents", host: "studio", folder: "billing", time: "3m 12s", symbol: "apple.terminal"),
     ]
     static let recent: [MockAgent] = [
         .init(name: "Docs site migration", state: .unread,
@@ -66,105 +69,68 @@ enum MockAgents {
     ]
 }
 
-/// The phone's root with the Agents tab selected and its item badged with the needs-you count (`MobileRoot`).
-struct AgentsTabBar<Content: View>: View {
-    var badge = 2
-    @ViewBuilder var content: Content
-    private static var newRole: TabRole {
-        if #available(iOS 27, *) { .prominent } else { .search }
-    }
-    var body: some View {
-        TabView(selection: .constant(1)) {
-            Tab(value: 0) { Color.canvas } label: { Label { Text("Spaces") } icon: { Image(systemName: "square.on.square").environment(\.symbolVariants, .none) } }
-            Tab(value: 1) { content } label: { Label { Text("Agents") } icon: { Image(systemName: "bubble.left.and.bubble.right").environment(\.symbolVariants, .none) } }
-                .badge(badge)
-            Tab(value: 2, role: Self.newRole) { Color.canvas } label: {
-                Label { Text("New chat") } icon: { Image(systemName: "square.and.pencil").environment(\.symbolVariants, .none) }
-            }
-        }
-        .tint(.primary)
-    }
-}
-
-/// A1: the list. `filter` 0 All, 1 Needs you, 2 Unread; `scrolled` to its end (A1d: Recent and Offline).
+/// A1: the list. `filter` 1 shows Needs you alone; `scrolled` to its end (A1d: Recent and Offline).
 struct AgentsListScreen: View {
     var filter = 0
     var scrolled = false
-    /// A1e: grouped by host (the Group menu's Host), each host a section, the host gone from its rows.
+    /// A1e: grouped by host (the menu's Host), each host a section, the host gone from its rows.
     var byHost = false
-    /// P4, P5: the root's two ways to switch sections; the section chips leave the filters to the Group menu.
-    var root: RootStyle? = nil
+    /// A1f: the bar's menu, what to show and how to group it (`AgentsGroupMenu`).
+    var menuOpen = false
     var body: some View {
-        NavigationStack {
+        RootScreen(selected: 1) {
             ScrollViewReader { proxy in
-            List {
-                if root != .chips {
-                    Section {
-                        AgentsChips(selected: filter)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    }
-                    .listSectionSpacing(4)
-                }
-                if byHost {
-                    let all = MockAgents.needsYou + MockAgents.working + MockAgents.recent
-                    ForEach(["mba2", "studio", "ai"], id: \.self) { host in
-                        section(host, all.filter { $0.host == host }, tint: MockAgents.tint(host))
-                    }
-                    Section {
-                        ForEach(MockAgents.offline) { row($0) }
-                    } header: {
-                        HStack(spacing: 6) {
-                            Text("vps").foregroundStyle(MockAgents.tint("vps"))
-                            Text("\(MockAgents.offline.count)").foregroundStyle(.tertiary).monospacedDigit()
+                List {
+                    if byHost {
+                        let all = MockAgents.needsYou + MockAgents.working + MockAgents.recent
+                        ForEach(["mba2", "studio", "ai"], id: \.self) { host in
+                            section(host, all.filter { $0.host == host }, tint: MockAgents.tint(host))
                         }
-                    } footer: {
-                        Text("Offline · updated 2h ago · Connection refused")
-                    }
-                } else {
-                section("Needs you", MockAgents.needsYou)
-                }
-                if filter == 0, !byHost {
-                    section("Working", MockAgents.working)
-                    section("Recent", MockAgents.recent)
-                    Section {
-                        ForEach(MockAgents.offline) { row($0) }
-                    } header: {
-                        HStack(spacing: 6) {
-                            Text("Offline")
-                            Text("\(MockAgents.offline.count)").foregroundStyle(.tertiary).monospacedDigit()
-                            Spacer()
-                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                        offline("vps", tint: MockAgents.tint("vps"), footer: "Offline · updated 2h ago · Connection refused")
+                    } else {
+                        section("Needs you", MockAgents.needsYou)
+                        if filter == 0 {
+                            section("Working", MockAgents.working)
+                            section("Recent", MockAgents.recent)
+                            offline("Offline", folds: true, footer: "vps · Offline · updated 2h ago · Connection refused")
                         }
-                    } footer: {
-                        Text("vps · Offline · updated 2h ago · Connection refused")
                     }
                 }
-            }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(20)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .scrollContentBackground(.hidden)
-            .task {
-                // A1d: Recent's first row at the top, so Offline and its footer show above the tab bar.
-                guard scrolled else { return }
-                try? await Task.sleep(for: .milliseconds(300))
-                proxy.scrollTo(MockAgents.recent[0].id, anchor: .top)
-            }
-            }
-            .background(Color.canvas)
-            .modifier(SectionTitle(style: root ?? .tabs, selected: 1))
-            .toolbar {
-                if root != nil {
-                    SectionToolbar(selected: 1)
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Image(systemName: "rectangle.3.group")
-                            .foregroundStyle(byHost ? Color.dispatchPink : .primary)
-                    }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(20)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .scrollContentBackground(.hidden)
+                .task {
+                    // A1d: Recent's first row at the top, so Offline and its footer show.
+                    guard scrolled else { return }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    proxy.scrollTo(MockAgents.recent[0].id, anchor: .top)
                 }
             }
         }
+        .environment(\.agentsMenuLit, byHost || filter != 0)
+        .overlay(alignment: .topLeading) {
+            if menuOpen {
+                MenuMock(groups: [
+                    [.init(title: "All", symbol: "text.bubble", checked: true), .init(title: "Needs you", symbol: "exclamationmark.bubble", checked: false),
+                     .init(title: "Unread", symbol: "envelope.badge", checked: false)],
+                    [.init(title: "Status", symbol: "exclamationmark.bubble", checked: true), .init(title: "Host", symbol: "desktopcomputer", checked: false),
+                     .init(title: "Host and Space", symbol: "square.on.square", checked: false)],
+                ]).padding(.leading, 16)
+            }
+        }
+    }
+
+    private func offline(_ title: String, tint: Color? = nil, folds: Bool = false, footer: String) -> some View {
+        Section {
+            ForEach(MockAgents.offline) { row($0) }
+        } header: {
+            HStack(spacing: 6) {
+                Text(title).foregroundStyle(tint ?? .secondary)
+                Text("\(MockAgents.offline.count)").foregroundStyle(.tertiary).monospacedDigit()
+                if folds { Spacer(); Image(systemName: "chevron.down").font(.footnote.weight(.semibold)) }
+            }
+        } footer: { Text(footer) }
     }
 
     private func section(_ title: String, _ rows: [MockAgent], tint: Color? = nil) -> some View {
@@ -186,16 +152,23 @@ struct AgentsListScreen: View {
     }
 }
 
-/// `AgentRow`, three lines at most: the gutter dot, name (bell.slash when muted) and time; the status in two lines
-/// (the question in the primary colour; a working agent's step by its kind only), beside the host's name in its colour
-/// under the time (none when grouped by host: the section's name takes the colour). A stale row dims whole, dot included.
+extension EnvironmentValues {
+    /// The bar's menu shows something other than all, or groups by other than status: its glyph is lit.
+    @Entry var agentsMenuLit = false
+}
+
+/// `AgentRow` at its default two lines: the mark, the name (bell.slash when muted) and the time, amber and counting while
+/// the agent works; the status beside the host's name (none when grouped by host). A stale row dims whole.
 struct AgentRowMock: View {
     let agent: MockAgent
     var host = true
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Circle().fill(agent.dot ?? .clear).frame(width: 10, height: 10).frame(width: 14)
+            Group {
+                if agent.state == .working { WorkingGlyph(size: 14) } else { Circle().fill(agent.dot ?? .clear).frame(width: 10, height: 10) }
+            }
+            .frame(width: 14)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -204,15 +177,20 @@ struct AgentRowMock: View {
                         Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 2)
-                    Text(agent.time).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize().layoutPriority(1)
+                    Text(agent.time).font(.subheadline).monospacedDigit()
+                        .foregroundStyle(agent.state == .working ? Color.stateWorking : .secondary).lineLimit(1).fixedSize().layoutPriority(1)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(agent.line).font(.subheadline)
+                    HStack(spacing: 5) {
+                        if let symbol = agent.symbol { Image(systemName: symbol).font(.caption.weight(.semibold)) }
+                        Text(agent.line)
+                    }
+                        .font(.subheadline)
                         .foregroundStyle(agent.state == .needsYou ? Color.primary : .secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if host {
-                        Text(agent.host).font(.subheadline).foregroundStyle(MockAgents.tint(agent.host))
+                        Text(agent.host).font(.subheadline).foregroundStyle(.secondary)
                             .lineLimit(1).layoutPriority(1)
                     }
                 }
@@ -224,80 +202,26 @@ struct AgentRowMock: View {
     }
 }
 
-/// `AgentsFilterRow`: All, Needs you with its count, Unread; the selected chip filled pink, every chip on glass.
-struct AgentsChips: View {
-    var selected = 0
-    let items = [("All", "text.bubble"), ("Needs you", "exclamationmark.bubble"), ("Unread", "envelope.badge")]
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                    let on = i == selected
-                    HStack(spacing: 5) {
-                        Image(systemName: item.1).font(.caption.weight(.semibold))
-                        Text(item.0).font(.subheadline.weight(.semibold))
-                        if i == 1 {
-                            Text("2").font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(.white)
-                                .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16)
-                                .background(Color.stateUnread, in: Capsule())
-                        }
-                    }
-                    .lineLimit(1)
-                    .foregroundStyle(on ? Color.onAccent : .primary)
-                    .padding(.horizontal, 12).frame(minHeight: 34)
-                    .background { if on { Capsule().fill(Color.dispatchPink) } }
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                }
-            }
-            .padding(.horizontal, 2).padding(.vertical, 4)
-        }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
-    }
-}
-
-/// A1c: a row held: the list blurred behind, the row lifted, its menu under it (Open Chat, Open Terminal, Mark as Read,
-/// Mute, then the tab's Rename…, Detach, Close Tab), drawn as P2c draws a menu.
+/// A1c: a row held: the list dimmed, the row lifted, its menu under it: Open, Mark as Read and Mute, then the tab's.
 struct AgentsMenuScreen: View {
     var body: some View {
-        AgentsTabBar { AgentsListScreen() }
-            .blur(radius: 9)
-            .overlay {
-                ZStack(alignment: .topLeading) {
-                    Color.black.opacity(0.18).ignoresSafeArea()
-                    VStack(alignment: .leading, spacing: 10) {
-                        AgentRowMock(agent: MockAgents.recent[0])
-                            .padding(.leading, 12).padding(.trailing, 16)
-                            .frame(width: 370)
-                            .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 22))
-                        VStack(alignment: .leading, spacing: 0) {
-                            menuRow("Open Chat", "bubble.left.and.bubble.right")
-                            menuRow("Open Terminal", "apple.terminal")
-                            menuRow("Mark as Read", "envelope.open")
-                            menuRow("Mute", "bell.slash")
-                            Divider().padding(.vertical, 4)
-                            menuRow("Rename…", "pencil")
-                            Divider().padding(.vertical, 4)
-                            menuRow("Detach", "eject")
-                            menuRow("Close Tab", "xmark")
-                        }
-                        .padding(.vertical, 6)
-                        .frame(width: 250)
-                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
-                    }
-                    .padding(.leading, 16).padding(.top, 330)
+        AgentsListScreen()
+            .overlay { Color.black.opacity(0.5).ignoresSafeArea() }
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 12) {
+                    AgentRowMock(agent: MockAgents.needsYou[1])
+                        .padding(.leading, 12).padding(.trailing, 16).frame(width: 370)
+                        .background(Color.raisedRow, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    MenuMock(groups: [
+                        [.init(title: "Open", symbol: "bubble.left.and.bubble.right"), .init(title: "Mark as Read", symbol: "envelope.open"),
+                         .init(title: "Mute", symbol: "bell.slash")],
+                        [.init(title: "Rename…", symbol: "pencil"), .init(title: "Move to", symbol: "rectangle.portrait.and.arrow.right", chevron: true)],
+                        [.init(title: "Detach", symbol: "eject"), .init(title: "Close Tab", symbol: "xmark")],
+                    ])
+                    .padding(.leading, 60)
                 }
+                .padding(.leading, 16).padding(.top, 246)
             }
-    }
-
-    private func menuRow(_ title: String, _ symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.body)
-            Spacer()
-            Image(systemName: symbol).font(.body)
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 }
 
@@ -306,22 +230,14 @@ struct AgentsEmptyScreen: View {
     enum Kind { case offline, noAgents }
     let kind: Kind
     var body: some View {
-        AgentsTabBar(badge: 0) {
-            NavigationStack {
-                Group {
-                    switch kind {
-                    case .offline:
-                        message(symbol: "wifi.slash", title: "No host reached",
-                                text: "studio and vps are not connected.\nvps: Connection refused", action: "Try Again")
-                    case .noAgents:
-                        message(symbol: "bubble.left.and.bubble.right", title: "No agents running",
-                                text: "Start Claude, Codex or Pi in a space's tab, or start a chat here.", action: "New Chat")
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.canvas)
-                .navigationTitle("Agents")
-                .toolbarTitleDisplayMode(.large)
+        RootScreen(selected: 1, needsYou: 0) {
+            switch kind {
+            case .offline:
+                message(symbol: "wifi.slash", title: "No host reached",
+                        text: "studio and vps are not connected.\nvps: Connection refused", action: "Try Again")
+            case .noAgents:
+                message(symbol: "bubble.left.and.bubble.right", title: "No agents running",
+                        text: "Start Claude, Codex, Pi or Antigravity in a space's tab, or start a chat here.", action: "New Chat")
             }
         }
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The host stats sheet, second pass: iOS rather than the Mac popover. Three rings in the host's tint for cpu, memory
-// and disk, grouped cards for processes and the hour's history with a Battery-style chart, Health-style numerals.
+// The host's sheet (`HostStatsSheet`, `HostStatsBody`): a strip of three stats over their 15-minute chart, the top
+// processes, the connection, and one action. Edit is the bar's pencil.
 
 struct Card<Content: View>: View {
     var title: String? = nil
@@ -53,7 +53,7 @@ struct HostSheet: View {
                     if state == .lowPower {
                         HStack(spacing: 8) {
                             Image(systemName: "battery.25percent")
-                            Text("Low Power Mode · sampling every 15 s")
+                            Text("Low Power Mode · sampling every 30 s")
                             Spacer()
                         }
                         .font(.subheadline).foregroundStyle(Color.caution)
@@ -83,7 +83,7 @@ struct HostSheet: View {
                             }
                         }
                     } else {
-                    StatStripCard(selected: mode == .mem ? 1 : 0)
+                    StatStripCard(selected: mode == .mem ? 1 : 0, scrub: mode == .scrub)
                         .opacity(state == .stale ? 0.5 : 1)
                     // Processes.
                     Card(title: "Top processes", trailing: mode == .mem ? "by memory" : "by CPU") {
@@ -101,19 +101,7 @@ struct HostSheet: View {
                     }
 
                     }
-                    // Connection.
-                    VStack(spacing: 0) {
-                        row("Address", "alex@mba2.tail3f.ts.net")
-                        Hairline()
-                        row("Latency", "18 ms")
-                        Hairline()
-                        row("Multiplexer", "tmux 3.7")
-                        Hairline()
-                        row("Helper", "Full features", chevron: true)
-                        Hairline()
-                        row("Color", "Automatic", chevron: true, swatch: true)
-                    }
-                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 20))
+                    ConnectionList(plain: state == .plain)
 
                     Color.clear.frame(height: 56)
                 }
@@ -121,132 +109,108 @@ struct HostSheet: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .safeAreaBar(edge: .bottom) {
-                HStack(spacing: 10) {
-                    if state == .stale {
-                        Text("Forget host").font(.body.weight(.semibold)).foregroundStyle(Color.destructive)
-                            .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.interactive(), in: Capsule())
-                        Label("Connect", systemImage: "bolt.fill").font(.body.weight(.semibold)).foregroundStyle(Color.onAccent)
-                            .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.tint(.dispatchPink).interactive(), in: Capsule())
-                    } else {
-                        Label("Edit", systemImage: "pencil").font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.interactive(), in: Capsule())
-                        Text("Disconnect").font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.interactive(), in: Capsule())
-                    }
-                }
+                HostAction(connect: state == .stale)
                 .padding(.horizontal, 16).padding(.bottom, 4)
             }
             .background(Color.canvas)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "apple.logo").font(.system(size: 17)).foregroundStyle(hostTint)
-                            .frame(width: 34, height: 34).background(hostTint.opacity(0.15), in: Circle())
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("mba2").font(.headline)
-                            HStack(spacing: 5) {
-                                Circle().fill(live ? Color.stateConnected : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
-                                Text(state == .stale ? "macOS 26.1 · offline" : state == .plain ? "macOS 26.1 · Plain SSH" : "macOS 26.1 · 18 ms").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    HostIdentity(line: state == .stale ? "macOS 26.1 · offline" : state == .plain ? "macOS 26.1 · Plain SSH" : "macOS 26.1 · 18 ms", live: live)
                 }
                 ToolbarItem(placement: .topBarLeading) { Button {} label: { Image(systemName: "xmark") } }
-                if state == .stale {
-                    ToolbarItem(placement: .topBarTrailing) { Button {} label: { Image(systemName: "pencil") } }
-                }
+                ToolbarItem(placement: .topBarTrailing) { Button {} label: { Image(systemName: "pencil") } }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
     }
+}
 
-    private func row(_ label: String, _ value: String, chevron: Bool = false, swatch: Bool = false) -> some View {
+/// Address, Key, Multiplexer (`HostConnectionList`).
+struct ConnectionList: View {
+    var plain = false
+    var body: some View {
+        VStack(spacing: 0) {
+            row("Address", "alex@mba2.tail3f.ts.net")
+            Hairline()
+            row("Key", "ED25519")
+            Hairline()
+            row("Multiplexer", plain ? "—" : "tmux 3.8a")
+        }
+        .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
         HStack(spacing: 8) {
             Text(label).font(.body)
             Spacer()
-            if swatch { Circle().fill(hostTint).frame(width: 14, height: 14) }
             Text(value).font(.body).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
     }
 }
 
-/// The sheet at its small detent: the nav bar header, the rings, one action. The same content continues below the
-/// fold; dragging the grabber up shows the chart, processes and connection.
+/// The sheet's one action: Disconnect, or Connect while offline.
+struct HostAction: View {
+    var connect = false
+    var body: some View {
+        if connect {
+            Label("Connect", systemImage: "bolt.fill").font(.body.weight(.semibold)).foregroundStyle(Color.onAccent)
+                .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.tint(.dispatchPink).interactive(), in: Capsule())
+        } else {
+            Text("Disconnect").font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.interactive(), in: Capsule())
+        }
+    }
+}
+
+/// The host in the sheet's bar: its glyph on a disc of its colour, the name, the state.
+struct HostIdentity: View {
+    let line: String
+    let live: Bool
+    var body: some View {
+        HStack(spacing: 10) {
+            HostGlyphMock(size: 17).frame(width: 34, height: 34).background(hostTint.opacity(0.15), in: Circle())
+            VStack(alignment: .leading, spacing: 0) {
+                Text("mba2").font(.headline)
+                HStack(spacing: 5) {
+                    Circle().fill(live ? Color.stateConnected : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
+                    Text(line).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// The sheet at its small detent: the strip, or offline the connection, and the action. Dragged up, the rest follows.
 struct HostStatsCompact: View {
     var state: HostSheet.State = .live
     var body: some View {
         NavigationStack {
             VStack(spacing: 14) {
-                if state == .stale {
-                    // Offline: the connection facts instead of stale numbers.
-                    VStack(spacing: 0) {
-                        compactRow("Address", "mba2.tail3f.ts.net")
-                        Hairline()
-                        compactRow("Port", "22")
-                        Hairline()
-                        compactRow("User", "alex")
-                        Hairline()
-                        compactRow("Key", "ED25519 · Face ID")
-                        Hairline()
-                        compactRow("Multiplexer", "tmux 3.7")
-                    }
-                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 20))
-                } else {
-                    StatStripCard()
-                }
-                HStack(spacing: 10) {
-                    if state == .stale {
-                        Label("Connect", systemImage: "bolt.fill").font(.body.weight(.semibold)).foregroundStyle(Color.onAccent)
-                            .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.tint(.dispatchPink).interactive(), in: Capsule())
-                    } else {
-                        Text("Disconnect").font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity).frame(height: 50).glassEffect(.regular.interactive(), in: Capsule())
-                    }
-                }
+                if state == .stale { ConnectionList() } else { StatStripCard() }
+                HostAction(connect: state == .stale)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).padding(.top, 4)
             .background(Color.canvas)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "apple.logo").font(.system(size: 17)).foregroundStyle(hostTint)
-                            .frame(width: 34, height: 34).background(hostTint.opacity(0.15), in: Circle())
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("mba2").font(.headline)
-                            HStack(spacing: 5) {
-                                Circle().fill(state == .stale ? Color.secondary.opacity(0.5) : Color.stateConnected).frame(width: 6, height: 6)
-                                Text(state == .stale ? "Offline since 2:02 PM" : "macOS 26.1 · 18 ms").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    HostIdentity(line: state == .stale ? "Offline since 2:02 PM" : "macOS 26.1 · 18 ms", live: state != .stale)
                 }
                 ToolbarItem(placement: .topBarLeading) { Button {} label: { Image(systemName: "xmark") } }
+                ToolbarItem(placement: .topBarTrailing) { Button {} label: { Image(systemName: "pencil") } }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
 
-extension HostStatsCompact {
-    func compactRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).font(.body)
-            Spacer()
-            Text(value).font(.body).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 11)
-    }
-}
-
 struct HostStatsCompactHost: View {
     var state: HostSheet.State = .live
-    /// A mid-drag frame: the sheet between the detents, the chart card entering.
+    /// A mid-drag frame: the sheet between the detents.
     var dragging = false
     var body: some View {
-        SpacesTreeMock()
+        SpacesRootScreen.folded()
             .sheet(isPresented: .constant(true)) {
                 if dragging {
                     HostSheet(mode: .cpu, state: state)
@@ -254,9 +218,9 @@ struct HostStatsCompactHost: View {
                         .presentationDragIndicator(.visible)
                 } else {
                     HostStatsCompact(state: state)
-                        .presentationDetents([.height(state == .stale ? 372 : 360)])
+                        .presentationDetents([.height(372)])
                         .presentationDragIndicator(.visible)
-                        .presentationBackgroundInteraction(.enabled(upThrough: .height(state == .stale ? 372 : 360)))
+                        .presentationBackgroundInteraction(.enabled(upThrough: .height(372)))
                 }
             }
     }
@@ -266,7 +230,7 @@ struct HostSheetHost: View {
     var mode: HostSheet.Mode = .cpu
     var state: HostSheet.State = .live
     var body: some View {
-        SpacesTreeMock()
+        SpacesRootScreen.folded()
             .sheet(isPresented: .constant(true)) {
                 HostSheet(mode: mode, state: state)
                     .presentationDetents([.large])

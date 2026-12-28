@@ -1,6 +1,6 @@
 # Design mockups
 
-Static SwiftUI screens of the iPhone, iPad and Apple Watch apps as they are meant to become, shot in the
+Static SwiftUI screens of the iPhone, iPad and Apple Watch apps as they ship (and as they are meant to become), shot in the
 simulator so the chrome (Liquid Glass, bars, sheets) is the real thing. Every screen is fictional data in a throwaway
 app; none of it ships, and nothing here is compiled into Dispatch. The screenshots are not tracked (`.gitignore`):
 render them.
@@ -45,16 +45,16 @@ for what they reach elsewhere, at the app's defaults. The terminal and chat colo
 a dependency, the build names it: add it to `Shims.swift`.
 
  **The kit** (`Kit/`) draws at the app's defaults (content size 14, icons sidebar, git branches hidden, Liquid Glass,
-chat in San Francisco, Tool steps at While working), except that the sidebar's order is flat unless a screen sets
-`tree`:
+chat in San Francisco, Tool steps at While working, the sidebar grouped by host):
 
 | Piece | Draws |
 | --- | --- |
 | `DispatchWindow`, `MacWindow` | the main window with traffic lights and shadow |
-| `Sidebar`, `SidebarTopRow`, `SpaceRow`, `NewSpaceCircle`, `NewSpaceRow` | the sidebar: header row, spaces flat or by host (`tree`), the footer's hosts |
+| `Sidebar`, `SidebarTopRow`, `SpaceGroup`, `SpaceRow`, `NewSpaceRow` | the sidebar: header row, spaces by host or as one list (`tree: false`), vertical tabs (`tabs`), the footer's hosts |
+| `Rail`, `RailWindow`, `VerticalTabsPane` | the sidebar folded to its rail, the window around it, a pane without a strip |
 | `Pane`, `TabStrip`, `TabCell`, `Split` | a pane's strip (alone, in a split, leading the window with `titleRow`) and splits |
 | `TerminalScreen`, `T`, `c` | a terminal in Source Code Pro with the scheme's ANSI colours; `focused: false` gives the hollow cursor |
-| `ChatPane`, `AgentBubble`, `ToolGroupHeader`, `ToolRow`, `ComposerCard` | the transcript grouped as the app's rows are (`live`, `shown:`, `.pending`), and the composer |
+| `ChatPane`, `AgentBubble`, `ToolGroupHeader`, `ToolRow`, `ComposerCard` | the transcript grouped as the app's rows are (`live`, `shown:`, `.pending`), thoughts (`ToolStep.think`) and checklists among the steps, and the composer |
 | `SheetOver`, `MacMenu`, `Callout` | a sheet over a window, an opaque menu, numbered notes for review |
 | `PlainTerminalWindow`, `CapturedScreen`, `R` | another terminal app's window; a screen captured with `tmux capture-pane -e` |
 | `Hosts`, `Activity`, `Sample` | fictional hosts, agent states, sample spaces, terminal and chat |
@@ -67,8 +67,8 @@ after a macOS update, take the capture again (below) and resample. `Mock.control
 controls start) is measured from the same capture.
 
 **A new topic** is a file in `Mac/Sources/MacMockups/Screens/` with `static let screens: [Screen]`, listed in
-`Screens.all` (`Screen.swift`). Start from `Reference.swift`'s screens (K0–K4); K9 redraws the app's own capture
-(`build/ui-audit/main-sidebar-dark.png` from `MainMockupPresentationTests`) to check the kit against the app. Ids are a
+`Screens.all` (`Screen.swift`). Start from `Reference.swift`'s screens (K0–K7); K9 redraws the app's own capture
+(`ui-audit/main-sidebar-dark.png` from `MainMockupPresentationTests`) to check the kit against the app. Ids are a
 letter and number, then a name; ones the iOS screens use cannot be reused. Once a design ships, delete its exploration
 screens: the kit draws what shipped.
 
@@ -92,10 +92,11 @@ the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-grou
 
 | Platform | Ids | Notes |
 | --- | --- | --- |
-| iPhone | H, F, C, P, A, W, S, G, T, B | Every tab screen draws the app's header (`Sources/TitleCapsule.swift`). |
+| iPhone | H, F, C, P, A, W, S, G, T, B | A tab's and a space's screens draw the app's header (`Sources/TitleCapsule.swift`), Spaces and Agents the root's chips (`SectionChips.swift`). |
 | iPhone | H3, C2b | The uncommitted changes are Commits' first row and open as a commit does. |
+| iPhone | C1–C5, C6–C10 | The composer's modes; a thread's own states (`ChatThread.swift`): the working row, thoughts, an approval, queued messages, message details. |
 | iPhone | W0–W7 | W1a–c the small stats sheet, W1–W3 the large one, W5–W7 disconnected, plain SSH, Low Power Mode. |
-| iPad | I1–I8 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack. |
+| iPad | I1–I9, I11 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack; I9 the space switcher; I11 two panes. |
 | iPad | I10c | The sidebar folded to a rail of icons, as the Mac's (`PadRail`). |
 | Apple Watch | K1–K7 | `Watch/`. K7 is the complication layouts as a note. |
 
@@ -104,13 +105,15 @@ the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-grou
 - Glyphs: Chat is the app's own capsule, `dispatch.chat` (`.fill` lit; drawn with `Image(symbol:)`), Commits
   `clock.arrow.circlepath`. Every agent's tab carries the Chat capsule, a shell the terminal glyph: the agent is not told
   apart by its mark.
-- Agent tabs are titled by the conversation's title; the line under it is the current step and time while working, the
-  question while waiting, the last message when done.
+- Agent tabs are titled by the conversation's title; the line under it is the current step while working (the time counts
+  the turn, in amber), the question while waiting, the last message when done.
+- An agent's thoughts are one stack of cards between its messages, the newest in front; opened, it recedes and is dragged
+  through. Its steps stay in the working row's log and in message details.
 - Commits are one line each with a continuous two-colour graph; there is no Review mode.
 - Host stats are a Stocks-style strip over one 15-minute sparkline; offline, the small sheet shows the connection facts and
   Connect instead.
-- Offline hosts gather under an Offline group as header rows only. There is no flat Spaces list and no sort menu; the
-  filter is All · Needs you · Agents.
+- The phone's root is one title over Spaces and Agents as chips, with no tab bar. Offline hosts gather under an Offline
+  group as header rows only. There is no flat Spaces list; the filter is the iPad sidebar's, Agents' is in its Group menu.
 - Bubbles are the app's (`ChatBubble`), with nothing in their corners: times come in on a swipe, steps and duration stay in
   message details, and the working row tells the work.
 
@@ -119,5 +122,5 @@ the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-grou
 `Mac/` (the Mac screens: a Swift package, built into `build/mac`), `project.yml` (three targets: `Mockups` for iPhone
 and iPad, `MockupsRotate`, `MockupsWatch`; the `.xcodeproj` is generated and ignored), `Sources/` (the iOS screens;
 `Chrome.swift` holds the shared pieces, `Data.swift` the fictional repo and hosts), `Rotate/`, `Watch/`, `shoot.py`,
-`contact.swift`. Fictional data only: hosts `mba2`, `studio`, `ai`; authors Alex
+`contact.swift`. The app's bundled fonts come from `Dispatch/Resources/Fonts`. Fictional data only: hosts `mba2`, `studio`, `ai`; authors Alex
 Rivera, Sam Example, Priya Example.

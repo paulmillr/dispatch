@@ -1,7 +1,14 @@
+import CoreText
 import SwiftUI
 
 @main
 struct MockupsApp: App {
+    init() {
+        // The app's bundled fonts: the terminal's, and those Settings lists.
+        let fonts = Bundle.main.urls(forResourcesWithExtension: nil, subdirectory: "Fonts") ?? []
+        CTFontManagerRegisterFontURLs(fonts.filter { ["ttf", "otf"].contains($0.pathExtension) } as CFArray, .process, true, nil)
+    }
+
     var body: some Scene {
         WindowGroup { Root() }
     }
@@ -21,40 +28,49 @@ struct Root: View {
 enum Screens {
     @ViewBuilder static func view(_ id: String) -> some View {
         switch id {
-        // Tab screen: Terminal / Chat / Files capsule on top; inside Files the system bottom tab bar.
+        // A tab: Terminal, Files, Commits; the title capsule and its menu.
         case "H0-terminal": HybridTerminalScreen()
         case "H1-files": HybridFilesScreen()
         case "H3-commits": HybridCommitsScreen()
+        case "B8c-title-capsule-menu": CapsuleMenuScreen()
+        case "B8d-title-capsule-long": CapsuleLongTitleScreen()
         // Pushed from them.
         case "F2-file": FilePreviewScreen()
         case "C2-commit": CommitDetailScreen()
         case "C2b-uncommitted": UncommittedDetailScreen()
-        // States the Mac has.
+        // Files unavailable, Commits offline.
         case "S1-no-helper": FilesUnavailableScreen(reason: .noHelper)
         case "S2-no-grant": FilesUnavailableScreen(reason: .noGrant)
         case "S3-offline": FilesUnavailableScreen(reason: .offline)
-        // Spaces reworked.
-        case "P1-spaces": SpacesTabBar { SpacesRootScreen() }
-        case "P1b-spaces-needs-you": SpacesTabBar { SpacesRootScreen(filter: 1) }
+        // Spaces and a space.
+        case "P1-spaces": SpacesRootScreen()
+        case "W0-spaces-tree": SpacesRootScreen.folded()
+        case "W0b-offline-collapsed": SpacesRootScreen.folded(offlineFolded: true)
+        case "W0c-offline-menu": SpacesRootScreen.folded(menuOpen: true)
         case "P2-space": SpaceScreen()
         case "P2b-space-swipe": SpaceScreen(swiped: true)
-        case "P2c-space-menu": SpaceScreen(menuOpen: true)
+        case "P2c-space-menu": SpaceScreen(open: .menu)
         case "P2d-space-edit": SpaceScreen(editing: true)
-        case "P2e-space-new-tab": SpaceScreen(newTabMenu: true)
-        case "P3-space-switcher": SpaceSwitcherHost()
-        // The Agents tab (Mobile/Agents/AgentsScreen.swift).
-        case "A1-agents": AgentsTabBar { AgentsListScreen() }
-        case "A1b-agents-needs-you": AgentsTabBar { AgentsListScreen(filter: 1) }
+        case "P2e-space-new-tab": SpaceScreen(open: .newTab)
+        case "P2f-space-new-chat": SpaceScreen(open: .newChat)
+        case "P2g-space-sort": SpaceScreen(open: .sort)
+        // Agents.
+        case "A1-agents": AgentsListScreen()
+        case "A1b-agents-needs-you": AgentsListScreen(filter: 1)
         case "A1c-agents-menu": AgentsMenuScreen()
-        case "A1d-agents-scrolled": AgentsTabBar { AgentsListScreen(scrolled: true) }
-        case "A1e-agents-by-host": AgentsTabBar { AgentsListScreen(byHost: true) }
+        case "A1d-agents-scrolled": AgentsListScreen(scrolled: true)
+        case "A1e-agents-by-host": AgentsListScreen(byHost: true)
+        case "A1f-agents-filter": AgentsListScreen(menuOpen: true)
         case "A2-agents-no-host": AgentsEmptyScreen(kind: .offline)
         case "A2b-agents-no-agents": AgentsEmptyScreen(kind: .noAgents)
         // Settings.
         case "G1-settings": SettingsScreen()
-        case "G2-terminal-font": SettingsPush(title: "Terminal font") { TerminalFontScreen() }
-        case "G3-chat-font": SettingsPush(title: "Chat font") { ChatFontScreen() }
-        case "G5-notifications": SettingsPush(title: "Notifications") { NotificationsScreen() }
+        case "G2-terminal-font": TerminalFontScreen()
+        case "G3-chat-font": ChatFontScreen()
+        case "G4-appearance": AppearanceSettingsScreen()
+        case "G5-notifications": NotificationsScreen()
+        case "G6-chat": ChatSettingsScreen()
+        case "G7-privacy": PrivacySettingsScreen()
         // Terminal.
         case "T1-terminal-search": TerminalSearchScreen()
         case "T2-terminal-menu": TerminalMenuScreen()
@@ -65,13 +81,21 @@ enum Screens {
         case "C4-chat-goal": ChatGoalScreen()
         case "C4b-chat-goal-sheet": ChatGoalScreen(sheet: true)
         case "C5-chat-conversation": ChatConversationScreen()
-        // The title capsule, as the app ships it: Back alone, the host, title and folder in one capsule that opens the menu.
-        case "B8c-title-capsule-menu": CapsuleMenuScreen()
-        case "B8d-title-capsule-long": CapsuleLongTitleScreen()
-        // Host stats widget.
-        case "W0-spaces-tree": SpacesTabBar { SpacesTreeMock() }
-        case "W0b-offline-collapsed": SpacesTabBar { SpacesTreeMock(offlineCollapsed: true) }
-        case "W0c-offline-menu": SpacesTabBar { SpacesTreeMock(menuOpen: true) }
+        // A thread at work.
+        case "C6-working": ChatWorkingScreen()
+        case "C6b-working-log": ChatWorkingScreen(log: true)
+        case "C6c-working-checklist": TaskListScreen()
+        case "C6d-working-checklist-open": TaskListScreen(open: true)
+        case "C7-thoughts": ChatThoughtsScreen()
+        case "C7b-thoughts-open": ChatThoughtsScreen(moment: .open)
+        case "C7c-thoughts-earlier": ChatThoughtsScreen(moment: .earlier)
+        case "C7d-thoughts-live": ChatThoughtsScreen(moment: .live)
+        case "C8-approval": ChatApprovalScreen()
+        case "C9-queued": ChatQueuedScreen()
+        case "C9b-queued-offline": ChatQueuedScreen(offline: true)
+        case "C10-message-details": ChatDetailsScreen()
+        case "C10b-checklist": ChatDetailsScreen(checklist: true)
+        // Host stats.
         case "W1a-host-small": HostStatsCompactHost()
         case "W1b-host-dragging": HostStatsCompactHost(dragging: true)
         case "W1c-host-small-offline": HostStatsCompactHost(state: .stale)
@@ -89,9 +113,11 @@ enum Screens {
         case "I5-host-popover": PadStripScreen(detail: .files, popover: true)
         case "I7-full-width-terminal": PadStripScreen(detail: .terminal)
         case "I8-sidebar-hidden": PadStripScreen(detail: .chat, sidebarHidden: true)
-        case "I10c-rail-names": PadRailScreen(style: .names)
+        case "I9-space-switcher": PadSwitcherScreen()
+        case "I10c-rail-names": PadRailScreen()
+        case "I11-panes": PadStripScreen(detail: .panes)
         case "I6-half-width": PadHalfWidth { HybridFilesScreen() }
-        case "I6b-half-width-spaces": PadHalfWidth { PadSidebarTabs(width: 507) }
+        case "I6b-half-width-spaces": PadHalfWidth { SpacesRootScreen() }
         default: Text("screen \(id)").font(.title)
         }
     }

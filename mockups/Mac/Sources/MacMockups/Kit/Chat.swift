@@ -5,6 +5,8 @@ import SwiftUI
 // rows do (ChatSession.preparedRows): tool steps right after an agent message join its bubble, under the text, with
 // the message's time at the end of their header; two or more steps after anything else are a bubble of their own (the
 // header alone); one such step is a lone tool card; a reply after steps is its own bubble with its time in the corner.
+// Thoughts are steps too (`ToolStep.think`); one that opens a turn shows its text until the agent writes a message. Steps
+// of a turn the agent starts by itself (a background task reported) join its last message.
 // A group shows its steps as Settings › Tool steps does by default (While working): the live turn's newest group lists
 // every step so far, every other group none. Then the composer, its footer carrying the agent's activity.
 // Colours are ChatColors (the terminal scheme's), metrics ChatType's (ChatTypography's).
@@ -23,9 +25,25 @@ struct ToolStep {
     /// A failed step's exit code ("exit 1"); nil says "Failed".
     var exitCode: Int?
     var expanded = false
+    /// A thought's text (Markdown), shown under the row while `expanded`; the summary is its headline.
+    var thought: String?
+    /// An agent's checklist (ChatChecklist), shown under the row while `expanded`.
+    var checklist: [CheckItem]?
     enum Status { case done, failed, running }
-    /// What the chart and the rail tell apart (ChatToolStep.Kind): edits in the accent, the web in cyan, the rest blue.
-    enum Kind { case edit, web, other }
+    /// What the chart and the rail tell apart (ChatToolStep.Kind): edits in the accent, the web in cyan, thoughts muted,
+    /// the rest blue.
+    enum Kind { case edit, web, other, think }
+
+    static func think(_ headline: String, text: String? = nil, seconds: Double? = nil, expanded: Bool = false) -> ToolStep {
+        ToolStep(symbol: "brain", title: "Think", summary: headline, seconds: seconds, kind: .think, expanded: expanded, thought: text ?? headline)
+    }
+}
+
+/// A checklist's step (ChatChecklist.Step): its text and how far it is.
+struct CheckItem {
+    enum State { case done, current, open, dropped }
+    let text: String
+    let state: State
 }
 
 /// How much of a tool group shows (ChatSession.groupIsExpanded): its header alone, or every step.
@@ -238,9 +256,8 @@ private struct PlaceholderStatus: View {
 }
 
 /// ChatToolGroupHeader: the steps as a run chart (16 characters wide; a bar per step as wide as its share of the time,
-/// grey collapsed with edits a shade stronger, coloured opened, only the current step's coloured while it shows
-/// alone), then "4 steps · 20s" (the time once every step's is known and the turn has ended), and the message's time
-/// at the end.
+/// grey collapsed with edits a shade stronger, coloured opened), then "4 steps, 1 thought · 20s" (the time once every
+/// step's is known and the turn has ended), and the message's time at the end.
 struct ToolGroupHeader: View {
     let group: ChatPane.ToolGroup
     var replyTime: String?
@@ -252,7 +269,7 @@ struct ToolGroupHeader: View {
         HStack(spacing: 8) {
             HStack(spacing: 10) {
                 RunChart(group: group, width: ChatType.characterWidth * 16)
-                Text("\(steps.count) \(steps.count == 1 ? "step" : "steps")" + (known && !group.live ? " · " + Self.elapsed(total) : "")).fixedSize()
+                Text(Self.caption(steps) + (known && !group.live ? " · " + Self.elapsed(total) : "")).fixedSize()
             }
             .frame(maxWidth: .infinity, minHeight: ChatType.detailLineHeight, alignment: .leading)
             if let replyTime {
@@ -260,6 +277,15 @@ struct ToolGroupHeader: View {
             }
         }
         .font(ChatType.detail).foregroundStyle(colors.muted)
+    }
+
+    /// ChatToolGroupHeader.caption: "4 steps", "4 steps, 1 thought", "2 thoughts".
+    static func caption(_ steps: [ToolStep]) -> String {
+        let thoughts = steps.count { $0.kind == .think }, tools = steps.count - thoughts
+        var parts: [String] = []
+        if tools > 0 || thoughts == 0 { parts.append("\(tools) \(tools == 1 ? "step" : "steps")") }
+        if thoughts > 0 { parts.append("\(thoughts) \(thoughts == 1 ? "thought" : "thoughts")") }
+        return parts.joined(separator: ", ")
     }
 
     /// ChatTranscript.elapsed: 52s, 1m 26s, 2h 5m.
@@ -306,22 +332,61 @@ extension ToolStep.Kind {
         case .edit: return colors.accent
         case .web: return colors.cyan
         case .other: return colors.blue
+        case .think: return colors.muted
         }
     }
 }
 
 /// ChatToolCard's embedded header (3 + 1 points above and below its line): the icon, the title (in the opened group's
 /// title column), the summary, changed lines, a failure's exit, its time, its status and the disclosure chevron; on
-/// the group's timeline (ChatStepRail) 8 points after the rail.
+/// the group's timeline (ChatStepRail) 8 points after the rail. A thought (ChatThoughtStep) has no status; opened, its
+/// text stands under it in place of the headline, a checklist's steps under theirs (ChatChecklistView).
 struct ToolRow: View {
     let step: ToolStep
     /// In an opened group: the title in the shared column, and the time shown.
     var column = true
     var rail: Rail.Place?
     var running = false
+    private var opened: Bool { step.expanded && (step.thought != nil || step.checklist != nil) }
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            header
+            if opened { detail }
+        }
+        .font(ChatType.detail)
+        .padding(.leading, rail == nil ? 0 : Rail.width + 8)
+        .overlay(alignment: .leading) { if let rail { Rail(place: rail) } }
+    }
+
+    @ViewBuilder private var detail: some View {
         let colors = ChatColors.current
-        HStack(spacing: 9) {
+        if let checklist = step.checklist {
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(checklist.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: item.symbol)
+                            .foregroundStyle(item.state == .current ? colors.accent : item.state == .done ? colors.green : colors.muted)
+                            .frame(width: 16)
+                        Text(item.text).fontWeight(item.state == .current ? .semibold : .regular).strikethrough(item.state == .dropped)
+                            .foregroundStyle(item.state == .current || item.state == .open ? colors.ink : colors.muted)
+                    }
+                }
+            }
+            .padding(.leading, 13).padding(.bottom, 4)
+        } else if let thought = step.thought {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(thought.components(separatedBy: "\n\n"), id: \.self) { paragraph in
+                    Text(markdown(paragraph)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(ChatType.body).foregroundStyle(colors.muted).padding(.leading, 23).padding(.bottom, 4)
+        }
+    }
+
+    private var header: some View {
+        let colors = ChatColors.current
+        let think = step.kind == .think
+        return HStack(spacing: 9) {
             Image(systemName: step.symbol).foregroundStyle(colors.muted).frame(width: 14)
             if column && step.status != .running && !step.summary.isEmpty {
                 Text(step.title).fontWeight(.semibold).lineLimit(1).truncationMode(.tail).frame(width: ChatType.stepTitleWidth, alignment: .leading)
@@ -330,7 +395,7 @@ struct ToolRow: View {
             } else {
                 Text(step.title).fontWeight(.semibold).fixedSize()
             }
-            Text(step.summary).foregroundStyle(colors.muted).lineLimit(1).truncationMode(.middle)
+            if !(think && opened) { Text(step.summary).foregroundStyle(colors.muted).lineLimit(1).truncationMode(.middle) }
             Spacer(minLength: 0)
             if let added = step.added, added > 0 { Text("+\(added)").foregroundStyle(colors.green).fixedSize() }
             if let removed = step.removed, removed > 0 { Text("−\(removed)").foregroundStyle(colors.red).fixedSize() }
@@ -342,6 +407,7 @@ struct ToolRow: View {
             }
             Group {
                 switch step.status {
+                case _ where think: Color.clear.frame(height: 1)
                 case .done: Image(systemName: "checkmark.circle").foregroundStyle(colors.green)
                 case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(colors.yellow)
                 case .running: Image(systemName: "circle.dotted").foregroundStyle(colors.muted)
@@ -350,10 +416,7 @@ struct ToolRow: View {
             .frame(width: 14)
             Image(systemName: "chevron.right").foregroundStyle(colors.muted).rotationEffect(.degrees(step.expanded ? 90 : 0)).frame(width: 8)
         }
-        .font(ChatType.detail)
-        .padding(.vertical, 1).padding(.vertical, 3)
-        .padding(.leading, rail == nil ? 0 : Rail.width + 8)
-        .overlay(alignment: .leading) { if let rail { Rail(place: rail) } }
+        .padding(.vertical, 4)
     }
 
     /// ChatStepRail: a 4-point dot in the step's colour level with its line (a disc for the current step shown alone,
@@ -384,6 +447,17 @@ struct ToolRow: View {
                 }
             }
             .frame(width: Self.width)
+        }
+    }
+}
+
+extension CheckItem {
+    var symbol: String {
+        switch state {
+        case .done: "checkmark.circle.fill"
+        case .current: "circle.dotted.circle"
+        case .open: "circle"
+        case .dropped: "minus.circle"
         }
     }
 }

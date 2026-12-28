@@ -1,184 +1,219 @@
 import SwiftUI
 
-// Settings, as the app's (G1 to G3, G5): no app theme, only the terminal's color scheme.
+// Settings, as the app's (`SettingsView`, `SettingsScreens`, `AppearanceSettingsViews`, `NotificationSettingsView`), in its
+// sheet: what is changed often on the first screen, the rest behind four rows.
 
-/// G1, as the app's Settings: Appearance with the terminal's color scheme (no app theme), Terminal, Chat, Notifications
-/// with Background refresh, Hosts, and Remove all data.
+/// A Settings screen in the app's sheet over Spaces.
+struct SettingsSheet<Content: View>: View {
+    /// A pushed screen's title; nil: Settings itself.
+    var title: String? = nil
+    @ViewBuilder var content: Content
+    var body: some View {
+        SpacesRootScreen().sheet(isPresented: .constant(true)) {
+            NavigationStack {
+                Form { Group { content }.listRowBackground(Color.groupedRow) }
+                    .scrollContentBackground(.hidden)
+                    .background(Color.canvas)
+                    .navigationTitle(title ?? "Settings")
+                    .navigationBarTitleDisplayMode(title == nil ? .large : .inline)
+                    .toolbar {
+                        if title == nil {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") {} }
+                        } else {
+                            ToolbarItem(placement: .topBarLeading) { Button {} label: { Image(systemName: "chevron.left") }.tint(.primary) }
+                        }
+                    }
+            }
+            .tint(.dispatchPink)
+        }
+    }
+}
+
+/// G1: Settings.
 struct SettingsScreen: View {
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Appearance", selection: .constant(1)) {
-                        Text("System").tag(0); Text("Dark").tag(1); Text("Light").tag(2)
-                    }
+        SettingsSheet {
+            Section {
+                Picker("Light or dark", selection: .constant(scheme == .dark ? 1 : 2)) { Text("System").tag(0); Text("Dark").tag(1); Text("Light").tag(2) }
                     .pickerStyle(.segmented).labelsHidden()
-                    NavigationLink { Text("Color schemes") } label: {
-                        LabeledContent("Color scheme") { Text("Dispatch") }
+                row("Color scheme", "Dispatch")
+                row("Terminal font", "Source Code Pro")
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent("Font size") { Text("12 pt").monospacedDigit() }
+                    Slider(value: .constant(12), in: 8...24, step: 1) { Text("Terminal font size") } minimumValueLabel: {
+                        Image(systemName: "textformat.size.smaller")
+                    } maximumValueLabel: {
+                        Image(systemName: "textformat.size.larger")
                     }
-                    Toggle("Colorblind-friendly", isOn: .constant(false))
-                } header: { Text("Appearance") }
-                Section {
-                    NavigationLink { TerminalFontScreen() } label: {
-                        LabeledContent("Font") { Text("Source Code Pro") }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent("Font size") { Text("12 pt").monospacedDigit() }
-                        Slider(value: .constant(12), in: 8...24, step: 1) { Text("Font size") } minimumValueLabel: {
-                            Image(systemName: "textformat.size.smaller")
-                        } maximumValueLabel: {
-                            Image(systemName: "textformat.size.larger")
-                        }
-                    }
-                    Picker("Line spacing", selection: .constant(1)) { Text("Tight").tag(0); Text("Normal").tag(1); Text("Relaxed").tag(2) }
-                    Picker("Improve text contrast", selection: .constant(1)) { Text("Never").tag(0); Text("Light themes").tag(1); Text("Always").tag(2) }
-                } header: { Text("Terminal") } footer: {
-                    Text("Terminals open at this size, larger or smaller with the system text size. Pinch a terminal to zoom it; the last size becomes the default.")
-                }
-                Section {
-                    NavigationLink { ChatFontScreen() } label: {
-                        LabeledContent("Font") { Text("San Francisco") }
-                    }
-                    Picker("While the agent works", selection: .constant(0)) { Text("Queue").tag(0); Text("Steer").tag(1) }
-                    Picker("Open agents in", selection: .constant(0)) { Text("Chat").tag(0); Text("Terminal").tag(1) }
-                    NavigationLink { Text("Dictation") } label: {
-                        LabeledContent("Dictation") { Text("Apple") }
-                    }
-                    NavigationLink { Text("Voice") } label: {
-                        LabeledContent("Voice") { Text("Spoken Content") }
-                    }
-                } header: { Text("Chat") }
-                Section {
-                    NavigationLink { NotificationsScreen() } label: {
-                        LabeledContent("Notifications") { Text("Sound, text") }
-                    }
-                    Toggle("Background refresh", isOn: .constant(true))
-                } footer: {
-                    Text("About every 15 minutes, as iOS allows, Dispatch connects to the hosts with Chat on and notifies you as Notifications says.")
-                }
-                Section {
-                    Toggle("Color-code hosts", isOn: .constant(true))
-                    Toggle("Automatically approve unsafe pastes", isOn: .constant(true))
-                } header: { Text("Hosts") } footer: {
-                    Text("With Color-code hosts off, every host is gray.")
-                }
-                Section {
-                    Button("Remove all data", role: .destructive) {}
-                    Button("Remove all data except SSH keys", role: .destructive) {}
                 }
             }
-            .navigationTitle("Settings")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") {} } }
+            Section {
+                row("Appearance")
+                row("Chat")
+                row("Notifications", "Sound")
+                row("Privacy & data")
+            }
         }
     }
 }
 
-/// Terminal font: the bundled monospaced fonts with a live sample line each, like the Mac's font list.
+private func row(_ title: String, _ value: String? = nil) -> some View {
+    NavigationLink { EmptyView() } label: {
+        if let value { LabeledContent(title) { Text(value) } } else { Text(title) }
+    }
+}
+
+/// G4: Appearance (`LooksSettingsView`).
+struct AppearanceSettingsScreen: View {
+    var body: some View {
+        SettingsSheet(title: "Appearance") {
+            Section("Text") {
+                row("Chat font", "San Francisco")
+                Picker("Line spacing", selection: .constant(1)) { Text("Tight").tag(0); Text("Normal").tag(1); Text("Relaxed").tag(2) }
+                Picker("Improve terminal contrast", selection: .constant(0)) { Text("Light themes").tag(0); Text("Always").tag(1); Text("Never").tag(2) }
+            }
+            Section("Colors") {
+                Picker("Color blindness", selection: .constant(0)) { Text("Off").tag(0) }
+            }
+            Section("Lists") {
+                Toggle("Show git branches", isOn: .constant(false))
+                Picker("Agent rows", selection: .constant(2)) { Text("2 lines").tag(2); Text("3 lines").tag(3) }
+            }
+        }
+    }
+}
+
+/// G6: Chat (`ChatSettingsView`).
+struct ChatSettingsScreen: View {
+    var body: some View {
+        SettingsSheet(title: "Chat") {
+            Section {
+                Picker("While the agent works", selection: .constant(0)) { Text("Queue").tag(0); Text("Steer").tag(1) }
+                Picker("Open agents in", selection: .constant(0)) { Text("Chat").tag(0); Text("Terminal").tag(1) }
+            }
+            Section {
+                Toggle("Show code keys in chat", isOn: .constant(false))
+            } footer: { Text("A row for backticks and brackets above the on-screen keyboard.") }
+            Section("Voice") {
+                row("Dictation", "Apple")
+                row("Voice", "Spoken Content")
+            }
+        }
+    }
+}
+
+/// G7: Privacy & data (`PrivacySettingsView`).
+struct PrivacySettingsScreen: View {
+    var body: some View {
+        SettingsSheet(title: "Privacy & data") {
+            Section {
+                Toggle("Ask before unsafe pastes", isOn: .constant(true))
+                Toggle("Plain SSH programs can copy", isOn: .constant(false))
+            } header: { Text("Clipboard") } footer: { Text("Unsafe pastes could run commands immediately.") }
+            Section {
+                Toggle("Keep history on this iPhone", isOn: .constant(true))
+            } header: { Text("Chat") } footer: { Text("Keeps chats readable while a host is offline. Turning it off deletes it.") }
+            Section {
+                Toggle("Keep a chat log", isOn: .constant(false))
+            } footer: {
+                Text("Says when a message was sent, refused or retried and why, never what it said. It stays on this iPhone unless you share it.")
+            }
+            Section { DisclosureGroup("Safety overview") {} }
+            Section {
+                Button("Remove all data…", role: .destructive) {}
+            } footer: { Text("Removes Dispatch’s data from this iPhone. Nothing changes on your hosts.") }
+        }
+    }
+}
+
+/// G2: Terminal font: Source Code Pro and the system's Menlo, then the bundled fonts, each with a sample line.
 struct TerminalFontScreen: View {
-    let fonts: [(String, String?, String)] = [
-        ("JetBrains Mono", nil, "Menlo"), ("SF Mono", nil, "Menlo"), ("Source Code Pro", nil, "Menlo"),
-        ("Fira Code", "ligatures", "Menlo"), ("IBM Plex Mono", nil, "Menlo"), ("Menlo", "system", "Menlo"),
-    ]
+    private let bundled = [("0xProto", "0xProto-Regular"), ("Cascadia Code", "CascadiaCode-Regular"), ("CommitMono", "CommitMono-Regular"),
+                           ("Departure Mono", "DepartureMono-Regular"), ("Fira Code", "FiraCode-Regular"), ("Geist Mono", "GeistMono-Regular"),
+                           ("Hasklig", "Hasklig-Regular")]
     var body: some View {
-        List {
+        SettingsSheet(title: "Terminal font") {
             Section {
-                ForEach(Array(fonts.enumerated()), id: \.offset) { i, f in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(f.0).font(.body)
-                                if let note = f.1 { Text(note).font(.caption).foregroundStyle(.secondary) }
-                            }
-                            Text("$ cargo test --workspace 0O1lI {} <=>")
-                                .font(.custom(f.2, size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        if i == 0 { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.dispatchPink) }
-                    }
-                    .padding(.vertical, 2)
-                }
-            } footer: {
-                Text("Fonts bundled with Dispatch. Ligatures follow the font.")
+                font("Source Code Pro", "SourceCodePro-Regular", on: true)
+                font("Menlo", "Menlo-Regular", note: "system")
             }
-            Section {
-                Toggle("Bold text as bright colors", isOn: .constant(false))
-                Picker("Cursor", selection: .constant(0)) { Text("Block").tag(0); Text("Bar").tag(1); Text("Underline").tag(2) }
-                Toggle("Blinking cursor", isOn: .constant(true))
-            }
+            Section { ForEach(bundled, id: \.0) { font($0.0, $0.1) } } footer: { Text("Bundled with Dispatch.") }
         }
-        .navigationTitle("Terminal font")
-        .navigationBarTitleDisplayMode(.inline)
     }
-}
 
-/// Chat font: the Mac's three choices with a sample bubble.
-struct ChatFontScreen: View {
-    var body: some View {
-        List {
-            Section {
-                row("San Francisco", sample: "The system font, as Messages.", font: .body, on: true)
-                row("Same as code", sample: "JetBrains Mono 15, as the terminal.", font: .system(.body, design: .monospaced), on: false)
-                row("Comic Sans", sample: "For the brave.", font: .custom("Chalkboard SE", size: 17), on: false)
-            } footer: {
-                Text("Code blocks and paths always use the terminal font.")
-            }
-            Section {
-                Picker("Text size", selection: .constant(1)) { Text("Smaller").tag(0); Text("Default").tag(1); Text("Larger").tag(2) }
-                    .pickerStyle(.segmented)
-            } footer: { Text("Relative to Dynamic Type.") }
-        }
-        .navigationTitle("Chat font")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-    private func row(_ name: String, sample: String, font: Font, on: Bool) -> some View {
+    private func font(_ name: String, _ face: String, note: String? = nil, on: Bool = false) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(name).font(.body)
-                Text(sample).font(font).foregroundStyle(.primary)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(Color.bubbleAgent, in: RoundedRectangle(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(name).font(.body)
+                    if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                }
+                Text("$ cargo test --workspace 0O1lI {} <=>").font(.custom(face, size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer()
-            if on { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.dispatchPink) }
+            Spacer(minLength: 0)
+            if on { check }
         }
         .padding(.vertical, 2)
     }
 }
 
-/// Notifications: what to notify on, the sound and text in the banner (the badge always counts), the watch.
+@MainActor private var check: some View { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.dispatchPink) }
+
+/// G3: Chat font: each choice with a sample bubble, then the size.
+struct ChatFontScreen: View {
+    var body: some View {
+        SettingsSheet(title: "Chat font") {
+            Section {
+                font("San Francisco", "The system font, rounded.", .system(.callout, design: .rounded), on: true)
+                font("Same as code", "Source Code Pro 16, as the terminal.", .custom("SourceCodePro-Regular", size: 15))
+                font("Comic Sans", "For the brave.", .custom("ChalkboardSE-Regular", size: 16))
+                font("Latin Modern Roman", "As set in TeX, Knuth's Computer Modern.", .custom("LMRoman10-Regular", size: 17))
+                font("New York", "Apple's serif, as Books.", .system(.callout, design: .serif))
+            } footer: { Text("Code and paths use the terminal font.") }
+            Section {
+                Picker("Text size", selection: .constant(1)) { Text("Smaller").tag(0); Text("Default").tag(1); Text("Larger").tag(2) }
+                    .pickerStyle(.segmented)
+            } footer: { Text("Relative to Dynamic Type.") }
+        }
+    }
+
+    private func font(_ name: String, _ sample: String, _ face: Font, on: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(name).font(.body)
+                Text(sample).font(face).padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(Color.bubbleAgent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if on { check }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// G5: Notifications.
 struct NotificationsScreen: View {
     var body: some View {
-        List {
+        SettingsSheet(title: "Notifications") {
             Section {
                 Toggle("Needs you", isOn: .constant(true))
                 Toggle("Finished", isOn: .constant(true))
                 Toggle("Failed or disconnected", isOn: .constant(true))
-            } header: { Text("Notify when an agent") } footer: {
-                Text("Approvals and questions always notify.")
-            }
+            } header: { Text("Notify when an agent") } footer: { Text("Approvals and questions always notify.") }
             Section {
                 Picker("Sound", selection: .constant(0)) { Text("Default").tag(0); Text("Ship's bell").tag(1); Text("None").tag(2) }
-                Toggle("Show message text", isOn: .constant(true))
+                Toggle("Show message text", isOn: .constant(false))
+            } footer: { Text("Message text adds the tab, host and message to banners. The badge counts conversations waiting for you.") }
+            Section {
+                Toggle("Background refresh", isOn: .constant(true))
             } footer: {
-                Text("Off, banners say only which conversation needs you. The badge counts conversations waiting for you across hosts.")
+                Text("Connects to hosts with Chat on about every 15 minutes, as iOS allows. Hosts with a Secure Enclave key are skipped: they need Face ID.")
             }
             Section {
-                LabeledContent("Apple Watch") { Text("Paired") }
-            } footer: { Text("iOS shows the same notifications on your watch while this iPhone is locked and the watch is on your wrist.") }
-        }
-        .navigationTitle("Notifications")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct SettingsPush<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: Content
-    var body: some View {
-        NavigationStack {
-            content
-                .toolbar { ToolbarItem(placement: .topBarLeading) { BackPill(count: nil, title: "Settings") }.sharedBackgroundVisibility(.hidden) }
-                .navigationBarBackButtonHidden(true)
+                LabeledContent("Apple Watch") { Text("Installed") }
+            } footer: { Text("Notifications go to the watch on your wrist while this iPhone is locked.") }
         }
     }
 }

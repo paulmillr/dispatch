@@ -3,8 +3,9 @@ import SwiftUI
 
 // Files mode's two tabs, Files and Commits, as the Mac app draws them, the sidebar hidden (FilesView, FilesHeader,
 // FilesOutline, FilePreviewPane, FileTextPreview, FileTransferRows, GitDiffView, GitCommitsView, GitUncommittedView):
-// the files header over a list | detail split, the detail 560 points wide once the view is 1,000 wide
-// (FilesView.layout). Fictional repository: `app` (in ~/src) on `dark-mode`, up to date with origin/dark-mode; its
+// the files header over a list | detail split, the list 35% of it (FilesView.layout). On Liquid Glass there are no bars:
+// the header sits on the content's own ground, its controls on their glass, and the rows fade in under it (FilesScrollEdge);
+// flat (`--flat`), fills and rules. Fictional repository: `app` (in ~/src) on `dark-mode`, up to date with origin/dark-mode; its
 // working tree has Sources/Theme/Palette.swift staged, Sources/Views/Sidebar.swift and README.md modified, and
 // Sources/Theme/Contrast.swift untracked.
 
@@ -14,8 +15,8 @@ enum FilesModes {
             // FilesTab.tabName: a file's parent folder and its name.
             window(tab: "Theme/Palette.swift", segment: .files) { FilesTab() }
         },
-        Screen("J1g-files-glass", group: "files", "Files on Liquid Glass: today's bars, and the proposal at rest and scrolled") {
-            FilesGlassBoard()
+        Screen("J2-editing", group: "files", "Files: editing the previewed file, unsaved") {
+            window(tab: "Theme/Palette.swift", segment: .files) { FilesTab(transferring: false, editing: true) }
         },
         Screen("J3-commits", group: "files", "Commits: the graph, a commit's summary, files and diff") {
             // FilesTab.tabName: the open commit's subject.
@@ -28,28 +29,17 @@ enum FilesModes {
     ]
 
     @MainActor static func window<Content: View>(tab: String, segment: FilesSegment,
-                                                 width: CGFloat = 1180, height: CGFloat = 780, floating: Bool = false,
+                                                 width: CGFloat = 1180, height: CGFloat = 780,
                                                  @ViewBuilder content: () -> Content) -> some View {
         DispatchWindow(width: width, height: height, sidebar: nil) {
             Pane(strip: StripModel(tabs: [
                 TabItem(title: tab, shortcut: 1, selected: true),
                 TabItem(title: "Theme contrast", activity: .finished, shortcut: 2),
             ], mode: .files, titleRow: true, modeSymbol: segment.symbol)) {
-                Group {
-                    if floating {
-                        // Proposal (J1g): no bar. The content runs to the top, under the header and the column
-                        // headers it pins there, behind one soft scroll edge, as macOS 26's toolbars over content.
-                        // The content draws the edge under the rows it pins (FilesTab.floatingBody).
-                        ZStack(alignment: .top) {
-                            content().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            FilesHeader(segment: segment, floating: true)
-                        }
-                    } else {
-                        VStack(spacing: 0) {
-                            FilesHeader(segment: segment)
-                            content().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        }
-                    }
+                VStack(spacing: 0) {
+                    FilesHeader(segment: segment)
+                    content().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .overlay(alignment: .top) { ScrollEdge() }
                 }
                 .background(ChatColors.current.terminal)
             }
@@ -96,14 +86,13 @@ struct GlassCapsule: View {
 }
 
 /// The files header (FilesHeader): the tab's name (FilesPill), where you are (crumbs and the follow link on Files; the
-/// repository line on Commits), the search and the pane's toggle on one glass pill. The files tabs are the strip's mode button's (its glyph names the one shown, its menu switches).
+/// repository line on Commits) and the views toggle on its glass pill. A list's search is with the list. The files tabs
+/// are the strip's mode button's (its glyph names the one shown, its menu switches).
 struct FilesHeader: View {
     let segment: FilesSegment
     /// One column with a commit open in the log's place (FilesSession.drilled): "‹ Commits", back to the log, then the
     /// commit's subject; ↑ ↓ step through the log.
     var commit: String?
-    /// Proposal (J1g): no fill of its own; it floats over the content's scroll edge.
-    var floating = false
     /// FilesHeader.height: expanded(34).
     static var height: CGFloat { t.expanded(34) }
     var body: some View {
@@ -129,18 +118,14 @@ struct FilesHeader: View {
                 }
                 .modifier(GlassControlGroup())
             }
-            // searchSlot and paneToggle (lit while the pane shows), `glassControlGroup()`: spacing 2 on glass, 12 flat.
-            HStack(spacing: Mock.glass ? 2 : 12) {
-                HeaderButton(symbol: "magnifyingglass")
-                HeaderButton(symbol: "rectangle.righthalf.inset.filled", on: true)
-            }
-            .modifier(GlassControlGroup())
+            // FilesViewsToggle: one view, or the list and its detail; lit while one shows.
+            HeaderButton(symbol: "arrow.up.left.and.arrow.down.right").modifier(GlassControlGroup())
         }
         .padding(.horizontal, 12)
         .frame(height: Self.height)
         .font(t.font(.label)).foregroundStyle(p.muted)
-        .background(floating ? Color.clear : Chrome.window)
-        .overlay(alignment: .bottom) { if !Mock.glass && !floating { p.separator.frame(height: 1) } }
+        .background(Mock.glass ? Color.clear : Chrome.window)
+        .overlay(alignment: .bottom) { if !Mock.glass { p.separator.frame(height: 1) } }
     }
 }
 
@@ -200,18 +185,15 @@ struct RepositoryLine: View {
     }
 }
 
-/// FilesSplit at FilesView.layout's widths: the detail 560 once the view is 1,000 wide (else half, within the list's
-/// 320 and the preview's 240), its 1-point `Chrome.border` inside that width; none under 900.
+/// FilesSplit at FilesView.layout's widths: the list 35% of the view, 320 to 520, its 1-point `Chrome.border` inside the
+/// detail; one view under 900.
 struct FilesSplit<List: View, Detail: View>: View {
     @ViewBuilder let list: List
     @ViewBuilder let detail: Detail
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            // FilesView.layout: under columnsWidth (900) no column beside the list (the stacked and
-            // one-column shapes); else the preview within the minima (list 320, preview 240).
-            let preview: CGFloat? = width < 900 ? nil
-                : min(max(width >= 1_000 ? 560 : width / 2, 240), max(240, width - 320)).rounded()
+            let preview: CGFloat? = width < 900 ? nil : width - min(max((width * 0.35).rounded(), 320), 520)
             let height = geometry.size.height
             HStack(spacing: 0) {
                 list.frame(width: width - (preview ?? 0), height: height, alignment: .topLeading).clipped()
@@ -506,100 +488,73 @@ struct FilesTab: View {
         FileNode(name: "Package.swift", modified: "3d", size: "1.2 KB"),
         FileNode(name: "README.md", modified: "2d", size: "3.4 KB"),
     ]
-    /// Proposal (J1g): the rows and the code run under the files header and the pinned column headers, `scrolled`
-    /// points past the top; no fills or rules on the headers, the footer and the transfer.
-    var floating = false
-    var scrolled: CGFloat = 0
-    var body: some View {
-        if floating { floatingBody } else { barsBody }
-    }
+    /// The preview's editor (FileEditorView): the header with the unsaved dot, Cancel, Save and Done.
+    var editing = false
+    var body: some View { barsBody }
 
-    private var columns: some View {
+    /// FilesColumns.shown: a list this narrow hides Size; its sorts stay in the menu at the end.
+    static func showsSize(_ width: CGFloat) -> Bool { width >= t.expanded(460) }
+
+    /// FilesColumnHeader: Name, hidden files' eye (lit while they show) and the search, then the sorts.
+    private func columnHeader(size: Bool) -> some View {
         HStack(spacing: 0) {
-            Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 2) {
+                Text("Name")
+                Spacer(minLength: 4)
+                HeaderButton(symbol: "eye", on: true)
+                HeaderButton(symbol: "magnifyingglass")
+            }
             Text("Modified").frame(width: t.expanded(64), alignment: .trailing)
-            Text("Size").frame(width: t.expanded(72), alignment: .trailing)
+            if size { Text("Size").frame(width: t.expanded(72), alignment: .trailing) }
+            else { Image(systemName: "arrow.up.arrow.down").font(t.symbol(.caption)).foregroundStyle(p.muted).frame(width: t.expanded(26), alignment: .trailing) }
         }
         .font(t.font(.caption)).foregroundStyle(p.detail)
         .padding(.leading, 14).padding(.trailing, 12)
-        .frame(height: Self.headerHeight)
+        .frame(height: Self.headerHeight + 1)
+        .overlay(alignment: .bottom) { if !Mock.glass { p.separator.frame(height: 1) } }
     }
 
+    /// FilePreviewDetail.header: the name (a dot after it while edits are unsaved), Copy path, the view options, the meta
+    /// (FilesFormatting.meta), and at the end the pencil, or while editing Done, Cancel and Save in its place with something to save.
     private var previewTitle: some View {
         HStack(spacing: 10) {
-            Text("Palette.swift").font(t.font(.content)).foregroundStyle(theme.ink).lineLimit(1).layoutPriority(1)
+            HStack(spacing: 7) {
+                Text("Palette.swift").font(t.font(.content)).foregroundStyle(theme.ink).lineLimit(1)
+                if editing { Circle().fill(Chrome.accent).frame(width: 7, height: 7) }
+            }
+            .layoutPriority(1)
             IconButton { Image(systemName: "doc.on.doc").font(.system(size: 11)) }
-            Text("572 B · modified 6m ago").font(t.font(.body)).foregroundStyle(theme.muted).lineLimit(1)
+            IconButton { Image(systemName: "ellipsis").font(.system(size: 11)) }
+            Text(editing ? "Edited" : "572 B · modified 6m ago").font(t.font(.body)).foregroundStyle(theme.muted).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            IconButton { WrapGlyph() }
+            if editing {
+                word("Cancel", ink: theme.ink)
+                word("Save", ink: theme.terminal, fill: theme.accent)
+            } else {
+                IconButton { Image(systemName: "pencil").font(.system(size: 12)) }
+            }
         }
         .padding(.horizontal, 14)
         .frame(height: Self.headerHeight)
     }
 
-    private var floatingBody: some View {
-        let top = FilesHeader.height
-        return FilesSplit {
-            ZStack(alignment: .top) {
-                VStack(spacing: 0) {
-                    ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in row(node) }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, top + Self.headerHeight - scrolled)
-                ScrollEdge(solid: top + Self.headerHeight)
-                columns.padding(.top, top)
-                // The transfer and the count float over the rows' bottom edge: a glass capsule, and words on it.
-                VStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    transferCapsule
-                    HStack(spacing: 0) { Text("7 items · 1 selected"); Spacer(minLength: 12) }
-                        .lineLimit(1).font(t.font(.caption)).foregroundStyle(p.detail)
-                        .padding(.leading, 14).padding(.trailing, 12).frame(height: t.expanded(24))
-                }
-                .background(alignment: .bottom) { ScrollEdge(solid: t.expanded(24), bottom: true) }
-            }
-        } detail: {
-            ZStack(alignment: .top) {
-                SourcePreview(lines: Self.palette).padding(.top, top + Self.headerHeight - scrolled)
-                ScrollEdge(solid: top + Self.headerHeight)
-                previewTitle.padding(.top, top)
-            }
-        }
-    }
-
-    private var transferCapsule: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.up").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(p.accent)
-            Text("Sending").foregroundStyle(p.secondary).lineLimit(1)
-            Text("31 of 48 MB · 12 MB/s").foregroundStyle(p.muted).lineLimit(1)
-            Spacer(minLength: 0)
-            Image(systemName: "xmark").font(t.symbol(.caption, weight: .semibold)).foregroundStyle(p.sidebarDetail)
-        }
-        .font(t.font(.label))
-        .padding(.horizontal, 14)
-        .frame(height: 32)
-        .background(GlassCapsule())
-        .padding(.horizontal, 10)
+    private func word(_ title: String, ink: Color, fill: Color? = nil) -> some View {
+        Text(title).font(t.font(.body, weight: .semibold)).foregroundStyle(ink).fixedSize()
+            .padding(.horizontal, 9).frame(height: 22)
+            .background { if Mock.glass { GlassCapsule(fill: fill ?? GlassTone.track) } else { RoundedRectangle(cornerRadius: 5).fill(fill ?? p.control) } }
     }
 
     private var barsBody: some View {
         FilesSplit {
+            GeometryReader { list in
+            let size = Self.showsSize(list.size.width)
             VStack(spacing: 0) {
-                // FilesColumnHeader: the caption size `detail`, as tall as the preview's header with its rule
-                // (FilesColumns.headerHeight + 1), a `separator` rule.
-                HStack(spacing: 0) {
-                    Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Modified").frame(width: t.expanded(64), alignment: .trailing)
-                    Text("Size").frame(width: t.expanded(72), alignment: .trailing)
-                }
-                .font(t.font(.caption)).foregroundStyle(p.detail)
-                .padding(.leading, 14).padding(.trailing, 12)
-                .frame(height: Self.headerHeight + 1)
-                .overlay(alignment: .bottom) { p.separator.frame(height: 1) }
-                ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in row(node) }
+                columnHeader(size: size)
+                ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in row(node, size: size) }
                 Spacer(minLength: 0)
                 if transferring { transfer }
-                // FilesFooter: the root level's entries and the selected rows, expanded(24) tall.
+                // FilesFooter: the root level's entries and the selected rows, expanded(24) tall; on glass on
+                // the list's own ground.
                 HStack(spacing: 0) {
                     Text("7 items · 1 selected")
                     Spacer(minLength: 12)
@@ -608,24 +563,15 @@ struct FilesTab: View {
                 .padding(.leading, 14).padding(.trailing, 12)
                 .frame(height: t.expanded(24))
                 .font(t.font(.caption)).foregroundStyle(p.detail)
-                .background(Chrome.window)
-                .overlay(alignment: .top) { p.separator.frame(height: 1) }
+                .background(Mock.glass ? Color.clear : Chrome.window)
+                .overlay(alignment: .top) { if !Mock.glass { p.separator.frame(height: 1) } }
+            }
             }
         } detail: {
             VStack(spacing: 0) {
-                // FilePreviewDetail.header: one line, 10 apart: the name, Copy path, the meta (FilesFormatting.meta),
-                // then wrap (off: Settings › Files › Wrap lines); a `border` rule under it.
-                HStack(spacing: 10) {
-                    Text("Palette.swift").font(t.font(.content)).foregroundStyle(theme.ink).lineLimit(1).layoutPriority(1)
-                    IconButton { Image(systemName: "doc.on.doc").font(.system(size: 11)) }
-                    Text("572 B · modified 6m ago").font(t.font(.body)).foregroundStyle(theme.muted).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    IconButton { WrapGlyph() }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: Self.headerHeight)
-                theme.border.frame(height: 1)
-                SourcePreview(lines: Self.palette)
+                previewTitle
+                if Mock.glass { Color.clear.frame(height: 1) } else { theme.border.frame(height: 1) }
+                SourcePreview(lines: editing ? Self.edited : Self.palette, caret: editing ? 21 : nil)
             }
         }
     }
@@ -636,7 +582,7 @@ struct FilesTab: View {
     /// FilesOutlineView's row: the native disclosure at 14 − 3 + level × indent, the name cell at 14 + level × indent +
     /// (indent − 3); in it the icon (expanded(14), the symbol at 86%) and 7 on the name (its label 2 in); Modified and
     /// Size right-aligned (FilesOutlineStyle's fonts and inks).
-    func row(_ node: FileNode) -> some View {
+    func row(_ node: FileNode, size: Bool) -> some View {
         let indent = t.expanded(20), iconSize = t.expanded(14)
         let level = CGFloat(node.depth)
         return HStack(spacing: 0) {
@@ -660,7 +606,8 @@ struct FilesTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 Text(node.modified).frame(width: t.expanded(64), alignment: .trailing)
-                Text(node.size).frame(width: t.expanded(72), alignment: .trailing)
+                if size { Text(node.size).frame(width: t.expanded(72), alignment: .trailing) }
+                else { Color.clear.frame(width: t.expanded(26), height: 1) }
             }
             .font(t.font(.body)).foregroundStyle(node.selected ? p.sidebarHostLabel : p.sidebarDetail)
         }
@@ -677,7 +624,7 @@ struct FilesTab: View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.up").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(p.accent)
             Text("Sending").foregroundStyle(p.secondary).lineLimit(1)
-            Text("31 of 48 MB · 12 MB/s").foregroundStyle(p.muted).lineLimit(1)
+            Text("31 of 48 MB").foregroundStyle(p.muted).lineLimit(1)
             Spacer(minLength: 0)
             // StageDots: pack done (green), send running (accent), unpack ahead (`controlBorder`).
             HStack(spacing: 5) {
@@ -695,8 +642,22 @@ struct FilesTab: View {
         .padding(.leading, 14).padding(.trailing, 12)
         .frame(height: 34)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(p.window)
-        .overlay(alignment: .top) { p.separator.frame(height: 1) }
+        .background {
+            // On glass a rounded panel over the list's foot, flat a bar with a rule.
+            if Mock.glass {
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                shape.fill(GlassTone.track).overlay(shape.strokeBorder(GlassTone.trackEdge, lineWidth: 0.5))
+                    .shadow(color: GlassTone.shadow, radius: 2, y: 1)
+            } else {
+                p.window.overlay(alignment: .top) { p.separator.frame(height: 1) }
+            }
+        }
+        .padding(.horizontal, Mock.glass ? 8 : 0).padding(.vertical, Mock.glass ? 3 : 0)
+    }
+
+    /// Palette.swift being edited: the high palette's details a step stronger.
+    static let edited: [Code] = palette.enumerated().map { index, line in
+        index == 20 ? Code(pl("        detail: .primary."), fn("opacity"), pl("("), nu("0.85"), pl("),")) : line
     }
 
     /// Palette.swift as it is now (572 bytes).
@@ -732,6 +693,8 @@ struct FilesTab: View {
 /// code, in the code font and `muted`; rows FilePreviewMetrics' height, 10 down; a 1-point `border` rule 10 after them.
 struct SourcePreview: View {
     let lines: [Code]
+    /// The line the editor's caret ends.
+    var caret: Int?
     var body: some View {
         let gutter = CGFloat(max(2, String(lines.count).count)) * CodeMetrics.digitWidth
         VStack(alignment: .leading, spacing: 0) {
@@ -741,6 +704,7 @@ struct SourcePreview: View {
                         .frame(width: gutter, alignment: .trailing)
                         .padding(.trailing, 10 + 14)
                     line.text.lineLimit(1).fixedSize()
+                    if caret == index + 1 { Rectangle().fill(Chrome.accent).frame(width: 2, height: CodeMetrics.lineHeight) }
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, (CodeMetrics.rowHeight - CodeMetrics.lineHeight) / 2)
@@ -914,27 +878,20 @@ struct CommitsTab: View {
         return words.count > 1 ? "\(words[0])\(words[words.count - 1])" : words.first.map(String.init) ?? ""
     }
 
-    /// GitCommitsFooter: how much of the log is loaded, and the scope (FilesSession.logScope, "This branch") as a
-    /// borderless menu; expanded(24) tall at the caption size.
+    /// GitCommitsFooter: how much of the log is loaded; at the end the search and the filter (GitLogFilterButton: its
+    /// glyph alone over the checked-out branch).
     var footer: some View {
         HStack(spacing: 8) {
             Text("200 loaded · scroll for more")
             Spacer(minLength: 0)
-            Menu {
-                Button("This branch") {}
-                Button("All branches") {}
-            } label: {
-                (Text("This branch ") + Text(Image(systemName: "chevron.down"))
-                    .font(.system(size: t.size(offset: -5), weight: .semibold)))
-                    .font(t.font(.caption)).foregroundStyle(p.muted)
+            HStack(spacing: 2) {
+                HeaderButton(symbol: "magnifyingglass")
+                HeaderButton(symbol: "line.3.horizontal.decrease.circle")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
         }
         .lineLimit(1)
-        .padding(.leading, 14).padding(.trailing, 12)
-        .frame(height: t.expanded(24))
+        .padding(.leading, 14).padding(.trailing, 8)
+        .frame(height: t.expanded(28))
         .font(t.font(.caption)).foregroundStyle(p.detail)
         .background(Chrome.window)
         .overlay(alignment: .top) { p.separator.frame(height: 1) }
@@ -1282,8 +1239,8 @@ extension FilesSegment {
     }
 }
 
-/// FilesHeader.tabName: the tab's name in semibold ink; one column with a detail shown, the way back: "‹", the tab's
-/// glyph in the accent, the name, on a raised pill.
+/// FilesHeader.tabName (FilesBackButton.label): the tab's glyph in the accent and its name in semibold ink; one column
+/// with a detail shown, the way back: "‹" before them, on a raised pill.
 struct FilesPill: View {
     let segment: FilesSegment
     var back = false
@@ -1301,7 +1258,11 @@ struct FilesPill: View {
             .background(Capsule().fill(Mock.glass ? GlassTone.selected : p.selectedControl))
             .fixedSize()
         } else {
-            Text(segment.title).font(t.font(.label, weight: .semibold)).foregroundStyle(p.ink).fixedSize()
+            HStack(spacing: 5) {
+                Image(systemName: segment.symbol).font(t.symbol(.caption)).foregroundStyle(p.accent)
+                Text(segment.title).foregroundStyle(p.ink)
+            }
+            .font(t.font(.label, weight: .semibold)).fixedSize()
         }
     }
 }
@@ -1330,61 +1291,12 @@ struct GlyphModePicker: View {
 }
 
 
-// MARK: J1g, Files on Liquid Glass
-
-/// macOS 26's soft scroll edge, as the kit draws glass offscreen (materials do not render): the content's background
-/// almost solid behind the pinned rows (`solid` points from the top, or the bottom), then fading out over `fade`, so
-/// what scrolls under the header dims and blurs away rather than meeting a bar's edge.
+/// FilesScrollEdge: on glass the first rows fade in under the header.
 struct ScrollEdge: View {
-    let solid: CGFloat
-    var fade: CGFloat = 18
-    var bottom = false
     var body: some View {
-        let bg = ChatColors.current.terminal, height = solid + fade
-        LinearGradient(stops: [.init(color: bg.opacity(0.96), location: 0), .init(color: bg.opacity(0.9), location: solid / height),
-                               .init(color: bg.opacity(0), location: 1)],
-                       startPoint: bottom ? .bottom : .top, endPoint: bottom ? .top : .bottom)
-            .frame(height: height).allowsHitTesting(false)
-            .frame(maxHeight: .infinity, alignment: bottom ? .bottom : .top)
-    }
-}
-
-/// Today's three bars (the header, the column and preview headers, each with its fill and rule; the transfer and the
-/// footer as bars) beside the proposal: one glass band, at rest and with the list and the code scrolled under it.
-struct FilesGlassBoard: View {
-    var body: some View {
-        let colors = ChatColors.current
-        VStack(alignment: .leading, spacing: 28) {
-            HStack(alignment: .top, spacing: 28) {
-                tile("Today", "Three opaque bands with hard edges: the header, then the list's and the preview's own header rows; the transfer and the count are bars too.") {
-                    FilesModes.window(tab: "Theme/Palette.swift", segment: .files, width: 1000, height: 560) { FilesTab() }
-                }
-                tile("Proposed, at rest", "One band: the header and the pinned column headers float on the content, no fills or rules; the transfer is a glass capsule.") {
-                    FilesModes.window(tab: "Theme/Palette.swift", segment: .files, width: 1000, height: 560, floating: true) {
-                        FilesTab(floating: true)
-                    }
-                }
-            }
-            tile("Proposed, scrolled", "The rows and the code pass under the band and fade into its soft edge, as in Finder and Xcode on macOS 26.") {
-                FilesModes.window(tab: "Theme/Palette.swift", segment: .files, width: 1000, height: 560, floating: true) {
-                    FilesTab(floating: true, scrolled: 46)
-                }
-            }
+        if Mock.glass {
+            LinearGradient(colors: [theme.terminal.opacity(0.9), theme.terminal.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 10).allowsHitTesting(false)
         }
-        .padding(32)
-        .background(colors.terminal.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    private func tile(_ title: String, _ note: String, @ViewBuilder _ content: () -> some View) -> some View {
-        let colors = ChatColors.current
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(colors.ink)
-                Text(note).font(.system(size: 12)).foregroundStyle(colors.muted)
-                    .lineLimit(2, reservesSpace: true).frame(maxWidth: 900, alignment: .leading)
-            }
-            content()
-        }
-        .fixedSize()
     }
 }

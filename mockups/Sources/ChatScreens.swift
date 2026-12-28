@@ -1,6 +1,7 @@
 import SwiftUI
 
-// Chat: search, the slash-command list, side conversations, goal controls, conversation mode, jump to latest.
+// Chat: search, the slash-command list, side conversations, goal controls, conversation mode. A thread's own states are in
+// ChatThread.swift.
 
 struct ChatShell<Content: View, Bottom: View, Overlay: View>: View {
     var title = "Billing webhook retries"
@@ -88,7 +89,7 @@ struct Composer: View {
 }
 
 /// C1: search in the conversation. The composer becomes the search field, its scope over it (All, Mine: the user's
-/// messages alone); matches are bolded; arrows step through them; "Searching earlier messages…" while older pages load.
+/// messages alone); matches are lit, the current one brighter; arrows step through them.
 struct ChatSearchScreen: View {
     var body: some View {
         ChatShell {
@@ -119,10 +120,6 @@ struct ChatSearchScreen: View {
                     Text("Done").font(.body.weight(.semibold)).foregroundStyle(Color.dispatchPink)
                         .padding(.horizontal, 14).frame(height: 44).glassEffect(.regular.interactive(), in: Capsule())
                 }
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text("Searching earlier messages…").font(.caption).foregroundStyle(.secondary)
-                }
             }
             .padding(.horizontal, 12).padding(.bottom, 4)
         } overlay: { EmptyView() }
@@ -149,12 +146,12 @@ struct SearchScopeChip: View {
 /// C2: the slash-command list, rising above the composer as "/" is typed.
 struct ChatSlashScreen: View {
     let commands: [(String, String, String)] = [
-        ("/compact", "Summarise the conversation to free context", "Claude Code"),
-        ("/fork", "Continue in a new conversation from here", "Claude Code"),
-        ("/goal", "Set a goal the agent keeps working toward", "Dispatch"),
         ("/btw", "Ask on the side, read-only, kept out of the thread", "Dispatch"),
         ("/side", "A side conversation with full permissions", "Dispatch"),
-        ("/recap", "What happened since you last looked", "Dispatch"),
+        ("/terminal", "Show the live terminal", "Dispatch"),
+        ("/model", "Switch the model", "Claude Code"),
+        ("/effort", "Change the reasoning effort", "Claude Code"),
+        ("/fork", "Continue in a new conversation from here", "Claude Code"),
     ]
     var body: some View {
         ChatShell {
@@ -165,8 +162,8 @@ struct ChatSlashScreen: View {
                     ForEach(Array(commands.enumerated()), id: \.offset) { i, c in
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(c.0).font(.system(.body, design: .monospaced).weight(.semibold))
-                                Text(c.1).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(c.0).font(.terminal(17, bold: true))
+                                Text(c.1).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer()
                             Text(c.2).font(.caption2).foregroundStyle(.tertiary)
@@ -176,7 +173,8 @@ struct ChatSlashScreen: View {
                         if i < commands.count - 1 { Hairline() }
                     }
                 }
-                .background(Color.raisedRow, in: RoundedRectangle(cornerRadius: 20))
+                .background(Color.raisedRow)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
                 .padding(.horizontal, 16)
                 Composer(text: "/")
@@ -185,22 +183,13 @@ struct ChatSlashScreen: View {
     }
 }
 
-/// C3: a side conversation, pushed: a separate thread with its own composer, a banner saying it is kept out of the
-/// main one, "Back to main" as the back pill.
+/// C3: a side conversation, pushed: a separate thread with its own composer; the header says what it may do and whose side
+/// it is, "‹ Main" returns.
 struct ChatSideScreen: View {
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.triangle.branch").font(.caption.weight(.semibold))
-                        Text("Side conversation · read-only, kept out of the main thread").font(.caption)
-                        Spacer()
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Color.faintFill, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.top, 6)
                     Spacer(minLength: 300)
                     Bubble(text: "Which handler runs first for a retried invoice.paid event?", user: true)
                     BubbleH(text: "The route handler in src/routes/invoices.ts runs before the shared middleware, because it is mounted on the router directly. The guard sees the event only on the second pass.")
@@ -215,7 +204,7 @@ struct ChatSideScreen: View {
             .safeAreaBar(edge: .bottom) { Composer(placeholder: "Ask on the side") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                TabHeader(title: "btw", subtitle: AnyView(Text("Billing webhook retries · claude").font(.caption)),
+                TabHeader(title: "Side conversation", subtitle: AnyView(Text("read-only · Billing webhook retries").font(.caption)),
                           back: BackPill(count: nil, title: "Main"),
                           trailing: AnyView(Menu {
                               Button("Bring into main thread", systemImage: "arrow.turn.down.left") {}
@@ -242,7 +231,7 @@ struct ChatGoalScreen: View {
                     Image(systemName: "flag.fill").foregroundStyle(Color.dispatchPink)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Goal · working").font(.subheadline.weight(.semibold))
-                        Text("All webhook routes idempotent, tests green").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text("All webhook routes idempotent, tests green").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     Spacer()
                     Image(systemName: "pause.fill").font(.subheadline.weight(.semibold)).frame(width: 34, height: 34)
@@ -257,8 +246,9 @@ struct ChatGoalScreen: View {
             }
         } bottom: {
             VStack(spacing: 6) {
+                WorkingRow(label: "working", time: "2m 6s", step: nil, agents: 2)
                 HStack(spacing: 6) {
-                    Text("Turn 4 of the goal").font(.caption).foregroundStyle(.secondary)
+                    Text("12m 34s on the goal").font(.caption).foregroundStyle(.secondary)
                     Text("·").foregroundStyle(.tertiary)
                     Text("2 subagents").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -281,7 +271,7 @@ struct ChatGoalScreen: View {
                         Text("One line. Codex keeps the objective on a single line.")
                     }
                     Section("Status") {
-                        LabeledContent("Time") { Text("12m 37s") }
+                        LabeledContent("Time") { Text("12m 34s") }
                         LabeledContent("Tokens") { Text("48,210 of 200,000") }
                     }
                     Section {
@@ -299,8 +289,8 @@ struct ChatGoalScreen: View {
     }
 }
 
-/// C5: conversation mode: hands-free. The composer becomes a listening bar with a live waveform; the agent's reply is
-/// read aloud (the speaker glyph on its bubble); a tap on the bar ends it.
+/// C5: conversation mode: hands-free. The composer becomes a listening bar with a live waveform and what it heard; ×
+/// ends it.
 struct ChatConversationScreen: View {
     var body: some View {
         ChatShell(trailing: AnyView(
@@ -309,15 +299,11 @@ struct ChatConversationScreen: View {
         )) {
             ScrollView {
                 VStack(spacing: 10) {
-                    Spacer(minLength: 200)
+                    Spacer(minLength: 60)
+                    Bubble(text: "Make billing webhook retries idempotent.", user: true)
+                    Bubble(text: ChatSample.key, user: false)
                     Bubble(text: "Also cover invoice.paid — it has a separate handler.", user: true)
-                    BubbleH(text: "Right, the invoice.paid path has its own handler and bypasses the guard. Moving the check into a shared middleware so both routes get it.")
-                    HStack(spacing: 6) {
-                        Image(systemName: "speaker.wave.2.fill").font(.caption).foregroundStyle(Color.dispatchPink)
-                        Text("Reading aloud · 0:08").font(.footnote).foregroundStyle(.tertiary)
-                        Spacer()
-                    }
-                    .padding(.leading, 22)
+                    BubbleH(text: "Right, the invoice.paid path has its own handler in src/routes/invoices.ts and bypasses the guard. Moving the check into a shared middleware so both routes get it.")
                     Color.clear.frame(height: 8)
                 }
                 .padding(.horizontal, 16)
@@ -329,10 +315,10 @@ struct ChatConversationScreen: View {
                 HStack(spacing: 10) {
                     HStack(spacing: 10) {
                         Waveform().frame(height: 22)
-                        Text("and add a test for the retry path").font(.body).lineLimit(1)
+                        Text("and add a test for the retry path").font(.body).lineLimit(2)
                         Spacer()
                     }
-                    .padding(.horizontal, 16).frame(height: 50)
+                    .padding(.horizontal, 16).padding(.vertical, 6).frame(minHeight: 50)
                     .glassEffect(.regular.tint(.dispatchPink.opacity(0.35)).interactive(), in: Capsule())
                     Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 50, height: 50)
                         .glassEffect(.regular.interactive(), in: Circle())

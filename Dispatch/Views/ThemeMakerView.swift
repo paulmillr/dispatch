@@ -339,7 +339,7 @@ struct ThemeLightnessSlider: View {
 
 /// Shared OKLCH disc canvas drawing helpers (field, P3 sRGB ring, knob) used by `HarmonyWheel` and `ColorDisc`.
 enum OKLCHDiscCanvas {
-    static func circle(_ at: CGPoint, _ radius: CGFloat) -> Path {
+    nonisolated static func circle(_ at: CGPoint, _ radius: CGFloat) -> Path {
         Path(ellipseIn: CGRect(x: at.x - radius, y: at.y - radius, width: radius * 2, height: radius * 2))
     }
 

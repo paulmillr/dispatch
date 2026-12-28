@@ -1,42 +1,16 @@
 import SwiftUI
 
-// Spaces and Agents, two ways to switch between them (P4, P5). Both have the pencil and "+" at the bar's trailing end and
-// no filter chips over the tree (its Agents chip named the same thing as the Agents section).
+// The phone's root (`MobileRoot`): the app's name as the large title, Spaces and Agents as chips pinned under it
+// (`MobileSectionChips`), no tab bar. The bar holds the section's own control on the left and "+" on the right.
 
-/// How the phone's root switches sections; nil draws the earlier root (P1, A1).
-enum RootStyle {
-    /// P4: the system tab bar, Spaces and Agents alone (New is the bar's "+"); Agents keeps its chips.
-    case tabs
-    /// P5: the app's name as the large title, chips pinned under it, and no tab bar; Agents' filters go into its Group menu.
-    case chips
-}
-
-/// P4's tab bar: two tabs, Agents badged with the needs-you count.
-struct SectionTabBar<Content: View>: View {
-    let selected: Int
-    @ViewBuilder var content: Content
-    var body: some View {
-        TabView(selection: .constant(selected)) {
-            Tab(value: 0) { if selected == 0 { content } else { Color.canvas } } label: {
-                Label { Text("Spaces") } icon: { Image(systemName: "square.on.square").environment(\.symbolVariants, .none) }
-            }
-            Tab(value: 1) { if selected == 1 { content } else { Color.canvas } } label: {
-                Label { Text("Agents") } icon: { Image(systemName: "bubble.left.and.bubble.right").environment(\.symbolVariants, .none) }
-            }
-            .badge(2)
-        }
-        .tint(.primary)
-    }
-}
-
-/// P5's chips: the app's filter chips (`AgentsChips`) as the root's sections, the shown one filled pink, Agents with the
-/// needs-you count.
+/// The sections' chips, the shown one filled in the accent, Agents with the needs-you count.
 struct SectionChips: View {
     let selected: Int
+    var needsYou = 2
     var body: some View {
         HStack(spacing: 8) {
             chip("Spaces", "square.on.square", 0)
-            chip("Agents", "text.bubble", 1, count: 2)
+            chip("Agents", "text.bubble", 1, count: needsYou)
         }
         .fixedSize()
     }
@@ -57,37 +31,92 @@ struct SectionChips: View {
         .padding(.horizontal, 12).frame(minHeight: 34)
         .background { if on { Capsule().fill(Color.dispatchPink) } }
         .glassEffect(.regular.interactive(), in: Capsule())
+        .padding(.vertical, 5)
     }
 }
 
-/// The root's title: the section's name over a tab bar (P4), the app's with the chips under it (P5).
-struct SectionTitle: ViewModifier {
-    let style: RootStyle
+/// A section over the phone's root: the title, the chips, the bar. `selected` 0 Spaces, 1 Agents.
+struct RootScreen<Content: View>: View {
     let selected: Int
-    func body(content: Content) -> some View {
-        switch style {
-        case .tabs:
-            content.navigationTitle(selected == 0 ? "Spaces" : "Agents").toolbarTitleDisplayMode(.large)
-        case .chips:
-            content.navigationTitle("Dispatch").toolbarTitleDisplayMode(.large)
-                .safeAreaBar(edge: .top) {
-                    SectionChips(selected: selected)
+    var needsYou = 2
+    /// Agents without a row to group has no Group menu.
+    var control = true
+    @ViewBuilder var content: Content
+    @Environment(\.agentsMenuLit) private var lit
+    var body: some View {
+        NavigationStack {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.canvas)
+                .navigationTitle("Dispatch").toolbarTitleDisplayMode(.large)
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    SectionChips(selected: selected, needsYou: needsYou)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
+                        .padding(.horizontal, 16).padding(.top, -4).padding(.bottom, 3)
+                }
+                .toolbar {
+                    if control {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {} label: { Image(systemName: selected == 0 ? "pencil" : "rectangle.3.group").foregroundStyle(lit ? Color.dispatchPink : Color.primary) }
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {} label: { Image(systemName: "plus").foregroundStyle(Color.primary) }
+                    }
                 }
         }
     }
 }
 
-/// The bar of both: the section's own control and "+" trailing.
-struct SectionToolbar: ToolbarContent {
-    let selected: Int
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {} label: { Image(systemName: selected == 0 ? "pencil" : "rectangle.3.group").foregroundStyle(Color.primary) }
+/// A menu as iOS draws one from a button or a held row: glyphs before the titles, checks before those.
+struct MenuMock: View {
+    struct Item: Identifiable {
+        var title: String
+        var symbol: String
+        var note: String? = nil
+        var checked: Bool? = nil
+        var destructive = false
+        var chevron = false
+        var dimmed = false
+        var id: String { title }
+    }
+    var header: String? = nil
+    /// Groups, a divider between two.
+    let groups: [[Item]]
+    var width: CGFloat = 250
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let header {
+                Text(header).font(.footnote).foregroundStyle(.secondary).lineLimit(1).padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 4)
+            }
+            ForEach(Array(groups.enumerated()), id: \.offset) { index, items in
+                if index > 0 { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 0.5).padding(.horizontal, 24).padding(.vertical, 10) }
+                ForEach(items) { row($0) }
+            }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {} label: { Image(systemName: "plus").foregroundStyle(Color.primary) }
+        .padding(.vertical, 10)
+        .frame(width: width, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+    }
+
+    private func row(_ item: Item) -> some View {
+        HStack(spacing: 12) {
+            if let checked = item.checked {
+                Image(systemName: "checkmark").font(.subheadline.weight(.semibold)).opacity(checked ? 1 : 0).frame(width: 14).padding(.trailing, -4)
+            }
+            Image(symbol: item.symbol).font(.body).frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).font(.body).lineLimit(1)
+                if let note = item.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            if item.chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)) }
         }
+        .foregroundStyle(item.destructive ? Color(uiColor: .systemRed) : .primary)
+        .opacity(item.dimmed ? 0.35 : 1)
+        .padding(.leading, item.checked == nil ? 26 : 18).padding(.trailing, 20)
+        .frame(minHeight: 42)
+        .padding(.vertical, item.note == nil ? 0 : 8)
     }
 }

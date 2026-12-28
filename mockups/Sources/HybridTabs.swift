@@ -1,33 +1,5 @@
 import SwiftUI
 
-/// Variant D: Terminal / Chat / Files as the top capsule (glyph + title); inside Files, the system bottom tab bar
-/// carries Files / Commits and the accessory slot. Terminal and Chat keep their bottoms.
-struct SegmentCapsule: View {
-    let items: [(String, String)] = [("Terminal", "apple.terminal"), ("Chat", "dispatch.chat"), ("Files", "folder")]
-    var selected = 2
-    var badge: Int? = nil
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                let on = i == selected
-                HStack(spacing: 5) {
-                    Image(symbol: item.1).font(.subheadline.weight(.medium))
-                    Text(item.0).font(.subheadline.weight(on ? .semibold : .medium))
-                    if i == 2, let badge {
-                        Text("\(badge)").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 5).frame(height: 16).background(Color.stateUnread, in: Capsule())
-                    }
-                }
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity).frame(height: 30)
-                .background { if on { Capsule().fill(Color.lens) } }
-            }
-        }
-        .padding(2)
-        .glassEffect(.regular, in: Capsule())
-    }
-}
-
 enum FilesTabMode: Int, CaseIterable, Identifiable {
     case files, commits
     var id: Int { rawValue }
@@ -76,10 +48,10 @@ struct HybridFilesScreen: View {
         HybridShell(mode: .files) {
             HStack(spacing: 6) {
                 Image(systemName: "folder").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                Breadcrumb(crumbs: ["web", "src"])
+                Breadcrumb(crumbs: ["app", "src"])
             }
         } trailing: {
-            BarButton(symbol: "magnifyingglass"); BarButton(symbol: "ellipsis")
+            BarButton(symbol: "magnifyingglass"); BarButton(symbol: "arrow.up.arrow.down"); BarButton(symbol: "ellipsis")
         } accessory: { EmptyView() } content: {
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -113,33 +85,10 @@ struct HybridCommitsScreen: View {
 struct HybridTerminalScreen: View {
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer()
-                ForEach(["~/src/web $ pnpm dev", "", "  vite v6.1.0  ready in 412 ms", "  ➜  Local:   http://localhost:5173/",
-                         "  ➜  Network: http://10.0.0.12:5173/", "", "  09:37:40 hmr update src/theme.ts",
-                         "  09:37:41 hmr update src/components/Sidebar.tsx", "▯"], id: \.self) { line in
-                    Text(line).font(.system(size: 13, design: .monospaced)).foregroundStyle(line.hasPrefix("~") ? Color.added : .primary)
-                        .frame(height: 20)
-                }
-            }
-            .padding(.horizontal, 12).padding(.bottom, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .background(Color.black)
-            .safeAreaBar(edge: .bottom) {
-                HStack(spacing: 0) {
-                    ForEach(["Ctrl", "Esc", "Tab", "Alt"], id: \.self) { k in
-                        Text(k).font(.system(size: 17, design: .monospaced)).frame(maxWidth: .infinity)
-                    }
-                    Image(systemName: "dpad").font(.system(size: 20)).frame(maxWidth: .infinity)
-                    Image(systemName: "ellipsis").font(.system(size: 20)).frame(maxWidth: .infinity)
-                    Image(systemName: "keyboard").font(.system(size: 20)).frame(maxWidth: .infinity)
-                }
-                .frame(height: 50).padding(.horizontal, 8)
-                .glassEffect(.regular, in: Capsule())
-                .padding(.horizontal, 12).padding(.bottom, 4)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { CapsuleTabHeader(title: "dev", subtitle: AnyView(TabSubtitle(shell: "pnpm")), state: ModeButtonState(shown: .terminal, agent: false)) }
+            TerminalMock(lines: Array(TerminalMock.dev.prefix(8)) + [.prompt])
+                .safeAreaBar(edge: .bottom) { KeyBar() }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { CapsuleTabHeader(title: "dev", subtitle: AnyView(TabSubtitle(shell: "pnpm")), state: ModeButtonState(shown: .terminal, agent: false)) }
         }
     }
 }

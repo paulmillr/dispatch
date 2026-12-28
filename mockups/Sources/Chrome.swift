@@ -42,33 +42,35 @@ struct CountBadge: View {
     }
 }
 
-struct HostDisc: View {
+/// The hosts' marks (`HostGlyph`): the Apple logo, Debian's swirl for ai, a server rack; 82% of the frame.
+struct HostGlyphMock: View {
+    var host = "mba2"
+    var size: CGFloat = 18
     var body: some View {
-        Image(systemName: "apple.logo").font(.system(size: 22)).foregroundStyle(hostTint)
-            .frame(width: 44, height: 44)
-            .glassEffect(.regular.interactive(), in: Circle())
-    }
-}
-
-/// A tab's menu on the phone (X9b, `TabHeaderMenu`): the host disc with a ⋯ badge on its lower trailing edge. It holds
-/// the conversation's items on Chat, the tab's and the host's.
-struct TabMenuDisc: View {
-    var body: some View {
-        HostDisc()
-            .overlay(alignment: .bottomTrailing) {
-                Image(systemName: "ellipsis").font(.system(size: 8, weight: .heavy)).foregroundStyle(.primary)
-                    .frame(width: 17, height: 17)
-                    .background(Color(uiColor: .systemGray4), in: Circle())
-                    .overlay { Circle().stroke(Color.canvas, lineWidth: 2) }
-                    .offset(x: 2, y: 2)
+        Group {
+            switch host {
+            case "ai": Image("HostDebian").resizable().scaledToFit().frame(width: size * 0.82 / 0.745, height: size * 0.82 / 0.745)
+            case "build", "vps": Image(systemName: "server.rack").resizable().scaledToFit().frame(width: size * 0.82, height: size * 0.82)
+            default: Image(systemName: "apple.logo").resizable().scaledToFit().frame(width: size * 0.82 / 0.965, height: size * 0.82 / 0.965)
             }
+        }
+        .frame(width: size, height: size)
+        .foregroundStyle(Self.tint(host))
+    }
+
+    static func tint(_ host: String) -> Color {
+        switch host {
+        case "mba2": hostTint
+        case "ai": Color.codeType
+        default: .primary
+        }
     }
 }
 
-/// A tab's subtitle on the phone (X9b): host · folder, and the shell's name in Terminal ("mba2 · web · pnpm").
+/// A tab's subtitle on the phone (X9b): host · folder, and the shell's name in Terminal ("mba2 · app · pnpm").
 struct TabSubtitle: View {
     var host = "mba2"
-    var folder = "web"
+    var folder = "app"
     var shell: String? = nil
     var body: some View {
         HStack(spacing: 0) {
@@ -80,52 +82,26 @@ struct TabSubtitle: View {
     }
 }
 
-/// host · path, the host in its tint.
-struct HostPath: View {
-    var host = "mba2"
-    let path: String
-    var mono = true
-    var body: some View {
-        HStack(spacing: 0) {
-            Text(host).foregroundStyle(hostTint)
-            Text(" · ").foregroundStyle(.secondary)
-            Text(path).foregroundStyle(.secondary).font(mono ? .system(.caption, design: .monospaced) : .caption)
-        }
-        .font(.caption)
-        .lineLimit(1)
-    }
+/// The terminal's font, Source Code Pro (the app's default), registered by the app at launch.
+extension Font {
+    static func terminal(_ size: CGFloat, bold: Bool = false) -> Font { .custom(bold ? "SourceCodePro-Semibold" : "SourceCodePro-Regular", fixedSize: size) }
 }
 
-/// A tab screen's bar. A tab (X9b): Back with the needs-you badge, the title block (subheadline semibold, two lines
-/// tall: host · folder under a title that fits one line, else the title on both), the tab's menu disc. A pushed screen:
-/// the back pill with its title, the title over its subtitle, the screen's control.
+/// A pushed screen's bar: the back pill with its title, the title over its subtitle, the screen's control.
 struct TabHeader: ToolbarContent {
     var title = "Sidebar theme toggle"
     var subtitle: AnyView = AnyView(TabSubtitle())
     var back: BackPill = BackPill()
-    var trailing: AnyView = AnyView(TabMenuDisc())
+    var trailing: AnyView = AnyView(EmptyView())
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             HStack(spacing: 12) {
                 back
-                if back.title == nil {
-                    ViewThatFits(in: .horizontal) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(title).lineLimit(1)
-                            subtitle.font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Text(title).lineLimit(2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 40, alignment: .topLeading)
-                    .padding(.leading, 4)
-                } else {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(.headline).lineLimit(1)
-                        subtitle.font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .padding(.leading, 4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.headline).lineLimit(1)
+                    subtitle.font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .padding(.leading, 4)
             }
             .frame(width: 402 - 52 - 44, alignment: .leading)
         }

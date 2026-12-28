@@ -44,9 +44,11 @@ struct StripModel {
     var focused = true
     var host: MockHost?
     /// The strip leads the window with the sidebar hidden (TitlebarPlacement.leading): it starts after the traffic
-    /// lights (`Mock.controlsInset`). Its host mark replaces the sidebar toggle when there are other spaces to switch to
+    /// lights (`Mock.controlsInset`), or beside the rail (`rail`). Its host mark replaces the sidebar toggle when there are other spaces to switch to
     /// or the tab is remote (TabBarPlacement.markReplacesSidebarToggle); otherwise the toggle leads.
     var titleRow = false
+    /// Beside the sidebar's rail: the toggle leads, never the mark, in the ink while the sidebar shows.
+    var rail = false
     /// Other spaces to switch to (Workspace.lastingSpaceCount > 1): a local strip leading the window shows its mark.
     var otherSpaces = false
     /// The mode button's glyph in place of ChatModeSwitch's, naming the files tab that shows (Files, Commits).
@@ -54,7 +56,7 @@ struct StripModel {
 
     var isSplit: Bool { split ?? (paneBadge != nil) }
     /// The host mark (TabBar.mark): only where the strip leads the window here.
-    var mark: MockHost? { titleRow ? (host ?? (otherSpaces ? Hosts.local : nil)) : nil }
+    var mark: MockHost? { titleRow && !rail ? (host ?? (otherSpaces ? Hosts.local : nil)) : nil }
 }
 
 struct TabStrip: View {
@@ -82,6 +84,7 @@ struct TabStrip: View {
             leading
             if capsule {
                 HStack(spacing: 0) {
+                    if model.titleRow && model.mark == nil { toggle.frame(width: track, height: track) }
                     if let mark = model.mark { markView(mark) }
                     badge(glass: true)
                     tabs(glass: true)
@@ -159,12 +162,21 @@ struct TabStrip: View {
         if model.titleRow {
             Color.clear.frame(width: Mock.controlsInset)
             if model.mark == nil {
-                Image(systemName: "sidebar.left").font(.system(size: 14)).foregroundStyle(Chrome.muted)
-                    .frame(width: 22, height: 20).padding(.trailing, 14)
+                // SidebarToggleGlass: on glass a circle like the strip's buttons, on a split's capsule part of it.
+                if !Mock.glass { toggle.padding(.trailing, 14) }
+                else if !model.isSplit {
+                    let side = StripTab.glassTrackHeight(t)
+                    toggle.frame(width: side, height: side).background(glassShape(Circle())).padding(.trailing, 14)
+                }
             }
         } else {
             Color.clear.frame(width: Chrome.stripInset)
         }
+    }
+
+    private var toggle: some View {
+        Image(systemName: "sidebar.left").font(.system(size: 14)).foregroundStyle(model.rail ? Chrome.ink : Chrome.muted)
+            .frame(width: 22, height: 20)
     }
 
     /// StripHostMark: the host's glyph, its colour or muted for local, on a glass circle as tall as the track (on a split

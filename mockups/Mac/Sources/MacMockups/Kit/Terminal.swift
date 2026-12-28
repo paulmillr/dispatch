@@ -43,10 +43,8 @@ extension TermSpan: ExpressibleByStringLiteral {
 
 struct TerminalScreen: View {
     var lines: [TermLine]
-    /// The cursor after the last line's text: a bar, as zsh's shell integration sets it at the prompt (the app's own
-    /// default is a block: Settings.cursor).
+    /// The cursor after the last line's text: a block (Settings.cursor), as the app's captures show it at the prompt.
     var cursor = true
-    var blockCursor = false
     /// An unfocused pane's terminal draws its cursor as a hollow block (captures: ui-audit/main-grid.png).
     var focused = true
     var fontSize: CGFloat = 14
@@ -79,7 +77,7 @@ struct TerminalScreen: View {
                     }
                     if cursor && index == lines.count - 1 {
                         if focused {
-                            Rectangle().fill(scheme.foreground).frame(width: blockCursor ? fontSize * 0.6 : 1.5, height: lineHeight - 2).padding(.leading, blockCursor ? 0 : 1)
+                            Rectangle().fill(scheme.foreground).frame(width: fontSize * 0.6, height: lineHeight)
                         } else {
                             Rectangle().strokeBorder(scheme.foreground, lineWidth: 1).frame(width: fontSize * 0.6, height: lineHeight - 2)
                         }
