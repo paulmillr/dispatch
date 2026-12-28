@@ -236,7 +236,7 @@ final class GitUncommittedPresentationTests: RecordedCase {
         }
         try await click("git-change-unstaged-src/routes/billing.ts", in: window, until: { session.drilledFile })
         _ = try await PresentationTestSupport.capture(window, named: "git-uncommitted-file-level", in: "files-audit")
-        _ = try await frame("git-diff-header", in: window)
+        _ = try await frame("git-diff-rows", in: window)
         try await TestSupport.eventually {
             PresentationTestSupport.accessibilityLabels("files-opened", in: window).contains { $0.contains("billing.ts") }
         }
@@ -245,7 +245,7 @@ final class GitUncommittedPresentationTests: RecordedCase {
         try await click("files-step-next", in: window, until: { session.changesSelection == ordered[start + 1] })
         try await click("files-step-previous", in: window, until: { session.changesSelection == ordered[start] })
         _ = try await PresentationTestSupport.capture(window, named: "git-uncommitted-one-column", in: "files-audit")
-        try await click("files-split-back", in: window, until: { !session.drilledFile })
+        try await click("files-trail-commit", in: window, until: { !session.drilledFile && session.narrowDetail })
         _ = try await frame("git-change-unstaged-src/routes/billing.ts", in: window)
     }
 

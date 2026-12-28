@@ -332,8 +332,7 @@ private struct GitCommitsList: View {
                             // A button, not a tap gesture: in the focusable scroll view a tap gesture never saw the
                             // click.
                             Button { select(commit.hash) } label: {
-                                GitCommitRow(commit: commit, check: session.signatureChecks[commit.hash],
-                                             row: index < layout.rows.count ? layout.rows[index] : nil, lanes: layout.lanes,
+                                GitCommitRow(commit: commit, row: index < layout.rows.count ? layout.rows[index] : nil, lanes: layout.lanes,
                                              selected: session.tab == .commits && commit.hash == session.selectedCommit,
                                              graphWidth: graphWidth,
                                              refsWidth: refsWidth, author: author, height: rowHeight,
@@ -468,8 +467,6 @@ private struct GitUncommittedRow: View {
 /// One commit: the graph, the subject, its refs, its age at the right.
 private struct GitCommitRow: View {
     let commit: GitCommit
-    /// The signature's check, once the commit was selected and checked.
-    var check: GitSignatureCheck?
     let row: GitGraph.Row?
     let lanes: Int
     let selected: Bool
@@ -498,9 +495,6 @@ private struct GitCommitRow: View {
                     .truncationMode(.tail)
                 if !commit.refs.isEmpty {
                     GitRefChips(refs: commit.refs, maxWidth: refsWidth).layoutPriority(1)
-                }
-                if let kind = commit.signature {
-                    GitSignatureSeal(kind: kind, check: check)
                 }
                 Spacer(minLength: 8)
                 if author != .hidden {
@@ -1227,20 +1221,17 @@ private struct GitCommitSummary: View {
         if expanded { full } else { short }
     }
 
-    /// The summary at first, so the diff under it has the room: the subject on one line (none on one column, where the
-    /// header names the commit), the hash's line (with the refs where they fit, never in a compact split: the commit's
+    /// The summary at first, so the diff under it has the room: the subject on one line, the hash's line (with the refs where they fit, never in a compact split: the commit's
     /// row has them), the body's first line and More.
     private var short: some View {
         let palette = Chrome.palette
         return VStack(alignment: .leading, spacing: 5) {
-            if !session.drilled {
-                Text(verbatim: commit.subject)
-                    .font(.system(size: typography.size(offset: 1.5), weight: .semibold))
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
-                    .help(commit.subject)
-                    .accessibilityIdentifier("git-commit-subject")
-            }
+            Text(verbatim: commit.subject)
+                .font(.system(size: typography.size(offset: 1.5), weight: .semibold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(1)
+                .help(commit.subject)
+                .accessibilityIdentifier("git-commit-subject")
             if compact || commit.refs.isEmpty {
                 metaLine(refs: false)
             } else {
@@ -1565,25 +1556,6 @@ private struct GitCommitDiff: View {
 }
 
 // MARK: Signatures
-
-/// A signed commit's seal in the log: the kind of signature until it is checked (selecting the commit checks it), then
-/// the verdict's glyph and color.
-struct GitSignatureSeal: View {
-    let kind: GitSignatureKind
-    let check: GitSignatureCheck?
-    @Environment(\.appTypography) private var typography
-
-    var body: some View {
-        let look = GitSignatureText.look(check)
-        Image(systemName: look.symbol)
-            .font(typography.symbol(.body))
-            .foregroundStyle(look.color)
-            .help(check.map { GitSignatureText.detail($0, kind: kind) } ?? "Signed with \(kind.title) · select to verify")
-            .accessibilityLabel(check.map { "\(GitSignatureText.short($0)) · \(GitSignatureText.detail($0, kind: kind))" }
-                                ?? "Signed with \(kind.title)")
-            .accessibilityIdentifier("git-commit-seal")
-    }
-}
 
 /// The selected commit's seal beside its author: "Signed" (or what is wrong with the signature) in the verdict's
 /// colour, the signer and the key in its help; a spinner while it is checked.

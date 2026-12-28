@@ -30,6 +30,8 @@ struct GitDiffView: View {
     var session: FilesSession?
     /// The diff takes the keyboard when it appears (a commit's file opened with ⏎ while its diff was loading).
     var focusOnAppear = false
+    /// The files header names the file and has its options (`GitFileInfo`): no header here but the find's.
+    var headless = false
 
     @Environment(\.chatTheme) private var theme
     @Environment(\.appTypography) private var typography
@@ -66,12 +68,24 @@ struct GitDiffView: View {
         let key = SourceKey(reading: (mode == .source || wantsGaps) && source != nil && !isBinary, path: diff.path,
                             text: diff.text)
         return VStack(spacing: 0) {
-            header
-            Rectangle().fill(theme.border).frame(height: 1)
+            if !headless {
+                header
+                Rectangle().fill(theme.border).frame(height: 1)
+            } else if find.open {
+                HStack { Spacer(minLength: 0); findField }.padding(.horizontal, 12).frame(height: 34)
+                Rectangle().fill(theme.border).frame(height: 1)
+            }
             content(rows)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.terminal)
+        .background {
+            // ⌘F while the diff has the keyboard, wherever the menu routes Edit › Find; opening twice is harmless.
+            Button(action: openFind) { Color.clear.frame(width: 0, height: 0) }
+                .buttonStyle(.plain).opacity(0).allowsHitTesting(false)
+                .keyboardShortcut(focused && !isBinary ? KeyboardShortcut("f", modifiers: .command) : nil)
+                .accessibilityHidden(true)
+        }
         .task(id: key) {
             guard key.reading, let source else { return }
             if loaded?.path != diff.path { loaded = GitSourceText(path: diff.path, state: .loading) }
@@ -154,13 +168,6 @@ struct GitDiffView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background {
-            // ⌘F while the diff has the keyboard, wherever the menu routes Edit › Find; opening twice is harmless.
-            Button(action: openFind) { Color.clear.frame(width: 0, height: 0) }
-                .buttonStyle(.plain).opacity(0).allowsHitTesting(false)
-                .keyboardShortcut(focused && !isBinary ? KeyboardShortcut("f", modifiers: .command) : nil)
-                .accessibilityHidden(true)
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("git-diff-header")
     }
@@ -812,12 +819,14 @@ struct GitDiffModePicker: View {
     @Binding var mode: GitDiffMode
     /// A compact split's header: each mode as a glyph, its name in the help and for VoiceOver.
     var glyphs = false
+    /// What the panel calls the whole file (`GitFileInfo`).
+    var source = "Source"
     @Environment(\.chatTheme) private var theme
 
     var body: some View {
         HStack(spacing: 1) {
             segment("Diff", .diff, symbol: "plus.forwardslash.minus", help: "Show the changes")
-            segment("Source", .source, symbol: "doc.plaintext", help: "Show the whole file")
+            segment(source, .source, symbol: "doc.plaintext", help: "Show the whole file")
         }
         .glassSegmentTrack(fallback: Chrome.palette.control, corner: 5, inset: 1)
         .fixedSize()

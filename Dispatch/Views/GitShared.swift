@@ -266,7 +266,8 @@ struct GitDiffContainer: View {
             } else if let state, let diff = state.diff {
                 GitDiffView(diff: diff, parsed: state.parsed, mode: $session.diffMode, wrap: $session.diffWrap,
                             kind: kind, source: source, focusRequest: session.commitDiffFocus,
-                            onEscape: leave, session: session, focusOnAppear: session.commitDiffFocusPending)
+                            onEscape: leave, session: session, focusOnAppear: session.commitDiffFocusPending,
+                            headless: session.drilledFile)
                     .id(identity)
                     .onChange(of: session.diffFocused) { _, focused in
                         if focused { session.commitDiffFocusPending = false }

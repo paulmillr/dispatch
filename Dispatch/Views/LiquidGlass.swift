@@ -170,20 +170,6 @@ private struct GlassSegmentPill: ViewModifier {
     }
 }
 
-/// A row's small controls on one glass pill, like a strip's buttons (the files header's follow, scope, search and pane
-/// toggle); each keeps only a faint hover of its own. Flat chrome leaves them as they are.
-private struct GlassControlGroup: ViewModifier {
-    func body(content: Content) -> some View {
-        if LiquidGlassStore.shared.active, #available(macOS 26, *) {
-            content.padding(.horizontal, 3).padding(.vertical, 2)
-                .glassEffect(.regular, in: Capsule())
-                .environment(\.stripActionsMerged, true)
-        } else {
-            content
-        }
-    }
-}
-
 /// A glass strip's button (chat switch, layout picker) at the new-tab button's size: as tall as the glass track, a
 /// circle when icon-only and a pill when it carries text. On shared glass (a split pane's capsule, a lone strip's
 /// button pill, a tmux pane's header) it draws no glass of its own; elsewhere (the floating chat switch) it is its own
@@ -324,8 +310,6 @@ extension View {
     func glassSegmentPill(_ on: Bool, fallback: Color, corner: CGFloat = 4) -> some View {
         modifier(GlassSegmentPill(on: on, fallback: fallback, corner: corner))
     }
-
-    func glassControlGroup() -> some View { modifier(GlassControlGroup()) }
 
     /// A bare row floating over content (chat status, queue, working indicator) gets its own small glass panel,
     /// so it stays legible over the transcript; without Liquid Glass it is unchanged.

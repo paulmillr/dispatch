@@ -88,6 +88,8 @@ import Foundation
     var previewFolds: [String: Set<String>] = [:]
     /// A heading the rendered Markdown is to scroll to (the outline's choice); the view clears it once shown.
     var previewReveal: FileMarkdownReveal?
+    /// The same for a file's source: the line its text scrolls to.
+    var previewJump: FileTextJump?
     /// The preview's width as the divider left it on this tab; nil takes the last width chosen on any tab, else the
     /// default (`FilesCoordinator.previewPreference`, `FilesView.layout`). Kept while the view is too narrow for it,
     /// so the pane comes back at the width the user chose.
@@ -105,6 +107,8 @@ import Foundation
     var canShowBoth = true
     /// Both views show one over the other (`FilesSplitShape.stacked`), as `FilesSplit` last laid them out.
     var stackedViews = false
+    /// The view is narrower than `FilesView.columnsWidth`, as `FilesSplit` last laid it out: diffs wrap there by default.
+    var compactView = false
     /// Settings › Features › Files › Disable file previews, inverted: off, the Files tab's preview still shows and
     /// names the selected file, its kind, size and date from the listing, but reads none of it (`FilePreviewLoader`):
     /// no text, image, video or bytes.
@@ -125,6 +129,11 @@ import Foundation
     /// Back one level on one column: from a commit's file to the commit, else from a detail to the list.
     func goBack() {
         if drilledFile { narrowFile = false } else { narrowDetail = false }
+    }
+    /// Back to the list on one column, from any level.
+    func showList() {
+        narrowDetail = false
+        focusRequest = System.uuid()
     }
     /// The pane shows: beside the list, or on one column in its place.
     var paneShown: Bool { splitNarrow ? narrowDetail : true }

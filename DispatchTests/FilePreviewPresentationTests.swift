@@ -11,15 +11,20 @@ final class FilePreviewPresentationTests: RecordedCase {
     private let home = "/Users/ivan"
     private var base: String { home + "/src/api" }
 
+    /// What the info panel says under the file's name; the bar says none of it.
+    private func details(_ session: FilesSession) throws -> String {
+        FilesFormatting.meta(try XCTUnwrap(session.preview), now: System.date())
+    }
+
     func testTextPreviewShowsHeaderGutterAndHighlightedLines() async throws {
-        // Wider than the design's 560 pt pane, where its header too cuts the meta line short: the whole line reads here.
         let (window, session) = try host(FakeFilesSource.mockupAPI(), preview: base + "/src/routes/billing.ts",
                                          size: NSSize(width: 760, height: 420))
         try await TestSupport.eventually { if case .text = session.preview?.kind { return true }; return false }
         try await TestSupport.eventually { line(2, in: window) != nil }
         let snapshot = try await PresentationTestSupport.capture(window, named: "file-preview-text", in: "files-audit")
         try PresentationTestSupport.assertText("billing.ts", in: snapshot)
-        try PresentationTestSupport.assertText("3.8 KB", in: snapshot)
+        XCTAssertTrue(try details(session).hasPrefix("3.8 KB · modified"))
+        XCTAssertFalse(try snapshot.reads(["3.8 KB"]), "the details are the info panel's")
         try PresentationTestSupport.assertText("export const billing", in: snapshot)
         // Once the pane has settled: the text can be there while the pane still fades in, its rule between pixels.
         var header = try headerHeight(snapshot, in: window)
@@ -101,7 +106,7 @@ final class FilePreviewPresentationTests: RecordedCase {
         }
         let snapshot = try await PresentationTestSupport.capture(window, named: "file-preview-image", in: "files-audit", published: true)
         try PresentationTestSupport.assertText("logo@2x.png", in: snapshot)
-        try PresentationTestSupport.assertText("512 × 512", ["512 x 512", "512 X 512"], in: snapshot)
+        XCTAssertTrue(try details(session).hasSuffix("512 × 512"))
         try PresentationTestSupport.assertText("fit", in: snapshot)
         try PresentationTestSupport.assertText("actual size", in: snapshot)
         let image = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("file-preview-image", in: window).first)
@@ -187,9 +192,9 @@ final class FilePreviewPresentationTests: RecordedCase {
             try PresentationTestSupport.renderedText(content).contains { $0.contains("on disk") }
         }
         let snapshot = try await PresentationTestSupport.capture(window, named: "file-preview-folder", in: "files-audit")
+        XCTAssertTrue(try details(session).hasPrefix("folder · 7 items"))
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("file-more", in: window).isEmpty, "a folder's details are its preview")
         // OCR reads the middle dot as "•", "-" or nothing.
-        try PresentationTestSupport.assertText("folder · 7 items", ["folder • 7 items", "folder - 7 items", "folder 7 items"],
-                                               in: snapshot)
         try PresentationTestSupport.assertText("5 files · 2 folders",
                                                ["5 files • 2 folders", "5 files - 2 folders", "5 files 2 folders"], in: snapshot)
         try PresentationTestSupport.assertText("on disk", in: snapshot)
@@ -231,7 +236,7 @@ final class FilePreviewPresentationTests: RecordedCase {
         try PresentationTestSupport.assertText("Show first 64 KB", in: snapshot)
         try PresentationTestSupport.assertText("Download", in: snapshot)
         XCTAssertFalse(try snapshot.reads(["Open in terminal"]), "Files open nothing in the terminal")
-        try PresentationTestSupport.assertText("3.3 MB", in: snapshot)
+        XCTAssertEqual(try details(session), "3.3 MB")
 
         try click("file-preview-show-head", in: window)
         try await TestSupport.eventually { if case .tooLarge(_, .some) = session.preview?.kind { return true }; return false }
@@ -257,7 +262,7 @@ final class FilePreviewPresentationTests: RecordedCase {
         try await TestSupport.eventually { if case .binary = session.preview?.kind { return true }; return false }
         let grid = try await frame("file-preview-hex", in: window)
         let snapshot = try await PresentationTestSupport.capture(window, named: "file-preview-hex", in: "files-audit")
-        try PresentationTestSupport.assertText("WebAssembly module, version 1", in: snapshot)
+        XCTAssertTrue(try details(session).contains("WebAssembly module, version 1"))
         try PresentationTestSupport.assertText("00000000", in: snapshot)
         try PresentationTestSupport.assertText("00 61 73 6d", in: snapshot)
         XCTAssertFalse(try snapshot.reads(["Show first 64 KB"]), "No step before the bytes show")
@@ -326,10 +331,7 @@ final class FilePreviewPresentationTests: RecordedCase {
         XCTAssertEqual(headings, headings.sorted(by: >), "Each level smaller than the one above it")
         XCTAssertEqual(Set(headings).count, 6, "No two levels alike: \(headings)")
         XCTAssertEqual(headings[0], reading.pointSize(offset: FileMarkdownStyle.headingOffset(1, reading)), accuracy: 0.01)
-        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("file-preview-outline", in: window).isEmpty,
-                       "The header offers the file's outline")
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("file-preview-options", in: window).isEmpty,
-                      "Nothing to wrap while rendered")
+        XCTAssertFalse(PresentationTestSupport.accessibilityFrames("file-more", in: window).isEmpty)
         let rendered = try await PresentationTestSupport.capture(window, named: "file-preview-markdown-rendered", in: "files-audit")
         XCTAssertFalse(try rendered.reads(["# Guide"]), "The heading renders without its marker")
         try PresentationTestSupport.assertText("The billing service takes a charge request", in: rendered)
@@ -337,8 +339,6 @@ final class FilePreviewPresentationTests: RecordedCase {
         try click("file-preview-source", in: window)
         try await TestSupport.eventually(diagnostic: "The button did not show the source") { line(1, in: window) != nil }
         XCTAssertEqual(session.previewRendered, false)
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("file-preview-outline", in: window).isEmpty,
-                      "No outline over the source")
         let shown = try await PresentationTestSupport.capture(window, named: "file-preview-markdown-source", in: "files-audit")
         try PresentationTestSupport.assertText("# Guide", in: shown)
 
@@ -435,6 +435,65 @@ final class FilePreviewPresentationTests: RecordedCase {
         try PresentationTestSupport.assertText("Build notes", in: snapshot)
         try PresentationTestSupport.assertText("the desktop's focus", ["the desktop’s focus", "the desktops focus"], in: snapshot)
         try PresentationTestSupport.assertText("bash test/run.sh FilePreviewTests", in: snapshot)
+    }
+
+    /// The info button's panel: the file's details and path, and the headings to go to.
+    func testInfoPanelShowsTheFileAndItsOutline() async throws {
+        let source = FakeFilesSource.mockupAPI()
+        let path = base + "/GUIDE.md"
+        source.file(path, "# Guide\n\nFirst.\n\n## Install\n\nSecond.\n\n## Use\n\nThird.\n")
+        let (_, session) = try host(source, preview: path)
+        try await TestSupport.eventually { if case .markdown = session.preview?.kind { return true }; return false }
+        let preview = try XCTUnwrap(session.preview)
+        guard case .markdown(let text) = preview.kind else { return XCTFail("Markdown") }
+        var copies = 0, opened: [String] = []
+        let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 340, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: FilePreviewInfo(session: session, preview: preview, wrap: .constant(true), lineNumbers: .constant(true),
+            document: FileMarkdownDocuments.document(text), copyPath: { copies += 1 }, open: { opened.append($0.title) })
+            .frame(maxHeight: .infinity, alignment: .top).preferredColorScheme(.dark))
+        addTeardownBlock { @MainActor in try await AppReplay.retire { window.close(); window.contentView = nil } }
+        window.makeKeyAndOrderFront(nil)
+        func shows(_ identifier: String) -> Bool { !PresentationTestSupport.accessibilityFrames(identifier, in: window).isEmpty }
+        try await TestSupport.eventually { shows("file-info-outline") && shows("file-info-line-numbers") && shows("file-info-copy-path") }
+        XCTAssertTrue(PresentationTestSupport.accessibilityLabels("file-info-copy-path-text", in: window).contains(path))
+        let snapshot = try await PresentationTestSupport.capture(window, named: "file-info", in: "files-audit")
+        for shown in ["Wrap lines", "Line numbers", "GUIDE.md", "Outline", "Install", "Use"] { try PresentationTestSupport.assertText(shown, in: snapshot) }
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "Copy did not take the click") {
+            if copies == 0 { try click("file-info-copy-path", in: window) }
+            return copies > 0
+        }
+        let heading = try XCTUnwrap(FileMarkdownDocuments.document(text).headings.last)
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "the heading did not take the click") {
+            if opened.isEmpty { try click("file-info-heading-\(heading.id)", in: window) }
+            return !opened.isEmpty
+        }
+        XCTAssertEqual(opened.first, "Use")
+    }
+
+    /// The outline goes to a heading in the source too: its line comes to the top, once.
+    func testAnOutlineHeadingScrollsTheSource() async throws {
+        let source = FakeFilesSource.mockupAPI()
+        let path = base + "/LONG.md"
+        let text = (1...60).map { "## Part \($0)\n\nA paragraph for part \($0).\n" }.joined(separator: "\n")
+        source.file(path, text)
+        let (window, session) = try host(source, preview: path)
+        session.previewRendered = false
+        try await TestSupport.eventually { line(1, in: window) != nil }
+        let document = FileMarkdownDocuments.document(text)
+        let heading = try XCTUnwrap(document.headings.first { $0.title == "Part 30" })
+        let number = try XCTUnwrap(document.line(of: heading, in: text))
+        XCTAssertEqual(text.components(separatedBy: "\n")[number - 1], "## Part 30")
+        session.previewJump = FileTextJump(path: path, line: number, token: System.uuid())
+        let view = try XCTUnwrap(PresentationTestSupport.views(of: FileTextView.self, in: try XCTUnwrap(window.contentView)).first)
+        var seen = ""
+        try await TestSupport.eventually(diagnostic: "the source did not scroll: \(seen)") {
+            guard let row = view.lineRect(number), let clip = view.enclosingScrollView else { return false }
+            seen = "row \(row), clip \(clip.contentView.bounds), text \(view.frame), jump \(String(describing: session.previewJump)), "
+                + "shown \(view.window != nil) of \(PresentationTestSupport.views(of: FileTextView.self, in: window.contentView!, includingNestedMatches: true).count)"
+            let top = clip.convert(clip.bounds, to: nil).maxY
+            return abs(top - row.maxY) < 40 && session.previewJump == nil
+        }
     }
 
     func testWrapSoftWrapsLongLinesAtThePaneWidth() async throws {

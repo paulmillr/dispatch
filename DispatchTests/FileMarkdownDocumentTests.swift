@@ -190,6 +190,17 @@ final class FileMarkdownDocumentTests: XCTestCase {
         XCTAssertEqual(document.revealing(host, in: ["1 Guide", install.id, host.id, "2 Use"]), [host.id, "2 Use"])
     }
 
+    /// The outline goes to a heading's line in the source, past what only looks like one.
+    func testAHeadingsLineInTheSource() {
+        let text = "---\ntitle: x\n---\n# One #\n\n```sh\n# not a heading\n```\n\nTwo\n===\n\n## Same\n\n## Same\n#hashtag\n### `code` *here*\n"
+        let document = FileMarkdownDocument(text)
+        XCTAssertEqual(document.headings.map(\.title), ["One", "Two", "Same", "Same", "code here"])
+        XCTAssertEqual(document.headings.map { document.line(of: $0, in: text) }, [4, 10, 13, 15, 17])
+        let windows = text.replacingOccurrences(of: "\n", with: "\r\n")
+        XCTAssertEqual(document.headings.map { document.line(of: $0, in: windows.replacingOccurrences(of: "---\r\ntitle: x\r\n---\r\n", with: "")) },
+                       [1, 7, 10, 12, 14])
+    }
+
     func testFoldAllKeepsALoneTitleOpen() {
         let document = FileMarkdownDocument(guide)
         XCTAssertEqual(document.allFolded, ["2 Install", "3 On a host", "2 Use", "2 Install #2"],

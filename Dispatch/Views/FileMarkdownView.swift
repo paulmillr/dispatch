@@ -93,7 +93,7 @@ extension FilesSession {
 
 /// A Markdown file rendered for reading (Files' preview, its source button off): a centred column of prose
 /// (`FileMarkdownStyle`), six sizes of heading, and sections that fold from the chevron a heading shows beside it
-/// under the pointer (or while folded). The header's outline (`FileMarkdownOutlineButton`) lists the headings and
+/// under the pointer (or while folded). The info panel's outline (`FilePreviewInfo`) lists the headings and
 /// scrolls to one. Folds are the tab's, by file (`FilesSession.previewFolds`), and never change the file; a search
 /// shows every section, folded or not. Chat's blocks draw as chat draws them (`ChatMarkdown`), which this view leaves
 /// alone.
@@ -293,47 +293,5 @@ private struct FileMarkdownHeadingRow<Title: View>: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .padding(.leading, -FileMarkdownStyle.gutter)
-    }
-}
-
-/// The header's outline of a rendered Markdown file: its headings, indented under the ones they belong to, each
-/// scrolling to its section (opening the folded ones around it), then Fold All and Unfold All.
-struct FileMarkdownOutlineButton: View {
-    @Environment(\.chatTheme) private var theme
-    let session: FilesSession
-    let path: String
-    let document: FileMarkdownDocument
-    @State private var hovering = false
-
-    var body: some View {
-        let folded = document.folds(in: session.previewFolds[path] ?? [])
-        let all = document.allFolded
-        Menu {
-            ForEach(document.headings) { heading in
-                Button { session.reveal(heading, of: document, at: path) } label: {
-                    // Em spaces: a menu keeps them where it trims plain ones.
-                    Text(verbatim: String(repeating: "\u{2003}", count: min(heading.depth, 5)) + heading.title)
-                }
-            }
-            Divider()
-            Button("Fold All") { session.setFolds(all, at: path) }
-                .disabled(all.isEmpty || folded == all)
-            Button("Unfold All") { session.setFolds([], at: path) }
-                .disabled(folded.isEmpty)
-        } label: {
-            // Text, as the Commits filter's button: a menu's image label takes the tint instead of its own colour.
-            Text(Image(systemName: "list.bullet.indent")).font(.system(size: 11))
-                .foregroundStyle(theme.ink.opacity(0.6))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(minWidth: 22, minHeight: 22)
-        .glassChipBackground(hovering ? theme.ink.opacity(0.08) : Color.clear)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .help("Outline: go to a heading, fold or unfold all")
-        .accessibilityLabel("Outline")
-        .accessibilityIdentifier("file-preview-outline")
     }
 }

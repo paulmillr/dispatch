@@ -17,14 +17,14 @@ struct NewFileDraft: Equatable {
     var creating = false
 }
 
-// Editing the previewed file. It starts only when asked (the pencil, ⌘E), writes only when asked (Save, ⌘S), and
+// Editing the previewed file. It starts only when asked (Edit, ⌘E), writes only when asked (Save, ⌘S), and
 // everything that would take the file from the preview goes through `leaveEdit`.
 extension FilesSession {
     enum EditAccess: Equatable {
         case allowed
-        /// The pencil shows, off, and says why.
+        /// Edit shows, off, and says why.
         case refused(String)
-        /// Nothing here is text: no pencil.
+        /// Nothing here is text: no Edit.
         case none
     }
 
@@ -92,7 +92,7 @@ extension FilesSession {
     /// The edited file's host answers, and saving there is still allowed.
     var editConnected: Bool { source.map { !$0.readOnly } == true }
 
-    /// ⌘E and the pencil: the previewed file's text, read again whole, in the preview's place.
+    /// ⌘E and Edit: the previewed file's text, read again whole, in the preview's place.
     func startEdit() {
         guard editor == nil, !editorOpening, editAccess == .allowed, let path = preview?.path else { return }
         openEditor(path)

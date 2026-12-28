@@ -174,6 +174,7 @@
 		45DA9237977271534C30264D /* ChatScrollingFrameBenchmarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32E9E1AC935BFD7574DDDDBF /* ChatScrollingFrameBenchmarkTests.swift */; };
 		46FD66C3D55BD7BC7EC840C3 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 011B9433ECA07C8F1A14383B /* QuartzCore.framework */; };
 		4720A93D94D6DAE0474657DA /* ChatComposerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82555D0BE7856DDEA92631C5 /* ChatComposerTests.swift */; };
+		472C6FD72E87C45FAFCC7D22 /* GitFileInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 823A6448746ACB35B0F8A49D /* GitFileInfo.swift */; };
 		47846ED4630226D09564CE8D /* TermUnicode18Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B84A6D6457801DC7FB4573 /* TermUnicode18Tests.swift */; };
 		489E8BEE3C894E4F5A8BA059 /* Draw.swift in Sources */ = {isa = PBXBuildFile; fileRef = 568960881FA958353C9D0B79 /* Draw.swift */; };
 		493BFE6D3BC2C2B249436330 /* FilesResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E06B06EE065AEFE5E0C9F2F8 /* FilesResolver.swift */; };
@@ -215,6 +216,7 @@
 		55FDAE67E18A517143F7A15F /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EF1BBE50790EC4DF9514FE1 /* Workspace.swift */; };
 		56E72E435618500C86FE5B7F /* ChatSideComposerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FF402E569F463092EFDD480 /* ChatSideComposerTests.swift */; };
 		5775F6026A3BC3FA915199E3 /* PaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 790F29194D3EBF71263A8749 /* PaneTests.swift */; };
+		581815FF7AFBBF77724710EA /* FilePreviewInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A5B425ECFDD38EAD76E0A78 /* FilePreviewInfo.swift */; };
 		58395701C5279B53F68AC044 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E37AE1FB07B78C68D78581C /* MainView.swift */; };
 		58500067368270368AA74A28 /* FilesHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62ACEA41E5A16E3A77BB1204 /* FilesHeader.swift */; };
 		58A73CB1398287A74F1DA5D1 /* SSHIdleLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DA7C0D7F4DDCD163877F028 /* SSHIdleLinkTests.swift */; };
@@ -843,6 +845,7 @@
 		18E2C30453C025A737C5C897 /* GitLoadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitLoadingTests.swift; sourceTree = "<group>"; };
 		19CCC3D2418EFC4C3EB0E056 /* ChatSideConversationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSideConversationTests.swift; sourceTree = "<group>"; };
 		1A526CFD7958D77641493CF5 /* HostCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostCoordinator.swift; sourceTree = "<group>"; };
+		1A5B425ECFDD38EAD76E0A78 /* FilePreviewInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreviewInfo.swift; sourceTree = "<group>"; };
 		1A7EA1D797F1D7152C898050 /* ToolOrchestration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolOrchestration.swift; sourceTree = "<group>"; };
 		1A85B85627C8BE406EB8DF1C /* Dispatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dispatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1B63518A5753C5FB4B534970 /* Hasklig-BoldIt.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Hasklig-BoldIt.otf"; sourceTree = "<group>"; };
@@ -1108,6 +1111,7 @@
 		805B0C571FCF57DC19C4972C /* FileTransferPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferPresentationTests.swift; sourceTree = "<group>"; };
 		81F6A78A516A5CCB61E74B19 /* PrefixKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrefixKeys.swift; sourceTree = "<group>"; };
 		822E1C00628A1586A98547DF /* HelperWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperWorkspace.swift; sourceTree = "<group>"; };
+		823A6448746ACB35B0F8A49D /* GitFileInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitFileInfo.swift; sourceTree = "<group>"; };
 		82555D0BE7856DDEA92631C5 /* ChatComposerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposerTests.swift; sourceTree = "<group>"; };
 		82692FCD81278737028E2002 /* NativeTabCloseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTabCloseTests.swift; sourceTree = "<group>"; };
 		829E73A0C744423D4E10B38C /* DictationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationTests.swift; sourceTree = "<group>"; };
@@ -1901,6 +1905,7 @@
 				F5A60A459AAD727A0611DA92 /* FileHexView.swift */,
 				4DA23ECDA9EBF2AFF9D25AD3 /* FileImagePreview.swift */,
 				6FF60B56D3373EF2DB991361 /* FileMarkdownView.swift */,
+				1A5B425ECFDD38EAD76E0A78 /* FilePreviewInfo.swift */,
 				D00AF05B216A947C75660AAD /* FilePreviewPane.swift */,
 				C34990B92F6DAA6396FCF7FF /* FilesFooter.swift */,
 				62ACEA41E5A16E3A77BB1204 /* FilesHeader.swift */,
@@ -1913,6 +1918,7 @@
 				0C40761C492EFF808D5ED33B /* FileTransferRows.swift */,
 				5C6917E06DA46A29733B5DD5 /* GitCommitsView.swift */,
 				31E2C754DC915E2D9AC174BA /* GitDiffView.swift */,
+				823A6448746ACB35B0F8A49D /* GitFileInfo.swift */,
 				363213FED7F0DBD6AD487745 /* GitShared.swift */,
 				37C1289EAE61285628C487A2 /* GitUncommittedView.swift */,
 				40809FA2EE881B7CECC4132B /* HostGlyph.swift */,
@@ -2705,6 +2711,7 @@
 				E4FA8F54AE51A331FC781C19 /* FileImagePreview.swift in Sources */,
 				AB063EE827094CFCF1BA35F0 /* FileMarkdownView.swift in Sources */,
 				B3D11E8954E2A942CC7A9B5D /* FilePreviewImage.swift in Sources */,
+				581815FF7AFBBF77724710EA /* FilePreviewInfo.swift in Sources */,
 				D0B510191A9CA6E46C896706 /* FilePreviewLoader.swift in Sources */,
 				F241BFCE683712F0FAD31B16 /* FilePreviewPane.swift in Sources */,
 				3CD3C083492E948BCC2CB5C9 /* FilePreviewState.swift in Sources */,
@@ -2741,6 +2748,7 @@
 				E9B114C1AF6315EA6F2D1B53 /* GitCommitsView.swift in Sources */,
 				C5CB578749B4615F75972569 /* GitDiffPresentation.swift in Sources */,
 				269ED6A54E724B150EDC0242 /* GitDiffView.swift in Sources */,
+				472C6FD72E87C45FAFCC7D22 /* GitFileInfo.swift in Sources */,
 				660647C78A6EF425B5DF34F3 /* GitFixture.swift in Sources */,
 				9EB7E7B040EE31DEFCE49DED /* GitQueries.swift in Sources */,
 				A12D697C8E12246372D4D477 /* GitShared.swift in Sources */,

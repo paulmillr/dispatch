@@ -309,7 +309,7 @@ final class FileEditorTests: RecordedCase {
             NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
             return NSApp.keyWindow === window && shows("file-preview-edit")
         }
-        XCTAssertTrue(shows("file-preview-options"))
+        XCTAssertTrue(shows("file-more"))
         try click("file-preview-edit", in: window)
         try await TestSupport.eventually(diagnostic: """
             editor \(session.editor != nil), opening \(session.editorOpening), problem \(session.editProblem ?? "none"), \
@@ -317,11 +317,16 @@ final class FileEditorTests: RecordedCase {
             key \(NSApp.keyWindow === window), active \(NSApp.isActive)
             """) { session.editor?.text.window === window && window.firstResponder === session.editor?.text }
         let editor = try XCTUnwrap(session.editor)
-        try await TestSupport.eventually { shows("file-edit-done") }
-        XCTAssertFalse(shows("file-preview-edit"))
+        // Both from the start, Save off while the file is as it was.
+        try await TestSupport.eventually { shows("file-edit-cancel") && shows("file-edit-save") }
+        XCTAssertFalse(shows("file-preview-edit") || shows("file-edit-unsaved"))
+        XCTAssertFalse(editor.edit.savable)
+        try click("file-edit-save", in: window)
+        XCTAssertFalse(editor.edit.saving, "an unchanged file is not written")
         editor.text.setSelectedRange((editor.text.string as NSString).range(of: "18"))
         type("24", in: editor)
         try await TestSupport.eventually { shows("file-edit-save") && shows("file-edit-cancel") && shows("file-edit-unsaved") }
+        XCTAssertTrue(editor.edit.savable)
         XCTAssertEqual(editor.text.currentLine, 6)
         _ = try await PresentationTestSupport.capture(window, named: "file-editor-edited", in: "files-audit")
 
@@ -335,9 +340,10 @@ final class FileEditorTests: RecordedCase {
                                                  windowNumber: window.windowNumber, context: nil, characters: "s",
                                                  charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
         XCTAssertTrue(window.performKeyEquivalent(with: key))
-        try await TestSupport.eventually { shows("file-edit-done") }
+        try await TestSupport.eventually { !shows("file-edit-unsaved") }
+        XCTAssertFalse(editor.edit.savable)
         XCTAssertTrue(source.text(base + "/Palette.swift")?.contains("0.24") == true)
-        try click("file-edit-done", in: window)
+        try click("file-edit-cancel", in: window)
         try await TestSupport.eventually { session.editor == nil && shows("file-preview-edit") }
         _ = try await PresentationTestSupport.capture(window, named: "file-editor-left", in: "files-audit")
     }

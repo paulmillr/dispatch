@@ -234,6 +234,9 @@ struct FileTextPreview: View {
     let wrap: Bool
     /// Text's line numbers (Settings › Files).
     var lineNumbers = true
+    /// The line to scroll to (the outline's choice), and that it did.
+    var jump: FileTextJump?
+    var jumped: () -> Void = {}
     var find: FilePreviewFind?
     /// Whether the query highlights (the find field is open).
     var highlightsQuery = true
@@ -256,7 +259,7 @@ struct FileTextPreview: View {
         let query = highlightsQuery ? (find?.query ?? "") : ""
         return FileTextDocument(document: model.document(theme: theme, metrics: metrics), theme: theme, metrics: metrics,
                                 wrap: wrap, lineNumbers: lineNumbers, query: query, current: find?.current ?? 0,
-                                step: find?.step ?? 0, keeper: keeper, focusChanged: focusChanged, wantsFocus: wantsFocus,
+                                step: find?.step ?? 0, jump: jump, jumped: jumped, keeper: keeper, focusChanged: focusChanged, wantsFocus: wantsFocus,
                                 escape: escape) { count in
             guard let find else { return }
             // After this update: find's count is SwiftUI state.

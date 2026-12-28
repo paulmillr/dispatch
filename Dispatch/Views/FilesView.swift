@@ -224,6 +224,9 @@ struct FilesSplit<List: View, Detail: View>: View {
             .onChange(of: { if case .stacked = shape { true } else { false } }(), initial: true) { _, stacked in
                 if session.stackedViews != stacked { session.stackedViews = stacked }
             }
+            .onChange(of: size.width < FilesView.columnsWidth, initial: true) { _, compact in
+                if session.compactView != compact { session.compactView = compact }
+            }
             .onChange(of: single, initial: true) { _, single in
                 if session.splitNarrow != single { session.splitNarrow = single }
             }

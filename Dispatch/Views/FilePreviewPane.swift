@@ -53,7 +53,7 @@ struct FilePreviewPane: View {
 }
 
 extension FilesFormatting {
-    /// The header's muted line after the name: "4.1 KB · modified 6m ago", "48 KB · PNG · 512 × 512", "folder ·
+    /// The info panel's line under the name: "4.1 KB · modified 6m ago", "48 KB · PNG · 512 × 512", "folder ·
     /// 5,120 items · 48 MB", and for text too large to show "9.6 MB" (F2d). The folder and language aren't repeated:
     /// the name's tooltip and Copy path give the path.
     @MainActor static func meta(_ preview: FilePreviewState, now: Date) -> String {
@@ -95,6 +95,7 @@ private struct FilePreviewDetail: View {
     @State private var zoom = FileImageZoom.fit
     @State private var headRequest: UUID?
     @State private var spinner = false
+    @State private var infoShown = false
     @State private var video = FilePreviewVideo()
     @State private var hex = FileHexHolder()
     /// A video's bytes were asked for in place of its Play.
@@ -162,23 +163,13 @@ private struct FilePreviewDetail: View {
         return HStack(spacing: 10) {
             // Led by the way back, where the files header's label was, the name where its path started (12 + 12 in).
             if bar { FilesBackButton(session: session).padding(.trailing, 2) }
-            // As the bar, the list and its path are out of sight: the file's folder, dimmed, before its name (relative to
-            // the list's folder, as its crumbs show it), while there is room; it gives way before the name does.
+            // As the bar, the list and its path are out of sight: the path goes on to the file, its folders the list's own
+            // crumbs. They fold, then go, before the name does.
             // The folder and the name in one stack: the folder's gap goes with it, so a name alone starts where it would.
             HStack(spacing: 0) {
-                if bar {
-                    ViewThatFits(in: .horizontal) {
-                        Text(verbatim: TextRendering.visible(FilesFormatting.location(of: preview.path, root: root, home: session.home)) + " /")
-                            .font(typography, .content)
-                            .foregroundStyle(theme.muted)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .help(FilesPath.parent(preview.path) ?? preview.path)
-                            .accessibilityIdentifier("file-preview-location")
-                            .padding(.trailing, 10)
-                        Color.clear.frame(width: 0, height: 0)
-                    }
-                    .layoutPriority(0.5)
+                if bar, let folder = FilesPath.parent(preview.path) {
+                    FilesCrumbs(session: session, folder: folder, leadsToFile: true) { session.showList(in: $0, root: root) }
+                        .layoutPriority(0.5)
                 }
                 Text(verbatim: TextRendering.visible(preview.name))
                     .font(typography, .content)
@@ -186,6 +177,7 @@ private struct FilePreviewDetail: View {
                     .lineLimit(1).truncationMode(.middle)
                     .layoutPriority(1)
                     .help(TextRendering.visible(preview.path))
+                    .contextMenu { Button("Copy Path", action: copyPath) }
                     .accessibilityIdentifier("file-preview-name")
                 if editor?.edit.dirty == true {
                     Circle().fill(Chrome.accent).frame(width: 7, height: 7).padding(.leading, 7)
@@ -194,36 +186,21 @@ private struct FilePreviewDetail: View {
                         .accessibilityIdentifier("file-edit-unsaved")
                 }
             }.layoutPriority(1)
-            if !isFolder {
-                Button(action: copyPath) {
-                    Image(systemName: "doc.on.doc").font(.system(size: 11))
-                }
-                .buttonStyle(FilePreviewIconButtonStyle(on: false))
-                .keyboardShortcut(focused ? KeyboardShortcut("c", modifiers: [.command, .option]) : nil)
-                .help("Copy path · ⌥⌘C")
-                .accessibilityLabel("Copy path")
-                .accessibilityIdentifier("file-preview-copy-path")
-                .layoutPriority(1)
-            }
-            if editor != nil || (wrappable && !infoOnly) { viewOptions }
-            Text(verbatim: editor.map(editMeta) ?? TextRendering.visible(FilesFormatting.meta(preview, now: System.date())))
+            // Only what needs a look; the info button has the rest.
+            Text(verbatim: editor.map(editStatus) ?? "")
                 .font(typography, .body)
                 .foregroundStyle(theme.muted)
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("file-preview-meta")
+                .accessibilityIdentifier("file-preview-status")
             if find.open { findField }
             // The buttons keep their room before the folder takes any; with previews off there is no content to set.
-            if !infoOnly { controls.fixedSize().layoutPriority(1) }
-            // As the bar, the files header's trailing end too: the views toggle where it stood, then the mode switch's
-            // room, so neither moves when a file takes the list's place.
-            if bar {
-                // The files header's spacing (12), so the toggle lands where it was.
-                HStack(spacing: 12) {
-                    if session.canShowBoth { FilesViewsToggle(session: session).glassControlGroup() }
-                    if let accessory { accessory.fixedSize() }
-                }.layoutPriority(1)
-            }
+            HStack(spacing: 4) {
+                if !isFolder { moreButton }
+                if !infoOnly { controls }
+            }.fixedSize().layoutPriority(1)
+            // As the bar, the files header's trailing end too: the mode switch's room. The views toggle is the list's.
+            if bar, let accessory { accessory.fixedSize().layoutPriority(1) }
         }
         .padding(.leading, bar ? 12 : 14).padding(.trailing, bar ? 12 : 14)
         // The list's column header beside it is as tall (FilesColumns.headerHeight); as the bar, the files header is.
@@ -237,6 +214,13 @@ private struct FilePreviewDetail: View {
                 .buttonStyle(.plain).opacity(0).allowsHitTesting(false)
                 .keyboardShortcut(focused && findable ? KeyboardShortcut("f", modifiers: .command) : nil)
                 .accessibilityHidden(true)
+            // A folder's own Copy path has the shortcut (`FileFolderPreview`).
+            if !isFolder {
+                Button(action: copyPath) { Color.clear.frame(width: 0, height: 0) }
+                    .buttonStyle(.plain).opacity(0).allowsHitTesting(false)
+                    .keyboardShortcut(focused ? KeyboardShortcut("c", modifiers: [.command, .option]) : nil)
+                    .accessibilityHidden(true)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("file-preview-header")
@@ -253,41 +237,50 @@ private struct FilePreviewDetail: View {
         }
     }
 
-    /// How the text shows, chosen once and kept for the tab: in a menu by the name, away from Edit and Save.
-    private var viewOptions: some View {
-        FilePreviewOptions(wrap: Binding(get: { wrap }, set: { session.previewWrap = $0 }),
-                           lineNumbers: Binding(get: { lineNumbers }, set: { session.previewLineNumbers = $0 }))
-            .layoutPriority(1)
-    }
-
-    /// Done, or Cancel and Save while there is something to save.
-    @ViewBuilder private func editButtons(_ edit: FileEdit) -> some View {
-        if edit.dirty {
-            let savable = edit.savable && session.editConnected
-            Button("Cancel") { session.finishEdit() }
-                .buttonStyle(FilePreviewButtonStyle())
-                .disabled(edit.saving)
-                .help("Back to the preview · ⌘E")
-                .accessibilityIdentifier("file-edit-cancel")
-            Button("Save") { session.saveEdit() }
-                .buttonStyle(FileSaveButtonStyle())
-                .disabled(!savable)
-                .keyboardShortcut(focused && savable ? KeyboardShortcut("s", modifiers: .command) : nil)
-                .help("Save · ⌘S")
-                .accessibilityIdentifier("file-edit-save")
-        } else {
-            Button("Done") { session.finishEdit() }
-                .buttonStyle(FilePreviewButtonStyle())
-                .help("Back to the preview · ⌘E")
-                .accessibilityIdentifier("file-edit-done")
+    /// What is set once for the tab or looked up now and then (`FilePreviewInfo`).
+    private var moreButton: some View {
+        FileInfoButton(shown: $infoShown, help: TextRendering.visible(FilesFormatting.meta(preview, now: System.date()))) {
+            let text = editor != nil || wrappable && !infoOnly
+            FilePreviewInfo(session: session, preview: preview,
+                            wrap: text ? Binding(get: { wrap }, set: { session.previewWrap = $0 }) : nil,
+                            lineNumbers: text ? Binding(get: { lineNumbers }, set: { session.previewLineNumbers = $0 }) : nil,
+                            document: outlined, source: !rendered, copyPath: copyPath) { heading in
+                infoShown = false
+                guard let document = outlined, case .markdown(let text) = preview.kind else { return }
+                if rendered { session.reveal(heading, of: document, at: preview.path) }
+                else if let line = document.line(of: heading, in: text) {
+                    session.previewJump = FileTextJump(path: preview.path, line: line, token: System.uuid())
+                }
+            }
         }
     }
 
-    private func editMeta(_ editor: FileEditor) -> String {
+    /// The Markdown shown, rendered or as its source.
+    private var outlined: FileMarkdownDocument? {
+        guard editor == nil, !infoOnly, case .markdown(let text) = preview.kind else { return nil }
+        return FileMarkdownDocuments.document(text)
+    }
+
+    /// Cancel leaves the editor; Save is off until there is something to save.
+    @ViewBuilder private func editButtons(_ edit: FileEdit) -> some View {
+        let savable = edit.savable && session.editConnected
+        Button("Cancel") { session.finishEdit() }
+            .buttonStyle(FilePreviewButtonStyle())
+            .disabled(edit.saving)
+            .help("Back to the preview · ⌘E")
+            .accessibilityIdentifier("file-edit-cancel")
+        Button("Save") { session.saveEdit() }
+            .buttonStyle(FileSaveButtonStyle())
+            .disabled(!savable)
+            .keyboardShortcut(focused && savable ? KeyboardShortcut("s", modifiers: .command) : nil)
+            .help(edit.dirty ? "Save · ⌘S" : "Nothing to save")
+            .accessibilityIdentifier("file-edit-save")
+    }
+
+    private func editStatus(_ editor: FileEditor) -> String {
         if editor.edit.saving { return "Saving…" }
-        if editor.edit.dirty { return "Edited" }
         // The preview spells these out; the editor holds them as they are.
-        return editor.hidesCharacters ? "Has hidden characters" : TextRendering.visible(FilesFormatting.meta(preview, now: System.date()))
+        return editor.hidesCharacters ? "Has hidden characters" : ""
     }
 
     @ViewBuilder private var editButton: some View {
@@ -295,13 +288,11 @@ private struct FilePreviewDetail: View {
         case .none: EmptyView()
         case .allowed, .refused:
             let refusal: String? = if case .refused(let why) = session.editAccess { why } else { nil }
-            Button { session.startEdit() } label: { Image(systemName: "pencil").font(.system(size: 12)) }
-                .buttonStyle(FilePreviewIconButtonStyle(on: false))
+            Button("Edit") { session.startEdit() }
+                .buttonStyle(FilePreviewButtonStyle())
                 .disabled(refusal != nil || session.editorOpening)
-                .opacity(refusal == nil ? 1 : 0.4)
                 .keyboardShortcut(focused && refusal == nil ? KeyboardShortcut("e", modifiers: .command) : nil)
                 .help(refusal ?? "Edit · ⌘E")
-                .accessibilityLabel("Edit")
                 .accessibilityHint(refusal ?? "")
                 .accessibilityIdentifier("file-preview-edit")
         }
@@ -309,12 +300,6 @@ private struct FilePreviewDetail: View {
 
     @ViewBuilder private var previewButtons: some View {
         Group {
-            if rendered, case .markdown(let text) = preview.kind {
-                let document = FileMarkdownDocuments.document(text)
-                if !document.headings.isEmpty {
-                    FileMarkdownOutlineButton(session: session, path: preview.path, document: document)
-                }
-            }
             if case .markdown = preview.kind {
                 Button { session.previewRendered = !rendered } label: {
                     // The iPhone's Show source glyph; the eye is the list's, for hidden files.
@@ -480,6 +465,7 @@ private struct FilePreviewDetail: View {
                     .accessibilityIdentifier("file-preview-markdown")
             } else {
                 FileTextPreview(owner: owner, revision: preview.revision, content: .text(text, language: "markdown"), wrap: wrap, lineNumbers: lineNumbers,
+                                jump: session.previewJump.flatMap { $0.path == preview.path ? $0 : nil }, jumped: { session.previewJump = nil },
                                 find: find, highlightsQuery: find.open, keeper: .init(preview: preview, key: .text),
                             focusChanged: textFocusChanged, wantsFocus: focus == .content, escape: escapeText)
             }
@@ -706,35 +692,6 @@ extension FilePreviewButtonStyle {
                     .contentShape(RoundedRectangle(cornerRadius: 5))
             }
         }
-    }
-}
-
-/// The text's view choices, Wrap Lines and Line Numbers, behind "…".
-private struct FilePreviewOptions: View {
-    @Environment(\.chatTheme) private var theme
-    @Binding var wrap: Bool
-    @Binding var lineNumbers: Bool
-    @State private var hovering = false
-
-    var body: some View {
-        Menu {
-            Toggle("Wrap Lines", isOn: $wrap)
-            Toggle("Line Numbers", isOn: $lineNumbers)
-        } label: {
-            // Text, as the outline's button: a menu's image label takes the tint instead of its own colour.
-            Text(Image(systemName: "ellipsis")).font(.system(size: 11, weight: .medium))
-                .foregroundStyle(theme.ink.opacity(0.6))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(minWidth: 22, minHeight: 22)
-        .glassChipBackground(hovering ? theme.ink.opacity(0.08) : Color.clear)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .help("Wrap lines, line numbers")
-        .accessibilityLabel("View options")
-        .accessibilityIdentifier("file-preview-options")
     }
 }
 

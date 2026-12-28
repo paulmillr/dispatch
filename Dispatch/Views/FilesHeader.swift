@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 /// The 34 pt bar over the tab (F2a, F4a), laid out the same on every tab: the tab's name, where you are, and at the
 /// trailing end the Single view toggle (where two views fit: one view or both). What acts on a list is with the list:
 /// Files' search and hidden files in its column header, Commits' search and filter in its footer. The mode's label keeps its width drilled or not (`FilesBackButton.label`).
-/// Where you are is the path as crumbs on Files (a right click offering Finder's folder menu, the follow-the-shell link
-/// after it, the host first), and on Commits the repository and its branch. The Files tab shows nothing of git. The
+/// Where you are is the path as crumbs on Files (a right click offering Finder's folder menu and, in
+/// another folder, following the shell again; the host first), and on Commits the repository and its branch. The Files tab shows nothing of git. The
 /// files tabs are not here: the strip's mode button names the one shown and its menu switches (and ⌃⌘1–4).
-/// On one column with a row's detail in the list's place (`FilesSession.drilled`) the name is a button back to the list,
-/// what is open follows it (the file; the commit's subject, or a commit's file), and on Commits ↑ ↓ step to the next
-/// commit or file.
+/// On one column with a row's detail in the list's place (`FilesSession.drilled`) the name is a button back to the list
+/// and the trail to what is open follows it (Commits: the repository, the commit, its file), and ↑ ↓ step to the next
+/// commit or file. A file opened from Files has the preview's bar in the header's place, with the same crumbs.
 struct FilesHeader: View {
     @Bindable var session: FilesSession
     let root: String?
@@ -19,6 +19,7 @@ struct FilesHeader: View {
     /// Room for the floating mode switch over the header's trailing end.
     @Environment(\.filesHeaderAccessory) private var accessory
     private var glass: Bool { LiquidGlassStore.shared.active }
+    @State private var infoShown = false
     /// The bar's height.
     static func height(_ typography: AppTypography) -> CGFloat { typography.expanded(34) }
 
@@ -31,11 +32,7 @@ struct FilesHeader: View {
                 if session.drilled {
                     opened
                 } else if session.tab == .files {
-                    HStack(spacing: 6) {
-                        crumbs(root)
-                        // The link belongs to the folder it follows: right after the path, the crumbs folding before it.
-                        if root != nil { followToggle.layoutPriority(1) }
-                    }
+                    if let root { FilesCrumbs(session: session, folder: root) { session.pin($0) } }
                 } else {
                     repositoryLine
                 }
@@ -56,15 +53,17 @@ struct FilesHeader: View {
             }
             Spacer(minLength: 0)
             if session.drilled, session.tab != .files {
-                HStack(spacing: glass ? 2 : 12) {
+                HStack(spacing: 4) {
                     stepButton(-1)
                     stepButton(1)
+                    if let file = GitOpenedFile(session) {
+                        FileInfoButton(shown: $infoShown) { GitFileInfo(session: session, file: file) }
+                    }
                 }
-                .glassControlGroup()
                 .layoutPriority(1)
             }
-            // Nothing to switch where two views do not fit.
-            if session.canShowBoth { FilesViewsToggle(session: session).glassControlGroup().layoutPriority(1) }
+            // Nothing to switch where two views do not fit. With a detail in the list's place the way back leads to it.
+            if session.canShowBoth, !session.drilled { FilesViewsToggle(session: session).layoutPriority(1) }
             if let accessory { accessory.fixedSize().layoutPriority(1) }
         }
         .padding(.leading, 12)
@@ -73,7 +72,7 @@ struct FilesHeader: View {
         .frame(maxWidth: .infinity)
         .font(typography, .label)
         .foregroundStyle(palette.muted)
-        // On glass there is no bar: the header sits on the content's own background, its controls on their glass, and
+        // On glass there is no bar: the header sits on the content's own background, its way back on its glass, and
         // the list and preview fade in under it (FilesScrollEdge), as macOS 26 draws a toolbar over content. The flat
         // bar keeps its fill and rule.
         .background(glass ? Color.clear : Chrome.window)
@@ -107,61 +106,78 @@ struct FilesHeader: View {
         }
     }
 
-    /// What one column shows in the list's place: the file previewed, the commit's subject (or a commit's file, then
-    /// where it is among the commit's files).
-    @ViewBuilder private var opened: some View {
+    /// Commits on one column: where the detail in the log's place is, each step before it a way back there: the
+    /// repository, the commit, the commit's file and its counts, then beside the arrows where it is among the files. That
+    /// gives way first where they do not fit, then the repository, then the file's name is cut in its middle.
+    /// (Files' opened file has its own bar, `FilePreviewPane`, with the same crumbs as the list.)
+    private var opened: some View {
+        let file = GitOpenedFile(session)
+        return ViewThatFits(in: .horizontal) {
+            openedTrail(file, repository: true, position: true)
+            openedTrail(file, repository: true)
+            openedTrail(file, repository: false)
+        }
+        .font(typography, .label)
+        .lineLimit(1)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("files-trail")
+    }
+
+    @ViewBuilder private func openedTrail(_ file: GitOpenedFile?, repository: Bool, position: Bool = false) -> some View {
         let palette = Chrome.palette
-        switch session.tab {
-        case .files:
-            let path = session.preview?.path
-            Text(verbatim: path.map(FilesPath.name) ?? "")
-                .font(typography, .label, weight: .semibold)
-                .foregroundStyle(palette.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(path ?? "")
-                .accessibilityIdentifier("files-opened")
-        case .commits where session.drilledFile:
-            // A commit's file: its name (the path in its tooltip), then where it is among the commit's files.
-            let files = session.showsUncommitted ? session.orderedChanges.map(\.path)
-                : (session.commitDetail?.files ?? []).map(\.path)
-            let index = session.showsUncommitted ? session.orderedChanges.firstIndex { $0.id == session.changesSelection }
-                : session.commitFile.flatMap { path in files.firstIndex(of: path) }
-            if let index, files.indices.contains(index) {
-                let path = files[index]
-                HStack(spacing: 8) {
-                    Text(verbatim: FilesPath.name(path))
-                        .font(typography, .label, weight: .semibold)
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(path)
-                        .accessibilityIdentifier("files-opened")
-                    if files.count > 1 {
-                        Text(verbatim: "\(index + 1) of \(files.count)")
-                            .font(typography, .caption)
-                            .foregroundStyle(palette.detail)
-                            .fixedSize()
-                            .accessibilityIdentifier("files-opened-position")
-                    }
+        HStack(spacing: 6) {
+            if repository, let root = session.git.repository?.root {
+                Button { session.showList() } label: {
+                    Text(verbatim: FilesPath.name(root)).foregroundStyle(palette.sidebarDetail)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Back to the commits · \(root)")
+                .accessibilityIdentifier("files-trail-repository")
+                trailSeparator
+            }
+            let shown = GitCommitsText.selected(session)
+            let name = session.showsUncommitted ? "Uncommitted changes" : shown?.short ?? ""
+            if session.drilledFile {
+                Button {
+                    session.goBack()
+                    session.focusRequest = System.uuid()
+                } label: { Text(verbatim: name).foregroundStyle(palette.sidebarDetail) }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help("Back to \(shown?.subject ?? "the uncommitted changes") · esc")
+                    .accessibilityIdentifier("files-trail-commit")
+                trailSeparator
+            } else {
+                Text(verbatim: name)
+                    .foregroundStyle(palette.ink)
+                    .help(shown?.subject ?? name)
+                    .accessibilityIdentifier("files-opened")
+            }
+            if let file {
+                Text(verbatim: FilesPath.name(file.change.path))
+                    .foregroundStyle(palette.ink)
+                    .truncationMode(.middle)
+                    .help(file.change.path)
+                    .contextMenu { Button("Copy Path") { GitPasteboard.copy(file.change.path) } }
+                    .accessibilityIdentifier("files-opened")
+                file.counts(session).font(typography, .body).padding(.leading, 2)
+                if position, file.count > 1 {
+                    Spacer(minLength: 8)
+                    Text(verbatim: "\(file.index + 1)/\(file.count)")
+                        .font(typography, .caption)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.detail)
+                        .fixedSize()
+                        .accessibilityLabel("\(file.index + 1) of \(file.count)")
+                        .accessibilityIdentifier("files-opened-position")
                 }
             }
-        case .commits:
-            if session.showsUncommitted {
-                Text("Uncommitted changes")
-                    .font(typography, .label, weight: .semibold)
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("files-opened")
-            } else if let commit = GitCommitsText.selected(session) {
-                Text(verbatim: commit.subject)
-                    .font(typography, .label, weight: .semibold)
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
-                    .help(commit.subject)
-                    .accessibilityIdentifier("files-opened")
-            }
         }
+    }
+
+    private var trailSeparator: some View {
+        Text("/").foregroundStyle(Chrome.palette.faint).accessibilityHidden(true)
     }
 
     /// ↑ or ↓ on one column: the previous or next change or commit, in the list's order.
@@ -169,114 +185,15 @@ struct FilesHeader: View {
         let noun = session.drilledFile ? "file" : "commit"
         return Button { session.step(by: delta) } label: {
             Image(systemName: delta < 0 ? "chevron.up" : "chevron.down")
-                .font(typography.symbol(.body))
-                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
-                .contentShape(Rectangle())
+                .font(.system(size: 11)).frame(width: 14, height: 14)
         }
-        .buttonStyle(FilesHeaderButtonStyle())
+        .buttonStyle(FilePreviewIconButtonStyle(on: false))
         .help(delta < 0 ? "Previous \(noun)" : "Next \(noun)")
         .accessibilityLabel(delta < 0 ? "Previous \(noun)" : "Next \(noun)")
         .accessibilityIdentifier(delta < 0 ? "files-step-previous" : "files-step-next")
     }
 
-    // MARK: Crumbs
-
-    private func crumbs(_ root: String?) -> some View {
-        let all = root.map { session.crumbs(root: $0) } ?? []
-        // Long paths keep their first crumb and as many of the last as fit; the middle folds into "…".
-        return ViewThatFits(in: .horizontal) {
-            crumbRow(all, root: root, keepingLast: nil)
-            ForEach([4, 3, 2, 1], id: \.self) { last in
-                if all.count > last + 1 { crumbRow(all, root: root, keepingLast: last) }
-            }
-            crumbRow(all, root: root, keepingLast: 0)
-            // Too narrow even for "… / api": the folder's name alone, else nothing, rather than a row clipped to a dot.
-            if let last = all.last {
-                Text(verbatim: last.title)
-                    .font(typography, .label)
-                    .foregroundStyle(Chrome.palette.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .help(last.path)
-                    .accessibilityLabel(root.map { FilesPath.crumbLine(root: $0, home: session.home, host: session.hostLabel) } ?? "")
-                    .accessibilityIdentifier("files-crumbs")
-            }
-            Color.clear.frame(width: 0, height: 0)
-        }
-    }
-
-    private func crumbRow(_ all: [FilesCrumb], root: String?, keepingLast last: Int?) -> some View {
-        let palette = Chrome.palette
-        // (index in `all`, crumb); nil marks the fold.
-        var shown: [(Int, FilesCrumb)?] = Array(all.enumerated()).map { $0 }
-        if let last, all.count > last + 1 {
-            shown = last == 0 ? [nil, (all.count - 1, all[all.count - 1])]
-                : [(0, all[0]), nil] + all.indices.suffix(last).map { ($0, all[$0]) }
-        }
-        return HStack(spacing: 6) {
-            if let host = session.hostLabel {
-                Text(host).foregroundStyle(theme.blue)
-                Text(":").foregroundStyle(palette.faint)
-            }
-            ForEach(Array(shown.enumerated()), id: \.offset) { position, item in
-                // No separator after the file system root's own "/".
-                if position > 0, shown[position - 1]?.1.title != "/" {
-                    Text("/").foregroundStyle(palette.faint)
-                }
-                if let item {
-                    let index = item.0, crumb = item.1
-                    let current = index == all.count - 1
-                    Button { session.pin(crumb.path) } label: {
-                        Text(crumb.title).foregroundStyle(current ? palette.secondary : palette.sidebarDetail)
-                    }
-                    .buttonStyle(.plain)
-                    .help(current ? "\(crumb.path) · shown" : "Show \(crumb.path)")
-                    .contextMenu { crumbMenu(crumb.path, root: all.last?.path ?? crumb.path) }
-                    .accessibilityIdentifier("files-crumb-\(index)")
-                } else {
-                    // The folded folders, as Finder's title menu lists a window's enclosing folders.
-                    let folded = all.filter { crumb in !shown.contains { $0?.1.path == crumb.path } }
-                    Menu {
-                        ForEach(folded.reversed(), id: \.path) { crumb in
-                            Button(crumb.title) { session.pin(crumb.path) }
-                        }
-                    } label: {
-                        Text("…").foregroundStyle(palette.sidebarDetail)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("Folders in between")
-                    .accessibilityIdentifier("files-crumb-folded")
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(root.map { FilesPath.crumbLine(root: $0, home: session.home, host: session.hostLabel) } ?? "")
-        .accessibilityIdentifier("files-crumbs")
-        .font(typography, .label)
-        .lineLimit(1)
-        .fixedSize()
-    }
-
-    /// Lit while the view follows the shell's cd; a click pins the folder shown, or follows the shell again.
-    private var followToggle: some View {
-        let following = session.followsShell
-        return Button {
-            if following { root.map { session.pin($0) } } else { session.followShell() }
-        } label: {
-            Image(systemName: "link")
-                .font(typography.symbol(.body))
-                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(FilesHeaderButtonStyle(on: following))
-        .help(following ? "Following the shell’s directory · click to stay in this folder"
-                        : "Follow the shell’s directory")
-        .accessibilityLabel("Follow the shell’s directory")
-        .accessibilityValue(following ? "On" : "Off")
-        .accessibilityIdentifier("files-follow-shell")
-    }
+    // MARK: Place
 
     /// "main · 2 ahead of origin/main · 4 files uncommitted · Commits ⌃⌘4".
     /// Commits' place: the repository's name, its branch and how far it is from its upstream. No host and
@@ -319,30 +236,6 @@ struct FilesHeader: View {
         return parts.joined(separator: " · ")
     }
 
-    /// A crumb's right click, as Finder's title menu: the shown folder, then each one enclosing it down to "/", each
-    /// with its icon (choosing one shows it); then copy, reveal in Finder (this Mac) and cd for the crumb clicked.
-    @ViewBuilder private func crumbMenu(_ path: String, root: String) -> some View {
-        let local = session.source?.endpoint.isLocal == true
-        ForEach(FilesPath.ancestors(root), id: \.self) { folder in
-            Button {
-                if folder != root { session.pin(folder) }
-            } label: {
-                Label { Text(Self.menuTitle(folder, local: local, host: session.hostLabel)) } icon: {
-                    Image(nsImage: Self.menuIcon(folder, local: local, home: session.home))
-                }
-            }
-        }
-        Divider()
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(path, forType: .string)
-        }
-        if local {
-            Button("Reveal in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
-        }
-        Button("cd Here") { _ = TerminalRuntime.shared.files.changeDirectory(session.id, to: path) }
-    }
-
     /// A folder's name in the title menu; "/" is this Mac's startup disk, or the host.
     static func menuTitle(_ folder: String, local: Bool, host: String?) -> String {
         guard folder == "/" else { return FilesPath.name(folder) }
@@ -366,6 +259,125 @@ struct FilesHeader: View {
         return sized
     }
 
+}
+
+/// A folder's path as crumbs, each a way to that folder and with Finder's folder menu on a right click: the folder the
+/// list shows, in the files header, and with `leadsToFile` the opened file's, before its name in the bar that takes the
+/// header's place on one column (`FilePreviewPane`).
+struct FilesCrumbs: View {
+    let session: FilesSession
+    let folder: String
+    var leadsToFile = false
+    let open: (String) -> Void
+    @Environment(\.appTypography) private var typography
+    @Environment(\.chatTheme) private var theme
+
+    private var spoken: String { FilesPath.crumbLine(root: folder, home: session.home, host: session.hostLabel) }
+    private var identifier: String { leadsToFile ? "file-preview-location" : "files-crumbs" }
+
+    var body: some View {
+        let all = session.crumbs(root: folder)
+        // Long paths keep their first crumb and as many of the last as fit; the middle folds into "…".
+        ViewThatFits(in: .horizontal) {
+            row(all, keepingLast: nil)
+            ForEach([4, 3, 2, 1], id: \.self) { last in
+                if all.count > last + 1 { row(all, keepingLast: last) }
+            }
+            row(all, keepingLast: 0)
+            // Too narrow even for "… / api": the folder's name alone, else nothing, rather than a row clipped to a dot.
+            if let last = all.last, !leadsToFile {
+                Text(verbatim: last.title)
+                    .foregroundStyle(Chrome.palette.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .help(last.path)
+                    .accessibilityLabel(spoken)
+                    .accessibilityIdentifier(identifier)
+            }
+            Color.clear.frame(width: 0, height: 0)
+        }
+        .font(typography, .label)
+    }
+
+    private func row(_ all: [FilesCrumb], keepingLast last: Int?) -> some View {
+        let palette = Chrome.palette
+        // (index in `all`, crumb); nil marks the fold.
+        var shown: [(Int, FilesCrumb)?] = Array(all.enumerated()).map { $0 }
+        if let last, all.count > last + 1 {
+            shown = last == 0 ? [nil, (all.count - 1, all[all.count - 1])]
+                : [(0, all[0]), nil] + all.indices.suffix(last).map { ($0, all[$0]) }
+        }
+        return HStack(spacing: 6) {
+            if let host = session.hostLabel {
+                Text(host).foregroundStyle(theme.blue)
+                Text(":").foregroundStyle(palette.faint)
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { position, item in
+                // No separator after the file system root's own "/".
+                if position > 0, shown[position - 1]?.1.title != "/" {
+                    Text("/").foregroundStyle(palette.faint)
+                }
+                if let item {
+                    let index = item.0, crumb = item.1
+                    let current = index == all.count - 1 && !leadsToFile
+                    Button { open(crumb.path) } label: {
+                        Text(verbatim: TextRendering.visible(crumb.title)).foregroundStyle(current ? palette.secondary : palette.sidebarDetail)
+                    }
+                    .buttonStyle(.plain)
+                    .help(current ? "\(crumb.path) · shown" : "Show \(crumb.path)")
+                    .contextMenu { menu(crumb.path) }
+                    .accessibilityIdentifier("files-crumb-\(index)")
+                } else {
+                    // The folded folders, as Finder's title menu lists a window's enclosing folders.
+                    let folded = all.filter { crumb in !shown.contains { $0?.1.path == crumb.path } }
+                    Menu {
+                        ForEach(folded.reversed(), id: \.path) { crumb in
+                            Button(crumb.title) { open(crumb.path) }
+                        }
+                    } label: {
+                        Text("…").foregroundStyle(palette.sidebarDetail)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Folders in between")
+                    .accessibilityIdentifier("files-crumb-folded")
+                }
+            }
+            if leadsToFile, all.last?.title != "/" { Text("/").foregroundStyle(palette.faint).padding(.trailing, 6) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(spoken)
+        .accessibilityIdentifier(identifier)
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// A crumb's right click, as Finder's title menu: the shown folder, then each one enclosing it down to "/", each
+    /// with its icon (choosing one shows it); then copy, reveal in Finder (this Mac) and cd for the crumb clicked.
+    @ViewBuilder private func menu(_ path: String) -> some View {
+        let local = session.source?.endpoint.isLocal == true
+        ForEach(FilesPath.ancestors(folder), id: \.self) { enclosing in
+            Button {
+                if enclosing != folder || leadsToFile { open(enclosing) }
+            } label: {
+                Label { Text(FilesHeader.menuTitle(enclosing, local: local, host: session.hostLabel)) } icon: {
+                    Image(nsImage: FilesHeader.menuIcon(enclosing, local: local, home: session.home))
+                }
+            }
+        }
+        Divider()
+        // The way back from a folder chosen here to wherever the shell goes.
+        if !session.followsShell { Button("Follow the Shell’s Folder") { session.followShell() } }
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+        }
+        if local {
+            Button("Reveal in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
+        }
+        Button("cd Here") { _ = TerminalRuntime.shared.files.changeDirectory(session.id, to: path) }
+    }
 }
 
 /// A list's search, with its list: Files' in the column header, Commits' in the footer. Its glyph until clicked or ⌘F,
@@ -481,10 +493,9 @@ struct FilesSearchWell: ViewModifier {
 
 /// ⌥⌘P: Single view, one view at a time, or the list with its detail (the preview, the commit's
 /// detail) beside or under it. Arrows drawn in while one view shows (lit), drawn out while both do, on every tab. In the
-/// files header, and in a previewed file's bar when that takes the header's place, at the same trailing spot.
+/// files header while it shows a list; an opened file's bar has none.
 struct FilesViewsToggle: View {
     let session: FilesSession
-    @Environment(\.appTypography) private var typography
 
     var body: some View {
         let single = session.splitNarrow
@@ -492,12 +503,11 @@ struct FilesViewsToggle: View {
         return Button {
             session.toggleViews()
         } label: {
+            // As small and plain as an opened file's buttons (`FilePreviewPane`).
             Image(systemName: single ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(typography.symbol(.body))
-                .frame(minWidth: typography.expanded(22), minHeight: typography.expanded(22))
-                .contentShape(Rectangle())
+                .font(.system(size: 11)).frame(width: 14, height: 14)
         }
-        .buttonStyle(FilesHeaderButtonStyle(on: single))
+        .buttonStyle(FilePreviewIconButtonStyle(on: single))
         .help("Single view · ⌥⌘P")
         .accessibilityLabel(single ? "Show list and \(pane)" : "Show one view")
         .accessibilityValue(single ? "on" : "off")
@@ -505,8 +515,8 @@ struct FilesViewsToggle: View {
     }
 }
 
-/// One column with a detail in the list's place: back to the list ("‹" and the tab's name on a pill), as esc. It leads
-/// the files header on Commits, and the preview's own header on Files, which then stands for both.
+/// One column with a detail in the list's place: back to the list ("‹" and the tab's name on a pill), from a commit's
+/// file too, where esc goes back to the commit. It leads the files header on Commits, and the preview's own header on Files, which then stands for both.
 struct FilesBackButton: View {
     let session: FilesSession
     @Environment(\.appTypography) private var typography
@@ -514,8 +524,7 @@ struct FilesBackButton: View {
     var body: some View {
         let title = FilesHeader.title(session.tab)
         Button {
-            session.goBack()
-            session.focusRequest = System.uuid()
+            session.showList()
         } label: {
             Self.label(session.tab, typography: typography, back: true)
                 .glassSegmentPill(true, fallback: Chrome.palette.selectedControl)
@@ -523,7 +532,7 @@ struct FilesBackButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Back to \(title) · esc")
+        .help("Back to \(title)" + (session.drilledFile ? "" : " · esc"))
         .accessibilityLabel("Back to \(title)")
         .accessibilityIdentifier("files-split-back")
     }

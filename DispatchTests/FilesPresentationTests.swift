@@ -180,22 +180,6 @@ final class FilesPresentationTests: RecordedCase {
         }
     }
 
-    /// The link button: lit while the view follows the shell; a click stays in the folder shown, another follows again.
-    func testFollowShellButtonPinsAndFollowsAgain() async throws {
-        let (session, _) = try await mockupSession()
-        session.pinnedRoot = nil
-        let window = window(session)
-        _ = try await outlineView(in: window)
-        func click() async throws {
-            let button = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).first)
-            try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: button.midX, y: button.midY))
-        }
-        try await click()
-        try await TestSupport.eventually(diagnostic: "the click did not pin the folder") { !session.followsShell }
-        try await click()
-        try await TestSupport.eventually(diagnostic: "the click did not follow the shell again") { session.followsShell }
-    }
-
     /// The search glyph opens the field with the keyboard in it; esc clears and folds it back to the glyph.
     func testSearchOpensFromItsGlyphAndFoldsBackWhenCleared() async throws {
         let (session, _) = try await mockupSession()
@@ -248,12 +232,8 @@ final class FilesPresentationTests: RecordedCase {
         let title = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first)
         let crumbs = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-crumbs", in: window).first)
         XCTAssertLessThan(title.maxX, crumbs.minX, "the name leads the line")
-        // The link follows the folder it belongs to: right after the crumbs, apart from the trailing controls.
-        let follow = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).first)
         let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
-        XCTAssertLessThan(crumbs.maxX, follow.minX)
-        XCTAssertLessThan(follow.maxX, crumbs.maxX + 40, "the link sits beside the path")
-        XCTAssertLessThanOrEqual(search.maxY, follow.minY, "the search is the list's, under the header")
+        XCTAssertLessThanOrEqual(search.maxY, crumbs.minY, "the search is the list's, under the header")
         // The same place on every tab: the name first, the toggle at the trailing end, the search with the list under them.
         for (tab, name) in [(FilesTab.files, "Files"), (.commits, "Commits")] {
             session.tab = tab
@@ -314,8 +294,9 @@ final class FilesPresentationTests: RecordedCase {
         XCTAssertLessThan(preview.minX, 2, "the preview takes the list's place")
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-header", in: window).isEmpty, "no second row")
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-search", in: window).isEmpty)
-        // 480 pt tall fits both, so the bar keeps the views toggle, where the files header has it (checked below).
-        let drilledToggle = try await frame("files-views-toggle", in: window)
+        // 480 pt tall fits both, but the views toggle is the list's: a file's bar has only its own buttons.
+        _ = try await frame("file-more", in: window)
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).isEmpty)
         try await says("billing.ts", "file-preview-name", in: window)
         let name = try await frame("file-preview-name", in: window)
         let drilled = try await PresentationTestSupport.capture(window, named: "files-one-column-preview", in: "files-audit")
@@ -344,8 +325,6 @@ final class FilesPresentationTests: RecordedCase {
         // 480 pt tall has room for both: the Single view toggle shows (lit) and stacks the preview under the list.
         try await says("Show list and preview", "files-views-toggle", in: window)
         let views = try await frame("files-views-toggle", in: window)
-        XCTAssertEqual(views.midX, drilledToggle.midX, accuracy: 1, "the toggle stands where it stood inside the file")
-        XCTAssertEqual(views.midY, drilledToggle.midY, accuracy: 1)
         try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: views.midX, y: views.midY))
         try await TestSupport.eventually { session.oneView == false && !session.splitNarrow }
         try await says("Show one view", "files-views-toggle", in: window)
@@ -353,9 +332,9 @@ final class FilesPresentationTests: RecordedCase {
         _ = try await PresentationTestSupport.capture(window, named: "files-one-column-both", in: "files-audit")
     }
 
-    /// One column inside a file, where the list and its path are out of sight: the bar names the file's folder before
-    /// its name while there is room, and drops it first when there is not.
-    func testOneColumnFileBarNamesItsFolderWhileThereIsRoom() async throws {
+    /// One column inside a file, where the list and its path are out of sight: the bar leads to the file by the list's
+    /// crumbs while there is room, and drops them first when there is not. A crumb lists its folder.
+    func testOneColumnFileBarLeadsToTheFileWhileThereIsRoom() async throws {
         let (session, _) = try await mockupSession()
         let window = window(session, width: 700, height: 480)
         _ = try await outlineView(in: window)
@@ -364,7 +343,7 @@ final class FilesPresentationTests: RecordedCase {
         let entry = try XCTUnwrap(session.listings[root + "/src/routes"]?.entries.first { $0.name == "billing.ts" })
         session.open(FilesRow(id: path, parent: root + "/src/routes", depth: 2, kind: .entry, entry: entry, title: entry.name,
                               modified: "", size: ""))
-        try await says("src/routes /", "file-preview-location", in: window)
+        try await says("~ / src / api / src / routes", "file-preview-location", in: window)
         let location = try await frame("file-preview-location", in: window)
         let name = try await frame("file-preview-name", in: window)
         XCTAssertLessThan(location.maxX, name.minX, "the folder leads the name")
@@ -378,6 +357,24 @@ final class FilesPresentationTests: RecordedCase {
             return text.contains("bil") && !text.contains("routes")
         }
         try await says("billing.ts", "file-preview-name", in: window)
+
+        // The folder the list shows already: back to it as it was, the file still open.
+        let pinned = session.pinnedRoot
+        session.showList(in: root, root: root)
+        XCTAssertFalse(session.narrowDetail)
+        XCTAssertEqual(session.pinnedRoot, pinned)
+        XCTAssertEqual(session.preview?.path, path)
+        // The file's own folder: the list there, the file selected.
+        session.narrowDetail = true
+        session.showList(in: root + "/src/routes", root: root)
+        XCTAssertFalse(session.narrowDetail)
+        XCTAssertEqual(session.pinnedRoot, root + "/src/routes")
+        XCTAssertEqual(session.selection, [path])
+        XCTAssertEqual(session.preview?.path, path)
+        // One above the list's: the folder on the way to the file is selected.
+        session.showList(in: "/Users/ivan/src", root: root)
+        XCTAssertEqual(session.pinnedRoot, "/Users/ivan/src")
+        XCTAssertEqual(session.selection, [root])
     }
 
     /// Narrow and tall (half a laptop's window), the preview goes under the list at the view's width.
@@ -408,12 +405,12 @@ final class FilesPresentationTests: RecordedCase {
                 let toggle = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
                 return toggle.map { $0.maxX <= width - 12 - inset + 0.5 } ?? false
             }
-            // The crumbs fold, then clip to nothing (their element keeps its laid-out frame); the name and the link
-            // after the crumbs never clip.
+            // The crumbs fold, then clip to nothing (their element keeps its laid-out frame); the name never
+            // clips.
             let title = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first)
-            let follow = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).first)
+            let toggle = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
             XCTAssertGreaterThanOrEqual(title.minX, 11.5, "nothing spills past the leading edge at \(width) pt")
-            XCTAssertLessThan(title.maxX, follow.minX, "at \(width) pt")
+            XCTAssertLessThan(title.maxX, toggle.minX, "at \(width) pt")
         }
         _ = try await PresentationTestSupport.capture(window, named: "files-header-repository-narrow", in: "files-audit")
     }
@@ -450,14 +447,24 @@ final class FilesPresentationTests: RecordedCase {
             NSApp.postEvent(try PresentationTestSupport.mouseEvent(.leftMouseDown, in: window, at: point), atStart: false)
             NSApp.postEvent(try PresentationTestSupport.mouseEvent(.leftMouseUp, in: window, at: point), atStart: false)
         }
+        // The test VM's desktop sometimes drops a posted click: another goes after it, so the counts are compared, not fixed.
+        func clickOverThePane() async throws {
+            let before = taker.clicks, clock = ContinuousClock()
+            var posted = clock.now
+            try click(NSPoint(x: 100, y: 150))
+            try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "clicks \(taker.clicks), focused \(focused), active \(NSApp.isActive), key \(NSApp.keyWindow === window)") {
+                if taker.clicks > before { return true }
+                if clock.now - posted > .seconds(1) { posted = clock.now; try click(NSPoint(x: 100, y: 150)) }
+                return false
+            }
+        }
         try click(NSPoint(x: 300, y: 150))
-        try click(NSPoint(x: 100, y: 150))
-        try await TestSupport.eventually(diagnostic: "clicks \(taker.clicks), focused \(focused), active \(NSApp.isActive), key \(NSApp.keyWindow === window)") { taker.clicks == 1 }
-        XCTAssertEqual(focused, 1, "the click over the pane focused it, the one beside it did not")
+        try await clickOverThePane()
+        XCTAssertEqual(focused, taker.clicks, "the click over the pane focused it, the one beside it did not")
         pane.active = false
-        try click(NSPoint(x: 100, y: 150))
-        try await TestSupport.eventually(diagnostic: "clicks \(taker.clicks)") { taker.clicks == 2 }
-        XCTAssertEqual(focused, 1, "a focused pane's clicks focus nothing")
+        let settled = focused
+        try await clickOverThePane()
+        XCTAssertEqual(focused, settled, "a focused pane's clicks focus nothing")
     }
 
     func testControlCommandDigitsAndShiftCommandLettersSwitchTheTabs() async throws {
@@ -501,8 +508,6 @@ final class FilesPresentationTests: RecordedCase {
         }
         // Where you are on Commits: the repository and its branch, no host, no path.
         try await says("api · main · up to date with origin/main", "files-location", in: window)
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).isEmpty,
-                      "following the shell is the Files tab's")
         XCTAssertFalse(PresentationTestSupport.accessibilityFrames("files-search", in: window).isEmpty,
                        "Commits has a search of its own")
         _ = try await PresentationTestSupport.capture(window, named: "files-tab-commits", in: "files-audit")
@@ -694,11 +699,8 @@ final class FilesPresentationTests: RecordedCase {
             session.narrowDetail && self.divider(in: window) == nil
                 && !PresentationTestSupport.accessibilityFrames("file-preview", in: window).isEmpty
         }
-        // The file's bar takes the header's place, and the toggle stays where it was.
-        let kept = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first,
-                                 "the views toggle left with the files header")
-        XCTAssertEqual(kept.midX, toggle.midX, accuracy: 1)
-        XCTAssertEqual(kept.midY, toggle.midY, accuracy: 1)
+        // The file's bar takes the header's place, the toggle gone with it.
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).isEmpty)
         // Back, as esc: the list spans the view, with no divider and no preview.
         session.goBack()
         try await says("Show list and preview", "files-views-toggle", in: window)
@@ -759,9 +761,7 @@ final class FilesPresentationTests: RecordedCase {
         try await dividerSits(at: 320.5, in: window)
         try await says("Show one view", "files-views-toggle", in: window)
         let toggle = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
-        let follow = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-follow-shell", in: window).first)
         let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
-        XCTAssertLessThan(follow.maxX, toggle.minX)
         XCTAssertLessThanOrEqual(search.maxY, toggle.minY)
         XCTAssertLessThanOrEqual(search.maxX, 320.5, "inside the list")
         XCTAssertLessThanOrEqual(toggle.maxX, 900 - 12 - inset + 0.5, "the toggle stays out of the switch's room")

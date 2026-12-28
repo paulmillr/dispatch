@@ -300,6 +300,18 @@ extension FilesSession {
         if preview?.path != selecting { clearPreview() }
     }
 
+    /// A crumb of the opened file's path on one column: the list on `folder`, what was open in it selected (the file, or
+    /// the folder on the way to it), as Finder's enclosing folder. The folder the list already shows stays as it is.
+    func showList(in folder: String, root: String?) {
+        let folder = FilesPath.normalized(folder)
+        if folder != root.map(FilesPath.normalized) {
+            let prefix = folder == "/" ? "/" : folder + "/"
+            let inside = preview.flatMap { $0.path.hasPrefix(prefix) ? $0.path.dropFirst(prefix.count).prefix { $0 != "/" } : nil }
+            pin(folder, selecting: inside.map { prefix + $0 })
+        }
+        showList()
+    }
+
     /// ↩: back to following the shell's directory.
     func followShell() {
         guard pinnedRoot != nil else { return }

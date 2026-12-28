@@ -295,7 +295,7 @@ final class GitCommitsPresentationTests: RecordedCase {
     }
 
     /// Narrow and short, there is one column: a chosen commit's detail takes the log's place, the header's name turned
-    /// into a button back to it with the commit's subject after it, and ↑↓ step through the log.
+    /// into a button back to it with the trail to the commit after it, and ↑↓ step through the log.
     func testANarrowViewShowsAChosenRowsDetailInTheLogsPlace() async throws {
         let session = mockupSession()
         session.selectedCommit = nil
@@ -304,17 +304,17 @@ final class GitCommitsPresentationTests: RecordedCase {
         let bump = mockupCommits[4]
         try await click("git-commit-\(bump.short)", in: window) { session.selectedCommit == bump.hash }
         XCTAssertTrue(session.narrowDetail)
-        try await says("Bump stripe to 14.2", "files-opened", in: window)
-        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-commit-subject", in: window).isEmpty,
-                      "the header names the commit; the summary does not again")
+        try await says("api", "files-trail-repository", in: window)
+        try await says(bump.short, "files-opened", in: window)
+        try await says("Bump stripe to 14.2", "git-commit-subject", in: window)
         let back = try await frame("files-split-back", in: window)
         let hash = try await frame("git-commit-hash", in: window)
         XCTAssertGreaterThan(back.minY, hash.maxY, "the way back is the header's, over the detail")
         XCTAssertLessThan(hash.minX, 60, "the detail takes the whole width")
         let author = try await frame("git-commit-author", in: window)
-        let opened = try await frame("files-opened", in: window)
+        let trail = try await frame("files-trail-repository", in: window)
         try await click("files-step-next", in: window) { session.selectedCommit == self.mockupCommits[5].hash }
-        try await says(mockupCommits[5].subject, "files-opened", in: window)
+        try await says(mockupCommits[5].short, "files-opened", in: window)
         // The hash holds room for any seven digits: the author does not move from commit to commit.
         try await TestSupport.eventually(diagnostic: "the author moved") {
             PresentationTestSupport.accessibilityLabels("git-commit-hash", in: window).contains(self.mockupCommits[5].short)
@@ -324,16 +324,16 @@ final class GitCommitsPresentationTests: RecordedCase {
         try await click("files-split-back", in: window) { !session.narrowDetail }
         try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("files-split-back", in: window).isEmpty }
         _ = try await frame("git-commit-\(mockupCommits[5].short)", in: window)
-        // The mode's label is as wide drilled or not: the repository starts where the commit's subject did. Under the
+        // The mode's label is as wide drilled or not: the repository starts where the trail did. Under the
         // header the view is too short for both (FilesView.fitsBoth): no views button.
         let location = try await frame("files-location", in: window)
-        XCTAssertEqual(location.minX, opened.minX, accuracy: 1)
+        XCTAssertEqual(location.minX, trail.minX, accuracy: 1)
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).isEmpty)
     }
 
     /// On one column a commit's files take the whole pane, with no diff squeezed under them; a file opens its diff a
-    /// level deeper, in their place at the pane's full height, where ↑ ↓ step through the files and Back returns to
-    /// them, then to the log.
+    /// level deeper, in their place at the pane's full height, where ↑ ↓ step through the files. The trail's commit
+    /// returns to them, its repository and Back to the log.
     func testOneColumnOpensACommitsFileAtFullHeight() async throws {
         let session = mockupSession()
         let window = try window(session, width: 360, height: 430)
@@ -349,31 +349,79 @@ final class GitCommitsPresentationTests: RecordedCase {
         try await click("git-commit-file-src/lib/db.ts", in: window) { session.drilledFile }
         XCTAssertEqual(session.commitFile, "src/lib/db.ts")
         _ = try await PresentationTestSupport.capture(window, named: "git-commit-file-level", in: "files-audit")
-        let header = try await frame("git-diff-header", in: window)
         let rows = try await frame("git-diff-rows", in: window)
         let back = try await frame("files-split-back", in: window)
-        // Window coordinates run up: the diff's header starts right under the files header, its rows reach the bottom.
-        XCTAssertLessThan(back.minY - header.maxY, 16, "right under the header: \(header) under \(back)")
+        // Window coordinates run up: the diff starts right under the files header, which names the file and has its options,
+        // and reaches the bottom.
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames("git-diff-header", in: window).isEmpty, "one bar, not two")
+        _ = try await frame("file-more", in: window)
+        XCTAssertLessThan(back.minY - rows.maxY, 16, "right under the header: \(rows) under \(back)")
         XCTAssertLessThan(rows.minY, 8, "to the pane's foot: \(rows)")
         XCTAssertGreaterThan(rows.height, 430 * 0.6, "the diff takes the pane's height")
         try await TestSupport.eventually(diagnostic: "the commit's files stayed: \(PresentationTestSupport.accessibilityIdentifiers(in: window))") {
             PresentationTestSupport.accessibilityFrames("git-commit-files", in: window).isEmpty
         }
         try await says("db.ts", "files-opened", in: window)
-        try await says("2 of 3", "files-opened-position", in: window)
+        // No room for "2/3" here; the commit stays, to go back to.
+        try await says(head.short, "files-trail-commit", in: window)
         // ↑ ↓ step through the commit's files here, not its commits.
         try await click("files-step-next", in: window) { session.commitFile == "CHANGELOG.md" }
         XCTAssertEqual(session.selectedCommit, head.hash)
         try await says("CHANGELOG.md", "files-opened", in: window)
-        // Back: the commit's files, then the log.
-        try await click("files-split-back", in: window) { !session.drilledFile && session.narrowDetail }
+        // The commit in the trail: its files.
+        try await says(head.short, "files-trail-commit", in: window)
+        try await click("files-trail-commit", in: window) { !session.drilledFile && session.narrowDetail }
         _ = try await frame("git-commit-files", in: window)
+        // Back, from a file too: the log.
+        try await click("git-commit-file-src/lib/db.ts", in: window) { session.drilledFile }
         try await click("files-split-back", in: window) { !session.narrowDetail }
         try await TestSupport.eventually { PresentationTestSupport.accessibilityFrames("files-split-back", in: window).isEmpty }
         // Another commit never opens on a file.
         session.narrowFile = true
         session.selectedCommit = mockupCommits[1].hash
         XCTAssertFalse(session.narrowFile)
+    }
+
+    /// The "…" of a commit's opened file: how the diff shows, what to copy, and the commit.
+    func testAnOpenedFilesPanelHasItsOptionsAndItsCommit() async throws {
+        let session = mockupSession()
+        let head = mockupCommits[0], path = "src/lib/db.ts"
+        let text = "diff --git a/\(path) b/\(path)\n--- a/\(path)\n+++ b/\(path)\n@@ -1 +1 @@\n-a\n+b\n"
+        session.splitNarrow = true; session.narrowDetail = true; session.narrowFile = true
+        session.commitFile = path
+        session.commitDiff = GitDiffState(key: GitCommitsText.diffKey(hash: head.hash, path: path), diff: GitDiff(path: path, text: text))
+        let file = try XCTUnwrap(GitOpenedFile(session))
+        XCTAssertEqual([file.index, file.count], [1, 3])
+        XCTAssertEqual(file.diff(session)?.text, text)
+        let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 340, height: 260), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: GitFileInfo(session: session, file: file)
+            .frame(maxHeight: .infinity, alignment: .top).preferredColorScheme(.dark))
+        addTeardownBlock { @MainActor in try await AppReplay.retire { window.close(); window.contentView = nil } }
+        window.makeKeyAndOrderFront(nil)
+        _ = try await frame("file-info-copy-diff", in: window)
+        _ = try await frame("file-info-wrap", in: window)
+        try await says(path, "file-info-copy-path-text", in: window)
+        _ = try await PresentationTestSupport.capture(window, named: "git-file-info", in: "files-audit")
+        try await click("git-diff-mode-source", in: window) { session.diffMode == .source }
+    }
+
+    /// Commits / api / the commit / its file, while the pane has room for them all.
+    func testOneColumnTrailLeadsToACommitsFile() async throws {
+        let session = mockupSession()
+        let window = try window(session, width: 602, height: 430)
+        let head = mockupCommits[0]
+        try await click("git-commit-\(head.short)", in: window) { session.narrowDetail }
+        try await click("git-commit-file-src/lib/db.ts", in: window) { session.drilledFile }
+        try await says("api", "files-trail-repository", in: window)
+        try await says(head.short, "files-trail-commit", in: window)
+        try await says("db.ts", "files-opened", in: window)
+        try await says("2 of 3", "files-opened-position", in: window)
+        let places = [try await frame("files-split-back", in: window), try await frame("files-trail-repository", in: window),
+                      try await frame("files-trail-commit", in: window), try await frame("files-opened", in: window)]
+        for (before, after) in zip(places, places.dropFirst()) { XCTAssertLessThan(before.maxX, after.minX) }
+        _ = try await PresentationTestSupport.capture(window, named: "git-commit-trail", in: "files-audit")
+        try await click("files-trail-repository", in: window) { !session.narrowDetail }
     }
 
     func testADiffShowsOnlyUnderItsCommitAndPath() async throws {
@@ -393,7 +441,7 @@ final class GitCommitsPresentationTests: RecordedCase {
         try await says("src/routes/billing.ts", "git-diff-path", in: window)
     }
 
-    /// A signed commit's seal in the log, and its verdict under the selected commit's hash and author.
+    /// A signed commit's verdict beside the selected commit's author, and nothing of it in the log.
     func testSignedCommitsShowTheirSealAndTheSelectedVerdict() async throws {
         let session = mockupSession()
         let head = mockupCommits[0]
@@ -410,11 +458,12 @@ final class GitCommitsPresentationTests: RecordedCase {
         let seal = try await frame("git-commit-signature", in: window)
         XCTAssertEqual(seal.midY, author.midY, accuracy: 2)
         XCTAssertGreaterThan(seal.minX, author.maxX)
-        // Each row reads as one element for VoiceOver, its seal's words among its own.
-        let ssh = PresentationTestSupport.accessibilityLabels("git-commit-\(mockupCommits[1].short)", in: window)
-        XCTAssertTrue(ssh.contains { $0.contains("Signed with SSH") }, "\(ssh)")
-        let gpg = PresentationTestSupport.accessibilityLabels("git-commit-\(head.short)", in: window)
-        XCTAssertTrue(gpg.contains { $0.contains("GPG key ID: 0123456789ABCDEF") }, "\(gpg)")
+        // The log says nothing of signatures. Each row reads as one element for VoiceOver.
+        for commit in mockupCommits.prefix(2) {
+            let row = PresentationTestSupport.accessibilityLabels("git-commit-\(commit.short)", in: window)
+            XCTAssertFalse(row.isEmpty)
+            XCTAssertFalse(row.contains { $0.contains("Signed") || $0.contains("Verified") || $0.contains("GPG") }, "\(row)")
+        }
     }
 
     /// The line over the diff drags: the summary and files take the height chosen, the tab and every tab without one

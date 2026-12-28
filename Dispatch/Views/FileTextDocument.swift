@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+/// A line the text of `path` is to scroll to.
+struct FileTextJump: Equatable {
+    let path: String
+    /// From 1.
+    let line: Int
+    let token: UUID
+}
+
 /// A previewed file's text as one read-only text view: selectable across lines with the mouse, ⌘A and ⌘C, its line
 /// numbers in a gutter it draws itself. What it holds is what `FileTextLines` prepared, so a rogue file stays defused
 /// here too: invisible and control characters are spelled out (`TextRendering.visible`), lines past `lineLimit` are
@@ -19,6 +27,8 @@ struct FileTextDocument: NSViewRepresentable {
     let current: Int
     /// Bumped by find's next and previous, so the same match scrolls into view again.
     let step: Int
+    var jump: FileTextJump?
+    var jumped: () -> Void = {}
     var keeper: FilePreviewScrollKeeper?
     /// The text view has the keyboard: the preview pane counts as focused (⌘F, esc).
     var focusChanged: (Bool) -> Void = { _ in }
@@ -109,6 +119,12 @@ struct FileTextDocument: NSViewRepresentable {
             coordinator.scrolledQuery = query
             coordinator.reveal(current, in: text)
         }
+        if let jump, coordinator.jumped != jump.token {
+            coordinator.jumped = jump.token
+            coordinator.show(line: jump.line, in: text)
+            // After this update: the session's state. A view that comes back does not jump again.
+            DispatchQueue.main.async { jumped() }
+        }
         if wantsFocus, text.window != nil, text.window?.firstResponder !== text {
             DispatchQueue.main.async { [weak text] in
                 if let text, let window = text.window, window.firstResponder !== text { window.makeFirstResponder(text) }
@@ -122,6 +138,7 @@ struct FileTextDocument: NSViewRepresentable {
         var keeper: FilePreviewScrollKeeper.Probe?
         var scrolledStep = -1
         var scrolledQuery = ""
+        var jumped: UUID?
         /// The query and current match the text is highlighted for.
         var highlighted: (query: String, current: Int)?
         private(set) var matches: [NSRange] = []
@@ -144,6 +161,21 @@ struct FileTextDocument: NSViewRepresentable {
                                               forCharacterRange: range)
             }
             return matches.count
+        }
+
+        /// Puts line `line` at the top of the view.
+        @MainActor func show(line: Int, in text: FileTextView) {
+            guard text.lineStarts.indices.contains(line - 1), let layout = text.layoutManager, let container = text.textContainer,
+                  let clip = text.enclosingScrollView?.contentView else { return }
+            let start = text.lineStarts[line - 1]
+            // All of it: a line's place is not known until what is above is laid out, nor how far the view scrolls until
+            // what is below is.
+            layout.ensureLayout(for: container)
+            text.sizeToFit()
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: start, length: 1), actualCharacterRange: nil)
+            let top = layout.boundingRect(forGlyphRange: glyphs, in: container).minY + text.textContainerOrigin.y
+            clip.scroll(to: NSPoint(x: 0, y: min(max(0, top - text.textContainerInset.height), max(0, text.frame.height - clip.bounds.height))))
+            text.enclosingScrollView?.reflectScrolledClipView(clip)
         }
 
         /// Puts match `current` in the middle of the view, as the rows' `scrollTo(anchor: .center)` did.

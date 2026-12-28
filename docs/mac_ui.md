@@ -170,17 +170,30 @@ A row under the pointer shows its buttons but takes no keys. The tab and space s
   from 900 pt wide, the list over its detail when narrower and at least 560 pt tall, else one view. The header's toggle
   and ⌥⌘P override it for the tab wherever both fit (`FilesView.fitsBoth`).
   - Side by side the list takes 35% (320–520 pt) until its divider is dragged; a double-click resets it.
-  - With one view, a chosen row shows its detail in the list's place; Back (the header's name) and esc return, and ↑ ↓
-    step through the commits. A commit's file opens its diff one level deeper.
+  - With one view, a chosen row shows its detail in the list's place, and a commit's file its diff one level deeper; ↑ ↓
+    step through the commits or the files. The header is the trail there: Commits dispatch / e792531 / Chat.swift +4, or
+    in Files the list's own crumbs down to the file. Each part goes to its level, the mode's name to the list; esc goes
+    back one. Commits' trail gives up "1/7", then the repository, then cuts the file's name; Files' folds its middle.
+    A folder's crumb lists that folder with what was open in it selected.
+  - Files follows the shell's folder until another is chosen; a crumb's right click has Follow the Shell's Folder then.
   - Under 900 pt, diffs wrap and number their lines in one gutter.
 - **Commit detail.** A summary (three lines, then More) and the files stand over the picked file's diff. The line
   between them drags, and its height holds for the tab and for tabs without one.
-- **Preview.** Wrap Lines and Line Numbers are in the "…" menu by the file's name, hidden files the list header's eye
-  (⇧⌘.); each holds for the tab. Text whose encoding can be told shows as text with the encoding named; other bytes show as hex.
-- **Editing.** The pencil at the preview's end, ⌘E, or Edit in the list's menu, puts the editor in the text's place on the same rows, for text up to
-  2 MB with no line over 100 KB; where it cannot, the pencil is off and its help says why.
-  - The header ends in Done; with something to save, a dot by the name (in the list too), Cancel and Save (⌘S, File ›
-    Save). Save is off while it could not run: the host away, a version on disk to answer for, a save running.
+- **An opened file's bar**, Files' and Commits' alike: where the file is on the left (`/` between the parts, the file in
+  the ink), and on the right at most three buttons, only what is used file after file. Files: "…",
+  source (Markdown) and Edit. Commits: the previous and next file, "…". That opens what is set once or looked up (`FilePreviewInfo`,
+  `GitFileInfo`): wrap lines, line numbers, Diff or Whole file; Copy Path (⌥⌘C in Files without opening it), Copy Diff;
+  size and date, or the commit; a Markdown file's outline, which goes to a heading rendered or in the source.
+  - Between them only what needs a look: a dot for unsaved edits, "Saving…", "Has hidden characters".
+  - On one column a commit's file has no second header; ⌘F shows the find over the diff. Beside the files list the diff
+    keeps its own.
+  - The Single view button is the list's. With a file open the way back or ⌥⌘P switches.
+- **Preview.** Wrapping, line numbers and hidden files (the list header's eye, ⇧⌘.) each hold for the tab. Text whose encoding can be told shows as text with the encoding named; other bytes show as hex.
+- **Editing.** The Edit button at the bar's end, ⌘E, or Edit in the list's menu, puts the editor in the text's place on the same rows, for text up to
+  2 MB with no line over 100 KB; where it cannot, the button is off and its help says why.
+  - While editing the bar ends in Cancel and Save (⌘S, File › Save), with a dot by the name (in the list too) once there
+    is something to save. Save is off until then, and while it could not run: the host away, a version on disk to answer
+    for, a save running.
   - Leaving unsaved edits for another file, Cancel and ⌘E ask: Save, Don't Save, Cancel. Another folder in the list, an
     empty selection and the tab's other modes keep them without asking. Closing the tab and quitting name the file.
   - A version written by someone else replaces the text at once while nothing is unsaved; else a bar offers Reload or Keep
@@ -191,10 +204,11 @@ A row under the pointer shows its buttons but takes no keys. The tab and space s
   typed in the list; Return makes it and opens the editor, Esc drops it, and a name that will not do says why under the
   list.
 - **Markdown preview.** A Markdown file opens rendered, in a column at most 36 em wide; the `</>` button, lit on
-  source, switches the tab to source. A heading's chevron folds its section, and the outline button lists the headings.
+  source, switches the tab to source. A heading's chevron folds its section, and the "…" panel lists the headings.
   Find shows every section while it has a query.
-- **Diffs.** The header copies the whole diff, a hunk's right click the hunk. ⌘F finds in a diff while it has the
-  keyboard, else filters the list. A signature reads "Verified", "Signed · key not certified" or "Checking…".
+- **Diffs.** The header (or the "…" panel) copies the whole diff, a hunk's right click the hunk. ⌘F finds in a diff while it has the
+  keyboard, else filters the list. A signature shows with its commit, never in the log, and reads
+  "Verified", "Signed · key not certified" or "Checking…".
 - **Copying out.** Copy (⌘C), Copy Path (⌥⌘C), Copy scp Command (a host's rows, `FilesScpCommand`), Download…, and
   Reveal in Finder for this Mac's rows. A drag within a list copies only with ⌥; a plain one is refused and says so.
 - **A list's tools are with the list** (`FilesSearchSlot`). Files' column header has hidden files and the search before the

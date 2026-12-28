@@ -101,6 +101,34 @@ public struct FileMarkdownDocument: Equatable, Sendable {
         Set(headings.filter { $0.foldable && folded.contains($0.id) }.map(\.id))
     }
 
+    /// The line of `text` (from 1) `heading` is on, read as `init` read it: front matter and fenced code hold none.
+    public func line(of heading: Heading, in text: String) -> Int? {
+        let lines = text.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+        var index = Self.frontMatter(text).yaml.map { $0.components(separatedBy: "\n").count + 2 } ?? 0
+        var fence: String?, seen: [String: Int] = [:]
+        while index < lines.count {
+            defer { index += 1 }
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            if let open = fence {
+                if line.hasPrefix(open), line.allSatisfy({ $0 == open.first }) { fence = nil }
+                continue
+            }
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { fence = String(line.prefix(3)); continue }
+            let level: Int, title: String
+            let marks = line.prefix { $0 == "#" }.count
+            if (1...6).contains(marks), line.dropFirst(marks).first == " " {
+                (level, title) = (marks, Self.title(Self.unclosed(String(line.dropFirst(marks)))))
+            } else if !line.isEmpty, index + 1 < lines.count, case let under = lines[index + 1].trimmingCharacters(in: .whitespaces),
+                      !under.isEmpty, under.allSatisfy({ $0 == "=" }) {
+                (level, title) = (1, Self.title(line))
+            } else { continue }
+            let key = "\(level) \(title)", earlier = seen[key, default: 0]
+            seen[key] = earlier + 1
+            if (earlier == 0 ? key : "\(key) #\(earlier + 1)") == heading.id { return index + 1 }
+        }
+        return nil
+    }
+
     // MARK: Reading the file
 
     /// YAML front matter: a first line of `---`, a `key:` (or a comment) right under it, up to the next line of `---`
