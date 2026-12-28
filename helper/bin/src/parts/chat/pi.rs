@@ -1175,7 +1175,7 @@ pub fn project(attachments: &Path, root: &Json, turn: &mut Turn, complete: bool,
                             "Pi could not complete this response."
                         })
                         .into(),
-                    if aborted { "Interrupted" } else { "Pi error" }.into(),
+                    if aborted { "Interrupted" } else { super::ERROR }.into(),
                     String::new(),
                     false,
                     None,

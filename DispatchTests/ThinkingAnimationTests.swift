@@ -267,8 +267,8 @@ final class ThinkingAnimationTests: RecordedCase {
         session.turns = [ChatTurn(id: "old", ended: .now, items: [.init(id: "reason", kind: .reasoning, text: "Old summary")]),
                          ChatTurn(id: "current", items: [.init(id: "reason", kind: .reasoning, text: "Current\nsummary")])]
         XCTAssertEqual(AgentWorkingState(session).label, "thinking")
-        XCTAssertEqual(session.transcriptRows.compactMap { $0.item?.text }, ["Old summary", "Current\nsummary"])
-        XCTAssertEqual(session.visibleTranscriptRows.count, 2)
+        XCTAssertEqual(session.transcriptRows.first?.group?.children.compactMap { $0.item?.text }, ["Old summary", "Current\nsummary"])
+        XCTAssertEqual(session.visibleTranscriptRows.count, 2, "the header and the thought of the turn at work")
         XCTAssertEqual(session.turns.flatMap(\.items).count, 2, "Source reasoning is retained for transcript reconciliation")
         session.awaitingPromptAck = true
         XCTAssertEqual(AgentWorkingState(session).label, "thinking")
@@ -293,13 +293,14 @@ final class ThinkingAnimationTests: RecordedCase {
             .init(id: "middle-summary", kind: .reasoning, text: "Between tool calls"),
             .init(id: "tool-2", kind: .tool, text: "git diff", title: "Shell")
         ]
-        let group = try XCTUnwrap(session.transcriptRows.compactMap(\.group).first)
+        let group = try XCTUnwrap(session.transcriptRows.compactMap(\.group).last)
         XCTAssertEqual(group.children.compactMap { $0.item?.id }, ["tool-1", "middle-summary", "tool-2"],
                        "A summary between tools is one of the message's steps")
         XCTAssertEqual(group.steps.map(\.kind), [.other, .think, .other])
         XCTAssertTrue(session.transcriptRows.contains { $0.item?.text == "Answer" })
         session.setGroupExpanded(group, true)
-        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["reason", "reason", "answer", "tool-1", "middle-summary", "tool-2"])
+        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.id }, ["answer", "tool-1", "middle-summary", "tool-2"],
+                       "the two turns of thoughts stay folded in theirs")
     }
 
     func testReportedSummaryEventsDeduplicateAndIgnoreRawReasoning() async throws {

@@ -59,12 +59,12 @@ import XCTest
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: nil)
         let session = chat.session(for: System.uuid())
         let group = ChatToolGroup(id: "g", children: [])
-        XCTAssertFalse(session.groupIsExpanded(group, turnID: nil), "a finished group starts collapsed")
+        XCTAssertFalse(session.groupIsExpanded(group), "a finished group starts collapsed")
         chat.toolSteps = .all
         XCTAssertEqual(session.toolSteps, .all, "every chat takes the setting")
-        XCTAssertTrue(session.groupIsExpanded(group, turnID: nil))
+        XCTAssertTrue(session.groupIsExpanded(group))
         session.setGroupExpanded(group, false)
-        XCTAssertFalse(session.groupIsExpanded(group, turnID: nil), "the user's choice wins")
+        XCTAssertFalse(session.groupIsExpanded(group), "the user's choice wins")
         XCTAssertEqual(chat.session(for: System.uuid()).toolSteps, .all, "and new chats start with it")
     }
 }

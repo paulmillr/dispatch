@@ -1,4 +1,5 @@
 import AppKit
+import DispatchCore
 import SwiftUI
 import XCTest
 @testable import DispatchApp
@@ -32,6 +33,61 @@ final class ToolCommandPresentationTests: RecordedCase {
             XCTAssertEqual(finished.displayTitle, title, command)
             XCTAssertTrue(finished.completed)
         }
+    }
+
+    /// Every name a step can go by in its group's column fits it, and says the rest after it.
+    func testStepNamesFitTheirColumn() {
+        func name(_ title: String) -> [String?] { let name = ToolStepName(of: title); return [name.title, name.lead] }
+        XCTAssertEqual(name("Shell"), ["Shell", nil])
+        XCTAssertEqual(name("Review changes"), ["Diff", nil])
+        XCTAssertEqual(name("Create task"), ["Task", "new"])
+        XCTAssertEqual(name("mcp__github__search_issues"), ["github", "search issues"])
+        XCTAssertEqual(name("mcp__issue_tracker__list__all"), ["Tool", "issue tracker · list all"])
+        XCTAssertEqual(name("mcp__broken"), ["Tool", "mcp__broken"])
+        XCTAssertEqual(name("Some new tool"), ["Tool", "Some new tool"])
+        AppFont.register()
+        for choice in ChatFontChoice.allCases {
+            var preferences = Preferences(); preferences.chatFont = choice
+            let typography = ChatTypography(preferences: preferences)
+            if choice == .system { XCTAssertLessThanOrEqual(typography.stepTitleWidth, 50) }
+            for title in ["Read files", "Run commands", "Background", "Review changes", "Run tests", "Edit notebook", "Terminal input",
+                          "Workflow", "Questions", "Schedule", "Resource", "Open page", "Follow link", "Find on page", "Browser", "Monitor",
+                          "Search images", "View screenshot", "Check weather", "Look up prices", "Look up sports", "Check time",
+                          "Create task", "Update task", "Read task", "Stop task", "Task output", "ToolSearch", "Define agent", "Stop agents",
+                          "Steps", "Image", "Swarm", "Think", "Search", "Locate"] {
+                let short = ToolStepName(of: title).title
+                let drawn = NSHostingView(rootView: Text(short).font(typography.detail).fontWeight(.semibold).fixedSize()).fittingSize.width
+                XCTAssertLessThanOrEqual(drawn, typography.stepTitleWidth, "\(title) as \(short) in \(choice.rawValue)")
+            }
+        }
+    }
+
+    /// A step the helper named by the agent's description says so in its row and shows the command once opened; a
+    /// permission card starts with the command itself.
+    func testADescribedCommandShowsItsCommandOnceOpened() throws {
+        func item(_ command: String, title: String = "Shell", kind: String = "shell", summary: String) -> ToolPresentation {
+            let tool = HelperChat.Tool(kind: kind, title: title, symbol: "terminal", summary: summary, input: command,
+                                       language: "shell", directory: nil, failed: false, read: nil, search: nil,
+                                       shell: .init(command: command, kind: kind, swift_tests: false), children: [],
+                                       orchestration: false, patch: false, confirmed_result: nil, additions: 0, deletions: 0)
+            var item = ChatItem(id: "step", kind: .tool, text: "{}", title: "Bash", completed: true)
+            item.source = HelperChat.Record(id: "step", turn: nil, kind: "tool", text: "{}", title: "Bash", output: "", blocks: [],
+                                            completed: true, exit_code: 0, patch: nil, time_ms: nil, documents: [], tool: tool,
+                                            inline_reasoning: false)
+            return ToolPresentation(item)
+        }
+        let script = "python3 -B - <<'EOF'\nprint(1)\nEOF"
+        let described = item(script, summary: "Check the invoice totals")
+        XCTAssertEqual(described.displaySummary(in: "/work"), "Check the invoice totals")
+        XCTAssertEqual(described.requestedSummary(in: "/work"), "python3 -B - <<'EOF'")
+        XCTAssertFalse(described.usesRawDetails, "opened, it shows the command")
+        let plain = item("make build", summary: "make build")
+        XCTAssertEqual(plain.displaySummary(in: "/work"), "make build")
+        XCTAssertTrue(plain.usesRawDetails, "the row says it all")
+        let search = item("rg total | head", title: "Search", kind: "search", summary: "Find the totals")
+        XCTAssertFalse(search.usesRawDetails)
+        XCTAssertEqual(search.displaySummary(in: "/work"), "Find the totals")
+        XCTAssertTrue(item("cargo test", title: "Run tests", kind: "test", summary: "Rust").usesRawDetails)
     }
 
     func testLabelsSkipCdIntoTheRecordedDirectoryButDetailsKeepIt() async throws {

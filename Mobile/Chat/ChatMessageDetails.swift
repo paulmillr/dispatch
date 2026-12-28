@@ -498,7 +498,9 @@ struct ChatStepOutput: View {
         if let patch = item.patch, !item.completed {
             Text(patch.state == .generating ? "Generating changes…" : "Applying changes…").font(.caption).foregroundStyle(.secondary)
         }
-        if !tool.input.isEmpty, item.patch == nil, !tool.usesRawDetails {
+        let checklist = tool.checklist
+        if let checklist { ChatChecklistView(checklist: checklist) }
+        if checklist == nil, !tool.input.isEmpty, item.patch == nil, !tool.usesRawDetails {
             ChatStepCodeBlock(title: tool.language == "shell" ? "Command" : "Input", code: tool.input, language: tool.language)
         }
         ForEach(tool.requests) { request in
@@ -523,7 +525,9 @@ struct ChatStepOutput: View {
             }
         }
         let shownDiff = tool.documents.contains { !$0.diff.isEmpty } && (tool.output.contains("+++ ") || tool.output.contains("*** Update File:"))
-        if !tool.output.isEmpty, !shownDiff {
+        // A checklist says it all: what the agent was answered is in the raw details.
+        if checklist != nil, !tool.failed {
+        } else if !tool.output.isEmpty, !shownDiff {
             output(tool)
         } else if loading {
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading output…") }
@@ -829,5 +833,36 @@ struct ChatSettingsSheet: View {
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// An agent's checklist, a line per step, as the Mac draws it (`ChatChecklist`).
+struct ChatChecklistView: View {
+    let checklist: ChatChecklist
+    /// In the working row's log: its steps' size, their glyphs in one column with the log's (`ChatStepLogRow`).
+    var inLog = false
+    @ScaledMetric(relativeTo: .footnote) private var glyph: CGFloat = 18
+    @Environment(\.chatPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: inLog ? 9 : 10) {
+            ForEach(Array(checklist.steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: step.state.symbol)
+                        .foregroundStyle(step.state == .current ? palette.accent : step.state == .done ? palette.monochrome ?? ChatStep.added : palette.muted)
+                        .frame(width: inLog ? glyph : nil)
+                    Text(ChatMarkdownPolicy.inline(step.text))
+                        .fontWeight(step.state == .current ? .semibold : .regular)
+                        .strikethrough(step.state == .dropped)
+                        .foregroundStyle(step.state == .current || step.state == .open ? palette.ink : palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(step.state.label)
+            }
+        }
+        .font(inLog ? .footnote : .subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("chat-checklist")
     }
 }

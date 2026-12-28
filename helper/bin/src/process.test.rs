@@ -64,7 +64,13 @@ fn a_process_whose_executable_was_deleted_still_links_its_child() {
     std::fs::copy(stand_in(&folder, "whole"), &program).unwrap();
     let marker = folder.join("launcher.stand-in");
     std::fs::write(&marker, b"").unwrap();
-    let mut child = std::process::Command::new(&program).stdin(std::process::Stdio::null()).spawn().unwrap();
+    let ready = folder.join("ready");
+    let mut child = std::process::Command::new(&program).env("STAND_IN_READY", &ready).stdin(std::process::Stdio::null()).spawn().unwrap();
+    let started = std::time::Instant::now();
+    while !ready.exists() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "the launcher did not start");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let before = spawned(child.id());
     assert_eq!(before.executable, program.canonicalize().unwrap().to_string_lossy());
     let (own, agent) = (snapshot(std::process::id()).unwrap(), SshProcess { pid: 2_000_000, executable: "/opt/claude".into(), seconds: 1, microseconds: 0 });

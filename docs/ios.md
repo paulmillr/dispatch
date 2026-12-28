@@ -513,23 +513,34 @@ The policies below are the ones a change must keep; the screens themselves are d
     Command-Return and Control-Return send in either mode, Command-Option-Return takes the alternate way. A multi-line
     paste or ⌘E turns editor mode on; a typed newline does not. The first Esc arms the stop for a second, the second
     stops the agent.
-  - *Stop* is on the working row, away from the trailing controls, and stops only once held 3 s where it is
+  - *Stop* is on the working row, beside the chevron, and stops only once held 3 s where it is
     (`ChatStopHold`; VoiceOver has Stop Now). The row then reads "stopping"; a refused stop, or an agent still working
     15 s later, gives it back.
-  - *Working row.* It says what the Mac's activity says ([architecture](architecture.md), Agent activity) and counts the
-    steps since the turn's last message. Its unfolded log keeps its height as steps come (`ChatStepWindow`): a window four
-    steps tall, every step two lines. The plan's limits in it are read through `chat.limits`
-    ([integrations](integrations.md#chat), Agent limits) as the row unfolds, only after Show Limits was accepted there
-    for that agent, and at most every 10 minutes per host and agent.
+  - *Working row.* It says what the Mac's activity says ([architecture](architecture.md), Agent activity) over the
+    step the agent is on. Unfolded, that second line counts the steps since the turn's last message, and the log
+    keeps its height as steps come (`ChatStepWindow`): a window four steps tall that scrolls to the earlier ones,
+    the next of which peeks in at the edge, every step one line named by what the agent said it is for. The plan's
+    weekly limit stands before Stop, and a tap lists every window with its reset. Once the agent counts tokens, a
+    line has them (Pi's price too), with the 5-hour limit and the next reset at its end. The limits are read through
+    `chat.limits` ([integrations](integrations.md#chat), Agent limits) as the row unfolds, only after Show Limits
+    was accepted there for that agent, and at most every 10 minutes per host and agent.
+  - *A checklist in the row.* While the agent works through a list it sets whole (Antigravity's steps, Claude Code's
+    `TodoWrite`; `MobileTranscript.workingChecklist`, the Mac's rule), the row's hairline is its progress, a segment
+    per step, and the line the step the agent is on over "2 of 5 done" and the clock. Unfolded, the line says the
+    activity again and the whole list comes before the log. The line says what the agent waits for, as without a
+    list.
   - *Busy and records arrive apart.* For 3 s after the agent stops the row stays until the turn's end comes, and after
     the turn ends a busy state that ran through it keeps the row away. Busy work that starts after the end (another
     device's prompt) shows the row at once, a running background shell keeps it throughout, and a turn left open by an
     idle agent shows neither.
   - *Thinking* is a step, for every agent: the working row's log lists it while the turn runs, message details afterwards.
-    The thread keeps the thoughts under each message in one outlined bubble (`ChatThoughtBubble`). While the agent works
-    it shows the current one, which the next replaces, with the edges of those before it stacked behind; afterwards "4
-    thoughts · 1m 8s". A tap lists them all, kept open per session (`openedThoughts`). It never counts into the jump
-    button, and search leaves it out. A side conversation shows the same bubble, but no tools.
+    The thread keeps the thoughts under each message as a stack of cards (`ChatThoughtBubble`): the newest in front on up
+    to three lines, the edges of at most two before it behind, during the turn and after it. A tap opens the stack: older
+    thoughts recede above the front one and a vertical drag travels through them, a selection tap at each. At either end
+    the same drag scrolls the thread (`ChatThoughtPan`), and only the front card's text changes the height. A front card
+    past ten lines opens whole on a tap. A new thought comes to the front unless the reader is further back. Open stacks
+    are kept per session (`openedThoughts`). Thoughts never count into the jump button, and search leaves them out. A side
+    conversation shows the same stacks, but no tools.
   - *Reply* puts the message's first sentence before the draft as one `> ` quote line (`ChatReplyQuote`, at most 140
     characters: the agent has the message already). A user's message that starts with a quote shows it as a card, so a
     reply read back from the transcript does too. A command goes without it.

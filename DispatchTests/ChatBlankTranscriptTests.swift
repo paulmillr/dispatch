@@ -56,7 +56,10 @@ final class ChatBlankTranscriptTests: RecordedCase {
             host.rootView = content(session)
             // Capture the compositor directly: layout markers can already report the final position while
             // WindowServer still presents a frame containing earlier messages. OCR runs after capturing.
-            while ProcessInfo.processInfo.systemUptime - start < 0.25 {
+            // A busy machine can take longer than that to present the new chat at all: then until a frame shows it.
+            while true {
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                if try elapsed >= 5 || elapsed >= 0.25 && frames.last?.snapshot.text().uppercased().contains(name) == true { break }
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
                 // Repeated captures can contain identical pixels. Every distinct frame still reaches OCR.
                 let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
@@ -177,6 +180,7 @@ final class ChatBlankTranscriptTests: RecordedCase {
         let session = mount.session
         let group = try XCTUnwrap(session.transcriptRows.last { $0.group != nil }?.group)
         session.setGroupExpanded(group, true)
+        session.showEveryStep(ofGroup: group.id)
         session.revealLatestMessages()
         try await TestSupport.eventually(timeout: .seconds(5)) {
             session.atBottom && session.scrollPosition.showsRows()
@@ -229,7 +233,7 @@ final class ChatBlankTranscriptTests: RecordedCase {
         mount.sample()
         mount.coordinator.receiveHelper(.replacement(.init(records: records, earlier: "cursor", state: nil, snapshot: nil)), session: mount.session)
         XCTAssertEqual(mount.session.visibleTranscriptRows.map(\.id), rows)
-        XCTAssertTrue(mount.session.groupIsExpanded(group, turnID: "live"))
+        XCTAssertTrue(mount.session.groupIsExpanded(group))
         try await Task.sleep(for: .milliseconds(750))
         mount.stop()
         assertNoBlank(mount, "replacement")

@@ -96,7 +96,10 @@ extension ChatConversationSource {
 
 extension ChatConversationSummary {
     /// One line of what the agent said: its Markdown read as text (`ChatMarkdownBlock.plainText`), whitespace collapsed.
+    /// An error, marked by the helper, reads as it does in the thread (`Record.providerError`).
     static func preview(_ text: String) -> String {
+        let mark = HelperChat.Record.errorMark
+        if text.hasPrefix(mark), let said = HelperChat.Record.providerError(String(text.dropFirst(mark.count))) { return mark + said }
         // A row shows two lines: the message's head is enough to read, and parsing a long report whole cost every row.
         let head = text.count > previewSource ? String(text.prefix(previewSource)) : text
         let line = ChatMarkdownBlock.plainText(head).split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -1067,7 +1070,7 @@ enum AgentsFilter: String, CaseIterable, Identifiable, Sendable {
     private func preview(_ key: ChatConversationKey, _ session: MobileChatSession) -> String? {
         let revision = session.transcript.revision
         if let cached = previews[key], cached.revision == revision { return cached.text }
-        let text = session.transcript.lastAgentItem.map { ChatConversationSummary.preview($0.text) }
+        let text = session.transcript.lastAgentItem.map { ChatConversationSummary.preview(($0.isError ? HelperChat.Record.errorMark : "") + $0.text) }
         previews[key] = (revision, text)
         return text
     }

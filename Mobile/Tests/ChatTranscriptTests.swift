@@ -59,9 +59,31 @@ final class ChatTranscriptTests: RecordedCase {
         XCTAssertEqual(transcript.rows.last?.id, row.id, "the same bubble")
         XCTAssertEqual(ChatThreadView.appended(transcript.rows, after: transcript.rows.first?.id), 0, "the jump button counts messages")
         XCTAssertEqual(try rows(after: record("reply", "assistant", "Found it.", at: 10)), ["user", "One+Two", "agent"])
-        if case .thoughts(let thoughts) = transcript.rows[1].kind { XCTAssertEqual(ChatThoughtBubble.count(thoughts, live: false), "2 thoughts · 9s") }
+        if case .thoughts(let thoughts) = transcript.rows[1].kind { XCTAssertEqual(ChatThoughtBubble.caption(0, of: thoughts, live: false), "1 of 2 · 9s") }
         XCTAssertEqual(try rows(after: record("c", "reasoning", "Three", at: 12)), ["user", "One+Two", "agent", "Three now"])
         XCTAssertEqual(try rows(after: record("t1:ended", "turn_ended", at: 13)), ["user", "One+Two", "agent", "Three"])
+    }
+
+    /// Thoughts of a turn the agent starts by itself join the stack under its last message; after a prompt they are apart.
+    @MainActor func testThoughtsJoinTheAgentsLastMessageAcrossItsOwnTurns() throws {
+        func record(_ id: String, _ kind: String, _ turn: String, at time: Int64) -> [String: Any] {
+            ChatFixture.record(id, kind, turn: turn, text: kind.hasPrefix("turn") ? "" : id, time: 946_719_000_000 + time * 1000)
+        }
+        var transcript = MobileTranscript()
+        transcript.apply(try records([record("1s", "turn_started", "1", at: 0), record("ask", "user", "1", at: 0), record("waiting", "assistant", "1", at: 10),
+                                      record("one", "reasoning", "1", at: 20), record("1e", "turn_ended", "1", at: 21),
+                                      record("2s", "turn_started", "2", at: 3600), record("two", "reasoning", "2", at: 3602)]), historical: false)
+        func stacks() -> [[String]] {
+            transcript.rows.map { row in if case .thoughts(let thoughts) = row.kind { thoughts.items.map(\.id) } else { [row.item.id] } }
+        }
+        XCTAssertEqual(stacks(), [["ask"], ["waiting"], ["one", "two"]])
+        guard case .thoughts(let joined)? = transcript.rows.last?.kind else { return XCTFail("a stack") }
+        XCTAssertTrue(joined.current)
+        XCTAssertEqual(joined.elapsed, 12, "the hour between is nobody's work")
+        transcript.apply(try records([record("done", "assistant", "2", at: 3610), record("2e", "turn_ended", "2", at: 3611),
+                                      record("3s", "turn_started", "3", at: 3700), record("again", "user", "3", at: 3700),
+                                      record("three", "reasoning", "3", at: 3701)]), historical: false)
+        XCTAssertEqual(stacks(), [["ask"], ["waiting"], ["one", "two"], ["done"], ["again"], ["three"]])
     }
 
     @MainActor func testAThoughtReadsAsRunningText() {
@@ -111,6 +133,32 @@ final class ChatTranscriptTests: RecordedCase {
         XCTAssertEqual(steps.map(\.item.output), reports)
         for other in ["Agent \"Review\" is waiting on its own background work", "Conversation compacted", "Agent \"", ""] {
             XCTAssertNil(HelperChat.Record.taskReport(other), other)
+        }
+    }
+
+    /// A provider's error an agent passed on whole reads as what it says; all of it stays in the item.
+    @MainActor func testAProvidersErrorSaysWhatHappened() throws {
+        let routed = #"429: {"message":"Provider returned error","code":429,"metadata":{"raw":"example/model-1 is temporarily rate-limited upstream. Please retry shortly, or add your own key: https://example.com/keys","provider_name":"Example","retry_after_seconds":26,"headers":{"Retry-After":"26"}}}"#
+        let said = "429 · example/model-1 is temporarily rate-limited upstream. Retry after 26 s."
+        var transcript = MobileTranscript()
+        transcript.apply(try records([ChatFixture.record("t1:started", "turn_started", turn: "t1"),
+                                      ChatFixture.record("error", "notice", turn: "t1", text: routed).merging(["title": "Error"]) { $1 }]), historical: true)
+        XCTAssertEqual(transcript.rows.map(\.noticeText), [said])
+        XCTAssertEqual(transcript.lastAgentItem?.id, "error", "it stands for the reply")
+        XCTAssertEqual(transcript.rows.first?.item.output, routed)
+        // The list, for a chat read here or only listed by the helper, says the same.
+        XCTAssertEqual(ChatConversationSummary.preview("⚠ " + routed), "⚠ " + said)
+        XCTAssertEqual(ChatConversationSummary.preview("⚠ Selected model is at capacity."), "⚠ Selected model is at capacity.")
+        XCTAssertEqual(ChatConversationSummary.preview(#"It prints {"message":"ok"}"#), #"It prints {"message":"ok"}"#, "a reply's JSON is its own")
+        for (text, expected) in [
+            (#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, "API Error: 529 · Overloaded."),
+            (#"400: {"error":{"message":"Provider returned error","metadata":{"raw":"{\"error\":{\"message\":\"The prompt is too long\\nfor this model.\"}}"}}}"#, "400 · The prompt is too long for this model."),
+            (#"{"error":"no such model"}"#, "no such model."),
+            (#"unexpected status 400 Bad Request: {"error":{"message":"The model does not exist.","code":"model_not_found"}}, url: https://example.com/v1/responses, request id: r1"#,
+             "unexpected status 400 Bad Request · The model does not exist."),
+        ] { XCTAssertEqual(HelperChat.Record.providerError(text), expected) }
+        for other in ["Response interrupted.", "Conversation compacted", "Unexpected token { in JSON", #"400: {"code":400}"#, "{}", ""] {
+            XCTAssertNil(HelperChat.Record.providerError(other), other)
         }
     }
 

@@ -295,9 +295,9 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   blocks as a chat grows, which can leave only a new message among the open ones: the link (`ChatLink.replace`) reads
   the blocks sealed since it last showed the chat and goes on from them, so a seal is never taken for another branch.
 - **Background task reports (Claude Code):** each starts a turn of its own. A finished command or agent and a monitor's
-  event show as that turn's step, with the outcome (`HelperChat.Record.taskReport`): in the Mac's step group, and on the
-  iPhone in the working row and message details, not in the thread. An agent's interim "is waiting on its own background
-  work" stays a notice, and a run of adjacent notices shows a repeated text once, with a count (`ChatNoticeFold`).
+  event show as a step, with the outcome (`HelperChat.Record.taskReport`), under the agent's message before that turn
+  (`ChatTurnLoan`): in the Mac's step group, and on the iPhone in the working row and message details, not in the
+  thread. An agent's interim "is waiting on its own background work" stays a notice, and a run of adjacent notices shows a repeated text once, with a count (`ChatNoticeFold`).
 - **Hidden terminal:** a chat tab that shows its transcript has a hidden terminal like any other
   ([architecture](architecture.md#what-crosses-the-link)): its screens come at a falling rate, and the current one at
   once when Terminal shows.

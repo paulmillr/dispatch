@@ -444,106 +444,42 @@ struct ChatChipFlow: Layout {
     }
 }
 
-/// The agent's thoughts since its last message, in one outlined bubble. While it works the bubble says the current one,
-/// which the next replaces, over the edges of the ones before it; afterwards, how many there were. A tap lists them all.
-struct ChatThoughtBubble: View {
-    let thoughts: ChatThoughts
-    /// The agent works on: the current thought shows.
-    let live: Bool
-    let open: Bool
-    let toggle: () -> Void
-    @Environment(\.chatColumnWidth) private var column
-    @Environment(\.chatMeasure) private var measure
+/// Why an agent's response failed, across the thread (the Mac's `ChatErrorNotice`). A provider's error reads as what it says
+/// (`HelperChat.Record.providerError`); a tap shows it as it came (`whole`), and a long press copies it.
+struct ChatErrorNotice<Label: View>: View {
+    let whole: String?
+    @ViewBuilder var text: Label
+    @State private var open = false
     @Environment(\.chatPalette) private var palette
-    @ReduceMotion private var reduceMotion
-    /// How far one bubble of the stack shows above the next, and how much narrower it is on each side.
-    private static let step: CGFloat = 6, inset: CGFloat = 9
-
-    private var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(cornerRadii: .init(topLeading: 20, bottomLeading: 6, bottomTrailing: 20, topTrailing: 20), style: .continuous)
-    }
-    /// The bubbles that show behind the current one: at most two, however many thoughts came before.
-    private var behind: Int { live && !open ? min(2, thoughts.items.count - 1) : 0 }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: toggle) {
-                content
-                    .font(.footnote)
-                    .foregroundStyle(palette.muted)
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background { card(depth: 0) }
-                    .background {
-                        ForEach((0..<behind).reversed(), id: \.self) { index in
-                            card(depth: index + 1)
-                                .padding(.horizontal, Self.inset * CGFloat(index + 1))
-                                .offset(y: -Self.step * CGFloat(index + 1))
-                        }
-                    }
-                    .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(palette.monochrome ?? Color.caution)
+                    .accessibilityLabel("Error")
+                text.fixedSize(horizontal: false, vertical: true)
+                if whole != nil {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityValue(open ? "Expanded" : "Collapsed")
-            .accessibilityHint(open ? "Hides the thoughts before" : "Shows every thought")
-            .accessibilityIdentifier("chat-thoughts")
-            .frame(maxWidth: ChatMeasure.bubble(user: false, column: column, measure: measure), alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, Self.step * CGFloat(behind))
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: thoughts.items.last?.id)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
-    }
-
-    /// One bubble of the stack, opaque so the ones behind show only their edges, each fainter than the one before it.
-    private func card(depth: Int) -> some View {
-        shape.fill(palette.canvas).overlay { shape.strokeBorder(palette.muted.opacity(0.5 - 0.08 * Double(depth)), lineWidth: 1) }
-    }
-
-    @ViewBuilder private var content: some View {
-        if open {
-            VStack(alignment: .leading, spacing: 8) {
-                caption
-                ForEach(thoughts.items) { thought in Text(Self.text(thought.text)) }
+            if open, let whole {
+                Text(whole).font(.caption2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-        } else if live, let current = thoughts.items.last {
-            Text(Self.text(current.text)).lineLimit(3)
-                .id(current.id)
-                // The one before goes at once: two texts never lie over each other.
-                .transition(.asymmetric(insertion: .opacity, removal: .identity))
-        } else {
-            caption
-        }
-    }
-
-    private var caption: some View {
-        HStack(spacing: 5) {
-            Image(systemName: ChatStep.Kind.think.symbol).font(.caption2)
-            Text(Self.count(thoughts, live: live))
-            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 180 : 0))
         }
         .font(.caption)
-        .foregroundStyle(palette.muted.opacity(0.8))
-    }
-
-    private var label: String {
-        guard live, let current = thoughts.items.last else { return Self.count(thoughts, live: false) }
-        let earlier = thoughts.items.count - 1
-        return "Thinking: " + Self.text(current.text) + (earlier > 0 ? ". \(earlier) earlier" : "")
-    }
-
-    /// "4 thoughts · 1m 8s"; without the time while the agent works.
-    static func count(_ thoughts: ChatThoughts, live: Bool) -> String {
-        [ChatTurnSummary.count(thoughts.items.count, "thought"), live ? nil : ChatTranscript.summaryElapsed(thoughts.elapsed)]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// A thought as running text: its lines joined, without Markdown's code and bold marks.
-    static func text(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
-            .replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { if whole != nil { open.toggle() } }
+        .contextMenu {
+            if let whole { Button("Copy Whole Error", systemImage: "doc.on.doc") { UIPasteboard.general.string = whole } }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(whole == nil ? "" : open ? "Hides the whole error" : "Shows the whole error")
+        .accessibilityIdentifier("chat-error-notice")
     }
 }

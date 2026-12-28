@@ -12,6 +12,10 @@ struct ChatToolGroupHeader: View {
     let expanded: Bool
     /// The live turn's newest group: its steps animate in, and its time waits for the turn to end.
     var live = false
+    /// Listed groups show their thoughts alone (`ChatSession.thoughtsOnly`): the toggle is in an opened group that has
+    /// both thoughts and other steps.
+    var thoughtsOnly = false
+    var setThoughtsOnly: ((Bool) -> Void)? = nil
     @State private var settling = false
     let toggle: () -> Void
     var body: some View {
@@ -41,6 +45,21 @@ struct ChatToolGroupHeader: View {
                 : "\(group.children.count - thoughts) tool runs, \(ChatTurnSummary.count(thoughts, "thought"))")
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("tool-group-header-\(group.id)")
+            if expanded, let setThoughtsOnly, thoughts > 0, thoughts < group.children.count {
+                Button { setThoughtsOnly(!thoughtsOnly) } label: {
+                    Image(systemName: "brain")
+                        .foregroundStyle(thoughtsOnly ? theme.accent : theme.muted)
+                        .frame(width: 24, height: theme.typography.detailLineHeight)
+                        .background(thoughtsOnly ? theme.accent.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                        .hoverFill(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .help(thoughtsOnly ? "Show all steps" : "Show only thoughts")
+                .accessibilityLabel("Only thoughts")
+                .accessibilityAddTraits(thoughtsOnly ? [.isToggle, .isSelected] : .isToggle)
+                .accessibilityIdentifier("tool-group-thoughts-\(group.id)")
+            }
             if let replyTime { ChatReplyTime(date: replyTime, info: replyInfo) }
         }
         .font(theme.typography.detail).foregroundStyle(theme.muted)

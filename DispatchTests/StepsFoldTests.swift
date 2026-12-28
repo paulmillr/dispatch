@@ -131,7 +131,7 @@ final class StepsFoldTests: RecordedCase {
         let session = makeSession(thoughts: 3, history: false)
         let (window, document) = try mount(session)
         defer { window.close(); window.contentView = nil }
-        XCTAssertEqual(stepsShown(session), 9, "Listed until the delay has passed")
+        XCTAssertEqual(stepsShown(session), ChatStepsShown.limit, "Listed until the delay has passed")
         try await replyMounted(session, document)
         try await TestSupport.eventually(diagnostic: "the turn did not fold") { self.stepsShown(session) == 0 && !document.stepsFoldActive }
         XCTAssertTrue(session.heldSteps.isEmpty)
@@ -140,7 +140,7 @@ final class StepsFoldTests: RecordedCase {
 
     func testATurnThatEndedWithoutAReplyFoldsToo() throws {
         let session = makeSession(thoughts: 3, history: false, reply: false)
-        XCTAssertEqual(stepsShown(session), 9)
+        XCTAssertEqual(stepsShown(session), ChatStepsShown.limit)
         session.foldSteps(try group(session))
         XCTAssertEqual(stepsShown(session), 0)
     }
@@ -200,7 +200,7 @@ final class StepsFoldTests: RecordedCase {
         try await replyMounted(session, document)
         session.atBottom = false
         session.foldSteps(try group(session))
-        XCTAssertEqual(stepsShown(session), 9, "Their rows are on screen")
+        XCTAssertEqual(stepsShown(session), ChatStepsShown.limit, "Their rows are on screen")
         session.atBottom = true
         try await TestSupport.eventually(diagnostic: "returning to the end did not fold") { self.stepsShown(session) == 0 }
     }
@@ -210,7 +210,7 @@ final class StepsFoldTests: RecordedCase {
         let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
         session.expanded.insert(group.children[3].id)
         session.foldSteps(group.id)
-        XCTAssertEqual(stepsShown(session), 9, "Stays as the reader left it")
+        XCTAssertEqual(stepsShown(session), ChatStepsShown.limit + 1, "Stays as the reader left it, the opened step before the newest")
         XCTAssertTrue(session.heldSteps.isEmpty)
         session.setGroupExpanded(group, false)
         XCTAssertEqual(stepsShown(session), 0, "until they close it")
@@ -257,11 +257,222 @@ final class StepsFoldTests: RecordedCase {
         XCTAssertEqual(document.layoutPasses - passes, 1)
     }
 
+    // MARK: The newest steps
+
+    private func working(_ steps: Int) -> ChatSession {
+        let session = ChatSession(id: System.uuid())
+        session.activeTurnID = "turn"; session.busy = true
+        session.insert(.init(id: "message", kind: .assistant, text: "On it."), turnID: "turn")
+        for step in 0..<steps { add(step, to: session) }
+        return session
+    }
+    private func add(_ step: Int, to session: ChatSession) {
+        session.insert(.init(id: "s\(step)", kind: .tool, text: "{}", title: "exec_command", completed: true), turnID: "turn")
+    }
+    /// The steps listed, and in their places how many were left out.
+    private func listed(_ session: ChatSession) -> [String] {
+        session.visibleTranscriptRows.compactMap { row in
+            row.earlierSteps.map { "+\($0)" } ?? row.item.flatMap { $0.isStep ? $0.id : nil }
+        }
+    }
+
+    func testAListShowsTheNewestStepsUntilAskedForTheRest() throws {
+        let session = working(4)
+        XCTAssertEqual(listed(session), ["s0", "s1", "s2", "s3"])
+        for step in 4..<8 { add(step, to: session) }
+        XCTAssertEqual(listed(session), ["+4", "s4", "s5", "s6", "s7"])
+        let rows = session.visibleTranscriptRows
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+        XCTAssertEqual(rows.compactMap(\.timeline).map(\.first), [false, false, false, false], "the line goes on above")
+        let more = try XCTUnwrap(rows.first { $0.earlierSteps != nil })
+        session.showEveryStep(ofGroup: try XCTUnwrap(more.toolGroupID))
+        XCTAssertEqual(listed(session), (0..<8).map { "s\($0)" })
+        XCTAssertEqual(session.nearestVisibleRow(to: more.id), rows.first { $0.group != nil }.flatMap { $0.group?.children.first?.id },
+                       "a reader at the button stays at the steps it stood for")
+        // Closed and opened again, it starts short.
+        let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
+        session.setGroupExpanded(group, false)
+        XCTAssertEqual(listed(session), [])
+        session.setGroupExpanded(group, true)
+        XCTAssertEqual(listed(session).first, "+4")
+        session.setGroupExpanded(group, false)
+        session.toolSteps = .all
+        session.collapsedToolGroups = []
+        XCTAssertEqual(listed(session).count, 8, "All steps means all")
+    }
+
+    func testAnOpenedStepStaysListedAmongTheNewest() throws {
+        let session = working(8)
+        let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
+        session.expanded.insert(group.children[2].id)
+        add(8, to: session); add(9, to: session)
+        XCTAssertEqual(listed(session), ["+2", "s2", "+3", "s6", "s7", "s8", "s9"])
+    }
+
+    /// The header's toggle lists a group's thoughts alone, with their own newest and their own count of the rest.
+    func testTheThoughtsCanBeListedAlone() throws {
+        let session = working(0)
+        for step in 0..<6 {
+            session.insert(.init(id: "t\(step)", kind: .reasoning, text: "Thought \(step)", completed: true), turnID: "turn")
+            add(step, to: session)
+        }
+        XCTAssertEqual(listed(session), ["+8", "t4", "s4", "t5", "s5"])
+        session.setThoughtsOnly(true)
+        XCTAssertEqual(listed(session), ["+2", "t2", "t3", "t4", "t5"])
+        var rows = session.visibleTranscriptRows
+        XCTAssertEqual(rows.first { $0.earlierSteps != nil }?.earlierThoughts, true)
+        XCTAssertEqual(rows.last?.bubbleEnd, true, "the last thought ends the bubble, the running step after it is not listed")
+        XCTAssertEqual(rows.compactMap(\.timeline).map(\.last), [false, false, false, true])
+        XCTAssertFalse(rows.contains { $0.timeline?.running == true })
+        let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
+        session.showEveryStep(ofGroup: group.id)
+        XCTAssertEqual(listed(session), (0..<6).map { "t\($0)" }, "every thought, still no other step")
+        session.setThoughtsOnly(false)
+        XCTAssertEqual(listed(session).count, 12)
+        // A group without thoughts lists its steps all the same.
+        let plain = working(3)
+        plain.setThoughtsOnly(true)
+        rows = plain.visibleTranscriptRows
+        XCTAssertEqual(listed(plain), ["s0", "s1", "s2"])
+        XCTAssertFalse(rows.contains { $0.earlierThoughts })
+    }
+
+    /// A diff opens by itself only where every step is listed.
+    func testDiffsStayClosedUnlessEveryStepIsListed() throws {
+        let session = working(1)
+        session.insert(.init(id: "patch", kind: .tool, text: "*** Begin Patch\n*** Update File: a.swift\n@@\n-a\n+b\n*** End Patch",
+                             title: "apply_patch"), turnID: "turn")
+        let row = try XCTUnwrap(session.visibleTranscriptRows.first { $0.item?.id == "patch" })
+        XCTAssertFalse(session.toolIsExpanded(row))
+        session.toolSteps = .all
+        XCTAssertTrue(session.toolIsExpanded(row))
+        session.toolSteps = .working
+        session.expanded.insert(row.id)
+        XCTAssertTrue(session.toolIsExpanded(row), "opened by the user")
+    }
+
+    /// The thought standing in for the message shows its beginning, stays first in a long list, and whole when asked.
+    func testAnOpeningThoughtShowsItsBeginning() async throws {
+        XCTAssertNil(ChatStepsShown.opening(String(repeating: "a", count: 960)))
+        let long = String(repeating: "Totals drift by a cent. ", count: 60) + "Zebra."
+        let cut = try XCTUnwrap(ChatStepsShown.opening(long))
+        XCTAssertLessThanOrEqual(cut.count, 961)
+        XCTAssertTrue(cut.hasSuffix("cent.…") || cut.hasSuffix(" by…") || cut.hasSuffix(" a…") || cut.hasSuffix("drift…") || cut.hasSuffix("Totals…"), cut)
+        XCTAssertEqual(ChatStepsShown.opening(String(repeating: "a", count: 2000))?.count, 961, "one long word is cut in it")
+
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let session = ChatSession(id: System.uuid())
+        session.sessionID = "opening-thought"
+        session.activeTurnID = "turn"; session.busy = true; session.showChat = true
+        session.insert(.init(id: "ask", kind: .user, text: "Fix it?"), turnID: "turn")
+        session.insert(.init(id: "thought", kind: .reasoning, text: long, completed: true), turnID: "turn")
+        for step in 0..<8 { add(step, to: session) }
+        XCTAssertEqual(listed(session), ["thought", "+4", "s4", "s5", "s6", "s7"])
+        let (window, _) = try mount(session)
+        defer { window.close(); window.contentView = nil }
+        try await TestSupport.eventually(diagnostic: "no button for the rest") {
+            !PresentationTestSupport.accessibilityFrames("thought-show-all", in: window).isEmpty
+        }
+        let capture = try await PresentationTestSupport.capture(window, named: "thought-cut", in: "chat-group-validation")
+        XCTAssertFalse(try capture.text().contains("Zebra"))
+        let row = try XCTUnwrap(session.visibleTranscriptRows.first { $0.item?.id == "thought" })
+        session.setThoughtExpanded(row, true)
+        try await TestSupport.eventually(diagnostic: "the button stayed") {
+            PresentationTestSupport.accessibilityFrames("thought-show-all", in: window).isEmpty
+        }
+    }
+
+    func testAReaderKeepsTheStepsTheyReadUntilTheyReturn() {
+        let session = working(8)
+        XCTAssertEqual(listed(session).prefix(2), ["+4", "s4"])
+        session.atBottom = false
+        add(8, to: session); add(9, to: session)
+        XCTAssertEqual(listed(session), ["+4"] + (4..<10).map { "s\($0)" }, "nothing leaves under them")
+        session.atBottom = true
+        XCTAssertEqual(listed(session), ["+6"] + (6..<10).map { "s\($0)" })
+    }
+
+    /// The button in the transcript lists the rest.
+    func testTheEarlierStepsButtonListsThemAll() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let session = makeSession(thoughts: 4, history: false)
+        let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
+        session.foldSteps(group.id); session.setGroupExpanded(group, true)
+        let (window, _) = try mount(session)
+        defer { window.close(); window.contentView = nil }
+        let id = "chat-" + ChatStepsShown.earlier(group.children[0].id)
+        try await TestSupport.eventually(diagnostic: "no button") {
+            !PresentationTestSupport.accessibilityFrames(id, in: window).isEmpty
+        }
+        let capture = try await PresentationTestSupport.capture(window, named: "steps-newest", in: "chat-group-validation")
+        let text = try capture.text()
+        XCTAssertTrue(text.contains("8 earlier steps"), text)
+        XCTAssertNil(text.range(of: #"\b[0-4]s\b"#, options: .regularExpression), "a step's time under 5 s says nothing: \(text)")
+        let button = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(id, in: window).first)
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "the button did not take the click") {
+            if self.stepsShown(session) == 12 { return true }
+            try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: button.midX, y: button.midY))
+            return self.stepsShown(session) == 12
+        }
+        _ = try await PresentationTestSupport.capture(window, named: "steps-all", in: "chat-group-validation")
+    }
+
+    /// A provider's error is one line, all of it once opened.
+    func testAProvidersErrorOpensToAllOfIt() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let raw = #"429: {"message":"Provider returned error","metadata":{"raw":"example/model-1 is temporarily rate-limited upstream. Please retry shortly.","provider_name":"Zebra","retry_after_seconds":26}}"#
+        let record = try JSONDecoder().decode(HelperChat.Record.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "error", "turn": "turn", "kind": "notice", "text": raw, "title": "Pi error", "output": "", "blocks": [], "completed": true,
+            "documents": [], "inline_reasoning": false]))
+        guard case .item(let item)? = record.display(at: .now)?.action else { return XCTFail("no notice") }
+        let session = ChatSession(id: System.uuid())
+        session.sessionID = "provider-error"; session.showChat = true
+        session.insert(.init(id: "ask", kind: .user, text: "Fix it?"), turnID: "turn")
+        session.insert(item, turnID: "turn")
+        let (window, _) = try mount(session)
+        defer { window.close(); window.contentView = nil }
+        try await TestSupport.eventually(diagnostic: "no notice") { !PresentationTestSupport.accessibilityFrames("chat-error-notice", in: window).isEmpty }
+        var text = try await PresentationTestSupport.capture(window, named: "provider-error", in: "chat-group-validation").text()
+        XCTAssertTrue(text.contains("Retry after 26"), text)
+        XCTAssertFalse(text.contains("Zebra"), text)
+        let row = try XCTUnwrap(session.visibleTranscriptRows.first { $0.item?.kind == .notice })
+        session.setThoughtExpanded(row, true)
+        try await TestSupport.eventually(diagnostic: text) {
+            text = try await PresentationTestSupport.capture(window, named: "provider-error-open", in: "chat-group-validation").text()
+            return text.contains("Zebra")
+        }
+    }
+
+    /// The toggle is in an opened group's header, and takes the click without closing the group.
+    func testTheHeadersToggleListsTheThoughtsAlone() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let session = makeSession(thoughts: 4, history: false)
+        let group = try XCTUnwrap(session.transcriptRows.lazy.compactMap(\.group).first)
+        session.foldSteps(group.id)
+        let (window, _) = try mount(session)
+        defer { window.close(); window.contentView = nil }
+        let id = "tool-group-thoughts-" + group.id
+        XCTAssertTrue(PresentationTestSupport.accessibilityFrames(id, in: window).isEmpty, "a closed group has nothing to filter")
+        session.setGroupExpanded(group, true)
+        try await TestSupport.eventually(diagnostic: "no toggle") { !PresentationTestSupport.accessibilityFrames(id, in: window).isEmpty }
+        _ = try await PresentationTestSupport.capture(window, named: "steps-every-kind", in: "chat-group-validation")
+        let button = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(id, in: window).first)
+        try await TestSupport.eventually(timeout: .seconds(10), diagnostic: "the toggle did not take the click") {
+            if session.thoughtsOnly { return true }
+            try await PresentationTestSupport.hoverAndClick(window, at: NSPoint(x: button.midX, y: button.midY))
+            return session.thoughtsOnly
+        }
+        XCTAssertTrue(session.groupIsExpanded(group))
+        XCTAssertEqual(session.visibleTranscriptRows.compactMap { $0.item?.isStep == true ? $0.item?.kind : nil },
+                       Array(repeating: .reasoning, count: min(4, ChatStepsShown.limit)))
+        _ = try await PresentationTestSupport.capture(window, named: "steps-thoughts-only", in: "chat-group-validation")
+    }
+
     func testTheHeaderCountsThoughtsApart() {
         XCTAssertEqual(ChatToolGroupHeader.caption(count: 4, thoughts: 1, elapsed: 47, radio: false), "4 steps, 1 thought · 47s")
         XCTAssertEqual(ChatToolGroupHeader.caption(count: 0, thoughts: 2, elapsed: nil, radio: false), "2 thoughts")
         XCTAssertEqual(ChatToolGroupHeader.caption(count: 3, elapsed: nil, radio: false), "3 steps")
-        // A summary's time under 5 s says nothing (a step's own row still shows its time).
+        // A summary's time under 5 s says nothing, as a step's own does.
         XCTAssertEqual(ChatToolGroupHeader.caption(count: 2, elapsed: 0.4, radio: false), "2 steps")
         XCTAssertEqual(ChatToolGroupHeader.caption(count: 2, elapsed: 4.4, radio: false), "2 steps")
         XCTAssertEqual(ChatToolGroupHeader.caption(count: 2, elapsed: 4.6, radio: false), "2 steps · 5s")

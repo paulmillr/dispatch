@@ -13,6 +13,9 @@ extension ChatStep.Kind {
         case .tool: Color(uiColor: .dispatch("StepTool"))
         }
     }
+
+    /// Its title is a path: cut in the middle, the file's name stays.
+    var namesAFile: Bool { self == .read || self == .patch }
 }
 
 extension ChatStep {

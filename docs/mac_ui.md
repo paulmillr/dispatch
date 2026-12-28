@@ -118,12 +118,43 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   activity where the reply will be, while the footer's dims; one light moves at a time. Scrolled out of view, it hands
   the activity back to the footer. Not for a steered message, with Reduce Motion or in the radio log. In Low Power Mode
   nothing laps (`MotionRate.decorates`).
+- **Errors.** What stopped an agent's response is a line with a warning mark, whichever agent it is (a notice the helper
+  titles "Error"; Claude Code writes it as a reply): it stands for the reply in notifications and list previews. One
+  passed on as a status and JSON reads as one line: the status, the provider's
+  first sentence and when to try again. A click shows all of it (`HelperChat.Record.providerError`); on the iPhone a
+  tap, and a long press copies it.
 - **Steps.** An agent's thoughts and tools are steps of its message, never messages (`ChatItem.isStep`), whichever agent
   wrote them. A thought is a Think row with its headline, and opening the row shows the whole text; the group's header
   counts thoughts apart ("4 steps, 1 thought").
   - Settings' Tool steps says when a group lists its steps: Collapsed, While working (the default) or All steps. While
     working, the turn's newest group lists every step so far. It folds 1.2 s after the turn ends, or once the agent
     takes steps under a newer message.
+  - A list shows its newest 4 steps (`ChatStepsShown`); "14 earlier steps" before them lists the rest until the group
+    closes. A step the user opened stays listed, and a reader scrolled up keeps the steps they are reading. All steps
+    leaves none out.
+  - An opened group with both thoughts and other steps has a brain button in its header: it lists the thoughts alone,
+    in every group of the chat, until it is clicked again (`ChatSession.thoughtsOnly`, not kept).
+  - A command's row says what the agent said it is for (Claude Code's description, Antigravity's `toolSummary`), and
+    opening it shows the command. A read, a search or a test run keeps its own label, which says more. Without a
+    description (Codex, Pi) the command itself shows, a script handed to an interpreter as its first comment or
+    "Python script · 24 lines". A permission card always leads with the command.
+  - A step's time shows from 5 s, as its group's does.
+  - An opened group's step names share one column of 47 points at the default size, so each has a short name that fits it
+    (`ToolStepName`): "Review changes" is Diff, "Create task" is "Task  new · …", an MCP tool goes by its server. The full
+    name is its tooltip, and shows whole on a step with nothing after it, a running one and one outside a group.
+  - A thought that opens a turn stands in for the message: its first 960 characters show until the agent writes one, or
+    the user closes it; Show all shows the rest.
+  - A diff opens by itself only with All steps, the newest one while the agent works. Elsewhere its row says the file and
+    the counts.
+  - An agent's checklist (Antigravity's steps, Claude Code's tasks) opens as a list with a mark per step
+    (`ChatChecklist`), on the iPhone too.
+  - While the agent works through a checklist it sets whole (Antigravity's steps, Claude Code's `TodoWrite`), a line over
+    the composer says the step under way and "2 of 5", wherever the transcript is scrolled; a click opens the list above
+    it (`ChatChecklistBar`). It leaves as the turn's steps fold. In the message its updates are one step, the newest,
+    where it was updated last.
+  - Steps go on with the agent's last message, whatever turn they belong to: a turn it starts by itself (a background
+    task reported) adds its first steps there, and while it works lists only those. The user's message or a notice in
+    between gives them a bubble of their own.
   - A reader scrolled up to the steps keeps them until they are back at the end, and an opened step keeps its group
     open. Reduce Motion, Low Power Mode and turns out of view fold without animation.
 - **Typed reveal.** Codex's and Pi's streamed replies type about 0.3 s behind what has arrived,

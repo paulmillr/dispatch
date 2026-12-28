@@ -18,6 +18,7 @@ struct ChatView: View {
     @State private var floatingInputHeight: CGFloat = 0
     /// The footer's activity, shared by every variant of its `ViewThatFits` (`ChatComposerActivityState`).
     @State private var activity = ChatComposerActivityState()
+    @State private var checklist = ChatChecklistState()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -82,7 +83,7 @@ struct ChatView: View {
         .onChange(of: session.showChat) { _, visible in
             if !visible { session.modelPicker?.abandon(); session.modelPicker = nil }
         }
-        .onAppear { activity.bind(session) }
+        .onAppear { activity.bind(session); checklist.bind(session) }
         .onChange(of: session.search.visible) { _, visible in
             if !visible, focused { session.focusRequest = System.uuid() }
         }
@@ -194,6 +195,11 @@ struct ChatView: View {
                               shortcutsEnabled: focused && session.showChat)
                     .transition(reduceMotion ? .opacity : .offset(y: 10).combined(with: .opacity))
             } else {
+                ChatInputFold(present: checklist.present, spacing: 8, reduceMotion: reduceMotion) {
+                    if let list = checklist.value {
+                        ChatChecklistBar(checklist: list, maximumHeight: min(240, availableChatHeight * 0.35)).modifier(ChatQueueSurface())
+                    }
+                }
                 // The panel opens with the first queued message and folds shut after the last, so the transcript
                 // above moves with it instead of jumping.
                 ChatInputFold(present: !session.queuedMessages.isEmpty, spacing: 8, reduceMotion: reduceMotion) {

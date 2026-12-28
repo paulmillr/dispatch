@@ -81,7 +81,7 @@ struct ChatPalette: Equatable {
             accent: accent, syntax: syntax, glass: true, chromeBorder: nil, themed: true)
         if outlined.contains(file) {
             // Z1: hairlines on black, nothing filled; the user's bubble outlined in the accent, its text the accent. The
-            // dim schemes' secondary and tertiary text sit nearer the foreground, or the faintest (the steps line, the
+            // dim schemes' secondary and tertiary text sit nearer the foreground, or the faintest (the counts, the
             // plan's limits) would be all but black.
             palette.muted = blend(0.78)
             palette.faint = blend(0.6)

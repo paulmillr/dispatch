@@ -69,6 +69,41 @@ final class ChatThreadUITests: XCTestCase {
                                     thenHoldForDuration: 0)
     }
 
+    /// A drag through an opened stack of thoughts moves them and not the thread; past the oldest it scrolls the thread.
+    func testAStackOfThoughtsIsTravelledWithoutScrollingTheThread() {
+        let app = launch(echo: 1, demo: "M4t")
+        let stack = app.descendants(matching: .any).matching(identifier: "chat-thoughts").firstMatch
+        XCTAssertTrue(stack.waitForExistence(timeout: 10))
+        XCTAssertEqual(stack.value as? String, "7 of 7")
+        shot("thoughts-closed")
+        stack.tap()
+        let closed = stack.frame.height
+        XCTAssertTrue(eventually(3) { stack.frame.height > closed || stack.frame.height > 150 })
+        shot("thoughts-open")
+        func drag(_ points: CGFloat, velocity: XCUIGestureVelocity = .slow) {
+            let from = stack.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: points)), withVelocity: velocity, thenHoldForDuration: 0.3)
+        }
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Now it does'")).firstMatch
+        XCTAssertTrue(answer.exists)
+        let still = answer.frame.minY
+        drag(125)
+        XCTAssertTrue(eventually(3) { stack.value as? String == "5 of 7" }, "\(stack.value ?? "")")
+        XCTAssertEqual(answer.frame.minY, still, accuracy: 1, "the thread stays where it was")
+        shot("thoughts-travelled")
+        drag(-65)
+        XCTAssertTrue(eventually(3) { stack.value as? String == "6 of 7" }, "\(stack.value ?? "")")
+        for _ in 0..<4 where stack.value as? String != "1 of 7" { drag(170, velocity: .fast) }
+        XCTAssertTrue(eventually(3) { stack.value as? String == "1 of 7" }, "\(stack.value ?? "")")
+        let oldest = answer.frame.minY
+        drag(120)
+        XCTAssertEqual(stack.value as? String, "1 of 7")
+        XCTAssertGreaterThan(answer.frame.minY, oldest + 40, "with nothing older the drag scrolls the thread")
+        shot("thoughts-oldest")
+        stack.tap()
+        XCTAssertTrue(eventually(3) { stack.value as? String == "7 of 7" }, "closed, the newest is in front")
+    }
+
     /// Samples `condition` for `seconds` at XCUITest's snapshot pace (each sample takes 50 to 300 ms); the times it held.
     private func sample(for seconds: TimeInterval, _ condition: () -> Bool) -> Int {
         let end = Date().addingTimeInterval(seconds)
@@ -260,9 +295,9 @@ final class ChatThreadUITests: XCTestCase {
         shot("reply-sent")
     }
 
-    /// The working row unfolds from a tap anywhere along it but Stop: between Stop and the steps' count too, upright and
+    /// The working row unfolds from a tap anywhere along it but Stop: in the room before Stop too, upright and
     /// on a phone's side. A tap on Stop only brings up its capsule.
-    func testATapBetweenStopAndTheStepsUnfoldsTheRow() {
+    func testATapBeforeStopUnfoldsTheRow() {
         let app = launch(echo: 1.5, demo: "S6e")
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let stop = app.descendants(matching: .any)["chat-stop"]
@@ -277,17 +312,14 @@ final class ChatThreadUITests: XCTestCase {
             }
             let show = app.buttons["Show steps"]
             XCTAssertTrue(show.waitForExistence(timeout: 5), "folded")
-            // Midway between Stop and the chevron, on the line (which unfolding moves up).
-            func gap(_ chevron: XCUIElement) -> CGVector {
-                CGVector(dx: (stop.frame.maxX + chevron.frame.minX) / 2, dy: stop.frame.midY)
-            }
-            XCTAssertGreaterThan(show.frame.minX - stop.frame.maxX, 40, "room between Stop and the chevron")
-            app.coordinate(withNormalizedOffset: .zero).withOffset(gap(show)).tap()
+            // Just before Stop, past the line's end (unfolding moves it up).
+            func gap() -> CGVector { CGVector(dx: stop.frame.minX - 24, dy: stop.frame.midY) }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(gap()).tap()
             let hide = app.buttons["Hide steps"]
             XCTAssertTrue(hide.waitForExistence(timeout: 3), "unfolded from the gap")
             Thread.sleep(forTimeInterval: 0.6)
             shot(side ? "working-unfolded-side" : "working-unfolded")
-            app.coordinate(withNormalizedOffset: .zero).withOffset(gap(hide)).tap()
+            app.coordinate(withNormalizedOffset: .zero).withOffset(gap()).tap()
             XCTAssertTrue(app.buttons["Show steps"].waitForExistence(timeout: 3), "folded again from the gap")
         }
     }

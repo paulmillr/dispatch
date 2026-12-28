@@ -146,6 +146,7 @@
 		39B2DF47F3CFD17828A455F7 /* TabCloseSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B985450609E4707555410F9 /* TabCloseSelectionTests.swift */; };
 		3A296ADA93C8B3E8DCCECDAB /* SSHConnectionLifetimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6D77B4E711C6FED1E18A5CA /* SSHConnectionLifetimeTests.swift */; };
 		3A6983373E19914C5D3D20F6 /* ChatTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F017BE3EB692669C9792AB1 /* ChatTranscript.swift */; };
+		3A6CED20556A2E24072A1598 /* ChatChecklistBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E710C9EAFCA50363ADA8826A /* ChatChecklistBar.swift */; };
 		3B18FFBC4DE340E760F7055A /* TerminalRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A1964B57BC3523AFDBA5E3 /* TerminalRuntime.swift */; };
 		3B34E782DCA80E1AA8BC0818 /* ChatModeSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D667C030BBB05D348F7D6FBC /* ChatModeSwitch.swift */; };
 		3B805A8BFFED9537F2DFE6C6 /* FileHexView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5A60A459AAD727A0611DA92 /* FileHexView.swift */; };
@@ -709,6 +710,16 @@
 		B21A49DA23E896C25D914999 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
+			dstPath = ghostty;
+			dstSubfolderSpec = 7;
+			files = (
+				1DF39F5292BD51F93AA897D9 /* shell-integration in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F67646A5667A6B550224D471 /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
 			dstPath = Fonts;
 			dstSubfolderSpec = 7;
 			files = (
@@ -768,16 +779,6 @@
 				E3044D413D937246C7964BA6 /* lmroman10-bolditalic.otf in CopyFiles */,
 				6E98B4BE043C9DDE7D85C4EE /* lmroman10-italic.otf in CopyFiles */,
 				DAB2DA00351EDFC1D984DB45 /* lmroman10-regular.otf in CopyFiles */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		F67646A5667A6B550224D471 /* CopyFiles */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = ghostty;
-			dstSubfolderSpec = 7;
-			files = (
-				1DF39F5292BD51F93AA897D9 /* shell-integration in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1350,6 +1351,7 @@
 		E6D55ED47114652F084BD7A6 /* Mux.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mux.swift; sourceTree = "<group>"; };
 		E6D77B4E711C6FED1E18A5CA /* SSHConnectionLifetimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHConnectionLifetimeTests.swift; sourceTree = "<group>"; };
 		E6F8CEA5E517F44FE25E318F /* HostPlacementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostPlacementTests.swift; sourceTree = "<group>"; };
+		E710C9EAFCA50363ADA8826A /* ChatChecklistBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatChecklistBar.swift; sourceTree = "<group>"; };
 		E83C18D863F1EEB56DCD16CE /* ToolCommandPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCommandPresentationTests.swift; sourceTree = "<group>"; };
 		E8ABEF87801F4625B01FA9BD /* FilesSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesSession.swift; sourceTree = "<group>"; };
 		E8B5E757D40E7E3F590F85BE /* HelperChatTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperChatTransportTests.swift; sourceTree = "<group>"; };
@@ -1862,6 +1864,7 @@
 				C28160E8597074B372547B8D /* AttentionView.swift */,
 				2823AA658AD8B0355DD32F23 /* ChatAttachmentViews.swift */,
 				A04F15BEA7D7B6D642C538A3 /* ChatCaretTextView.swift */,
+				E710C9EAFCA50363ADA8826A /* ChatChecklistBar.swift */,
 				9CD5F2433E68DCA0E5819A5C /* ChatCommandControls.swift */,
 				1BCC13D062A9BC88D8B86ECC /* ChatComposer.swift */,
 				AA6497CB122E8E4A082F4B00 /* ChatComposerActivity.swift */,
@@ -2641,6 +2644,7 @@
 				3CCB5C2CC1907CB5D9C8EF38 /* ChatAttachmentViews.swift in Sources */,
 				23DDC219B3D9D5BE3FCE3B63 /* ChatAttachments.swift in Sources */,
 				3BA650F26A9A8D88632925B7 /* ChatCaretTextView.swift in Sources */,
+				3A6CED20556A2E24072A1598 /* ChatChecklistBar.swift in Sources */,
 				C695254C925ABE6ECE0B1BF9 /* ChatCommandControls.swift in Sources */,
 				7B551A5D53AB0719CB5354FE /* ChatCommands.swift in Sources */,
 				725B09D60212B97F977EE909 /* ChatComposer.swift in Sources */,

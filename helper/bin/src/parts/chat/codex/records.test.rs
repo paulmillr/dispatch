@@ -43,6 +43,7 @@ fn a_failed_turn_says_why_in_a_notice_before_its_end() {
     assert_eq!(kinds,[ChatKind::TURN_STARTED,ChatKind::NOTICE,ChatKind::TURN_ENDED]);
     let notice=&page.items[1].1.record;
     assert_eq!(notice.id,"turn-error:turn-1");
+    assert_eq!(notice.title,crate::parts::chat::ERROR);
     assert_eq!(notice.turn.as_deref(),Some("turn-1"));
     assert!(notice.text.contains("hardware key"));
     assert_eq!(notice.time_ms,Some(1794619804000));

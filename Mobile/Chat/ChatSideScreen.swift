@@ -28,6 +28,8 @@ struct ChatSideScreen: View {
     }
 
     @State private var openedThoughts: Set<String> = []
+    /// The thought read whole.
+    @State private var thought: ChatStep?
 
     var body: some View {
         ScrollView {
@@ -49,11 +51,14 @@ struct ChatSideScreen: View {
                             .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = row.item.text } }
                         }
                     case .thoughts(let thoughts):
-                        ChatThoughtBubble(thoughts: thoughts, live: thoughts.current && side.busy, open: openedThoughts.contains(row.id)) {
-                            openedThoughts.formSymmetricDifference([row.id])
-                        }
+                        ChatThoughtBubble(thoughts: thoughts, live: thoughts.current && side.busy, open: openedThoughts.contains(row.id),
+                                          toggle: { openedThoughts.formSymmetricDifference([row.id]) }, read: { thought = ChatStep($0, directory: nil) })
                     case .notice:
-                        Text(row.item.text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        if row.item.isError {
+                            ChatErrorNotice(whole: row.item.output.nilIfEmpty) { Text(row.item.text) }
+                        } else {
+                            Text(row.item.text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                        }
                     }
                 }
                 ForEach(side.pending) { item in
@@ -79,6 +84,7 @@ struct ChatSideScreen: View {
             .background(ChatKeyboardDragDismissal())
         }
         .defaultScrollAnchor(.bottom)
+        .sheet(item: $thought) { ChatStepOutputSheet(session: session, step: $0) }
         .scrollDismissesKeyboard(.interactively)
         .gesture(ChatRevealPan(reveal: reveal, width: revealWidth + ChatRevealDetail.gap, reduceMotion: reduceMotion))
         // Soft at both edges, as the thread's (`ChatThreadView`): left to the system, an iPhone drew the top as the hard one.

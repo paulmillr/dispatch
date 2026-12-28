@@ -484,7 +484,10 @@ impl Parser {
                         if let Some(body)=text(block,if thinking {"thinking"} else {"text"}).filter(|body|!body.is_empty()) {
                             let mut record=item(format!("claude-{id}-{index}"),if thinking {ChatKind::REASONING} else {ChatKind::ASSISTANT},time);
                             record.record.text=body.into();record.record.inline_reasoning=thinking;
-                            if thinking {record.record.title="Thinking".into();}out.push(record);
+                            if thinking {record.record.title="Thinking".into();}
+                            // What stopped the response, which Claude Code writes as if the model had said it.
+                            else if yes(root.get("isApiErrorMessage")) {record.record.kind=ChatKind::NOTICE;record.record.title=super::ERROR.into();}
+                            out.push(record);
                         }
                     }
                     Some("tool_use")=>if let (Some(call),Some(name))=(text(block,"id"),text(block,"name")) {

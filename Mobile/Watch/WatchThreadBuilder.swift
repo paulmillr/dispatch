@@ -64,7 +64,10 @@ enum WatchThreadBuilder {
                     } else {
                         result.append(text(.agent))
                     }
-                case .notice, .tool, .reasoning: result.append(text(.notice))
+                case .notice, .tool, .reasoning:
+                    var row = text(.notice)
+                    if item.isError { row.text = HelperChat.Record.errorMark + row.text }
+                    result.append(row)
                 }
             }
         }

@@ -465,13 +465,16 @@ final class ChatComposerTests: RecordedCase {
             let editor = try XCTUnwrap(window.firstResponder as? ChatComposer.ComposerTextView)
             // The empty composer opens at 28 pt and gives the difference to its font's line back in an animation of
             // 0.24 s (ChatView): its last frame (27.0015 for 27) was read where one fixed sleep of 250 ms ended. Settled
-            // is a height that stayed for 250 ms.
+            // is the height the composer asks for, held for half a second: on a busy machine the animation had not begun
+            // 250 ms in, and 28 passed for settled.
             func settled() async throws -> (caret: NSRect, height: CGFloat) {
                 let scroll = try XCTUnwrap(editor.enclosingScrollView)
-                var height = scroll.frame.height
-                for _ in 0..<20 {
-                    try await Task.sleep(for: .milliseconds(250))
-                    if scroll.frame.height == height { break }
+                var height = scroll.frame.height, held = 0
+                for _ in 0..<40 {
+                    try await Task.sleep(for: .milliseconds(125))
+                    let wanted = max(ChatThemeStore.shared.current.typography.replyLineHeight + 10, session.composerHeight)
+                    held = scroll.frame.height == height && abs(height - wanted) < 0.01 ? held + 1 : 0
+                    if held == 4 { break }
                     height = scroll.frame.height
                 }
                 return (editor.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil), scroll.frame.height)

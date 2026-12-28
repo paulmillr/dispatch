@@ -463,6 +463,7 @@ pub fn read<'a>(
                         id: format!("notice-{id}"),
                         kind: RecordKind::NOTICE,
                         text: step.error.clone(),
+                        title: crate::parts::chat::ERROR.into(),
                         ..record.clone()
                     });
                 }
@@ -532,6 +533,7 @@ pub fn read<'a>(
                         id: format!("notice-{id}"),
                         kind: RecordKind::NOTICE,
                         text: text.strip_prefix("Error: ").unwrap_or(text).into(),
+                        title: crate::parts::chat::ERROR.into(),
                         ..record.clone()
                     });
                 }

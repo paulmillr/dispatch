@@ -74,6 +74,29 @@ fn external_action_frontiers_hold_until_the_exact_invocation() {
     assert_eq!(actions.cap(2),None);
 }
 
+/// A check and the calls it names go over different links: one that comes first waits for its call, and for no other.
+/// (iPhone replays on a busy machine failed 'unknown actual admission frontier'.)
+#[test]
+fn a_check_waits_for_the_call_it_names() {
+    use messages::value::{list, map, text, unsigned};
+    let cut=|start,admitted|map(vec![("start",unsigned(start)),("received",unsigned(3)),("admitted",unsigned(admitted)),("applied",unsigned(0)),("active",list(vec![]))]);
+    let check=|kind:&str,name:&str,cuts:Vec<_>,ends:bool|{
+        let snapshot=map(vec![(name,list(cuts))]);
+        let params=if ends{SystemCallParams{kind:kind.into(),value:Some(text("check")),result:Some(snapshot),..Default::default()}}
+            else{SystemCallParams{kind:kind.into(),value:Some(snapshot),..Default::default()}};
+        Envelope::Call(EnvelopeCall{route:0,call:9,part:commands::SystemCall::PART,command:commands::SystemCall::ID,params:params.encoded()})
+    };
+    let admitted=applications::Admitted::from([(1,BTreeMap::from([(7,None)]))]);
+    let waits=|envelope:&Envelope,closed:&[u64]|applications::overtakes(envelope,&admitted,&closed.iter().copied().collect());
+    for (kind,name,ends) in [("replay.check.started","before",false),("replay.check","after",true)] {
+        assert!(!waits(&check(kind,name,vec![cut(1,7),cut(2,0)],ends),&[]),"the call came, the other source sent none");
+        assert!(waits(&check(kind,name,vec![cut(1,8)],ends),&[]),"the call is still under way");
+        assert!(waits(&check(kind,name,vec![cut(1,7),cut(2,4)],ends),&[]),"another source's is");
+        assert!(!waits(&check(kind,name,vec![cut(2,4)],ends),&[2]),"an ended source brings nothing more");
+    }
+    assert!(!waits(&check("replay.check","after",vec![cut(1,8)],false),&[]),"a wake names no snapshot");
+}
+
 /// A test edit that moves lines renames a continuation (`step.File.swift:LINE`) but keeps its order: it takes the
 /// recorded one, as a step does, the line for reports only. One with no recorded counterpart left, or sent twice, still
 /// diverges (79 iPhone replays failed 'unknown or duplicate continuation' after an edit three lines long).

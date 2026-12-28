@@ -18,8 +18,8 @@ final class DynamicTypeTests: RecordedCase {
         try await TestSupport.eventually { session.working }
         let row = ChatWorkingRow(session: session, directory: nil, expanded: .constant(false), openStep: { _ in })
         let h = heights(row)
-        XCTAssertEqual(h[0], 45, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(h[1], h[0], "Its 44 points hold the line up to xxxLarge")
+        XCTAssertEqual(h[0], 53, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(h[1], h[0], "Its 52 points hold the line up to xxxLarge")
         XCTAssertGreaterThan(h[2], h[1] + 20, "and grow with it at the accessibility sizes")
     }
 

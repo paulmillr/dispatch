@@ -219,17 +219,21 @@ struct ChatWorkingDisc<Content: View>: View {
 }
 
 /// The working row (M5a, M5f, Q1): full width under the transcript for as long as the agent works, a hairline top edge
-/// with the accent scan, the thinking line and elapsed time with Stop beside it (while the conversation can take it, away
-/// from the trailing controls a thumb reaches for); the trailing side counts the steps since the agent last wrote (the
-/// Mac's live tool group) and a disclosure chevron unfolds the row in place, as a tap on the thinking line does. Open,
-/// it reads as the Mac's activity popover over a live log: the steps line carries the session's tokens and the plan's
-/// limits (`ChatLimitsLine`), then the steps in a window four tall (`ChatStepWindow`); a step opens as the Mac opens one
-/// (`ChatStepOutput`). Stop stops once held
-/// 3 s where it is, the capsule over the row saying so and filling as it is held (`ChatStopHold`): a stray tap ends
-/// nothing.
+/// with the accent scan, the thinking line and elapsed time over the step the agent is on, and at the trailing side the
+/// badges, Stop (while the conversation can take it) and a disclosure chevron that unfolds the row in place, as a tap on
+/// the line does. Open, it reads as the Mac's activity popover over a live log: the second line counts the steps since the
+/// agent last wrote (the Mac's live tool group), the plan's limit
+/// stands before Stop (`ChatLimitsLine`), the session's tokens have a line (`ChatUsageLine`), then come the steps in a window four tall (`ChatStepWindow`); a step opens as the Mac opens one
+/// (`ChatStepOutput`). Stop stops once held 3 s where it is, the capsule over the row saying so and filling as it is held
+/// (`ChatStopHold`): a stray tap ends nothing.
+///
+/// While the agent works through a checklist, the row is that list: the hairline becomes its progress
+/// (`ChatChecklistProgress`), the line the step of it the agent is on, over how many are done and the clock. Unfolded, the
+/// list says that step itself, before the log, and the line the activity as without one.
 struct ChatWorkingRow: View {
     let session: MobileChatSession
     let directory: String?
+    var checklist: ChatChecklist? = nil
     @Binding var expanded: Bool
     var openStep: (ChatStep) -> Void
     @ReduceMotion private var reduceMotion
@@ -277,22 +281,50 @@ struct ChatWorkingRow: View {
         let tools = steps.filter { $0.kind != .think }
         let activity = activity
         VStack(spacing: 0) {
-            ChatAccentScan()
-                .frame(height: 1)
-                .background(Color.thinkingBorder)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { lineWidth = $0 }
+            if let checklist {
+                ChatChecklistProgress(checklist: checklist)
+                    .padding(.horizontal, 16)
+            } else {
+                ChatAccentScan()
+                    .frame(height: 1)
+                    .background(Color.thinkingBorder)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { lineWidth = $0 }
+            }
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     ChatThinkingGlyph(size: glyph, revision: activity.running ? session.transcript.revision : nil)
-                    if !activity.running {
-                        // Blocked on the user, as the Mac's indicator says, or stopping: no shimmer, no clock.
-                        Text(activity.label)
-                    } else {
-                        ChatShimmerText(text: activity.label,
-                                        track: ChatSweepTrack(lineWidth: lineWidth, labelX: labelX))
-                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.space)).minX }) { labelX = $0 }
-                        Text("·").foregroundStyle(.tertiary)
-                        ChatElapsed(since: started)
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let checklist, !expanded {
+                            Text(activity.running ? ChatMarkdownPolicy.inline(checklist.headline) : AttributedString(activity.label))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.shimmerBase)
+                            HStack(spacing: 5) {
+                                Text("\(checklist.progress) done").monospacedDigit()
+                                if activity.running {
+                                    Text("·").foregroundStyle(.tertiary)
+                                    ChatElapsed(since: started)
+                                }
+                            }
+                            .font(.footnote)
+                        } else {
+                            HStack(spacing: 8) {
+                                if !activity.running {
+                                    // Blocked on the user, as the Mac's indicator says, or stopping: no shimmer, no clock.
+                                    Text(activity.label)
+                                } else {
+                                    ChatShimmerText(text: activity.label,
+                                                    track: ChatSweepTrack(lineWidth: lineWidth, labelX: labelX))
+                                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.space)).minX }) { labelX = $0 }
+                                    Text("·").foregroundStyle(.tertiary)
+                                    ChatElapsed(since: started)
+                                }
+                            }
+                            if expanded {
+                                Text(checklist.map { $0.progress + " done" } ?? ChatStepWindow.count(steps)).font(.footnote).monospacedDigit()
+                            } else if let step = steps.last {
+                                ChatStepCaption(step: step)
+                            }
+                        }
                     }
                 }
                 .lineLimit(1)
@@ -305,79 +337,38 @@ struct ChatWorkingRow: View {
                 // reads it again as it changes (updates frequently), never every second.
                 .accessibilityElement(children: .ignore)
                 .modifier(ChatWorkingAccessibility(agent: session.agentName, since: started, steps: tools.count,
-                                                   current: tools.last?.kind.label, word: activity.label,
-                                                   waiting: activity.running ? nil : activity.label))
+                                                   current: steps.last.map { $0.kind.label + ", " + $0.title }, word: activity.label,
+                                                   waiting: activity.running ? nil : activity.label,
+                                                   checklist: checklist))
                 .accessibilityHint(expanded ? "Hides the usage and steps" : "Shows the usage and steps")
                 .accessibilityAction { expanded.toggle() }
-                // The line has the first claim on the row: the room after it (and its tap) takes what is left, and the
-                // steps' count drops its word before the label or the clock is cut. Last in the chain: the row reads a priority
-                // only from its child's outermost view, and `ChatWorkingAccessibility` wraps the line in a timeline.
+                // The line has the first claim on the row: the room after it (and its tap) takes what is left. Last in the
+                // chain: the row reads a priority only from its child's outermost view, and `ChatWorkingAccessibility` wraps
+                // the line in a timeline.
                 .layoutPriority(1)
-                if canStop {
-                    // Beside the clock, quiet as the chevron. Held 3 s it stops; a touch brings up the capsule that
-                    // says so, which fills while it is held.
-                    ChatWorkingDisc(size: disclosure) {
-                        RoundedRectangle(cornerRadius: 2).fill(stopInk.opacity(0.85)).frame(width: 9, height: 9)
-                    }
-                    .opacity(session.stopping ? 0.5 : 1)
-                    .scaleEffect(pressing ? 0.92 : 1)
-                    .onLongPressGesture(minimumDuration: ChatStopHold.duration, maximumDistance: 40) {
-                        stopped = true
-                        stop()
-                    } onPressingChanged: { press in
-                        pressing = press
-                        touches += 1
-                        if press {
-                            stopped = false
-                            holdShown = true
-                            withAnimation(.linear(duration: ChatStopHold.duration)) { progress = 1 }
-                        } else if !stopped {
-                            withAnimation(.easeOut(duration: 0.2)) { progress = 0 }
-                        }
-                    }
-                    .allowsHitTesting(!session.stopping)
-                    .sensoryFeedback(.impact(weight: .light), trigger: pressing) { old, new in !old && new }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Stop")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Touch and hold for three seconds")
-                    // VoiceOver: a double tap and hold passes the hold through; a double tap brings up the capsule,
-                    // and the Stop Now action stops at once.
-                    .accessibilityAction { holdShown = true; touches += 1 }
-                    .accessibilityAction(named: "Stop Now") { stop() }
-                    .accessibilityIdentifier("chat-stop")
-                }
-                // The room after the line (and Stop) up to the chevron, the badges and the steps' count in it: a tap
-                // anywhere there unfolds the row too, except on the shells' badge, which lists them. Stop keeps its
-                // own touch (its hold, its capsule).
+                // The room after the line up to Stop, the badges in it: a tap anywhere there unfolds the row too, except
+                // on the shells' badge, which lists them. Stop keeps its own touch (its hold, its capsule).
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
+                    if expanded, let limitsLine {
+                        limitsLine
+                            .font(.caption)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
                     if !expanded, !session.subagents.isEmpty {
-                        // The running subagents, as the Mac's footer badge: unfolded, their row over the steps line.
+                        // The running subagents, as the Mac's footer badge: unfolded, their row over the steps.
                         ChatAgentsBadge(count: session.subagents.count)
                     }
                     if !session.shells.isEmpty {
                         // The running shells, unfolded too: the log has no row of theirs.
                         ChatShellsBadge(shells: session.shells) { session.showingShells = true }
                     }
-                    if !expanded, !tools.isEmpty {
-                        // Folded, the count; open, the log's own line counts (`ChatStepWindow`). Never broken between
-                        // the number and the word: where "12 steps" does not fit (large text), the number alone.
-                        ViewThatFits(in: .horizontal) {
-                            Text("\(tools.count) \(tools.count == 1 ? "step" : "steps")")
-                            Text("\(tools.count)")
-                        }
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                        .accessibilityHidden(true)
-                    }
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .onTapGesture { expanded.toggle() }
+                stopButton
                 Button {
                     // The rows below appear in place; nothing else in the thread moves.
                     expanded.toggle()
@@ -394,11 +385,21 @@ struct ChatWorkingRow: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            .frame(minHeight: 44)
+            .frame(minHeight: 52)
             .padding(.horizontal, 16)
+            if expanded, let usage {
+                ChatUsageLine(usage: usage, windows: limitsLine?.shown ?? [])
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+            if expanded, let checklist {
+                ChatChecklistView(checklist: checklist, inLog: true)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: ChatStepWindow.rule).padding(.horizontal, 16)
+            }
             if expanded {
-                ChatStepWindow(steps: steps, usage: ChatUsageText.text(session.usage, cost: session.agentKey == "pi"),
-                               limits: limitsLine, agents: session.subagents, openStep: openStep)
+                ChatStepWindow(steps: steps, agents: session.subagents, openStep: openStep)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
             }
@@ -440,6 +441,44 @@ struct ChatWorkingRow: View {
         }
     }
 
+    /// Stop, while the conversation can take it.
+    @ViewBuilder private var stopButton: some View {
+        if canStop {
+            // Beside the chevron, quiet as it is. Held 3 s it stops; a touch brings up the capsule that
+            // says so, which fills while it is held.
+            ChatWorkingDisc(size: disclosure) {
+                RoundedRectangle(cornerRadius: 2).fill(stopInk.opacity(0.85)).frame(width: 9, height: 9)
+            }
+            .opacity(session.stopping ? 0.5 : 1)
+            .scaleEffect(pressing ? 0.92 : 1)
+            .onLongPressGesture(minimumDuration: ChatStopHold.duration, maximumDistance: 40) {
+                stopped = true
+                stop()
+            } onPressingChanged: { press in
+                pressing = press
+                touches += 1
+                if press {
+                    stopped = false
+                    holdShown = true
+                    withAnimation(.linear(duration: ChatStopHold.duration)) { progress = 1 }
+                } else if !stopped {
+                    withAnimation(.easeOut(duration: 0.2)) { progress = 0 }
+                }
+            }
+            .allowsHitTesting(!session.stopping)
+            .sensoryFeedback(.impact(weight: .light), trigger: pressing) { old, new in !old && new }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Stop")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Touch and hold for three seconds")
+            // VoiceOver: a double tap and hold passes the hold through; a double tap brings up the capsule,
+            // and the Stop Now action stops at once.
+            .accessibilityAction { holdShown = true; touches += 1 }
+            .accessibilityAction(named: "Stop Now") { stop() }
+            .accessibilityIdentifier("chat-stop")
+        }
+    }
+
     /// The agent's limits wording, for an agent that reports them (Claude Code, Codex).
     private var limitsWording: ChatLimitsWording? {
         session.agentKey.flatMap { ChatLimitsWording.of($0, opening: "unfold the working row", pace: "every 10 minutes") }
@@ -449,7 +488,9 @@ struct ChatWorkingRow: View {
         session.agentKey.map { ChatLimitsReader.Key(host: session.key.host, agent: $0) }
     }
 
-    /// What the steps line shows of the limits: nothing for an agent that reports none, a helper without `chat.limits`
+    private var usage: String? { ChatUsageText.text(session.usage, cost: session.agentKey == "pi") }
+
+    /// What the unfolded row shows of the limits: nothing for an agent that reports none, a helper without `chat.limits`
     /// or after Not Now; Show Limits until the user agreed; then the reading.
     private var limitsLine: ChatLimitsLine? {
         guard limitsWording != nil, session.limitsAvailable, let key = limitsKey, !limits.declined(key.agent) else { return nil }
@@ -479,6 +520,42 @@ struct ChatWorkingRow: View {
     @Environment(\.chatPalette) private var palette
     /// Stop's square: the thread's ink (`ChatPalette`).
     private var stopInk: Color { palette.monochrome ?? palette.ink }
+}
+
+/// A checklist's progress across the working row's top: a segment per step in its state's colour; one bar for a list too
+/// long to tell them apart.
+struct ChatChecklistProgress: View {
+    let checklist: ChatChecklist
+    @Environment(\.chatPalette) private var palette
+    @ReduceMotion private var reduceMotion
+
+    var body: some View {
+        let count = checklist.steps.count
+        Group {
+            if count <= 16 {
+                HStack(spacing: 3) {
+                    ForEach(Array(checklist.steps.enumerated()), id: \.offset) { _, step in Capsule().fill(color(step.state)) }
+                }
+            } else {
+                GeometryReader { proxy in
+                    Capsule().fill(color(.open))
+                    Capsule().fill(color(.done)).frame(width: proxy.size.width * CGFloat(checklist.settled) / CGFloat(count))
+                }
+            }
+        }
+        .frame(height: 3)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: checklist)
+        .accessibilityHidden(true)
+    }
+
+    private func color(_ state: ChatChecklist.State) -> Color {
+        switch state {
+        case .done: palette.monochrome ?? ChatStep.added
+        case .current: palette.accent
+        case .open: palette.muted.opacity(0.3)
+        case .dropped: palette.muted.opacity(0.6)
+        }
+    }
 }
 
 /// What holding Stop does, over the working row: a glass capsule saying "Hold to stop" that fills as Stop is held
@@ -534,7 +611,7 @@ struct ChatHoldCapsule: View {
     }
 }
 
-/// The session's usage on the steps line, what a click on the Mac's Thinking shows (`ChatSessionStats`): its tokens
+/// The session's usage on the unfolded row's second line, what a click on the Mac's Thinking shows (`ChatSessionStats`): its tokens
 /// in and out and Pi's cost. Nothing for an agent that reports neither count (its token counter is off) or no usage.
 enum ChatUsageText {
     static func text(_ usage: ChatUsage?, cost: Bool) -> String? {
@@ -610,11 +687,9 @@ final class ChatLimitsReader {
     }
 }
 
-/// The plan's limits at the steps line's end (N4a): the longest window (the week) as a ring with its share and when it
-/// resets; an account that still reports the 5-hour window shows that window's ring in the reset's place. The week's
-/// name is left out where the line is too narrow (`named`). Dim as the rest of the line until a window passes 80%
-/// (`LimitCaution`), then 95% (red), the Mac's thresholds. Before the user agreed, Show Limits; while reading, a
-/// spinner; a failed read, Retry.
+/// The plan's limit on the unfolded row, before Stop: the longest window (the week) as a ring with its share; a tap lists
+/// every window with when it resets. Dim until it passes 80% (`LimitCaution`), then 95% (red), the Mac's thresholds. Before
+/// the user agreed, Show limits; while reading, a spinner; a failed read, Retry.
 struct ChatLimitsLine: View {
     enum Shown: Equatable {
         case ask, reading
@@ -626,25 +701,16 @@ struct ChatLimitsLine: View {
     let state: Shown
     let action: () -> Void
     @Environment(\.chatPalette) private var palette
-    var named = true
     var now = Date()
+
+    /// The windows read, for the usage line under it.
+    var shown: [ChatLimitWindow] { if case .windows(let all) = state { all } else { [] } }
 
     /// The week (the longest window still running) and the shorter one shown beside it, if any.
     static func windows(_ all: [ChatLimitWindow], now: Date) -> (main: ChatLimitWindow, short: ChatLimitWindow?)? {
         let shown = all.filter { $0.resets > now }.sorted { ($0.minutes ?? 0) > ($1.minutes ?? 0) }
         guard let main = shown.first else { return nil }
         return (main, shown.dropFirst().last)
-    }
-
-    /// "resets 9:40am thu", "resets in 2h 18m": after the share, the time first, all lowercase (the Mac's popover says
-    /// "resets Thu 9:40am").
-    static func resets(_ window: ChatLimitWindow, now: Date, timeZone: TimeZone = .current) -> String {
-        window.resetText(now: now, timeZone: timeZone, timeFirst: true).lowercased()
-    }
-
-    /// "64% weekly", "42% 5-hour": the share first, the window's name after it ("64%" where the line is narrow).
-    static func share(_ window: ChatLimitWindow, named: Bool = true) -> String {
-        named ? "\(window.used)% \(window.title.lowercased())" : "\(window.used)%"
     }
 
     static func tone(_ used: Int) -> AnyShapeStyle {
@@ -677,19 +743,22 @@ struct ChatLimitsLine: View {
                 .accessibilityIdentifier("chat-limits-retry")
         case .windows(let all):
             if let (main, short) = Self.windows(all, now: now) {
-                HStack(spacing: 5) {
-                    ChatLimitRing(used: main.used)
-                    Text(Self.share(main, named: named)).foregroundStyle(tone(main.used))
-                    if let short {
-                        Text("·")
-                        ChatLimitRing(used: short.used)
-                        Text(Self.share(short)).foregroundStyle(tone(short.used))
-                    } else {
-                        Text((named ? "· " : "") + Self.resets(main, now: now))
+                Menu {
+                    ForEach([main] + (short.map { [$0] } ?? []), id: \.name) { window in
+                        Section("\(window.title) limit") {
+                            Text("\(window.used)% used, " + window.resetText(now: now))
+                        }
                     }
+                } label: {
+                    HStack(spacing: 5) {
+                        ChatLimitRing(used: main.used)
+                        Text("\(main.used)%").foregroundStyle(tone(main.used))
+                    }
+                    .fixedSize()
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
+                .buttonStyle(.plain)
                 .accessibilityLabel(Self.spoken(all, now: now))
                 .accessibilityIdentifier("chat-limits")
             }
@@ -701,11 +770,52 @@ struct ChatLimitsLine: View {
         guard used >= 80, let mark = palette.monochrome else { return Self.tone(used) }
         return AnyShapeStyle(mark)
     }
+}
 
-    func named(_ named: Bool) -> Self {
-        var copy = self
-        copy.named = named
-        return copy
+/// The unfolded row's own line for what the session used (`ChatUsageText`), once the agent counts it: at its end the 5-hour
+/// window, where the account has one, and the next reset ("42% 5h · resets in 2h 18m").
+struct ChatUsageLine: View {
+    let usage: String
+    let windows: [ChatLimitWindow]
+    var now = Date()
+    @Environment(\.chatPalette) private var palette
+
+    /// The window it shows beside the week's, and what resets first.
+    static func next(_ all: [ChatLimitWindow], now: Date) -> (short: ChatLimitWindow?, reset: String)? {
+        guard let shown = ChatLimitsLine.windows(all, now: now) else { return nil }
+        return (shown.short, (shown.short ?? shown.main).resetText(now: now))
+    }
+
+    /// "resets in 2h 18m" as "2h 18m", "resets Thu 9:40am" as "Thu 9:40am".
+    static func short(_ reset: String) -> String {
+        reset.replacingOccurrences(of: "resets in ", with: "").replacingOccurrences(of: "resets ", with: "")
+    }
+
+    var body: some View {
+        let next = Self.next(windows, now: now)
+        ViewThatFits(in: .horizontal) {
+            line(next?.short, next?.reset)
+            // A narrow phone with a price: the time alone.
+            line(next?.short, next.map { Self.short($0.reset) })
+        }
+        .font(.caption)
+        .monospacedDigit()
+        .foregroundStyle(.tertiary)
+        .lineLimit(1)
+    }
+
+    private func line(_ short: ChatLimitWindow?, _ reset: String?) -> some View {
+        HStack(spacing: 5) {
+            Text(usage).accessibilityIdentifier("chat-usage")
+            Spacer(minLength: 8)
+            if let short {
+                ChatLimitRing(used: short.used)
+                Text("\(short.used)% " + (short.minutes == 300 ? "5h" : short.title.lowercased()))
+                    .foregroundStyle(short.used >= 80 ? palette.monochrome.map { AnyShapeStyle($0) } ?? ChatLimitsLine.tone(short.used) : AnyShapeStyle(.tertiary))
+                if reset != nil { Text("·") }
+            }
+            if let reset { Text(reset) }
+        }
     }
 }
 
@@ -733,53 +843,48 @@ struct ChatLimitRing: View {
     }
 }
 
-/// The unfolded log (M5f): a line counting the steps and how many lie above and below the window, then a window four
-/// steps tall that scrolls through them, the newest at its foot and followed while the foot is in view. The window is
-/// as tall with one step as with forty, so the row keeps its height as steps come.
+/// The step under way as the folded row's second line: its kind's glyph and what it acts on.
+struct ChatStepCaption: View {
+    let step: ChatStep
+    @Environment(\.chatPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: step.kind.symbol)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(palette.monochrome ?? step.kind.tint)
+            Text(step.title).truncationMode(step.kind.namesAFile ? .middle : .tail)
+        }
+        .font(.footnote)
+    }
+}
+
+/// The unfolded log (M5f): the running subagents, then a window four steps tall that scrolls through the steps, the newest
+/// at its foot and followed while the foot is in view. Where it goes on, the next step peeks in and fades at the edge. The
+/// window is as tall with one step as with forty, so the row keeps its height as steps come.
 struct ChatStepWindow: View {
     let steps: [ChatStep]
-    /// The session's tokens (`ChatUsageText`), after the count.
-    var usage: String? = nil
-    /// The plan's limits at the line's end.
-    var limits: ChatLimitsLine? = nil
-    /// The running subagents: their row over the steps line, in the place of one step, so the window keeps its height.
+    /// The running subagents: their row over the steps.
     var agents: [ChatSubagent] = []
     var openStep: (ChatStep) -> Void
     static let visible = 4
     /// Every running agent listed (their row's "+N more" tapped).
     @State private var agentsExpanded = false
-    /// Steps the window shows: under the agents' row, one fewer for each two of its lines (a step is about two), at
-    /// least one.
-    private var shown: Int {
-        guard !agents.isEmpty else { return Self.visible }
-        return max(1, Self.visible - (ChatAgentsLogRow.lineCount(agents, expanded: agentsExpanded) + 1) / 2)
-    }
-    /// The window's scroll offset and one step's height with its rule: what lies above.
-    @State private var offset: CGFloat = 0
-    @State private var pitch: CGFloat = 0
+    /// How much of the next step shows at an edge the steps go on past.
+    static let peek: CGFloat = 18
+    /// Steps lie above the window; `following`: none below it.
+    @State private var scrolled = false
     @State private var following = true
 
     var body: some View {
-        let hidden = Self.hidden(count: steps.count, offset: offset, pitch: pitch, visible: shown)
         VStack(spacing: 0) {
             if !agents.isEmpty {
                 ChatAgentsLogRow(agents: agents, expanded: $agentsExpanded)
                 Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: Self.rule)
             }
-            let caption = [Self.caption(steps, above: hidden.above, below: hidden.below), usage].compactMap { $0 }
-                .joined(separator: " · ")
-            // The limits keep their place; their name goes first, then the line's own end is cut.
-            ViewThatFits(in: .horizontal) {
-                line(caption, named: true)
-                line(caption, named: false)
-            }
-            .font(.caption)
-            .monospacedDigit()
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-            // Four empty rows (three under the agents' row) set the window's height; the steps scroll over them.
-            rows(Array(repeating: nil, count: shown))
+            // Four empty rows and the peek set the window's height; the steps scroll over them.
+            rows(Array(repeating: nil, count: Self.visible))
+                .padding(.top, Self.peek)
                 .hidden()
                 .accessibilityHidden(true)
                 .overlay {
@@ -790,21 +895,22 @@ struct ChatStepWindow: View {
                     .defaultScrollAnchor(.top, for: .alignment)
                     .defaultScrollAnchor(.bottom, for: .initialOffset)
                     .defaultScrollAnchor(following ? .bottom : .top, for: .sizeChanges)
-                    .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in
-                        offset = y
+                    .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > 1 }) { _, above in
+                        scrolled = above
                     }
                     .onScrollGeometryChange(for: Bool.self, of: { geometry in
                         geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 2
                     }) { _, atFoot in following = atFoot }
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [scrolled ? .clear : .black, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Self.peek * 1.2)
+                            Color.black
+                            LinearGradient(colors: [.black, following ? .black : .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Self.peek * 1.2)
+                        }
+                    }
                 }
-        }
-    }
-
-    private func line(_ caption: String, named: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text(caption).accessibilityIdentifier("chat-steps-caption")
-            Spacer(minLength: 0)
-            limits?.named(named)
         }
     }
 
@@ -822,31 +928,18 @@ struct ChatStepWindow: View {
                         ChatStepLogRow(step: nil)
                     }
                 }
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { if index == 0 { pitch = $0 + Self.rule } }
-                if index < steps.count - 1 { Rectangle().fill(Color.hairline.opacity(0.6)).frame(height: Self.rule) }
             }
         }
     }
 
     static let rule: CGFloat = 0.5
 
-    /// How many steps lie wholly or mostly above the window and below it, scrolled `offset` with rows `pitch` apart.
-    static func hidden(count: Int, offset: CGFloat, pitch: CGFloat, visible: Int = visible) -> (above: Int, below: Int) {
-        guard count > visible, pitch > 0 else { return (0, 0) }
-        let above = min(count - visible, max(0, Int((offset / pitch).rounded())))
-        return (above, count - visible - above)
-    }
-
-    /// "No steps yet", "3 steps · 1 thought", "12 steps · 5 above · 3 below": the tools counted as the folded row
-    /// counts them, the thoughts apart (message details' rule), then what the window hides.
-    static func caption(_ steps: [ChatStep], above: Int, below: Int) -> String {
+    /// "No steps yet", "3 steps · 1 thought": the tools, the thoughts apart (message details' rule).
+    static func count(_ steps: [ChatStep]) -> String {
         guard !steps.isEmpty else { return "No steps yet" }
-        let thoughts = steps.count(where: { $0.kind == .think })
-        var parts = [ChatTurnSummary.count(steps.count - thoughts, "step")]
-        if thoughts > 0 { parts.append(ChatTurnSummary.count(thoughts, "thought")) }
-        if above > 0 { parts.append("\(above) above") }
-        if below > 0 { parts.append("\(below) below") }
-        return parts.joined(separator: " · ")
+        let thoughts = steps.count(where: { $0.kind == .think }), tools = steps.count - thoughts
+        return ((tools > 0 ? [ChatTurnSummary.count(tools, "step")] : []) + (thoughts > 0 ? [ChatTurnSummary.count(thoughts, "thought")] : []))
+            .joined(separator: " · ")
     }
 }
 
@@ -1007,13 +1100,15 @@ struct ChatWorkingAccessibility: ViewModifier {
     var word = "thinking"
     /// "waiting for your approval": said instead of the time.
     var waiting: String? = nil
+    /// The checklist it works through, said before the steps.
+    var checklist: ChatChecklist? = nil
 
     func body(content: Content) -> some View {
         TimelineView(.periodic(from: since ?? .now, by: 10)) { context in
             content
                 .accessibilityLabel(waiting.map { "\(agent) is \($0)" }
                     ?? Self.label(agent: agent, word: word, elapsed: since.map { context.date.timeIntervalSince($0) } ?? 0))
-                .accessibilityValue(Self.value(steps: steps, current: current))
+                .accessibilityValue((checklist.map { "\($0.progress) done, \($0.headline). " } ?? "") + Self.value(steps: steps, current: current))
                 .accessibilityAddTraits(.updatesFrequently)
         }
     }
@@ -1040,64 +1135,54 @@ struct ChatWorkingAccessibility: ViewModifier {
     }
 }
 
-/// One step of the live log (M5f): badge, what it acted on, its short result and its status (the Mac's step marks: a
-/// check, a failure mark, a spinner on the live step and a dotted ring on another still running). Always two lines,
-/// the result's kept when there is none, so every row is as tall; `nil` draws an empty row of that height.
+/// One step of the live log (M5f), a line: its kind's glyph, what it is for or acted on, a patch's counts, and a mark on
+/// one that runs or failed. Every row is as tall; `nil` draws an empty row of that height.
 struct ChatStepLogRow: View {
     let step: ChatStep?
     var live = false
     @Environment(\.chatPalette) private var palette
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ChatStepBadge(kind: step?.kind ?? .read)
+        HStack(spacing: 10) {
+            Image(systemName: step?.kind.symbol ?? "circle")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.monochrome ?? step?.kind.tint ?? .secondary)
+                .frame(width: glyph)
                 .opacity(step == nil ? 0 : 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(step?.title ?? " ")
-                    .scaledFont(13.5, relativeTo: .footnote)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                (detailText ?? Text(verbatim: " "))
+                .accessibilityLabel(step?.kind.label ?? "")
+            Text(step?.title ?? " ")
+                .scaledFont(13.5, relativeTo: .footnote)
+                .fontWeight(live ? .medium : .regular)
+                .foregroundStyle(live ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(step?.kind.namesAFile == true ? .middle : .tail)
+            if let step, step.additions.adding(saturating: step.deletions) > 0 {
+                (Text("+\(step.additions)").foregroundStyle(palette.monochrome ?? ChatStep.added) + Text(" ")
+                    + Text("−\(step.deletions)").foregroundStyle(palette.monochrome ?? ChatStep.removed))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .monospacedDigit()
+                    .fixedSize()
             }
             Spacer(minLength: 0)
             if let step {
-                status(step)
-                    .frame(width: 18, height: 20)
+                if step.failed {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(palette.monochrome ?? Color.caution)
+                        .accessibilityLabel("Failed")
+                } else if step.running {
+                    if live { ProgressView().controlSize(.mini).accessibilityLabel("Running") }
+                    else { Image(systemName: "circle.dotted").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Running") }
+                }
             }
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 5)
+        .frame(height: height)
         .contentShape(Rectangle())
-        .opacity(live || step == nil ? 1 : 0.72)
     }
 
-    @ViewBuilder private func status(_ step: ChatStep) -> some View {
-        if step.running && live {
-            ProgressView().controlSize(.mini).accessibilityLabel("Running")
-        } else {
-            let symbol = step.failed ? "exclamationmark.circle" : step.running ? "circle.dotted" : "checkmark.circle"
-            Image(systemName: symbol)
-                .font(.footnote)
-                .foregroundStyle(palette.monochrome ?? (step.failed ? Color.caution : step.running ? Color.secondary : Color.added))
-                .accessibilityLabel(step.failed ? "Failed" : step.running ? "Running" : "Completed")
-        }
-    }
-
-    private var detailText: Text? {
-        guard let step else { return nil }
-        switch step.kind {
-        case .patch where step.additions.adding(saturating: step.deletions) > 0:
-            return Text("+\(step.additions)").foregroundStyle(palette.monochrome ?? ChatStep.added) + Text(" ")
-                + Text("−\(step.deletions)").foregroundStyle(palette.monochrome ?? ChatStep.removed)
-        case .run where step.failed:
-            return Text(step.detail ?? "failed").foregroundStyle(palette.monochrome ?? ChatStep.removed)
-        default:
-            return step.detail.map { Text($0) }
-        }
-    }
+    @ScaledMetric(relativeTo: .footnote) private var glyph: CGFloat = 18
+    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 30
 }
 
 /// Seconds since `since`, ticking once a second; with Reduce Motion the first ten seconds count, then every five.

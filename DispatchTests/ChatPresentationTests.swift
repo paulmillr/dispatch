@@ -823,6 +823,7 @@ final class ChatPresentationTests: RecordedCase {
         defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "live-patch"; session.active = true; session.showChat = true
+        session.toolSteps = .all  // Where diffs open by themselves.
         session.busy = true; session.activeTurnID = "turn"; session.atBottom = false
         session.turns = [.init(id: "turn", items: [
             .init(id: "user", kind: .user, text: "Also cover invoice.paid."),

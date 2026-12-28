@@ -1239,7 +1239,7 @@ extension ChatRedesignTests {
         XCTAssertEqual(reply.accessibilityHint, "Shows the steps")
         XCTAssertFalse(elements.contains { $0.accessibilityLabel?.contains("+2 −1") == true }, "no element of its own")
         XCTAssertFalse(elements.contains { $0.accessibilityLabel == thought }, "no message of its own")
-        XCTAssertTrue(elements.contains { $0.accessibilityLabel?.hasPrefix("1 thought") == true }, "counted in its bubble")
+        XCTAssertTrue(elements.contains { $0.accessibilityLabel?.hasPrefix("Thought: " + thought.prefix(20)) == true }, "in its card")
     }
 
     /// The 0...255 channels of `image` at `point`.
@@ -1439,8 +1439,8 @@ extension ChatRedesignTests {
 
 /// Thoughts are steps in the thread's reading, whether the turn runs, ended on a reply or was stopped.
 extension ChatRedesignTests {
-    /// While the agent works, the bubble under its message shows the current thought, which the next replaces; then it counts them.
-    func testTheThoughtBubbleShowsTheCurrentThoughtThenCountsThem() async throws {
+    /// While the agent works, the stack under its message shows the newest thought, which the next replaces, and it stays afterwards.
+    func testTheThoughtStackShowsTheNewestThoughtAndStays() async throws {
         let chat = MobileChatSession(key: ChatConversationKey(host: UUID(), node: "native:7"), hostName: "fixture",
                                      drafts: ChatDraftRepository(store: ChatDraftMemoryStore()), outbox: ChatOutbox(store: ChatOutboxMemoryStore()))
         func record(_ id: String, _ kind: String, _ text: String = "", at time: Int64) throws -> HelperChat.Record {
@@ -1459,7 +1459,7 @@ extension ChatRedesignTests {
         func thoughts() -> [String] {
             // An element can be listed more than once: its labels, each once.
             Set(AccessibilityLabelTests.elements(in: window).compactMap(\.accessibilityLabel)
-                .filter { $0.hasPrefix("Thinking: ") || $0.hasSuffix(" thoughts") }).sorted()
+                .filter { $0.hasPrefix("Thinking: ") || $0.hasPrefix("Thought: ") }).sorted()
         }
         func picture(_ name: String) async throws {
             try await Task.sleep(for: .milliseconds(500))
@@ -1475,7 +1475,7 @@ extension ChatRedesignTests {
         chat.receive(live: [try record("tool", "tool", "ls", at: 4),
                             try record("claude-b", "reasoning", "The fixture reuses one event id across cases. **It needs an id of its own per case**, or the second case finds the first one's row and passes for the wrong reason.", at: 5)])
         try await TestSupport.eventually(diagnostic: "\(thoughts())") {
-            thoughts().count == 1 && thoughts()[0].hasPrefix("Thinking: The fixture reuses") && thoughts()[0].hasSuffix("1 earlier")
+            thoughts().count == 1 && thoughts()[0].hasPrefix("Thinking: The fixture reuses")
         }
         try await picture("thoughts-live")
         chat.receive(live: [try record("claude-c", "reasoning", "One middleware can serve both routes if it reads the event id from the raw body.", at: 6)])
@@ -1484,8 +1484,43 @@ extension ChatRedesignTests {
         try await picture("thoughts-opened")
         chat.openedThoughts = []
         chat.receive(live: [try record("claude-r", "assistant", "Both routes go through one guard now.", at: 7)])
-        try await TestSupport.eventually(diagnostic: "\(thoughts())") { thoughts() == ["3 thoughts"] }
+        try await TestSupport.eventually(diagnostic: "\(thoughts())") {
+            thoughts() == ["Thought: One middleware can serve both routes if it reads the event id from the raw body."]
+        }
         try await picture("thoughts-finished")
+    }
+
+    /// The cards at rest, open, and between two thoughts: pictures of what a drag passes through.
+    func testTheThoughtCardsAtEveryPlace() async throws {
+        let texts = ["Two routes take Stripe's events. Checking which of them the guard covers.", "Short one.",
+                     "The guard keys on the attempt counter, which goes up on every retry.",
+                     "The event id stays the same across retries, so it is the key to use.",
+                     String(repeating: "The raw body is gone once express.json has run, so the middleware has to sit before that. ", count: 9),
+                     "The fixture reuses one event id across cases. It needs an id of its own per case."]
+        let found = await TestSupport.windowScene()
+        let window = UIWindow(windowScene: try XCTUnwrap(found))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 420)
+        defer { window.isHidden = true }
+        for (name, position, spread) in [("closed", 5.0, 0.0), ("opening", 5, 0.5), ("open", 5, 1), ("between", 4.5, 1), ("long", 4, 1), ("long-closed", 4, 0), ("older", 3, 1), ("short", 1, 1), ("oldest", 0, 1)] {
+            window.rootViewController = UIHostingController(rootView: VStack {
+                ChatThoughtCards(texts: texts, position: position, spread: spread, width: 318, line: ChatThoughtBubble.line(.large), palette: .standard) { _ in }
+                Spacer()
+            }.padding(.top, 60).frame(maxWidth: .infinity).background(Color.canvas).environment(\.colorScheme, .dark))
+            window.isHidden = false
+            try await Task.sleep(for: .milliseconds(150))
+            let attachment = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            })
+            attachment.name = "cards-" + name; attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        // Travelling moves nothing around the stack: only the front card's text sets its height.
+        XCTAssertEqual(ChatThoughtLayout.room(count: 2, spread: 0), 6)
+        XCTAssertEqual(ChatThoughtLayout.room(count: 20, spread: 0), 12)
+        XCTAssertEqual(ChatThoughtLayout.room(count: 5, spread: 1), ChatThoughtLayout.room(count: 40, spread: 1))
+        XCTAssertEqual(ChatThoughtLayout.room(count: 1, spread: 1), 0)
+        XCTAssertTrue(ChatThoughtBubble.cut(texts[4], width: 318, typeSize: .large))
+        XCTAssertFalse(ChatThoughtBubble.cut(texts[5], width: 318, typeSize: .large))
     }
 
     func testAThoughtIsAStepHoweverItsTurnStands() throws {

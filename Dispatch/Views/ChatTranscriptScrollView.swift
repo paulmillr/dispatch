@@ -33,9 +33,10 @@ struct ChatTranscriptRowRevision: Equatable {
     private let group: UUID?
     private let toolGroupID: String?
     private let turnID: String?
-    private let bubbleStart: Bool, bubbleEnd: Bool, signsOff: Bool, placeholder: Bool
+    private let bubbleStart: Bool, bubbleEnd: Bool, signsOff: Bool, placeholder: Bool, opening: Bool
     private let workedFor: TimeInterval?
     private let repeats: Int
+    private let earlierSteps: Int?, earlierThoughts: Bool
     private let replyTime: Date?
     private let time: Date?
     private let timeline: Step?
@@ -52,8 +53,8 @@ struct ChatTranscriptRowRevision: Equatable {
         approval = row.approval?.id
         group = row.group?.presentationID
         toolGroupID = row.toolGroupID; turnID = row.turnID
-        bubbleStart = row.bubbleStart; bubbleEnd = row.bubbleEnd; signsOff = row.signsOff; placeholder = row.placeholder
-        workedFor = row.workedFor; repeats = row.repeats; replyTime = row.replyTime; time = row.time
+        bubbleStart = row.bubbleStart; bubbleEnd = row.bubbleEnd; signsOff = row.signsOff; placeholder = row.placeholder; opening = row.opening
+        workedFor = row.workedFor; repeats = row.repeats; earlierSteps = row.earlierSteps; earlierThoughts = row.earlierThoughts; replyTime = row.replyTime; time = row.time
         timeline = row.timeline.map {
             Step(step: $0.step, first: $0.first, last: $0.last, running: $0.running)
         }

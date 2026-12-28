@@ -208,7 +208,8 @@ with each app.
 - **One reading of a chat.** What a chat's records mean is decided once, in files the Mac, the iPhone and the watch
   share; each keeps its own views, disclosure, scrolling and queue.
   - `ChatTurnBlock` reads a turn as messages with the steps, tools and thoughts, under each. A message, a prompt sent mid-turn or a notice
-    starts the next steps. `ChatItem.row(in:)` names an item's row everywhere.
+    starts the next steps. `ChatTurnLoan` joins a turn's first steps to the last block of an earlier one when that is the
+    agent's; a row keeps the turn it came from, and time between turns is not counted. `ChatItem.row(in:)` names an item's row everywhere.
   - `ChatTranscript` merges records. `gone(from:in:)` says what a page that reads the conversation again proves gone;
     the rest stays, with the earlier pages read. A page that shares nothing is another branch.
   - `ChatPromptBoundary` is what the conversation held at a send: only a record it did not hold can be the prompt's.

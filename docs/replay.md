@@ -144,7 +144,7 @@ Recordings from helpers that registered herdr's typed launch replay with the she
   - **A test's step** (`TestSupport.eventually`) holds back what the recording did after it. What the world did while
     the recorded check ran is held until the test steps; a check that keeps failing on the settled state frees it in
     rounds. `test.resumed` marks where the test's code went on, so a notification recorded after that is handled after
-    that code too.
+    that code too. A check names the last call each link admitted: one that arrives before that call waits for it.
   - **A relaunch inside a test** moves the case's rows to a helper of their own (`AppReplay.handoff`); the test's
     steps and its teardown then go to the new runtime's helper as well.
   - A program's typed bytes come back once the app typed them. Drawing and typing are not compared, and focus reports

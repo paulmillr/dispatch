@@ -98,6 +98,49 @@ final class HelperChat {
                    patch: false, confirmed_result: nil, additions: 0, deletions: 0), exitCode)
     }
 
+    /// What a provider's error says, from the status and JSON an agent passed on whole (`429: {"message":"Provider returned
+    /// error","metadata":{"raw":"… is temporarily rate-limited upstream. …","retry_after_seconds":26}}`): the status, the
+    /// first sentence of the most specific message and when to try again. Nil for text without such JSON.
+    static func providerError(_ text: String) -> String? {
+      // Codex goes on after it with the address and request it was for.
+      guard text.utf8.count <= 65_536, let brace = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), brace < end,
+        let json = object(String(text[brace...end])),
+        let said = providerMessage(json)
+      else { return nil }
+      let words = said.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+      var message = String((words.range(of: ". ").map { words[..<$0.lowerBound] } ?? words[...]).prefix(300))
+      if let last = message.last, !".!?".contains(last) { message += "." }
+      if let seconds = retryAfter(json) { message += " Retry after \(seconds) s." }
+      let status = text[..<brace].trimmingCharacters(in: CharacterSet(charactersIn: ":").union(.whitespacesAndNewlines))
+      return (status.isEmpty ? "" : status + " · ") + message
+    }
+
+    /// Before an error in a preview, in the helper's rows (`ERROR_MARK`) and the app's own.
+    static let errorMark = "⚠ "
+
+    private static func object(_ text: String) -> [String: Any]? {
+      (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    /// The provider's own words before the router's ("Provider returned error"), each of which may be JSON again.
+    private static func providerMessage(_ json: [String: Any], depth: Int = 0) -> String? {
+      guard depth < 4 else { return nil }
+      if let error = json["error"] as? [String: Any], let said = providerMessage(error, depth: depth + 1) { return said }
+      for value in [(json["metadata"] as? [String: Any])?["raw"], json["message"], json["error"], json["detail"]] {
+        guard let said = value as? String, !said.isEmpty else { continue }
+        if let inner = object(said) {
+          if let said = providerMessage(inner, depth: depth + 1) { return said }
+        } else { return said }
+      }
+      return nil
+    }
+
+    private static func retryAfter(_ json: [String: Any]) -> Int? {
+      let error = json["error"] as? [String: Any] ?? json
+      let seconds = ((error["metadata"] as? [String: Any])?["retry_after_seconds"] ?? error["retry_after_seconds"]) as? Double
+      return seconds.flatMap { $0 > 0 && $0 < 1_000_000 ? Int($0.rounded(.up)) : nil }
+    }
+
     /// A tool's call and its result can be separate records under one id, and
     /// only the call carries the presentation. Keep it whichever lands last.
     func filled(from other: Record) -> Record {
@@ -131,6 +174,8 @@ final class HelperChat {
           id: id, kind: kind, text: kind == .user ? Self.shellInput(text) ?? text : text, title: title,
           output: output, completed: completed, exitCode: exit_code.map(Int.init))
         item.source = self
+        // The error whole is the notice's output: opened, it shows it.
+        if kind == .notice, let said = Self.providerError(text) { item.text = said; item.output = text }
         item.directory = tool?.directory
         if kind == .user { item.attachments = attachments }
         if !documents.isEmpty {

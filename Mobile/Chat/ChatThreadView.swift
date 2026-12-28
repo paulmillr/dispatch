@@ -269,7 +269,8 @@ struct ChatThreadView: View {
                 .environment(\.chatSearchMarks, session.search.active
                              ? ChatSearchMarks(query: session.search.query.trimmingCharacters(in: .whitespacesAndNewlines)) : nil)
                 if showsWorkingRow {
-                    ChatWorkingRow(session: session, directory: directory, expanded: $workingExpanded) { step = $0 }
+                    ChatWorkingRow(session: session, directory: directory, checklist: session.transcript.workingChecklist,
+                                   expanded: $workingExpanded) { step = $0 }
                 }
                 if session.phase == .verified, !session.queueRows.isEmpty {
                     // The queued messages, the user's own faded bubbles under the working row (M5c).
@@ -299,6 +300,7 @@ struct ChatThreadView: View {
                     if updateFollow({ $0.rested(atEnd: follower.atEnd) }) {
                         withAnimation(.snappy) { scroll.scrollTo(Self.bottom, anchor: .bottom) }
                     }
+                    if follower.nearTopNow { reachedTop() }
                     // Where it stopped is where the thread opens next time.
                     if restoring == nil { saveReading() }
                 case .interacting, .tracking:
@@ -763,13 +765,18 @@ struct ChatThreadView: View {
             }
         case .thoughts(let thoughts):
             ChatThoughtBubble(thoughts: thoughts, live: thoughts.current && session.working,
-                              open: session.openedThoughts.contains(row.id)) { session.openedThoughts.formSymmetricDifference([row.id]) }
+                              open: session.openedThoughts.contains(row.id), toggle: { session.openedThoughts.formSymmetricDifference([row.id]) },
+                              read: { step = ChatStep($0, directory: directory) })
         case .notice:
-            notice(row.noticeText, row: row.id)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+            if row.item.isError {
+                ChatErrorNotice(whole: row.item.output.nilIfEmpty) { notice(row.noticeText, row: row.id) }
+            } else {
+                notice(row.noticeText, row: row.id)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
         }
     }
 
@@ -1122,14 +1129,16 @@ struct ChatThreadView: View {
         guard follower.growing else { return }
         follower.growing = false
         if !shownFollow.following, delta > 0, let scroll = follower.scrollView { scroll.contentOffset.y += delta }
-        // The scroll view's own offset, not only the last near-top change told: SwiftUI drops geometry changes that
-        // come several to a frame, and a top no longer near drew on to the transcript's start and asked for its page.
-        // Again a moment later: a scroll back to the top within the frame that moved the offset tells no change either (near
-        // before, near after), and the thread stayed there with older rows undrawn.
+        // The scroll view's own offset, never the last near-top change told: SwiftUI drops geometry changes that come
+        // several to a frame. A top no longer near drew on to the transcript's start and asked for its page, and a scroll
+        // back to the top, told too early or not at all, left the thread there with older rows undrawn: so again a moment
+        // later, and as a scroll ends.
         Task {
-            if follower.nearTop, follower.nearTopNow { return reachedTop() }
-            try? await Task.sleep(for: .milliseconds(100))
-            if follower.nearTop, follower.nearTopNow { reachedTop() }
+            for wait in [0, 100, 300] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if follower.growing { return }
+                if follower.nearTopNow { return reachedTop() }
+            }
         }
     }
 

@@ -232,12 +232,16 @@ extension MobileTranscript {
             let ids = Set(turns.map(\.id))
             summaries.byTurn = summaries.byTurn.filter { ids.contains($0.key) }
         }
-        for turn in turns {
+        let loans = ChatTurnLoan.all(turns)
+        for (turn, loan) in zip(turns, loans) {
             // The steps' own shaping (`ChatTurnSummary.displayed`) is not needed: tools are no rows here.
-            let blocks = ChatTurnBlock.blocks(turn.items)
+            let blocks = ChatTurnBlock.blocks(turn.items, lent: loan.lends)
             let lastAgent = blocks.lastIndex { $0.message?.kind == .assistant }
             for (index, block) in blocks.enumerated() {
-                defer { if let thoughts = thoughts(block, in: turn, last: index == blocks.count - 1) { rows.append(thoughts) } }
+                let last = index == blocks.count - 1
+                defer {
+                    if let thoughts = thoughts(block, in: turn, last: last, borrowed: last ? loan.borrows.map { turns[$0] } : []) { rows.append(thoughts) }
+                }
                 guard let item = block.message else { continue }
                 let kind: ChatThreadRow.Kind = switch item.kind {
                 case .user: .user
@@ -251,15 +255,24 @@ extension MobileTranscript {
         return ChatNoticeFold.fold(rows, text: { $0.kind == .notice ? $0.item.text : nil }) { first, _ in first.repeats += 1 }
     }
 
-    private func thoughts(_ block: ChatTurnBlock, in turn: ChatTurn, last: Bool) -> ChatThreadRow? {
-        let items = block.steps.filter { $0.kind == .reasoning }
-        guard let first = items.first else { return nil }
+    /// The thoughts of a block's steps, and of the first steps of the turns that go on with it (`ChatTurnLoan`).
+    private func thoughts(_ block: ChatTurnBlock, in turn: ChatTurn, last: Bool, borrowed: [ChatTurn]) -> ChatThreadRow? {
         func date(_ item: ChatItem?) -> Date? { item?.source?.time_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
-        let start = block.message == nil ? (turn.started.timeIntervalSince1970 > 0 ? turn.started : nil) : date(block.message)
-        let elapsed = start.flatMap { start in date(block.steps.last).map { $0.timeIntervalSince(start) } }
-        return .init(id: "thoughts:" + first.row(in: turn.id),
-                     kind: .thoughts(.init(items: items, current: last && turn.id == openTurn?.id, elapsed: elapsed)),
-                     item: first, turnID: turn.id, time: date(first))
+        func began(_ turn: ChatTurn) -> Date? { turn.started.timeIntervalSince1970 > 0 ? turn.started : nil }
+        // Each turn's steps from its own start: the time between two turns is nobody's work.
+        var parts = [(turn: turn, steps: block.steps, start: block.message == nil ? began(turn) : date(block.message))]
+        parts += borrowed.map { ($0, ChatTurnLoan.steps($0.items), began($0)) }
+        parts.removeAll { $0.steps.isEmpty }
+        let items = parts.flatMap { part in part.steps.filter { $0.kind == .reasoning }.map { (item: $0, turn: part.turn.id) } }
+        guard let first = items.first, let newest = parts.last else { return nil }
+        let spent = parts.map { part in part.start.flatMap { start in date(part.steps.last).map { $0.timeIntervalSince(start) } } }
+        // The open turn's newest work: nothing written after these steps.
+        let current = last && newest.turn.id == openTurn?.id && newest.turn.items.last(where: \.isShown)?.isStep == true
+            && (borrowed.isEmpty || !newest.turn.items.contains { !$0.isStep })
+        return .init(id: "thoughts:" + first.item.row(in: first.turn),
+                     kind: .thoughts(.init(items: items.map(\.item), current: current,
+                                           elapsed: spent.contains { $0 == nil } ? nil : spent.reduce(0) { $0 + ($1 ?? 0) })),
+                     item: first.item, turnID: turn.id, time: date(first.item))
     }
 
     /// The live turn: the active one while it has not ended.
@@ -268,9 +281,15 @@ extension MobileTranscript {
         return turn
     }
 
-    /// The newest agent message (the Agents preview, M3a).
+    /// The checklist the agent works through in the live turn (the Mac's `ChatSession.workingChecklist`).
+    var workingChecklist: ChatChecklist? {
+        guard let open = openTurn, let index = turns.lastIndex(where: { $0.id == open.id }) else { return nil }
+        return ChatChecklist(workedOnIn: turns[...index])
+    }
+
+    /// The newest agent message, or the error in its place (the Agents preview, M3a).
     var lastAgentItem: ChatItem? {
-        turns.reversed().lazy.compactMap { $0.items.last { $0.kind == .assistant } }.first
+        turns.reversed().lazy.compactMap { $0.items.last { $0.kind == .assistant || $0.isError } }.first
     }
 
     /// The latest presented activity. Persisting a completed turn is not new activity.

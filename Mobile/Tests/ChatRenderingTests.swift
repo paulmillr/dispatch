@@ -182,15 +182,52 @@ final class ChatRenderingTests: RecordedCase {
         try await TestSupport.eventually { session.working }
         let row = ChatWorkingRow(session: session, directory: nil, expanded: .constant(true), openStep: { _ in })
         let step = size(ChatStepLogRow(step: nil)).height
-        XCTAssertEqual(size(row).height, 45 + 26 + 4 * step + 3 * ChatStepWindow.rule + 6, accuracy: 1,
-                       "The 44 pt row and its hairline, the steps line, a window four steps tall with no step in it yet")
+        XCTAssertEqual(size(row).height, 53 + 4 * step + ChatStepWindow.peek + 6, accuracy: 1,
+                       "The 52 pt row and its hairline, the steps line, a window four steps tall with no step in it yet")
         let folded = ChatWorkingRow(session: session, directory: nil, expanded: .constant(false), openStep: { _ in })
-        XCTAssertEqual(size(folded).height, 45, accuracy: 1, "Folded, the row is its hairline and 44 pt")
+        XCTAssertEqual(size(folded).height, 53, accuracy: 1, "Folded, the row is its hairline and 52 pt, with a step or without")
+        // With a checklist: its progress and two lines, whatever the step is called; opened, the list before the log.
+        let list = try XCTUnwrap(ChatChecklist("[done] Key the guard\n[in progress] " + String(repeating: "Cover the invoice handler ", count: 8)
+            + "\n[pending] Run the tests"))
+        let listed = ChatWorkingRow(session: session, directory: nil, checklist: list, expanded: .constant(false), openStep: { _ in })
+        XCTAssertEqual(size(listed).height, 55, accuracy: 1, "Folded, 3 pt of progress and 52 pt")
+        let opened = ChatWorkingRow(session: session, directory: nil, checklist: list, expanded: .constant(true), openStep: { _ in })
+        XCTAssertEqual(size(opened).height, size(row).height + 2 + size(ChatChecklistView(checklist: list, inLog: true), width: 402 - 32).height + 8 + ChatStepWindow.rule,
+                       accuracy: 1, "Opened, the whole list and the log as without one")
     }
 
-    /// Every step of the live log is two lines tall, with a result or without, at any text size: the window over them
+    /// The row's checklist is the one the agent last set, in its turn or before it since the user's message; none once the
+    /// turn ended or the user wrote again.
+    func testTheWorkingRowsChecklistIsTheTurnsNewest() throws {
+        func list(_ id: String, _ turn: String, _ input: String) -> [String: Any] {
+            ["id": id, "turn": turn, "kind": "tool", "text": "{}", "title": "update_steps", "output": "", "blocks": [], "completed": true,
+             "documents": [], "inline_reasoning": false,
+             "tool": ["kind": "tool", "title": "Steps", "symbol": "checklist", "summary": "", "language": "text", "input": input,
+                      "failed": false, "children": [], "orchestration": false, "patch": false, "additions": 0, "deletions": 0]]
+        }
+        var transcript = MobileTranscript()
+        func apply(_ records: [[String: Any]]) throws {
+            transcript.apply(try JSONDecoder().decode([HelperChat.Record].self, from: JSONSerialization.data(withJSONObject: records)), historical: false)
+        }
+        try apply([ChatFixture.record("s", "turn_started", turn: "t1", time: 1_000), ChatFixture.record("u", "user", turn: "t1", text: "go", time: 1_000)])
+        XCTAssertNil(transcript.workingChecklist)
+        try apply([list("l1", "t1", "[in progress] Read\n[pending] Write")])
+        XCTAssertEqual(transcript.workingChecklist?.headline, "Read")
+        try apply([list("l2", "t1", "[done] Read\n[in progress] Write")])
+        XCTAssertEqual(transcript.workingChecklist?.headline, "Write")
+        XCTAssertEqual(transcript.workingChecklist?.progress, "1 of 2")
+        try apply([ChatFixture.record("e", "turn_ended", turn: "t1", time: 2_000)])
+        XCTAssertNil(transcript.workingChecklist)
+        try apply([ChatFixture.record("s2", "turn_started", turn: "t2", time: 3_000)])
+        XCTAssertEqual(transcript.workingChecklist?.progress, "1 of 2", "a turn it starts itself goes on with it")
+        try apply([ChatFixture.record("e2", "turn_ended", turn: "t2", time: 4_000), ChatFixture.record("s3", "turn_started", turn: "t3", time: 5_000),
+                   ChatFixture.record("u3", "user", turn: "t3", text: "next", time: 5_000)])
+        XCTAssertNil(transcript.workingChecklist, "the user's next message starts afresh")
+    }
+
+    /// Every step of the live log is one line, with a patch's counts, a mark or neither, at any text size: the window over them
     /// never changes height.
-    func testEveryLogStepIsTwoLinesTall() {
+    func testEveryLogStepIsOneLineTall() {
         let read = ChatStep(ChatItem(id: "r", kind: .tool, text: #"{"file_path":"/w/a.ts"}"#, title: "Read", completed: true), directory: "/w")
         var item = ChatItem(id: "c", kind: .tool, text: #"{"command":"cargo test"}"#, title: "Bash", completed: true)
         item.exitCode = 1
@@ -204,9 +241,9 @@ final class ChatRenderingTests: RecordedCase {
         }
     }
 
-    /// The steps line's limits (N4a): the week, the longest window still running, with when it resets; an account that
-    /// still reports the 5-hour window shows that one in the reset's place. Dim under 80%.
-    func testTheStepsLineShowsTheWeekAndTheFiveHourWindowInItsResetsPlace() {
+    /// The unfolded row's limits: the week, the longest window still running, on the row; the 5-hour window, where the
+    /// account still reports it, and the next reset at the end of the line with the session's tokens.
+    func testTheRowShowsTheWeekAndTheUsageLineTheFiveHourWindow() {
         let now = Date(timeIntervalSince1970: 1_794_000_000)
         let week = ChatLimitWindow(name: "seven_day", used: 83, resets_at: now.timeIntervalSince1970 + 3 * 86_400)
         let hours = ChatLimitWindow(name: "five_hour", used: 42, resets_at: now.timeIntervalSince1970 + 8_280)
@@ -217,16 +254,14 @@ final class ChatRenderingTests: RecordedCase {
         XCTAssertNil(ChatLimitsLine.windows([], now: now))
         let codex = ChatLimitWindow(name: "window_10080", used: 10, resets_at: now.timeIntervalSince1970 + 86_400 * 2)
         XCTAssertEqual(codex.minutes, 10080)
-        XCTAssertEqual(ChatLimitsLine.resets(hours, now: now), "resets in 2h 18m")
-        XCTAssertTrue(ChatLimitsLine.resets(week, now: now).hasPrefix("resets "), ChatLimitsLine.resets(week, now: now))
-        // "64% weekly · resets 11pm mon": the share, the window's name, then the reset's time before its day, lowercase.
-        let utc = TimeZone(identifier: "UTC")!
-        let monday = ChatLimitWindow(name: "seven_day", used: 64, resets_at: 1_794_265_200)  // Mon 2026-11-09 23:00 UTC
-        XCTAssertEqual(ChatLimitsLine.resets(monday, now: Date(timeIntervalSince1970: 1_794_006_000), timeZone: utc),
-                       "resets 11:00pm mon")
-        XCTAssertEqual(ChatLimitsLine.share(week), "\(week.used)% weekly")
-        XCTAssertEqual(ChatLimitsLine.share(hours), "42% 5-hour")
-        XCTAssertEqual(ChatLimitsLine.share(week, named: false), "\(week.used)%")
+        // The usage line's end: the 5-hour window and its reset, else the week's.
+        XCTAssertEqual(ChatUsageLine.next([hours, week], now: now)?.short, hours)
+        XCTAssertEqual(ChatUsageLine.next([hours, week], now: now)?.reset, "resets in 2h 18m")
+        XCTAssertEqual(ChatUsageLine.short("resets in 2h 18m"), "2h 18m", "on a narrow phone")
+        XCTAssertEqual(ChatUsageLine.short("resets Thu 9:40am"), "Thu 9:40am")
+        XCTAssertNil(ChatUsageLine.next([week], now: now)?.short)
+        XCTAssertEqual(ChatUsageLine.next([week], now: now)?.reset, week.resetText(now: now))
+        XCTAssertNil(ChatUsageLine.next([], now: now)?.reset)
         XCTAssertEqual(ChatLimitsLine.spoken([hours, week], now: now).components(separatedBy: ". ").count, 2)
         XCTAssertEqual(ChatUsageText.text(nil, cost: false), nil)
         let counted = ChatUsage(Api.ChatUsage(input: 182_400, output: 12_350, costUsd: 0.042))
@@ -273,10 +308,9 @@ final class ChatRenderingTests: RecordedCase {
         try await TestSupport.eventually { reads == 3 }
     }
 
-    /// Running subagents take steps' places in the unfolded log, over the steps line, one line each: the log keeps
-    /// about its height (a step for each two lines) at any text size. Past three agents the first two keep their lines
+    /// Running subagents stand over the steps in the unfolded log, one line each; the steps keep their window. Past three agents the first two keep their lines
     /// and the rest fold into "+N more" with their tokens, which opens to every agent.
-    func testTheAgentsRowTakesStepsPlaces() {
+    func testTheAgentsRowStandsOverTheSteps() {
         let start = Date(timeIntervalSince1970: 1_000)
         let agents = [ChatSubagent(id: "a1", kind: "Explore", name: "Find every webhook handler", tokens: 18_400, started: start),
                       ChatSubagent(id: "a2", kind: "general-purpose", tokens: 6_200, started: start)]
@@ -285,7 +319,8 @@ final class ChatRenderingTests: RecordedCase {
             let plain = size(ChatStepWindow(steps: [], openStep: { _ in }).environment(\.dynamicTypeSize, typeSize)).height
             for running in [Array(agents.prefix(1)), agents, eight] {
                 let with = size(ChatStepWindow(steps: [], agents: running, openStep: { _ in }).environment(\.dynamicTypeSize, typeSize)).height
-                XCTAssertEqual(with, plain, accuracy: plain * 0.2, "\(typeSize), \(running.count) agents: \(with) against \(plain)")
+                let row = size(ChatAgentsLogRow(agents: running, expanded: .constant(false)).environment(\.dynamicTypeSize, typeSize)).height
+                XCTAssertEqual(with, plain + row, accuracy: 1.5, "\(typeSize), \(running.count) agents: \(with) against \(plain)")
             }
         }
         XCTAssertEqual(ChatAgentsLogRow.title(1), "1 agent running")
@@ -301,23 +336,17 @@ final class ChatRenderingTests: RecordedCase {
         XCTAssertEqual(ChatAgentsLogRow.lines(eight, expanded: true).shown.count, 8)
         XCTAssertEqual(ChatAgentsLogRow.lineCount(eight, expanded: true), 9, "every agent, then Show fewer")
         XCTAssertEqual(ChatAgentsLogRow.lines(agents, expanded: false).more, 0, "three or fewer: a line each")
-        XCTAssertTrue(ChatStepWindow.hidden(count: 5, offset: 0, pitch: 50, visible: 3) == (0, 2), "three shown under the agents")
     }
 
-    /// The log's line counts the steps and, once they outnumber the window, what lies above and below it.
-    func testTheLogLineSaysWhatTheWindowHides() {
+    /// The row and the log count the tools, and the thoughts apart.
+    func testTheLogCountsThoughtsApart() {
         func read(_ id: String) -> ChatStep {
             ChatStep(ChatItem(id: id, kind: .tool, text: #"{"file_path":"/w/\#(id).ts"}"#, title: "Read", completed: true), directory: "/w")
         }
         let thought = ChatStep(ChatItem(id: "t", kind: .reasoning, text: "Checking the guard", title: "", completed: true), directory: nil)
-        XCTAssertEqual(ChatStepWindow.caption([], above: 0, below: 0), "No steps yet")
-        XCTAssertEqual(ChatStepWindow.caption([read("a"), thought], above: 0, below: 0), "1 step · 1 thought")
-        let twelve = (0..<12).map { read("\($0)") }
-        XCTAssertEqual(ChatStepWindow.caption(twelve, above: 5, below: 3), "12 steps · 5 above · 3 below")
-        XCTAssertTrue(ChatStepWindow.hidden(count: 3, offset: 0, pitch: 50) == (0, 0), "Three fit")
-        XCTAssertTrue(ChatStepWindow.hidden(count: 12, offset: 0, pitch: 50) == (0, 8), "At the top")
-        XCTAssertTrue(ChatStepWindow.hidden(count: 12, offset: 260, pitch: 50) == (5, 3))
-        XCTAssertTrue(ChatStepWindow.hidden(count: 12, offset: 900, pitch: 50) == (8, 0), "At the foot, bounced past it")
+        XCTAssertEqual(ChatStepWindow.count([]), "No steps yet")
+        XCTAssertEqual(ChatStepWindow.count([read("a"), thought]), "1 step · 1 thought")
+        XCTAssertEqual(ChatStepWindow.count([thought]), "1 thought")
     }
 
     /// A user message's images sit above its bubble on the user's side, within the bubble's share: one large, else up

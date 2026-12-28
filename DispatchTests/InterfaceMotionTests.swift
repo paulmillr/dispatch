@@ -32,6 +32,8 @@ final class InterfaceMotionTests: RecordedCase {
         // Without a message to hold them, a second live step turns the shown step into a group
         // under a new header, which enters with the new step.
         session.activeTurnID = "work"
+        // A prompt of its own, or the steps would join the message above.
+        session.insert(.init(id: "ask", kind: .user, text: "Work"), turnID: "work", historical: true)
         session.insert(.init(id: "first", kind: .tool, text: "{}", title: "exec_command"), turnID: "work")
         let first = try XCTUnwrap(session.visibleTranscriptRows.first { $0.item?.id == "first" })
         let firstReceipt = try XCTUnwrap(session.transcriptArrivals.receipt(for: first.id))

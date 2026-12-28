@@ -206,7 +206,7 @@ final class VoiceConversation: NSObject {
         // As Attention's "response ready": an ended turn whose last word is the agent's.
         if session.active, !session.busy, !session.awaitingPromptAck, session.submissionID == nil, session.interruptionID == nil,
            let turn = session.turns.last, turn.ended != nil, session.activeTurnID == nil || session.activeTurnID == turn.id,
-           let response = turn.items.last(where: { $0.kind != .notice }), response.kind == .assistant,
+           let response = turn.items.last(where: \.isSaid), response.kind == .assistant || response.isError,
            !response.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             events.append(Event(key: "response-" + session.id.uuidString + ":" + turn.id, session: session, kind: .reply(response.text)))
         }

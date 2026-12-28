@@ -65,6 +65,13 @@ pub fn patch(input:&str,workdir:Option<&Path>)->Vec<Document> {
 /// Recognize the same literal shell subset as Dispatch. Unsupported scripts keep
 /// their original command and first-line summary, including quotes and operators.
 pub fn shell(input: &str, directory: &Path) -> Tool {
+    described(input, directory, None)
+}
+
+/// `shell` for a harness that says what its command is for (Claude Code's `description`, agy's `toolSummary`): that
+/// is the row's summary, unless the command is one whose own label says it exactly (a read, a search, a test run).
+/// The words are the agent's: a permission card shows the command itself.
+pub fn described(input: &str, directory: &Path, description: Option<&str>) -> Tool {
     let label = (|| {
         let directory = directory.to_str()?.strip_prefix('/')?;
         let text = input.trim_start_matches([' ', '\t']);
@@ -122,6 +129,7 @@ pub fn shell(input: &str, directory: &Path) -> Tool {
     } else if let Some(tool) = command::parse(label, directory) {
         tool
     } else {
+        let head = label.split('\n').next().unwrap_or("");
         let executable = label
             .split_whitespace()
             .next()
@@ -130,7 +138,10 @@ pub fn shell(input: &str, directory: &Path) -> Tool {
             .next()
             .unwrap();
         let (kind, title, symbol) = match executable {
-            "cat" | "head" | "tail" | "sed" => ("read", "Read", "doc.text"),
+            // `cat > file <<'EOF'` writes.
+            "cat" | "head" | "tail" | "sed" if !head.contains("<<") => {
+                ("read", "Read", "doc.text")
+            }
             "rg" | "grep" | "find" => ("search", "Search", "magnifyingglass"),
             _ => ("shell", "Shell", "terminal"),
         };
@@ -138,10 +149,19 @@ pub fn shell(input: &str, directory: &Path) -> Tool {
             kind: kind.into(),
             title: title.into(),
             symbol: symbol.into(),
-            summary: label.split('\n').next().unwrap_or("").into(),
+            summary: script(label).unwrap_or_else(|| head.into()),
             ..Tool::default()
         }
     };
+    let exact = tool.read.is_some()
+        || tool.search.is_some()
+        || !matches!(tool.kind.as_str(), "shell" | "read" | "search" | "commands");
+    if !exact
+        && let Some(description) = description
+            .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
+    {
+        tool.summary = description.into();
+    }
     tool.input = input.into();
     tool.language = "shell".into();
     tool.directory = Some(directory.as_os_str().as_bytes().to_vec());
@@ -152,6 +172,49 @@ pub fn shell(input: &str, directory: &Path) -> Tool {
         swift_tests,
     });
     tool
+}
+
+/// What a script handed to an interpreter (`python3 - <<'EOF'`) is called, its first line saying nothing: the comment
+/// it opens with, else "Python script · 24 lines". None for any other command.
+fn script(command: &str) -> Option<String> {
+    let mut lines = command.lines();
+    let (run, rest) = lines.next()?.split_once("<<")?;
+    let language = run.split_whitespace().find_map(|word| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+            "python" => Some("Python"),
+            "node" => Some("Node"),
+            "ruby" => Some("Ruby"),
+            "perl" => Some("Perl"),
+            "bash" | "sh" | "zsh" => Some("Shell"),
+            _ => None,
+        }
+    })?;
+    let end = rest
+        .trim_start_matches(['-', ' '])
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '>' | ')'))
+        .next()?
+        .trim_matches(['\'', '"', '\\']);
+    if end.is_empty() || end.starts_with('<') {
+        return None;
+    }
+    let body: Vec<_> = lines.take_while(|line| line.trim() != end).collect();
+    // A shift in a one-line program.
+    if !command.trim_end().contains('\n') {
+        return None;
+    }
+    let comment = body
+        .iter()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty())
+        .and_then(|line| line.strip_prefix("# ").or_else(|| line.strip_prefix("// ")))
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    Some(match (comment, body.len()) {
+        (Some(comment), _) => comment.into(),
+        (None, 1) => format!("{language} script · 1 line"),
+        (None, count) => format!("{language} script · {count} lines"),
+    })
 }
 
 fn newline(c: char) -> bool {
@@ -355,7 +418,7 @@ pub fn project(name: &str, input: &Json, cwd: Option<&str>) -> (Tool, Vec<Docume
 pub fn native(name: &str, input: &Json, cwd: Option<&str>) -> Option<(Tool, Vec<Document>)> {
     if name == "Bash" {
         let command = text(input, "command")?;
-        let mut tool = shell(command, Path::new(cwd.unwrap_or("")));
+        let mut tool = described(command, Path::new(cwd.unwrap_or("")), text(input, "description"));
         tool.directory = cwd.map(|path|path.as_bytes().to_vec());
         return Some((tool, Vec::new()));
     }
@@ -707,3 +770,7 @@ fn generic(name: &str, input: &Json, cwd: Option<&str>) -> Tool {
         ..Tool::default()
     }
 }
+
+#[cfg(test)]
+#[path="tool.test.rs"]
+mod tests;

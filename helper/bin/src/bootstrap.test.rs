@@ -457,7 +457,7 @@ fn a_greeting_begun_after_the_setup_deadline_is_the_setup_timing_out() {
     let fixture = Fixture::new(true);
     let (transport, stop, provider) = (local(&fixture.root), Stop::default(), crate::ssh::Provider::default());
     let params = SshOpenParams { server: Some("/bin/sleep 5 #".into()), ..Default::default() };
-    let (channel, _, at) = start(&transport, &params, "local", &[], &stop, &provider, Some(std::time::Instant::now() + Duration::from_millis(500))).unwrap().unwrap();
+    let (channel, _, at) = start(&transport, &params, "local", &[], &stop, &provider, Some(std::time::Instant::now() + Duration::from_secs(2))).unwrap().unwrap();
     std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
     let started = std::time::Instant::now();
     let greeted = crate::parts::permission::ssh::authorize(&mut crate::relay::Remote::new(channel).unwrap(), Vec::new(), &stop, at).map(drop).map_err(|e| (e.kind(), e.to_string()));

@@ -155,6 +155,23 @@ fn a_refusal_of_a_kind_alone_has_a_code() {
 
 /// The largest attachment size a host may state (the apps convert it to a native integer).
 pub(crate) const SIZE: u64 = 1 << 53;
+/// The title of the notice that says why an agent's response failed, whichever agent: the apps draw it as an error.
+pub(crate) const ERROR: &str = "Error";
+/// What a turn said last, for a list's preview: the agent's words, or the error in their place.
+pub(crate) fn answers(record: &api::ChatRecord) -> bool {
+    (record.kind == api::ChatKind::ASSISTANT || record.kind == api::ChatKind::NOTICE && record.title == ERROR) && !record.text.trim().is_empty()
+}
+/// Before an error in a list's preview: the app reads what follows as one (`ChatConversationSummary.preview`).
+pub(crate) const ERROR_MARK: &str = "⚠ ";
+/// `record`'s words for a preview, marked where they are an error.
+pub(crate) fn said(record: &api::ChatRecord) -> String {
+    format!("{}{}", if record.kind == api::ChatKind::NOTICE { ERROR_MARK } else { "" }, record.text.trim())
+}
+/// A preview's length. An error is cut further on: it may be JSON, which the app reads whole for what it says.
+pub(crate) fn preview(text: &str) -> String {
+    let length = if text.starts_with(ERROR_MARK) { 4096 } else { 280 };
+    match text.char_indices().nth(length) { Some((end, _)) => format!("{}…", &text[..end]), None => text.to_owned() }
+}
 /// The furthest time from the epoch, either way, a host may state in milliseconds: well inside what the apps convert
 /// to and from a date (a time near `Int64.max` traps the iPhone at every connection).
 pub(crate) const TIME: i64 = 1 << 53;

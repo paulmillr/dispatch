@@ -237,6 +237,28 @@ fn configuration_is_read_to_its_end_after_the_exit() {
     assert_eq!(got, crate::ssh::configuration(crate::ssh::invocation("/usr/bin/ssh", &args).unwrap(), &String::from_utf8(stdout.stdout).unwrap()));
 }
 
+/// `ssh -G` that ended before its exit could be watched (a busy machine) is read like any other.
+#[test]
+#[cfg(feature = "local")]
+fn a_configuration_that_ended_before_it_was_watched_is_read() {
+    use crate::ssh::Configuration;
+    use std::{os::unix::process::CommandExt, process::{Command, Stdio}};
+    let args = ["ssh", "-F", "/dev/null", "-l", "user", "-p", "2222", "-o", "HostName=server", "alias"].map(String::from);
+    let scope = crate::ssh::invocation("/usr/bin/ssh", &args).unwrap();
+    let stdout = Command::new("/usr/bin/ssh").arg("-G").args(&args[1..]).output().unwrap().stdout;
+    let child = Command::new("/usr/bin/ssh").arg("-G").args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0).spawn().unwrap();
+    let reactor = crate::reactor::Reactor::new().unwrap();
+    if let Some(exit) = reactor.ours(child.id()).unwrap() { while !exit.matches(reactor.wait().unwrap()) {} }
+    let mut read = Configuration::of(child, scope.clone(), 0).unwrap();
+    let mut now = 0;
+    let got = loop {
+        if let Some(scope) = read.step(now) { break scope; }
+        crate::io::wait(&read.fds(), Some(10));
+        now += 10;
+    };
+    assert_eq!(got, crate::ssh::configuration(scope, &String::from_utf8(stdout).unwrap()));
+}
+
 /// Upstream SSHTransportTests.testMasterKeepaliveFollowsTheConnectionsOwnOptions (2dc162c9
 /// DispatchTests/SSHTransportTests.swift:601-647), for the master the helper's login now starts: the keepalive comes after
 /// the connection's own options, so OpenSSH (first value wins) keeps a user's own, and is left out when the connection's

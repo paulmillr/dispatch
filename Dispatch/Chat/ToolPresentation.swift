@@ -63,8 +63,12 @@ struct ToolPresentation: Sendable {
                 readCommand = selection.map { ToolReadCommand(path: read.path, selection: $0) }
             } else { readCommand = nil }
             commandPresentation = tool?.shell.map {
-                ToolCommandPresentation(title: title, summary: summary, symbol: symbol,
-                                        runningTitle: title, swiftTests: $0.swift_tests)
+                // The row says what the command is for, or only how it starts: opened, the step shows the command.
+                let exact = tool?.read != nil || tool?.search != nil
+                    || !["shell", "read", "search", "commands"].contains($0.kind)
+                return ToolCommandPresentation(title: title, summary: summary, symbol: symbol,
+                                               runningTitle: title, swiftTests: $0.swift_tests,
+                                               partial: !exact && !$0.command.hasSuffix(summary))
             }
             labelCommand = nil
             confirmedResult = tool?.confirmed_result
@@ -189,11 +193,20 @@ struct ToolPresentation: Sendable {
         let directory = self.directory ?? directory
         if let native { return native.summary(in: directory) }
         if let summaryReadCommand { return summaryReadCommand.summary(in: directory) }
-        if commandPresentation != nil { return ToolCommandPresentation.parse(labelCommand ?? input, directory: directory)?.summary ?? summary }
+        // A summary the helper made of more than the command stands (`tool::described`).
+        if let commandPresentation, !commandPresentation.partial || labelCommand != nil {
+            return ToolCommandPresentation.parse(labelCommand ?? input, directory: directory)?.summary ?? summary
+        }
         if !summaryDocuments.isEmpty {
             return summaryDocuments.map { title == "Read" || isPatch ? $0.stepLabel(in: directory) : $0.displayPath(in: directory) }.joined(separator: ", ")
         }
         return summary
+    }
+
+    /// A permission card's summary: the command as it starts, never the agent's words for it.
+    func requestedSummary(in directory: String) -> String {
+        guard commandPresentation?.partial == true else { return displaySummary(in: directory) }
+        return input.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
     }
 
     var usesRawDetails: Bool { readCommand != nil || commandPresentation?.partial == false }
@@ -389,4 +402,122 @@ struct WebToolPresentation {
         }
         summary = actions.isEmpty ? "Web request" : descriptions.joined(separator: " · ") + (actions.count > 3 ? " · +\(actions.count - 3) more" : "")
     }
+}
+
+/// A tool's name in the narrow column an opened group's steps share (`ChatTypography.stepTitleWidth`): short enough to show
+/// whole, whichever agent ran it. What the short name leaves out leads the text after it.
+struct ToolStepName: Equatable {
+    let title: String
+    var lead: String? = nil
+
+    /// The column fits seven characters ("Monitor").
+    static let length = 7
+    private static let short: [String: ToolStepName] = [
+        "Read files": .init("Read"), "Run commands": .init("Shell"), "Background": .init("Shell"), "Review changes": .init("Diff"),
+        "Run tests": .init("Tests"), "Edit notebook": .init("Patch"), "Terminal input": .init("Input"), "Workflow": .init("Script"),
+        "Questions": .init("Ask"), "Questions answered": .init("Ask"), "Schedule": .init("Timer"), "Resource": .init("Source"),
+        "Open page": .init("Page"), "Follow link": .init("Link"), "Find on page": .init("Find"), "Browser": .init("Web"),
+        "Search images": .init("Images"), "View screenshot": .init("Image"), "Check weather": .init("Web", "weather"),
+        "Look up prices": .init("Prices"), "Look up sports": .init("Sports"), "Check time": .init("Time"),
+        "Create task": .init("Task", "new"), "Update task": .init("Task"), "Read task": .init("Task", "read"),
+        "Stop task": .init("Task", "stop"), "Task output": .init("Output"), "ToolSearch": .init("Tools"),
+        "Define agent": .init("Agent", "define"), "Stop agents": .init("Agents", "stop"),
+    ]
+
+    private init(_ title: String, _ lead: String? = nil) { self.title = title; self.lead = lead }
+
+    /// The name of a step titled `title`. One not known here that is too long is a "Tool" and says its name after it; an MCP
+    /// tool ("mcp__github__search_issues") goes by its server.
+    init(of title: String) {
+        if let short = Self.short[title] { self = short; return }
+        let parts = title.hasPrefix("mcp__") ? title.dropFirst(5).components(separatedBy: "__") : []
+        if parts.count >= 2, !parts[0].isEmpty {
+            let tool = parts.dropFirst().joined(separator: " ").replacingOccurrences(of: "_", with: " ")
+            let server = parts[0].replacingOccurrences(of: "_", with: " ")
+            // Seven capitals can be wider than the column.
+            self = parts[0].count < Self.length ? .init(server, tool) : .init("Tool", server + " · " + tool)
+        } else {
+            self = title.count <= Self.length ? .init(title) : .init("Tool", title)
+        }
+    }
+}
+
+/// An agent's own checklist (Antigravity's `update_steps`, Claude Code's `TodoWrite`), each step with where it stands. Its
+/// tool row's input lists one a line, "[in progress] Write the summary"; a line of its own goes on with the one before.
+struct ChatChecklist: Equatable {
+    enum State: Equatable {
+        case done, current, open, dropped
+
+        init?(_ status: Substring) {
+            switch status.replacingOccurrences(of: "_", with: " ").lowercased() {
+            case "done", "completed", "complete": self = .done
+            case "in progress", "active", "running": self = .current
+            case "pending", "todo", "not started", "open": self = .open
+            case "skipped", "cancelled", "canceled", "blocked", "failed": self = .dropped
+            default: return nil
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .done: "checkmark.circle.fill"
+            case .current: "circle.dotted.circle"
+            case .open: "circle"
+            case .dropped: "minus.circle"
+            }
+        }
+        /// What VoiceOver says after the step.
+        var label: String {
+            switch self { case .done: "done"; case .current: "in progress"; case .open: "to do"; case .dropped: "skipped" }
+        }
+    }
+    struct Step: Equatable { let state: State; var text: String }
+    var steps: [Step] = []
+
+    /// Nil for anything but a checklist: one status this does not know, and the text shows as it came.
+    init?(_ text: String) {
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            if line.hasPrefix("["), let end = line.firstIndex(of: "]") {
+                guard let state = State(line[line.index(after: line.startIndex)..<end]) else { return nil }
+                steps.append(Step(state: state, text: line[line.index(after: end)...].trimmingCharacters(in: .whitespaces)))
+            } else {
+                guard !steps.isEmpty else { return nil }
+                steps[steps.count - 1].text += " " + line.trimmingCharacters(in: .whitespaces)
+            }
+        }
+        if steps.isEmpty { return nil }
+    }
+
+    /// The whole list `item` set (each call replaces the last: Antigravity's Steps, Claude Code's Tasks); nil for another
+    /// step, one that failed, and the calls that change one task of a list.
+    init?(replacedBy item: ChatItem) {
+        guard item.kind == .tool, let tool = item.source?.tool, tool.symbol == "checklist", !tool.failed,
+              tool.title == "Steps" || tool.title == "Tasks", let list = Self(tool.input) else { return nil }
+        self = list
+    }
+
+    /// The list the agent works through in the last of `turns`, as it last set it: in that turn, or before it since the
+    /// user's message.
+    init?(workedOnIn turns: ArraySlice<ChatTurn>) {
+        for turn in turns.reversed() {
+            for item in turn.items.reversed() { if let list = Self(replacedBy: item) { self = list; return } }
+            if turn.items.contains(where: { $0.kind == .user }) { return nil }
+        }
+        return nil
+    }
+
+    /// The steps with nothing left to do.
+    var settled: Int { steps.reduce(0) { $0 + ($1.state == .done || $1.state == .dropped ? 1 : 0) } }
+    /// "2 of 5"
+    var progress: String { "\(settled) of \(steps.count)" }
+    /// What is under way, else what comes next, else that it is done.
+    var headline: String {
+        let current = steps.filter { $0.state == .current }.map(\.text)
+        return current.isEmpty ? steps.first { $0.state == .open }?.text ?? "All done" : current.joined(separator: ", ")
+    }
+}
+
+extension ToolPresentation {
+    /// Its input as a checklist, for the tools whose input is one.
+    var checklist: ChatChecklist? { symbol == "checklist" && !input.isEmpty ? ChatChecklist(input) : nil }
 }

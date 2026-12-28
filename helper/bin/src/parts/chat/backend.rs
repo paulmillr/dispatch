@@ -1935,16 +1935,12 @@ thread_local! {
     pub(super) static SHOWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A chat list row's preview: the newest agent message, shortened to PREVIEW characters; and the newest record's time
+/// A chat list row's preview: the newest agent message, shortened (`preview`); and the newest record's time
 /// (upstream helper/core dispatch/list.rs `last`).
 pub(super) fn last<I: std::borrow::Borrow<chat::Item>>(items: &[I]) -> (Option<String>, Option<i64>) {
-    const PREVIEW: usize = 280;
     let preview = items.iter().map(I::borrow).rev()
-        .find(|item| item.record.kind == api::ChatKind::ASSISTANT && !item.record.text.trim().is_empty())
-        .map(|item| {
-            let text = item.record.text.trim();
-            match text.char_indices().nth(PREVIEW) { Some((end, _)) => format!("{}…", &text[..end]), None => text.to_owned() }
-        });
+        .find(|item| super::answers(&item.record))
+        .map(|item| super::preview(&super::said(&item.record)));
     (preview, items.iter().map(I::borrow).rev().find_map(|item| item.record.time_ms))
 }
 
@@ -1952,7 +1948,7 @@ pub(super) fn last<I: std::borrow::Borrow<chat::Item>>(items: &[I]) -> (Option<S
 /// turn end's when that is later (an interrupt); None when neither is known. What a client compares with its seen marker.
 pub(super) fn reply_ms<I: std::borrow::Borrow<chat::Item>>(items: &[I]) -> Option<i64> {
     let said = items.iter().map(I::borrow).rev()
-        .find(|item| item.record.kind == api::ChatKind::ASSISTANT && !item.record.text.trim().is_empty())
+        .find(|item| super::answers(&item.record))
         .and_then(|item| item.record.time_ms);
     let ended = items.iter().map(I::borrow).rev().find(|item| item.record.kind == api::ChatKind::TURN_ENDED).and_then(|item| item.record.time_ms);
     said.max(ended)

@@ -92,8 +92,11 @@ impl Run {
         run
     }
 
+    #[track_caller]
     fn until(&mut self, done: impl Fn(&Self) -> bool) {
-        for _ in 0..1000 {
+        // In real time: a pass waits at most 10 ms, and on a busy machine the shells it waits for take longer than any count.
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(60) {
             for e in self.out.envelopes.drain(..) {
                 match e {
                     Envelope::Result(r) => { self.results.insert(r.call, r.outcome); }
@@ -107,8 +110,10 @@ impl Run {
             }
             if done(self) { return; }
             let mux = self.mux.as_mut().unwrap();
+            let pass = std::time::Instant::now();
             crate::io::wait_on(&mux.descriptors().into_iter().map(|(fd,r,w)|(fd.host().unwrap(),r,w)).collect::<Vec<_>>(), Some(10));
-            self.now += 100;
+            // Ten times real time, for what is paced; real time while an `ssh -G` runs, which has two seconds to answer.
+            self.now += if mux.resolving.is_empty() { 100 } else { pass.elapsed().as_millis() as u64 };
             // A reactor pass: begin, then step (the shared native advances once per pass).
             mux.begin();
             mux.step(self.now, &[], &mut self.out).unwrap();
@@ -274,14 +279,15 @@ fn actions_change_the_tree_they_name() {
     let results = ended.into_iter().map(|(command, params)| r.call(command, params)).collect::<Vec<_>>();
     assert_eq!((results, stable(r.tree.as_ref().unwrap())), (vec![Outcome::Gone; 11], shown));
     // Full-path SSH bypasses our wrapper. Its own foreground identity and ssh -G describe the destination; the pane
-    // stays alive when that SSH ends, so clearing must not depend on deleting its topology.
-    let created = r.create(Some(script("/usr/bin/ssh -tt -F /dev/null -oProxyCommand='sleep 60' -oHostName=server -l user alias; exec sleep 60")));
+    // stays alive when that SSH ends, so clearing must not depend on deleting its topology. SSH says something (-v), as
+    // one that connects does: a pane first looked at before its shell started SSH is looked at again for what it prints.
+    let created = r.create(Some(script("/usr/bin/ssh -v -tt -F /dev/null -oProxyCommand='sleep 60' -oHostName=server -l user alias; exec sleep 60")));
     let scope = |r: &Run| r.pane(created.pane).and_then(|p| p.ssh);
     r.until(|r| scope(r).is_some_and(|ssh| ssh.destination.configuration_fingerprint.is_some()));
     let observed = stable(r.tree.as_ref().unwrap());
     let process = r.mux.as_ref().unwrap().scopes[&created.pane].0.clone();
     // The oracle: the arguments as the shell gave them, and ssh's own -G of them.
-    let arguments = ["/usr/bin/ssh", "-tt", "-F", "/dev/null", "-oProxyCommand=sleep 60", "-oHostName=server", "-l", "user", "alias"].map(String::from);
+    let arguments = ["/usr/bin/ssh", "-v", "-tt", "-F", "/dev/null", "-oProxyCommand=sleep 60", "-oHostName=server", "-l", "user", "alias"].map(String::from);
     assert_eq!(process.executable, arguments[0]);
     let stdout = std::process::Command::new(&arguments[0]).args(["-G", "-o", "ClearAllForwardings=no"]).args(&arguments[1..]).output().unwrap();
     assert!(stdout.status.success());

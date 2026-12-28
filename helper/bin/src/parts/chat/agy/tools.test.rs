@@ -144,6 +144,7 @@ fn the_other_tools_have_names_of_their_own() {
 fn a_command_and_a_question_stay_as_they_were() {
     let (tool, _) = shown("run_command", r#"{"CommandLine":"echo fixture-tool-ran","WaitMsBeforeAsync":5000,"toolSummary":"Fixture command"}"#);
     assert_eq!((tool.kind.as_str(), tool.input.as_str()), ("shell", "echo fixture-tool-ran"));
+    assert_eq!((tool.title.as_str(), tool.summary.as_str()), ("Shell", "Fixture command"), "named by what agy says it is for");
     let (tool, _) = shown("ask_question", r#"{"questions":[{"question":"Which colour?","options":["Red","Blue"]}]}"#);
     assert_eq!((tool.kind.as_str(), tool.input.as_str()), ("questions", "Which colour?\n• Red\n• Blue"));
 }

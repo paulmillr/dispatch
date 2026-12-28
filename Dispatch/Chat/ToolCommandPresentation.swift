@@ -9,7 +9,8 @@ struct ToolCommandPresentation: Sendable {
     let symbol: String
     let runningTitle: String
     var swiftTests = false
-    /// True when a multi-line script has additional unrecognized commands past the summarized prefix.
+    /// The summary does not say the whole command: a multi-line script has more commands past the summarized prefix, or
+    /// the helper named it by the agent's description (`tool::described`).
     var partial = false
 
     static let waiting = Self(title: "Wait for command", summary: "", symbol: "hourglass",

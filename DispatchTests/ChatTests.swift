@@ -339,6 +339,21 @@ final class ChatTests: RecordedCase {
         }
     }
 
+    /// Codex dates a turn's start in whole seconds: one from the prompt's own second answers it, though it reads as older than
+    /// the last message; one from the second before, or a turn already there, does not.
+    func testATurnStartedInThePromptsSecondAnswersIt() {
+        let second = 1_798_461_895.0
+        let boundary = ChatPromptBoundary(said: .init(rows: [(id: "last", time: Int64(second * 1000) + 52)]), turns: ["before"])
+        func started(_ turn: String, _ at: Double) -> Bool {
+            boundary.accepts(ChatRecord(key: turn, turnID: turn, date: Date(timeIntervalSince1970: at), action: .started))
+        }
+        XCTAssertTrue(started("new", second))
+        XCTAssertTrue(started("new", second + 1))
+        XCTAssertFalse(started("new", second - 1))
+        XCTAssertFalse(started("before", second))
+        XCTAssertFalse(started("new", second + 0.02), "a time in milliseconds says what it says")
+    }
+
     /// An earlier message with the words just sent, read again, is not the prompt: the bubble waits for its own record.
     func testAnEarlierMessageWithTheSameWordsReadAgainIsNotThePrompt() throws {
         func turn(_ id: String, at time: Int64) throws -> [HelperChat.Record] {

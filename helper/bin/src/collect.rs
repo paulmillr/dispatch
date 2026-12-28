@@ -129,8 +129,8 @@ fn execute(
         group: true,
         reaped: false,
     };
-    let mut exit = match reactor.child(owned.child.id()) {
-        Ok(exit) => Some(exit),
+    let mut exit = match reactor.ours(owned.child.id()) {
+        Ok(exit) => exit,
         Err(error) => {
             owned.cancel(false)?;
             owned.reaped = owned.child.try_wait()?.is_some();
@@ -153,6 +153,12 @@ fn execute(
     let mut diagnostics = owned.child.stderr.take();
     let mut status = None;
     let mut observed = false;
+    if exit.is_none() {
+        observed = true;
+        owned.cancel(observed)?;
+        status = Some(owned.child.wait()?);
+        owned.reaped = true;
+    }
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut truncated = false;

@@ -2714,6 +2714,21 @@ impl Frontier {
     }
 }
 
+pub(super) type Admitted=BTreeMap<u64,BTreeMap<u64,Option<usize>>>;
+/// `value` is a check whose snapshot names a call its source (still open) has not brought yet.
+pub(super) fn overtakes(value:&Envelope,admitted:&Admitted,closed:&BTreeSet<u64>)->bool {
+    let Envelope::Call(call)=value else{return false};
+    let Some(params)=super::io(call) else{return false};
+    let (snapshot,name)=match (params.kind.as_str(),&params.result){
+        ("replay.check.started",None)=>(params.value.as_ref(),"before"),
+        ("replay.check",Some(result))=>(Some(result),"after"),
+        _=>return false,
+    };
+    let Some(cuts)=snapshot.and_then(|snapshot|value::view(snapshot).get(name)).and_then(View::array) else{return false};
+    cuts.filter_map(|cut|Frontier::read(cut).ok())
+        .any(|cut|cut.admitted!=0&&!closed.contains(&cut.start)&&!admitted.get(&cut.start).is_some_and(|calls|calls.contains_key(&cut.admitted)))
+}
+
 /// Strict external actions have independent kind/input streams. Each holds only the business inputs the app had
 /// not received when that action began; invoking another stream cannot remove its cause.
 #[derive(Clone, Default)]
@@ -2919,7 +2934,7 @@ pub struct Case {
     pub(super) caps: BTreeMap<u64, u64>,
     queued: BTreeMap<u64, std::collections::VecDeque<(Envelope, Option<u64>)>>,
     computed: BTreeMap<(u64, u64, u64), (u16, u16, Outcome)>,
-    admitted:BTreeMap<u64,BTreeMap<u64,Option<usize>>>,
+    admitted:Admitted,
     pub(super) windows:Vec<Window>,
     pub(super) window:usize,
     opened:BTreeSet<String>,
@@ -2935,6 +2950,8 @@ pub struct Case {
     actions:Actions,
     callers:BTreeMap<(u64,u64,u64),super::CallerOwner>,
     waiting:BTreeMap<(u64,u64,u64),Vec<Envelope>>,
+    /// Checks that came before a call they name (`overtakes`), each with its link.
+    early:Vec<(u64,Envelope)>,
     resumes:BTreeMap<(String,u64),Vec<Frontier>>,
     resuming:BTreeMap<(String,u64),(u64,EnvelopeCall)>,
     resumed:BTreeSet<(String,u64)>,
@@ -3009,7 +3026,7 @@ impl Case {
         let actions=recording.actions.clone();
         let resumes=recording.resumes.clone();
         let sequence=recording.sequence.clone();
-        Ok(Some(Self { resumes,sequence,resuming:BTreeMap::new(),resumed:BTreeSet::new(),callers:BTreeMap::new(),waiting:BTreeMap::new(),inputs,recording, applications, peers, used: BTreeMap::new(), epochs: BTreeMap::new(), caps, queued: BTreeMap::new(), computed: BTreeMap::new(), admitted:BTreeMap::new(),windows,window:0,opened:BTreeSet::new(),wakes:BTreeMap::new(),attempts:BTreeMap::new(),bindings:BTreeMap::new(),reserved:BTreeSet::new(),checked:BTreeSet::new(),finalized:false,supplied:false,facts,closed:BTreeSet::new(),actions,pure }))
+        Ok(Some(Self { resumes,sequence,resuming:BTreeMap::new(),resumed:BTreeSet::new(),callers:BTreeMap::new(),waiting:BTreeMap::new(),early:Vec::new(),inputs,recording, applications, peers, used: BTreeMap::new(), epochs: BTreeMap::new(), caps, queued: BTreeMap::new(), computed: BTreeMap::new(), admitted:BTreeMap::new(),windows,window:0,opened:BTreeSet::new(),wakes:BTreeMap::new(),attempts:BTreeMap::new(),bindings:BTreeMap::new(),reserved:BTreeSet::new(),checked:BTreeSet::new(),finalized:false,supplied:false,facts,closed:BTreeSet::new(),actions,pure }))
     }
 
     /// Source registration is a real generation binding, before application admission. It is not inferred from the
@@ -3123,7 +3140,21 @@ impl Case {
         Ok((native.clone(),self.recording.opens[native].clone()))
     }
 
+    /// The app's frame on link `start`. A check goes over the recorder's link and names the last call each source
+    /// admitted on its own: on a busy machine it can arrive first. It waits for that call, as a call does for its caller.
     pub fn send(&mut self, start: u64, value: Envelope) -> io::Result<Vec<(u64, Envelope)>> {
+        if let Envelope::Cancel(cancel)=&value&&let Some(at)=self.early.iter().position(|(link,held)|*link==start&&matches!(held,Envelope::Call(call)if (call.route,call.call)==(cancel.route,cancel.call))) {
+            self.early.remove(at);return Ok(Vec::new())
+        }
+        if overtakes(&value,&self.admitted,&self.closed){self.early.push((start,value));return Ok(Vec::new())}
+        let mut outputs=self.accept(start,value)?;
+        while let Some(at)=self.early.iter().position(|(_,held)|!overtakes(held,&self.admitted,&self.closed)) {
+            let(link,held)=self.early.remove(at);outputs.extend(self.accept(link,held)?);
+        }
+        Ok(outputs)
+    }
+
+    fn accept(&mut self, start: u64, value: Envelope) -> io::Result<Vec<(u64, Envelope)>> {
         let phase=captures::label(&value);
         let answer=(|| {
         if let Envelope::Call(call)=&value&&let Some(params)=super::io(call)&&matches!(params.kind.as_str(),"replay.application.continuation"|"replay.application.continuation.end") {

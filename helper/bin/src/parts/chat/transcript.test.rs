@@ -701,6 +701,23 @@ fn transcript_agents_fill_in_what_the_hooks_missed() {
 }
 
 
+/// What stopped a response, which Claude Code writes as if the model had said it, is the notice every agent's error is:
+/// it ends the turn, and stands for the reply in a list's preview.
+#[test]
+fn an_api_error_is_a_notice_that_answers_the_turn() {
+    use messages::api::ChatKind;
+    let line=|error:&str|format!(r#"{{"type":"assistant","uuid":"e1","sessionId":"{SESSION}","timestamp":"2026-12-28T12:00:00.000Z",{error}"message":{{"id":"m1","role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{{"type":"text","text":"Login reached its time limit"}}]}}}}"#);
+    let mut parser=super::super::claude::Parser::new(SESSION,Path::new("/attachments"));
+    let records=feed(&mut parser,&line(r#""isApiErrorMessage":true,"error":"authentication_failed","#));
+    assert_eq!(records.iter().map(|record|record.kind).collect::<Vec<_>>(),[ChatKind::NOTICE,ChatKind::TURN_ENDED]);
+    assert_eq!((records[0].title.as_str(),records[0].text.as_str()),(super::super::ERROR,"Login reached its time limit"));
+    assert!(super::super::answers(&records[0]));
+    let said=feed(&mut parser,&line(""));
+    assert_eq!(said[0].kind,ChatKind::ASSISTANT,"the same words from the model are a reply");
+    let compacted=messages::api::ChatRecord{kind:ChatKind::NOTICE,text:"Conversation compacted".into(),..Default::default()};
+    assert!(!super::super::answers(&compacted));
+}
+
 #[test]
 fn claude_21330_paste_becomes_prompt_text_with_the_attachment_projected() {
     let mut parser=super::super::claude::Parser::new(SESSION,Path::new("/attachments"));

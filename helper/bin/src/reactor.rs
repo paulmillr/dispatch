@@ -208,6 +208,14 @@ impl Reactor {
     pub fn child(&self, pid: u32) -> io::Result<Exit> {
         self.process(pid, 0x8000_0000)
     }
+    /// The exit of a child of ours not reaped yet; none when it has ended already, which Darwin refuses to watch
+    /// (ESRCH) and which a quick command on a busy machine does before it can be asked.
+    pub fn ours(&self, pid: u32) -> io::Result<Option<Exit>> {
+        match self.child(pid) {
+            Err(error) if error.raw_os_error() == Some(3) => Ok(None),
+            exit => exit.map(Some),
+        }
+    }
     pub(super) fn observe(&self, pid: u32) -> io::Result<Exit> {
         // Darwin NOTE_EXIT | NOTE_FORK | NOTE_EXEC; Linux pidfd provides exit only.
         self.process(pid, 0x8000_0000 | 0x4000_0000 | 0x2000_0000)

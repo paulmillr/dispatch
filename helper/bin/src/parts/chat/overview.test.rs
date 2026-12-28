@@ -119,3 +119,13 @@ fn random_transcripts_never_panic_and_state_times_in_range(){
         }
     }).unwrap().join().unwrap();
 }
+/// A turn that failed answers with its error, marked and long enough for the app to read a provider's JSON.
+#[test]
+fn a_failed_turns_preview_is_its_error(){
+    let failed=|error:&str|answer("Done",1)+&format!("{{\"timestamp\":\"2026-10-20T12:00:03.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"turn_id\":\"t\",\"error\":{{\"message\":\"{error}\"}}}}}}\n");
+    let(row,_)=Source::new(&failed("Selected model is at capacity.")).row("codex",None);
+    assert_eq!(row.preview.as_deref(),Some("⚠ Selected model is at capacity."));
+    let long="x".repeat(1000);let(row,_)=Source::new(&failed(&long)).row("codex",None);
+    assert_eq!(row.preview,Some(format!("⚠ {long}")));
+    let(row,_)=Source::new(&answer(&long,1)).row("codex",None);assert_eq!(row.preview.unwrap().chars().count(),281,"a reply is cut");
+}

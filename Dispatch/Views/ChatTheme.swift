@@ -233,8 +233,8 @@ struct ChatTypography: Equatable, Sendable {
         unligated(codeFontName, size + 1) ?? NSFont(name: codeFontName, size: size + 1) ?? .monospacedSystemFont(ofSize: size + 1, weight: .regular)
     }
     var characterWidth: CGFloat = 7.5
-    /// The width of the common step names (Shell, Read, Search, Locate, Web…) in semibold detail text: an
-    /// opened group's title column.
+    /// The width of the widest step names (`ToolStepName`) in semibold detail text: an opened group's title column, 47
+    /// points in San Francisco at size 14.
     var stepTitleWidth: CGFloat = 64
     var replyLineHeight: CGFloat = 18
     var detailLineHeight: CGFloat = 14
@@ -252,7 +252,7 @@ struct ChatTypography: Equatable, Sendable {
         return AppFont.lineHeight(size: ((code ? size : size / max(0.01, sizeScale)) * 2).rounded() / 2)
     }
     init() {}
-    static let stepNames = ["Shell", "Read", "Search", "Patch", "Edit", "Write", "Web", "Tool", "Locate"]
+    static let stepNames = ["Shell", "Read", "Search", "Patch", "Edit", "Write", "Web", "Tool", "Locate", "Monitor", "Images", "Agents", "Output"]
     @MainActor init(preferences: Preferences) {
         AppFont.register()
         size = preferences.fontSize

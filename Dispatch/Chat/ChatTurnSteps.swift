@@ -81,7 +81,10 @@ struct ChatStep: Identifiable, Equatable {
                 path.map(relative) ?? tool.displaySummary(in: directory), scalars: 512).text)
         case .run:
             let command = item.source?.tool?.shell?.command ?? tool.input
-            let rawTitle = command.split(whereSeparator: \.isNewline).first.map(String.init) ?? tool.displaySummary(in: directory)
+            // What the agent said it is for, else its first line.
+            let named = item.source != nil && tool.commandPresentation?.partial == true
+            let rawTitle = (named ? nil : command.split(whereSeparator: \.isNewline).first.map(String.init))
+                ?? tool.displaySummary(in: directory)
             title = TextRendering.visible(TextRendering.prefix(rawTitle, scalars: 512).text)
         default:
             let summary = tool.displaySummary(in: directory)
@@ -128,6 +131,9 @@ extension String {
 
 /// A message of a turn and the steps under it: how every surface reads a turn (the Mac's bubbles with their step groups,
 /// the phone's thread and working row, the watch's thread).
+///
+/// A turn is not always the user's: Claude Code starts one for each report of a background task. Its first steps go on with
+/// what the agent last wrote, so they join that block (`ChatTurnLoan`).
 struct ChatTurnBlock {
     /// What stands in the thread: the user's or the agent's message, or a notice. Nil for steps with no message of the
     /// agent's above them (a turn's first ones, or those after a prompt sent mid-turn or a notice).
@@ -135,10 +141,13 @@ struct ChatTurnBlock {
     /// Tools and thoughts, in order, whichever agent wrote them.
     fileprivate(set) var steps: [ChatItem] = []
 
-    /// `items` in order (`ChatTurnSummary.displayed`, where the steps matter). A thought without text is left out.
-    static func blocks(_ items: [ChatItem]) -> [ChatTurnBlock] {
-        var blocks: [ChatTurnBlock] = []
-        for item in items where item.kind != .reasoning || !item.text.isEmpty {
+    /// `items` in order (`ChatTurnSummary.displayed`, where the steps matter). A thought without text is left out, and so
+    /// are the steps before the first message when they are `lent` to the block before the turn (`ChatTurnLoan`).
+    static func blocks(_ items: [ChatItem], lent: Bool = false) -> [ChatTurnBlock] {
+        var blocks: [ChatTurnBlock] = [], lent = lent
+        for item in items where item.isShown {
+            if lent, item.isStep { continue }
+            lent = false
             guard item.isStep else { blocks.append(.init(message: item)); continue }
             if blocks.last.map({ $0.message == nil || $0.message?.kind == .assistant }) != true {
                 blocks.append(.init(message: nil))
@@ -147,6 +156,37 @@ struct ChatTurnBlock {
         }
         return blocks
     }
+}
+
+/// Steps that belong under a block of another turn: those a turn starts with, with no message of the user's before them,
+/// join the thread's last block when that is the agent's (its message, or steps of its own). The user's message or a notice
+/// in between keeps them apart.
+struct ChatTurnLoan: Equatable {
+    /// The turn's first steps show under an earlier turn's last block.
+    var lends = false
+    /// The turns whose first steps show under this one's last block, by index.
+    var borrows: [Int] = []
+
+    /// `prompting`: a prompt is on its way, and the last turn may be its answer, whose user record comes later.
+    static func all(_ turns: [ChatTurn], prompting: Bool = false) -> [ChatTurnLoan] {
+        var loans = [ChatTurnLoan](repeating: .init(), count: turns.count), holder: Int?
+        for (index, turn) in turns.enumerated() {
+            guard let first = turn.items.first(where: \.isShown), let last = turn.items.last(where: \.isShown) else { continue }
+            if first.isStep, let holder, !(prompting && index == turns.count - 1) {
+                loans[index].lends = true
+                loans[holder].borrows.append(index)
+            }
+            switch turn.items.last(where: { !$0.isStep })?.kind {
+            case .assistant: holder = index
+            case nil: if !loans[index].lends { holder = index }
+            default: holder = last.isStep ? index : nil
+            }
+        }
+        return loans
+    }
+
+    /// The steps `items` starts with.
+    static func steps(_ items: [ChatItem]) -> [ChatItem] { Array(items.filter(\.isShown).prefix(while: \.isStep)) }
 }
 
 /// A turn's steps, duration and changes: the corner of its last agent bubble ("3 files +127 −22 · 10:17", S6d) and

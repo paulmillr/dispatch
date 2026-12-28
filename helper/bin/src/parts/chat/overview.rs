@@ -52,7 +52,7 @@ impl Found {
     }
     fn row(&self)->Row {Row {preview:self.answer.as_ref().map(|(text,_)|text.clone()),time_ms:self.time_ms,reply_ms:self.answer.as_ref().and_then(|(_,time)|*time).max(self.ended),started_ms:self.started,title:self.title.clone()}}
 }
-fn cut(text:&str)->Option<String> {let text=text.trim();(!text.is_empty()).then(||match text.char_indices().nth(280){Some((end,_))=>format!("{}…",&text[..end]),None=>text.to_owned()})}
+fn cut(text:&str)->Option<String> {let text=text.trim();(!text.is_empty()).then(||super::preview(text))}
 fn text<'a>(value:&'a Json,key:&str)->Option<&'a str>{value.get(key)?.text()}
 fn contains(bytes:&[u8],needle:&[u8])->bool{bytes.windows(needle.len()).any(|part|part==needle)}
 fn classify(key:&Key,attachments:&Path)->Box<dyn FnMut(&[u8])->Line> {
@@ -67,7 +67,7 @@ fn classify(key:&Key,attachments:&Path)->Box<dyn FnMut(&[u8])->Line> {
             if super::claude::Parser::notification(&root).is_some(){return out}
             let Some(id)=text(&root,"uuid")else{return out};let items=parser.parse(&root,id);
             out.time_ms=items.iter().rev().find_map(|item|item.record.time_ms);timed|=out.time_ms.is_some();
-            out.answer=items.iter().rev().find(|item|item.record.kind==messages::api::ChatKind::ASSISTANT&&!item.record.text.trim().is_empty()).map(|item|(item.record.text.clone(),item.record.time_ms));
+            out.answer=items.iter().rev().find(|item|super::answers(&item.record)).map(|item|(super::said(&item.record),item.record.time_ms));
             let time=|kind|items.iter().filter(|item|item.record.kind==kind).find_map(|item|item.record.time_ms);
             out.ended=time(messages::api::ChatKind::TURN_ENDED);out.started=time(messages::api::ChatKind::TURN_STARTED);out
         });
@@ -82,7 +82,11 @@ fn classify(key:&Key,attachments:&Path)->Box<dyn FnMut(&[u8])->Line> {
         match text(&root,"type") {
             Some("event_msg")=>match text(payload,"type").unwrap_or("") {
                 "task_started"=>{time=Some(seconds("started_at"));out.started=seconds("started_at");}
-                "task_complete"|"turn_aborted"=>{time=Some(seconds("completed_at"));out.ended=seconds("completed_at");}
+                "task_complete"|"turn_aborted"=>{
+                    time=Some(seconds("completed_at"));out.ended=seconds("completed_at");
+                    out.answer=payload.get("error").and_then(|error|text(error,"message")).filter(|error|!error.trim().is_empty())
+                        .map(|error|(format!("{}{}",super::ERROR_MARK,error.trim()),out.ended));
+                }
                 "user_message"=>{},
                 "agent_message"=>out.answer=Some((text(payload,"message").unwrap_or("").into(),stamp)),
                 "agent_reasoning" if text(payload,"text").is_some_and(|text|!text.is_empty())=>{},

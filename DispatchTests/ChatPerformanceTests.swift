@@ -30,15 +30,15 @@ final class ChatPerformanceTests: RecordedCase {
 
     func testRowsRemainStableAndRefreshWhenConversationChanges() {
         let session = ChatSession(id: System.uuid())
-        session.turns = [ChatTurn(id: "one", items: [ChatItem(id: "same", kind: .tool, text: "a")]),
-                         ChatTurn(id: "two", items: [ChatItem(id: "same", kind: .tool, text: "b")])]
+        // Each turn has its prompt: without one the second's step would join the first's (`ChatTurnLoan`).
+        session.turns = ["one", "two"].map { ChatTurn(id: $0, items: [ChatItem(id: "ask", kind: .user, text: $0), ChatItem(id: "same", kind: .tool, text: $0)]) }
         let before = session.transcriptRows
-        XCTAssertEqual(Set(before.map(\.id)).count, 2)
-        session.turns[0].items[0].output = "updated"
+        XCTAssertEqual(Set(before.map(\.id)).count, 4)
+        session.turns[0].items[1].output = "updated"
         XCTAssertEqual(session.transcriptRows.map(\.id), before.map(\.id))
-        XCTAssertEqual(session.transcriptRows[0].item?.output, "updated")
+        XCTAssertEqual(session.transcriptRows[1].item?.output, "updated")
         session.turns[0].items.append(ChatItem(id: "new", kind: .assistant, text: "next"))
-        XCTAssertEqual(session.transcriptRows.count, 3)
+        XCTAssertEqual(session.transcriptRows.count, 5)
         session.resetConversation()
         XCTAssertTrue(session.transcriptRows.isEmpty)
     }
@@ -89,15 +89,14 @@ final class ChatPerformanceTests: RecordedCase {
 
     func testToolViewChoicesSurviveRevisionsAndExpireWithTheTranscript() throws {
         let session = ChatSession(id: System.uuid())
-        session.turns = [ChatTurn(id: "one", items: [ChatItem(id: "same", kind: .tool, text: "a")]),
-                         ChatTurn(id: "two", items: [ChatItem(id: "same", kind: .tool, text: "b")])]
-        let rows = session.transcriptRows
+        session.turns = ["one", "two"].map { ChatTurn(id: $0, items: [ChatItem(id: "ask", kind: .user, text: $0), ChatItem(id: "same", kind: .tool, text: $0)]) }
+        let rows = session.transcriptRows.filter { $0.item?.kind == .tool }
         let first = session.toolLayouts.viewState(for: rows[0].id)
         let second = session.toolLayouts.viewState(for: rows[1].id)
         first.rawExpanded = true
         first.document("Queue.swift").sourceMode = true
         XCTAssertFalse(second.rawExpanded, "Equal item IDs in different turns have independent choices")
-        session.turns[0].items[0].output = "updated"
+        session.turns[0].items[1].output = "updated"
         _ = session.transcriptRows
         XCTAssertTrue(session.toolLayouts.viewState(for: rows[0].id) === first)
         XCTAssertTrue(first.rawExpanded)
@@ -122,6 +121,7 @@ final class ChatPerformanceTests: RecordedCase {
             ChatItem(id: "tool-\($0)", kind: .tool, text: "{\"cmd\":\"echo row \($0)\"}", title: "exec_command", output: output, completed: true, exitCode: 0)
         })]
         session.expandedToolGroups.insert(session.transcriptRows[0].id)
+        session.showEveryStep(ofGroup: session.transcriptRows[0].id)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { AppReplay.retire { window.close(); window.contentView = nil } }

@@ -152,7 +152,8 @@ fn known(name: &str, args: &Json) -> Option<(Tool, Vec<Document>)> {
         "run_command" => {
             let command = text(args, "CommandLine")?;
             let directory = field("Cwd");
-            let mut tool = tool::shell(command, Path::new(directory));
+            let what = first(args, &["toolSummary", "toolAction"]);
+            let mut tool = tool::described(command, Path::new(directory), what);
             if !directory.is_empty() {
                 tool.directory = Some(directory.as_bytes().to_vec());
             }

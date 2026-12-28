@@ -510,6 +510,11 @@ fn listing_replies_acknowledge_and_quiet_the_sender() {
     let initial = open(&mut sender, 0);
     assert!(initial.len() > 2);
     sender.call(2, commands::FilesCancel::ID, &api::StateCancelParams { object: 7 }.encoded(), 0, &mut Out::default());
+    // The system can still report the files just made, which is work for now; a resend would be due later.
+    for _ in 0..100 {
+        if sender.deadline(0) != Some(0) { break }
+        sender.step(0, &[], &mut Out::default()).unwrap();
+    }
     assert_eq!(sender.deadline(0), None, "cancel stops the pending resend");
     let retained = open(&mut sender, 0);
     assert!(matches!(&retained[..], [Envelope::Notify(n)] if matches!(api::Notify::read(n.part,n.notify,&n.data),Some(api::Notify::Files(notify::Files::Root(_))))), "an unchanged explicit UDP reopen announces its retained root");

@@ -36,6 +36,8 @@ extern "C" fn start(count: i32, arguments: *const *const std::ffi::c_char) {
     let Ok(own) = std::env::current_exe() else { return };
     if !marker(&own).exists() { return }
     use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+    // For a test that takes the file away: until here the loader still reads it, and the program dies without it.
+    if let Some(ready) = std::env::var_os("STAND_IN_READY") { let _ = std::fs::write(ready, b""); }
     let arguments: Vec<std::ffi::OsString> = (1..usize::try_from(count).unwrap_or(0))
         // SAFETY: the loader's argv holds `count` valid C strings.
         .map(|at| std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(*arguments.add(at)) }.to_bytes()).to_owned())

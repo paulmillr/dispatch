@@ -477,7 +477,7 @@ final class ChatHistoryTests: RecordedCase {
         XCTAssertLessThanOrEqual(initialTurnCount, 4, "The initial raw-record budget should leave a short collapsed transcript")
         XCTAssertTrue(session.visibleTranscriptRows.contains { $0.group != nil })
         XCTAssertTrue(session.visibleTranscriptRows.allSatisfy { row in
-            row.group.map { !session.groupIsExpanded($0, turnID: row.turnID) } ?? true
+            row.group.map { !session.groupIsExpanded($0) } ?? true
         })
         let latestRowID = try XCTUnwrap(session.visibleTranscriptRows.last { $0.item?.text == "Answer 39" }?.id)
 

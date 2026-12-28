@@ -529,6 +529,7 @@
 		EB8328E3CADDAC6DB01EEFC2 /* MobileSectionHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D46602B4A6ECC51B4911252 /* MobileSectionHeader.swift */; };
 		EB911A3DF49AA3A3CF4BB123 /* CommitsFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E5CED3D7811996022888537 /* CommitsFixture.swift */; };
 		ED1E31CD21B3813126E0328D /* AppCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = D528D816418671EB1D5F915A /* AppCase.swift */; };
+		ED6778433C013A5C1A593851 /* ChatThoughtStack.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4D0A29F5C6257F5C06E661C /* ChatThoughtStack.swift */; };
 		EDE3B67EFA34DEDF157B33BE /* HomePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA74EBC6BC16E169EA3966BA /* HomePath.swift */; };
 		EE7BA0AF6263FBD7E1CECB09 /* HostTrustSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D898C4FB4E6B099FFF59ED23 /* HostTrustSheet.swift */; };
 		EEED20207689FDC599B110EC /* claude-thread.json in Resources */ = {isa = PBXBuildFile; fileRef = 1478509FE8F5E3A011BDD6D2 /* claude-thread.json */; };
@@ -1044,6 +1045,7 @@
 		B3ED0DA8E4086D11706CACA0 /* FilesTerminalTypingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesTerminalTypingTests.swift; sourceTree = "<group>"; };
 		B49F0AFF22BE1FB299E331DA /* DispatchWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DispatchWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B4AB2198B2EA9A5225EC2C59 /* WideColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WideColors.swift; sourceTree = "<group>"; };
+		B4D0A29F5C6257F5C06E661C /* ChatThoughtStack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatThoughtStack.swift; sourceTree = "<group>"; };
 		B4F763B3D353E49A6D4B5B19 /* SettingsStyleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStyleTests.swift; sourceTree = "<group>"; };
 		B55AA35ECF44AD2ABAE78A1E /* TerminalTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTestSupport.swift; sourceTree = "<group>"; };
 		B5B7A54A3950A47947C20E92 /* WatchThreadBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchThreadBuilder.swift; sourceTree = "<group>"; };
@@ -1383,6 +1385,7 @@
 				75E44609B0A68C6F6431886D /* ChatSwipeTimes.swift */,
 				CC276511A73418FE46044999 /* ChatTables.swift */,
 				3479775C9CBF6C2FEEBC73F9 /* ChatTerminalPresence.swift */,
+				B4D0A29F5C6257F5C06E661C /* ChatThoughtStack.swift */,
 				4B5621E752C9FA6CB49DE945 /* ChatThreadControls.swift */,
 				5C65810B4685F42C0977201B /* ChatThreadView.swift */,
 				311F10E7691B52B59E640440 /* ChatTypingParagraph.swift */,
@@ -2758,6 +2761,7 @@
 				D94ABB4B174C363FB37DDA90 /* ChatSwipeTimes.swift in Sources */,
 				5A7169E21C30A7919CEE50BB /* ChatTables.swift in Sources */,
 				C307AB98E66796383C9BE17A /* ChatTerminalPresence.swift in Sources */,
+				ED6778433C013A5C1A593851 /* ChatThoughtStack.swift in Sources */,
 				E5CF012CC52FAC2F4B6D1E42 /* ChatThreadControls.swift in Sources */,
 				A1738FA8295ED7F01B46818A /* ChatThreadView.swift in Sources */,
 				B07A2F097D4321DBDB52A331 /* ChatTranscript.swift in Sources */,

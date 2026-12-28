@@ -162,17 +162,19 @@ impl Configuration {
     }
 
     pub fn start(mut command: Command, scope: SshDestination, now: u64) -> Option<Self> {
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().ok()?;
+        Self::of(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().ok()?, scope, now)
+    }
+    pub(crate) fn of(mut child: Child, scope: SshDestination, now: u64) -> Option<Self> {
         let output = child.stdout.take().expect("configuration stdout is piped");
-        let setup = (|| -> io::Result<(Reactor, crate::reactor::Exit)> {
+        let setup = (|| -> io::Result<(Reactor, Option<crate::reactor::Exit>)> {
             nonblocking(output.as_raw_fd())?;
             let mut reactor = Reactor::new()?;
-            let exit = reactor.child(child.id())?;
+            let exit = reactor.ours(child.id())?;
             reactor.interest(output.as_raw_fd(), true, false)?;
             Ok((reactor, exit))
         })();
         let (reactor, exit) = match setup { Ok(value) => value, Err(_) => { unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; } unsafe { kill(-(child.id() as i32), 9); } let _ = child.wait(); return None; } };
-        Some(Self { child, output, reactor, exit: Some(exit), bytes: Vec::new(), scope, deadline: now.saturating_add(2000), eof: false, reaped: false, consent: None })
+        Some(Self { child, output, reactor, exit, bytes: Vec::new(), scope, deadline: now.saturating_add(2000), eof: false, reaped: false, consent: None })
     }
     pub fn fds(&self) -> Vec<(i32, bool)> { vec![(self.reactor.fd(), false)] }
     pub fn consent(&self) -> Option<SshDestination> { self.consent.clone() }

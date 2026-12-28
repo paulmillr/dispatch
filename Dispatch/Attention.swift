@@ -246,8 +246,8 @@ final class AttentionCoordinator: NSObject, UNUserNotificationCenterDelegate {
               !session.awaitingPromptAck, session.submissionID == nil, session.interruptionID == nil,
               let turn = session.turns.last, turn.ended != nil,
               session.activeTurnID == nil || session.activeTurnID == turn.id,
-              let response = turn.items.last(where: { $0.kind != .notice }),
-              response.kind == .assistant, !response.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              let response = turn.items.last(where: \.isSaid),
+              response.kind == .assistant || response.isError, !response.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return "response-" + (session.sessionID ?? "") + ":" + turn.id
     }
 

@@ -56,7 +56,9 @@ struct ChatToolCard: View {
                     Text(patch.state == .generating ? "Generating changes…" : "Applying changes…")
                         .font(theme.typography.detail).foregroundStyle(theme.muted)
                 }
-                if !tool.input.isEmpty && item.patch == nil && (requested || !tool.usesRawDetails) {
+                let checklist = tool.checklist
+                if let checklist { ChatChecklistView(checklist: checklist) }
+                if checklist == nil, !tool.input.isEmpty && item.patch == nil && (requested || !tool.usesRawDetails) {
                     ChatCodeBlock(code: tool.input, language: tool.language, title: tool.language == "shell" ? "Command" : "Input")
                 }
                 ForEach(tool.requests) { request in
@@ -84,7 +86,9 @@ struct ChatToolCard: View {
                     CodeDocumentView(document: document, directory: directory, showHeader: !singleFile,
                                      presentation: state.document(document.path), animatesChanges: live)
                 }
-                if !tool.output.isEmpty && !(tool.documents.contains { !$0.diff.isEmpty } && (tool.output.contains("+++ ") || tool.output.contains("*** Update File:"))) {
+                // A checklist says it all: what the agent was answered is under Tool details.
+                if checklist != nil, !tool.failed {
+                } else if !tool.output.isEmpty && !(tool.documents.contains { !$0.diff.isEmpty } && (tool.output.contains("+++ ") || tool.output.contains("*** Update File:"))) {
                     if let read = tool.sourceReadPreview {
                         ChatCodeBlock(code: tool.output, language: SyntaxHighlight.language((read.path as NSString).pathExtension),
                                       title: "Captured output", firstLine: read.firstLine)
@@ -146,19 +150,26 @@ struct ChatToolCard: View {
     }
     private func header(_ tool: ToolPresentation?) -> some View {
             HStack(spacing: 9) {
-                Image(systemName: tool?.symbol ?? "wrench.and.screwdriver").foregroundStyle(theme.muted).frame(width: 14)
-                let title = TextRendering.visible(TextRendering.prefix(
+                // One height for every symbol: a step shows the wrench until it is read, and a taller one would shrink the row then.
+                Image(systemName: tool?.symbol ?? "wrench.and.screwdriver").foregroundStyle(theme.muted)
+                    .frame(width: 14, height: theme.typography.detailLineHeight)
+                let full = TextRendering.visible(TextRendering.prefix(
                     (requested ? tool?.title : tool?.displayTitle) ?? "Tools", scalars: 256).text)
-                let summary = TextRendering.visible(TextRendering.prefix(
-                    tool?.displaySummary(in: directory) ?? "", scalars: 180).text)
+                let detail = TextRendering.visible(TextRendering.prefix(
+                    (requested ? tool?.requestedSummary(in: directory) : tool?.displaySummary(in: directory)) ?? "",
+                    scalars: 180).text)
+                // In the column a finished step goes by its short name. One with nothing after it, or still running (shown alone),
+                // keeps all of its own; an MCP tool's says what it did only once split.
+                let short = titleColumn != nil && (tool?.completed ?? item.completed) && (!detail.isEmpty || full.hasPrefix("mcp__"))
+                    ? ToolStepName(of: full) : nil
+                let title = short?.title ?? full
+                let summary = [short?.lead, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 let titleText = Text(ChatSearchHighlight.text(AttributedString(title), query: query, theme: theme)).fontWeight(.semibold)
                 if let titleColumn {
-                    // A longer name fits its column with an ellipsis; one with nothing after it, or a running step (shown
-                    // alone), keeps all of it.
-                    if tool?.completed ?? item.completed, !summary.isEmpty {
-                        // The full name on hover only where it can be cut: a tooltip on every step costs a toggle a third.
-                        if title.count > 10 {
-                            titleText.lineLimit(1).truncationMode(.tail).frame(width: titleColumn, alignment: .leading).help(title)
+                    if short != nil {
+                        // The full name on hover only where it is another: a tooltip on every step costs a toggle a third.
+                        if title != full {
+                            titleText.lineLimit(1).truncationMode(.tail).frame(width: titleColumn, alignment: .leading).help(full)
                         } else {
                             titleText.lineLimit(1).frame(width: titleColumn, alignment: .leading)
                         }
@@ -177,9 +188,9 @@ struct ChatToolCard: View {
                 if let tool, tool.failed {
                     Text(tool.exitCode.map { $0 != 0 ? "exit \($0)" : "Failed" } ?? "Failed").foregroundStyle(theme.yellow).fixedSize()
                 }
-                if let elapsed {
+                if let time = ChatTranscript.summaryElapsed(elapsed) {
                     // A fixed label per step: no monospaced-digit font variant to build for every row.
-                    Text(ChatTranscript.elapsed(elapsed.rounded())).foregroundStyle(theme.muted.opacity(0.75)).fixedSize()
+                    Text(time).foregroundStyle(theme.muted.opacity(0.75)).fixedSize()
                 }
                 if !requested {
                     statusIcon(failed: tool?.failed == true, completed: tool?.completed ?? item.completed)
@@ -208,4 +219,33 @@ struct ChatToolCard: View {
         return .asymmetric(insertion: AnyTransition(.symbolEffect(.drawOn.byLayer)), removal: .opacity)
     }
     private func settledSymbolDuration(_ settled: Bool) -> Double { settled && !reduceMotion ? 0.3 : 0.12 }
+}
+
+/// An agent's checklist, a line per step: done ones muted, the one under way in the accent, a dropped one struck through.
+struct ChatChecklistView: View {
+    @Environment(\.chatTheme) private var theme
+    let checklist: ChatChecklist
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(checklist.steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: step.state.symbol)
+                        .foregroundStyle(step.state == .current ? theme.accent : step.state == .done ? theme.green : theme.muted)
+                        .frame(width: 16)
+                    Text(ChatMarkdownPolicy.inline(step.text))
+                        .fontWeight(step.state == .current ? .semibold : .regular)
+                        .strikethrough(step.state == .dropped)
+                        .foregroundStyle(step.state == .current || step.state == .open ? theme.ink : theme.muted)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(step.state.label)
+            }
+        }
+        .font(theme.typography.detail)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("chat-checklist")
+    }
 }

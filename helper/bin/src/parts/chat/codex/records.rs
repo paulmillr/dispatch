@@ -161,7 +161,7 @@ pub fn records<'a>(lines:impl IntoIterator<Item=(u64,&'a[u8])>,session:&str,cont
                     // A turn that failed (a refusal, a model or connection error) says why in the transcript, before its end: a
                     // notice, never the agent's attention, which only a prompt the terminal answers raises (upstream 0.1.10 history.rs).
                     if let Some(message)=get(payload,"error").and_then(|error|text(error,"message")).filter(|message|!message.trim().is_empty()) {
-                        let notice=chat::Item{record:ChatRecord{id:format!("turn-error:{current}"),turn:Some(current.clone()),kind:ChatKind(6),text:message.into(),time_ms:item.record.time_ms,..Default::default()},..Default::default()};
+                        let notice=chat::Item{record:ChatRecord{id:format!("turn-error:{current}"),turn:Some(current.clone()),kind:ChatKind(6),text:message.into(),title:crate::parts::chat::ERROR.into(),time_ms:item.record.time_ms,..Default::default()},..Default::default()};
                         if items.len()==400 {items.remove(0);trimmed=true;}
                         items.push((offset,notice));
                     }

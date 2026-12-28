@@ -114,8 +114,7 @@ struct ChatTranscript {
         return emptied
     }
 
-    /// A steps summary's time ("2 steps · 47s"), or nil under 5 s: a time that short says nothing. A step's own time
-    /// still shows.
+    /// The time of a step or of a steps summary ("2 steps · 47s"), or nil under 5 s: a time that short says nothing.
     static func summaryElapsed(_ interval: TimeInterval?) -> String? {
         guard let interval, interval.rounded() >= 5 else { return nil }
         return elapsed(interval.rounded())

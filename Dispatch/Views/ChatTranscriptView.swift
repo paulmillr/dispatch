@@ -184,6 +184,7 @@ struct ChatTranscriptView: View {
                 for row in session.transcriptRows {
                     if let group = row.group, group.children.contains(where: { $0.id == match.document.row }) {
                         session.setGroupExpanded(group, true)
+                        session.showEveryStep(ofGroup: group.id)
                     }
                 }
                 session.atBottom = false; session.followRevision = nil
@@ -328,11 +329,12 @@ struct ChatTranscriptView: View {
     /// A content-free category: what kind of row, and whether it is expanded.
     static func diagnosticKind(_ row: ChatTranscriptRow, session: ChatSession) -> String {
         if row.workedFor != nil { return "worked" }
-        if let group = row.group { return session.groupIsExpanded(group, turnID: row.turnID) ? "group-expanded" : "group" }
+        if row.earlierSteps != nil { return "earlier-steps" }
+        if let group = row.group { return session.groupIsExpanded(group) ? "group-expanded" : "group" }
         if row.approval != nil { return "approval" }
         guard let item = row.item else { return "other" }
         if item.kind == .tool { return session.toolIsExpanded(row) ? "tool-expanded" : "tool" }
-        if item.kind == .reasoning { return session.expanded.contains(row.id) ? "reasoning-expanded" : "reasoning" }
+        if item.kind == .reasoning { return session.thoughtIsExpanded(row) ? "reasoning-expanded" : "reasoning" }
         return item.kind.rawValue
     }
 
@@ -462,7 +464,7 @@ private struct ChatTranscriptRowView: View {
         }
     }
     private var isBubble: Bool {
-        row.placeholder || row.group != nil || row.item?.kind == .assistant || row.item?.isStep == true
+        row.placeholder || row.group != nil || row.earlierSteps != nil || row.item?.kind == .assistant || row.item?.isStep == true
     }
     var body: some View {
         Group {
@@ -522,6 +524,7 @@ private struct ChatTranscriptRowView: View {
                         itemView(item).padding(.leading, 8)
                             .overlay(alignment: .leading) { Rectangle().fill(theme.border).frame(width: 2) }
                     } else if let item = row.item { itemView(item) }
+                    else if let count = row.earlierSteps { earlierSteps(count) }
                     if let group = row.group { groupHeader(group) }
                     // Procedure words: a finished turn's last message ends its transmission.
                     if row.signsOff {
@@ -551,6 +554,7 @@ private struct ChatTranscriptRowView: View {
                         itemView(item).padding(.leading, ChatStepRail.width + Self.railSpacing)
                             .overlay(alignment: .leading) { ChatStepRail(timeline: timeline) }
                     } else if let item = row.item { itemView(item) }
+                    else if let count = row.earlierSteps { earlierSteps(count) }
                     else if row.placeholder { ChatReplyPlaceholderStatus(session: session, coordinator: coordinator) }
                     if let group = row.group {
                         groupHeader(group, replyTime: row.replyTime).padding(.top, row.item == nil ? 0 : 4)
@@ -594,13 +598,21 @@ private struct ChatTranscriptRowView: View {
 
     /// Clicking a closed group lists its steps; clicking again closes it.
     private func groupHeader(_ group: ChatToolGroup, replyTime: Date? = nil) -> some View {
-        let expanded = session.groupIsExpanded(group, turnID: row.turnID)
+        let expanded = session.groupIsExpanded(group)
         // Live whether or not it lists its steps: its time waits for the turn to end.
-        let live = session.groupIsLive(group, turnID: row.turnID)
+        let live = session.groupIsLive(group)
         return ChatToolGroupHeader(group: group, replyTime: replyTime, replyInfo: messageInfo(replyTime), expanded: expanded,
-                                   live: live) {
+                                   live: live, thoughtsOnly: session.thoughtsOnly, setThoughtsOnly: session.setThoughtsOnly) {
             session.setGroupExpanded(group, !expanded)
         }
+    }
+
+    /// The steps before the newest, as one row that lists them.
+    private func earlierSteps(_ count: Int) -> some View {
+        ChatEarlierSteps(count: count, thoughts: row.earlierThoughts, leading: theme.radioLog ? 10 : ChatStepRail.width + Self.railSpacing) {
+            if let group = row.toolGroupID { session.showEveryStep(ofGroup: group) }
+        }
+        .accessibilityIdentifier("chat-\(row.id)")
     }
 
     /// What clicking the row's time at `date` shows; nil without a time or a message.
@@ -628,11 +640,16 @@ private struct ChatTranscriptRowView: View {
             ChatTypedMarkdown(text: item.text, rowID: row.id, reveals: session.typingReveals, live: streaming != nil,
                               ended: item.completed || streaming != .newest, posts: ChatTypingReveals.posts(session.agentID))
                 .foregroundStyle(theme.ink)
+        case .notice where item.isError || !item.output.isEmpty:
+            ChatErrorNotice(text: ChatSearchHighlight.text(AttributedString(item.text), query: query, theme: theme) + AttributedString(ChatNoticeFold.count(row.repeats)),
+                            whole: item.output.nilIfEmpty, expanded: expansion)
         case .notice:
             Text(ChatSearchHighlight.text(AttributedString(item.text), query: query, theme: theme) + AttributedString(ChatNoticeFold.count(row.repeats)))
                 .font(theme.typography.detail).foregroundStyle(theme.muted)
         case .reasoning:
             ChatThoughtStep(text: item.text, expanded: expansion,
+                            // Open by itself, not by the user.
+                            cut: row.opening && !session.expanded.contains(row.id) ? ChatStepsShown.opening(item.text) : nil,
                             elapsed: theme.radioLog || row.timeline?.running == true ? nil : row.timeline?.step.seconds,
                             titleColumn: row.timeline == nil || theme.radioLog ? nil : theme.typography.stepTitleWidth)
         case .tool:
@@ -666,9 +683,71 @@ private struct ChatTranscriptRowView: View {
         })
     }
     private var expansion: Binding<Bool> {
-        Binding(get: { session.expanded.contains(row.id) }, set: {
-            if $0 { session.expanded.insert(row.id) } else { session.expanded.remove(row.id) }
-        })
+        Binding(get: { session.thoughtIsExpanded(row) }, set: { session.setThoughtExpanded(row, $0) })
+    }
+}
+
+/// Why an agent's response failed. A provider's error reads as what it says (`HelperChat.Record.providerError`), as it came
+/// (`whole`) under it when opened.
+private struct ChatErrorNotice: View {
+    @Environment(\.chatTheme) private var theme
+    let text: AttributedString
+    let whole: String?
+    @Binding var expanded: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let whole {
+                Button { expanded.toggle() } label: { line.contentShape(Rectangle()).hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4) }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                if expanded {
+                    Text(whole).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.leading, 22)
+                }
+            } else { line.textSelection(.enabled) }
+        }
+        .font(theme.typography.detail).foregroundStyle(theme.muted)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-error-notice")
+    }
+
+    private var line: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(theme.yellow).accessibilityLabel("Error")
+            Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            if whole != nil { Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 8) }
+        }
+    }
+}
+
+/// "14 earlier steps" where a long group's list starts with its newest (`ChatStepsShown`): clicking lists them all.
+private struct ChatEarlierSteps: View {
+    @Environment(\.chatTheme) private var theme
+    let count: Int
+    var thoughts = false
+    /// The timeline's room beside a step; its line passes the row as three dots.
+    let leading: CGFloat
+    let show: () -> Void
+
+    var body: some View {
+        Button(action: show) {
+            HStack(spacing: 9) {
+                Image(systemName: "chevron.up").frame(width: 14)
+                Text("\(count.formatted()) earlier \(thoughts ? (count == 1 ? "thought" : "thoughts") : ChatToolGroupHeader.noun(count, radio: theme.radioLog))").fixedSize()
+                Spacer(minLength: 0)
+            }
+            .font(theme.typography.detail).foregroundStyle(theme.muted).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, leading)
+        .overlay(alignment: .leading) {
+            if !theme.radioLog {
+                VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(theme.border).frame(width: 2.5, height: 2.5) } }
+                    .frame(width: ChatStepRail.width).accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -677,6 +756,8 @@ private struct ChatThoughtStep: View {
     @Environment(\.chatTheme) private var theme
     let text: String
     @Binding var expanded: Bool
+    /// The beginning that shows in the whole text's place, with a button for the rest.
+    var cut: String? = nil
     var elapsed: TimeInterval? = nil
     /// The title's width among other steps; its own when it stands alone.
     var titleColumn: CGFloat? = nil
@@ -690,14 +771,25 @@ private struct ChatThoughtStep: View {
                         .frame(width: titleColumn, alignment: .leading)
                     if !expanded { Text(ChatStep.headline(text)).lineLimit(1).truncationMode(.middle) }
                     Spacer(minLength: 0)
-                    if let elapsed { Text(ChatTranscript.elapsed(elapsed)).opacity(0.75).fixedSize() }
+                    if let time = ChatTranscript.summaryElapsed(elapsed) { Text(time).opacity(0.75).fixedSize() }
                     Color.clear.frame(width: 14, height: 1)  // A step's status: a thought has none to report.
                     Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 8)
                 }.font(theme.typography.detail).foregroundStyle(theme.muted).padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
             }.buttonStyle(.plain).accessibilityLabel("Think").accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            if expanded { ChatMarkdown(text: text, color: theme.muted).foregroundStyle(theme.muted).padding(.leading, 23).padding(.bottom, 4) }
+            if expanded {
+                ChatMarkdown(text: cut ?? text, color: theme.muted).foregroundStyle(theme.muted).padding(.leading, 23).padding(.bottom, 4)
+                if cut != nil {
+                    Button { expanded = true } label: {
+                        Text("Show all").font(theme.typography.detail).foregroundStyle(theme.muted)
+                            .padding(.vertical, 2).contentShape(Rectangle())
+                            .hoverFill(RoundedRectangle(cornerRadius: 5), outset: 4)
+                    }
+                    .buttonStyle(.plain).padding(.leading, 23).padding(.bottom, 4)
+                    .accessibilityLabel("Show the whole thought").accessibilityIdentifier("thought-show-all")
+                }
+            }
         }
     }
 }

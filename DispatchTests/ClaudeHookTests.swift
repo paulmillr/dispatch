@@ -118,7 +118,7 @@ final class ClaudeHookTests: RecordedCase {
         XCTAssertEqual(rows().last, "approval")
         session.approvals[0].resolve(.deny)
         XCTAssertEqual(session.approvals[0].decision, .deny)
-        session.turns += [ChatTurn(id: "turn", items: [call("tool-call")]),
+        session.turns += [ChatTurn(id: "turn", items: [ChatItem(id: "again", kind: .user, text: "again"), call("tool-call")]),
                           ChatTurn(id: "next", items: [ChatItem(id: "later", kind: .user, text: "later")])]
         XCTAssertEqual(rows().suffix(3), ["tool-call", "approval", "later"], rows().description)
         // The deny reply's shape and the rejected event variants (foreign session, subagent, other hook,

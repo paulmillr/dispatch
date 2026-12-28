@@ -54,7 +54,7 @@ def build_commands(args):
     if args.with_rust:
         cargo = ROOT / 'build/rust/bin/cargo'
         cargo_bin = str(cargo) if cargo.is_file() else 'cargo'
-        cmd = [cargo_bin, 'test', '--offline', '--workspace', '--no-fail-fast']
+        cmd = [cargo_bin, 'test', '--offline', '--workspace', '--features', 'dispatch-helper/capture', '--no-fail-fast']
         legs.append(('rust', cmd, ROOT / 'helper'))
     return legs
 
@@ -64,6 +64,8 @@ def run_leg(label, cmd, cwd, results, print_lock):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
     if label == 'rust':
         env.setdefault('CARGO_HOME', str(ROOT / 'build/cargo'))
+        # cargo finds rustc on the PATH: the checkout's, not a rustup shim without a toolchain.
+        env['PATH'] = str(ROOT / 'build/rust/bin') + os.pathsep + env.get('PATH', '')
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         for line in proc.stdout:

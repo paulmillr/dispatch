@@ -38,6 +38,24 @@ extension ChatDemo {
                 record(turn + ":ended", "turn_ended", turn: turn, time: base + 9_000)]
     }
 
+    /// M4t's turn after the recorded two: seven thoughts between a message and the answer.
+    private static func thoughtfulTurn() -> [[String: Any]] {
+        let base: Int64 = 946_719_600_000
+        let thoughts = ["Two routes take Stripe's events. Checking which of them the guard covers.",
+                        "invoice.paid mounts its own router, so the guard never runs there.",
+                        "The guard keys on the attempt counter, which goes up on every retry.",
+                        "The event id stays the same across retries, so it is the key to use.",
+                        "One middleware can serve both routes if it reads the event id from the raw body.",
+                        "The raw body is gone once express.json has run. It has to sit before that.",
+                        "The fixture reuses one event id across cases. It needs an id of its own per case."]
+        return [record("p4:started", "turn_started", turn: "p4", time: base),
+                record("p4:user", "user", turn: "p4", text: "Does the guard cover every route?", time: base),
+                record("p4:first", "assistant", turn: "p4", text: "Not yet. Moving it into shared middleware.", time: base + 1_000)]
+            + thoughts.enumerated().map { record("claude-p4-\($0.offset)", "reasoning", turn: "p4", text: $0.element, time: base + 5_000 * Int64($0.offset + 1)) }
+            + [record("p4:answer", "assistant", turn: "p4", text: "Now it does, and the billing tests pass.", time: base + 40_000),
+               record("p4:ended", "turn_ended", turn: "p4", time: base + 40_000)]
+    }
+
     /// S6's turns after the recorded two: one that only read three files and a plain answer, all ended minutes ago;
     /// `working` (S6e) adds a turn that started 38 s ago and is still running.
     static func cornerTurns(working: Bool = false) -> [[String: Any]] {
@@ -146,6 +164,12 @@ extension ChatDemo {
             records = moved(records, by: Int64(Date().timeIntervalSince1970 * 1000) - 48_000 - started)
         }
         if screen == "S6" { records = cornerTurns() }
+        if screen == "M4t" {
+            // Longer than a screen, so the thread scrolls.
+            records += exchange("p2b", question: sideQuestion, answer: "The route handler in src/routes/invoices.ts runs first; the shared middleware sees the event after it.")
+            records += exchange("p3", question: "Does the replay command reuse ids?", answer: "Yes, it keeps the original id.")
+            records += thoughtfulTurn()
+        }
         if screen == "S6e" { records = cornerTurns(working: true) }
         if screen == "C6" {
             records += exchange("p2b", question: "Does the guard survive a deploy?",
