@@ -181,6 +181,188 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         XCTAssertLessThanOrEqual(screen.components(separatedBy: "Last login").count - 1, 1, screen)
     }
 
+    func testQuitAndRelaunchRestoresSixTmuxSpaces() async throws {
+        try await relaunchTmuxSpaces(.unchanged)
+    }
+
+    func testQuitAndRelaunchAfterOriginalTmuxWindowClosed() async throws {
+        try await relaunchTmuxSpaces(.oldestClosed)
+    }
+
+    func testQuitAndRelaunchRetriesAnIncompleteTmuxRestore() async throws {
+        try await relaunchTmuxSpaces(.retry)
+    }
+
+    /// Another client joined two spaces' windows while the app was away: the server's spaces show, without a timeout.
+    func testQuitAndRelaunchAfterTmuxSpacesWereJoined() async throws {
+        try await relaunchTmuxSpaces(.joined)
+    }
+
+    /// Another client gave a window of a space a space of its own while the app was away: the saved space keeps the rest.
+    func testQuitAndRelaunchAfterATmuxSpaceWasSplit() async throws {
+        try await relaunchTmuxSpaces(.split)
+    }
+
+    /// 0.1.11 named servers and panes in a way this helper cannot read: what it saved stays, read-only, the server's
+    /// sessions show as they are, and the message saying so does not fail the reconnect.
+    func testRelaunchWithSpacesSavedByAnOlderBuildReconnects() async throws {
+        try await relaunchTmuxSpaces(.older)
+    }
+
+    /// A host that stops answering while its spaces restore: Cancel ends the attempt, and the next Reconnect logs in.
+    func testReconnectWorksAfterCancellingARestoreTheHostStoppedAnswering() async throws {
+        try await relaunchTmuxSpaces(.silent(cancel: true))
+    }
+
+    /// The same without Cancel: the attempt ends by itself, saying why, and the next Reconnect logs in.
+    func testReconnectWorksAfterARestoreTheHostStoppedAnsweringTimesOut() async throws {
+        try await relaunchTmuxSpaces(.silent(cancel: false))
+    }
+
+    private enum Relaunch: Equatable { case unchanged, oldestClosed, retry, joined, split, older, silent(cancel: Bool) }
+
+    private func relaunchTmuxSpaces(_ scenario: Relaunch) async throws {
+        let app = try await TmuxWalkthrough(autoClose: true); defer { await AppReplay.retire { await app.close() } }
+        // What an older build saved reopens on the host's default server: the fixture's own.
+        let server = try await SSHTestServer(ownTmux: scenario == .older); defer { await AppReplay.retire { await server.stop() } }
+        _ = try await connect(app, server: server, surface: XCTUnwrap(app.workspace.activeSurfaceID))
+        let socket = try await app.socketPath()
+        try await app.attach(command: "\(ShellQuoting.quote(TestSupport.tool("tmux"))) -u -S \(ShellQuoting.quote(socket)) -CC attach -t edge"); try await app.ready()
+        for count in 2...6 {
+            app.workspace.newSpace()
+            try await app.wait {
+                app.workspace.spaces.filter(\.structured).count == count && app.workspace.activeTab?.isConnecting == false && app.settled
+            }
+        }
+        // The helper uses the native session key for the oldest group. On relaunch it changes hands.
+        if scenario == .oldestClosed {
+            _ = try await app.server(["kill-window", "-t", "@0"])
+            try await app.wait { app.workspace.spaces.filter(\.structured).count == 5 && app.settled }
+        }
+        if scenario == .split {
+            app.workspace.newTab()
+            try await app.wait { app.workspace.current?.tabs.count == 2 && app.workspace.activeTab?.isConnecting == false && app.settled }
+        }
+        let spaces = app.workspace.spaces.map(\.id)
+        let tabs = app.workspace.spaces.flatMap(\.tabs).map(\.id)
+        let tab = try XCTUnwrap(app.workspace.activeTab)
+        let moved = try XCTUnwrap(app.workspace.current?.windows.last.flatMap(app.target))
+        let host = try XCTUnwrap(app.workspace.hosts.terminals[tab.id]?.host)
+        let processes = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        let store = HostSessionStore(url: server.root.appendingPathComponent("host-session.json"))
+        try store.save(runtime: app.runtime)
+        app.window.contentView = nil
+        await app.runtime.stop().value
+        app.workspace.spaces = []
+        switch scenario {
+        case .joined:
+            let other = try await app.server(["show-options", "-wv", "-t", "@2", TmuxSpaceAffinity.option])
+            _ = try await app.server(["set-option", "-w", "-t", "@1", TmuxSpaceAffinity.option, other.trimmingCharacters(in: .newlines)])
+        case .split:
+            let own = TmuxSpaceAffinity(group: System.uuid(), name: "Moved", order: 0, usesDirectoryName: false)
+            _ = try await app.server(["set-option", "-w", "-t", moved, TmuxSpaceAffinity.option, own.encoded])
+        case .older:
+            try Self.saveAsOlderBuild(store.url)
+            _ = try await app.server(["-S", server.defaultTmux, "-f", "/dev/null", "new-session", "-d", "-s", "now", "-x", "100", "-y", "35", "/bin/sh"])
+        default: break
+        }
+        app.runtime.start(preferences: app.controller.settings.values)
+        XCTAssertTrue(store.restore(runtime: app.runtime))
+        app.window.contentView = NSHostingView(rootView: MainView(workspace: app.workspace, settings: app.controller.settings, controller: app.controller))
+        try await app.wait { app.runtime.views[tab.id]?.window != nil }
+        let controller = app.runtime.hosts.reconnect
+        if case .silent(let cancel) = scenario {
+            let stop = Task { @MainActor in
+                while controller.logs[host]?.contains(where: { $0.text == "restoring spaces" }) != true { try await Task.sleep(for: .milliseconds(1)) }
+                try await server.signalHelpers("STOP")
+            }
+            controller.reconnect(hostID: host, sourceSurfaceID: tab.id)
+            try await stop.value
+            if cancel {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertEqual(controller.state(for: tab.id)?.reconnecting, true, "The host fell silent before its spaces were back")
+                controller.cancel(hostID: host)
+            } else {
+                try await TestSupport.eventually(timeout: .seconds(60), diagnostic: "The silent restore never ended") {
+                    controller.state(for: tab.id)?.reconnecting == false
+                }
+                XCTAssertNotNil(controller.state(for: tab.id)?.error)
+            }
+            XCTAssertEqual(app.workspace.spaces.map(\.id), spaces)
+        }
+        if scenario == .retry {
+            // Two windows temporarily report the same group. The first tree has all the panes but only
+            // five spaces. Fail that attempt after the tree arrives, then retry with the full set.
+            let option = TmuxSpaceAffinity.option
+            let original = try await app.server(["show-options", "-wv", "-t", "@1", option])
+            let other = try await app.server(["show-options", "-wv", "-t", "@2", option])
+            _ = try await app.server(["set-option", "-w", "-t", "@1", option, other.trimmingCharacters(in: .newlines)])
+            controller.reconnect(hostID: host, sourceSurfaceID: tab.id)
+            try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "Incomplete tmux tree") {
+                guard let id = app.workspace.current?.remote, let helper = app.runtime.helpers[.remote(id)],
+                      helper.trees.values.contains(where: { $0.tree.sessions.count == 5 }) else { return false }
+                helper.fail(ShownFailure("Interrupted restore"))
+                return true
+            }
+            try await app.wait { controller.state(for: tab.id)?.error == "Interrupted restore" }
+            XCTAssertEqual(app.workspace.spaces.map(\.id), spaces)
+            XCTAssertEqual(app.workspace.spaces.flatMap(\.tabs).map(\.id), tabs)
+            _ = try await app.server(["set-option", "-w", "-t", "@1", option, original.trimmingCharacters(in: .newlines)])
+        }
+        controller.reconnect(hostID: host, sourceSurfaceID: tab.id)
+        try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "Relaunched tmux reconnect") {
+            controller.state(for: tab.id)?.reconnecting != true
+        }
+        if case .silent = scenario { try await server.signalHelpers("CONT") }
+        XCTAssertNil(controller.state(for: tab.id)?.error)
+        XCTAssertTrue(controller.recipes.isEmpty)
+        let after = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
+        XCTAssertEqual(after, processes)
+        if scenario == .older {
+            try await app.wait { app.workspace.spaces.contains { $0.structured && $0.name == "now" && $0.tabs.allSatisfy { !$0.isConnecting && !$0.isGone } } }
+            XCTAssertEqual(app.workspace.spaces.count, spaces.count + 1)
+            XCTAssertTrue(tabs.allSatisfy(app.workspace.isGone), "What the older build saved stays, read-only")
+            XCTAssertTrue(app.runtime.helpers.values.contains { $0.error?.contains("earlier version") == true }, "It says so")
+            // Saved by this build now: the next launch finds the server by its own key.
+            let keys = app.runtime.ssh.savedConnections().flatMap { $0.backends ?? [] }.map(\.route.key)
+            XCTAssertEqual(keys.count, 1)
+            XCTAssertTrue(keys.allSatisfy { $0.hasPrefix("tmux/") }, "\(keys)")
+            _ = try await app.server(["-S", server.defaultTmux, "kill-server"])
+            return
+        }
+        try await app.ready()
+        let shown = app.workspace.spaces.map(\.id)
+        switch scenario {
+        case .joined:
+            XCTAssertEqual(shown.count, spaces.count - 1)
+            XCTAssertTrue(Set(shown).isSubset(of: spaces), "The joined space keeps one of its saved identities")
+            XCTAssertEqual(app.workspace.spaces.flatMap(\.tabs).map(\.id).sorted { $0.uuidString < $1.uuidString },
+                           tabs.sorted { $0.uuidString < $1.uuidString }, "Every tab shows once")
+        case .split:
+            XCTAssertEqual(shown.count, spaces.count + 1)
+            XCTAssertTrue(Set(spaces).isSubset(of: shown), "Every saved space keeps its identity")
+            XCTAssertEqual(app.workspace.spaces.flatMap(\.tabs).map(\.id).sorted { $0.uuidString < $1.uuidString },
+                           tabs.sorted { $0.uuidString < $1.uuidString }, "Every tab shows once")
+        default:
+            XCTAssertEqual(shown, spaces)
+            XCTAssertEqual(app.workspace.spaces.flatMap(\.tabs).map(\.id), tabs)
+            XCTAssertEqual(app.workspace.activeTab?.id, tab.id)
+        }
+        XCTAssertTrue(app.workspace.spaces.flatMap(\.tabs).allSatisfy { !$0.isConnecting && !$0.isGone })
+    }
+
+    /// The saved session as 0.1.11 named things: its server by `control:pid:start`, each node by its server's whole path.
+    private static func saveAsOlderBuild(_ url: URL) throws {
+        var snapshot = try JSONDecoder().decode(HostSessionStore.Snapshot.self, from: Data(contentsOf: url))
+        for index in snapshot.connections.indices {
+            snapshot.connections[index].backends = snapshot.connections[index].backends?.map { entry in
+                HelperWorkspace.Detached(route: .init(mux: entry.route.mux, key: "control:123:456"), presentation: entry.presentation,
+                    nodes: Dictionary(entry.nodes.map { ("tmux:server:501:1:2:/tmp/s:" + $0.key, $0.value) }, uniquingKeysWith: { first, _ in first }))
+            }
+        }
+        try JSONEncoder().encode(snapshot).write(to: url)
+    }
+
     func testQuitAndRelaunchRetainsTmuxUntilExplicitReconnect() async throws {
         let app = try await TmuxWalkthrough(); defer { await AppReplay.retire { await app.close() } }
         let server = try await SSHTestServer(); defer { await AppReplay.retire { await server.stop() } }

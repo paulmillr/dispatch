@@ -48,6 +48,8 @@
     private var restoreSpaces: [Route: UUID] = [:]
     @ObservationIgnored private var restoration = System.uuid()
     private var restoring: [Route: Detached] = [:]
+    /// The saved spaces a route's newest tree could not give back; its spaces are not shown until it can (`apply`).
+    @ObservationIgnored private var unmatched: [Route: Set<UUID>] = [:]
     /// The helper's backends and multiplexers (mux.backends, kept open).
     private(set) var backends: [Api.MuxBackend] = []
     private(set) var multiplexers: [Api.MuxMultiplexer] = []
@@ -62,7 +64,9 @@
     @ObservationIgnored private var inherited = false
     /// This workspace's own error: what a reconnect waiting on it fails on. An error from before the rebind stays shown
     /// until dismissed, but it is not this reconnect's.
-    var failure: String? { inherited ? nil : error }
+    var failure: String? { inherited || errorIsNotice ? nil : error }
+    /// Whether `error` only tells something (`tell`): shown the same, but nothing failed.
+    @ObservationIgnored private var errorIsNotice = false
     @ObservationIgnored private(set) var operations = 0
     @ObservationIgnored private var moves = 0
     @ObservationIgnored private var creations: [Route: [UUID: Task<Void, Never>]] = [:]
@@ -244,7 +248,7 @@
 
     var retained: [Detached] {
       var entries = Set(owned.compactMap { $0.backend.flatMap { routes[$0] } }).map { route in
-        Detached(route: route, presentation: owned.filter { $0.backend.flatMap { routes[$0] } == route },
+        Detached(route: lasting(route), presentation: owned.filter { $0.backend.flatMap { routes[$0] } == route },
           nodes: Dictionary(uniqueKeysWithValues: identity.compactMap { key, id in // unique-keys: the entries of a dictionary (identity)
             guard key.route == route, case .node(let node) = key.entity else { return nil }
             return (node, id)
@@ -280,6 +284,7 @@
           startupFailure = previous.startupFailure
           error = previous.error
           errorIsDisconnect = previous.errorIsDisconnect
+          errorIsNotice = previous.errorIsNotice
           inherited = true
           // The same route still carries its hidden logins: this workspace keeps them (a grant widened on that route).
           carriers = previous.handed
@@ -662,13 +667,15 @@
             backend = live.id
           } else if Self.savedByOlderHelper(route) {
             // A tmux server 0.1.11 saved by its own helper's key, which this helper cannot read. Its sessions still
-            // run: the space attaches to the host's tmux server as it is now (what the saved layout named that is not
-            // there any more stays, read-only), or says how to open it when the host lists none.
-            guard let live = backends.first(where: { $0.kind == .tmux }) else {
+            // run: the space attaches to the host's own tmux server as it is now (what the saved layout named that is
+            // not there any more stays, read-only), or says how to open it when none runs. Asked for by the empty key:
+            // the tmux the catalog lists before any server opened is only where new spaces are made.
+            do {
+              backend = try await Mux.send(Api.Commands.MuxFind.self, .init(kind: .tmux, key: ""), route: self.route, epoch: self.epoch).id
+            } catch is HelperFailure {
               throw HelperFailure(code: "restore", message: "This space was saved by an earlier version of Dispatch, and its tmux server is not found again. Its sessions still run: open them with New Space.")
             }
-            fail(HelperFailure(code: "restore", message: "This space was saved by an earlier version of Dispatch: it shows the host's tmux sessions as they are now."))
-            backend = live.id
+            tell("This space was saved by an earlier version of Dispatch: it shows the host's tmux sessions as they are now.")
           } else {
             backend = try await Mux.send(Api.Commands.MuxFind.self, .init(kind: Api.MuxKind(rawValue: UInt16(route.mux)), key: route.key), route: self.route, epoch: self.epoch).id
           }
@@ -1234,6 +1241,13 @@
 
     /// Its helper ended and a new one starts: none of this helper's ids (routes, nodes) names anything there, so no view
     /// or detached entry keyed by them is carried to the next workspace (the new helper reuses the numbers).
+    /// `route` as the next connection finds it: one an older build saved, opened here, by its server's own key.
+    private func lasting(_ route: Route) -> Route {
+      guard Self.savedByOlderHelper(route), let id = routes.first(where: { $0.value == route })?.key,
+        let target = backends.first(where: { UInt64($0.id) == id })?.target else { return route }
+      return Route(mux: route.mux, key: target)
+    }
+
     /// Whether a saved route names its tmux server by 0.1.11's helper's key (`tmux-reopen:{json}`, `control:pid:start`),
     /// which this helper does not read (its keys are `tmux/<hex>`).
     static func savedByOlderHelper(_ route: Route) -> Bool {
@@ -1270,8 +1284,89 @@
       pendingSpaces.contains(id) || restoringWindows.contains(id) || restoring.values.contains { $0.presentation.contains { $0.id == id } }
     }
 
+    /// tmux's oldest window group takes the native session key ($N), the others group:<uuid>. After the
+    /// oldest window closes, a fresh helper can give $N to a different group. Match the saved spaces by
+    /// their surviving windows before publishing the tree, or a reconnect waits forever for the old key.
+    private func matchRestoredGroups(_ tree: Tree, entry: inout Detached) {
+      guard entry.route.mux == UInt64(Api.MuxKind.tmux.rawValue) else { return }
+      let sessions = tree.tree.sessions.filter { !$0.detached }
+      let live = Set(sessions.compactMap { $0.target.flatMap { entry.nodes[$0] } })
+      let required = Set(entry.presentation.filter { $0.node != nil }.map(\.id))
+      guard !required.isSubset(of: live) else { return }
+
+      var owners: [UUID: UUID] = [:]
+      for space in entry.presentation {
+        for window in space.containers where !window.gone { owners[window.id] = space.id }
+      }
+      // A space's windows can be in several groups now (moved by another client): the one that has its key keeps it,
+      // else the one with most of its windows. The others are spaces of their own.
+      var best: [UUID: (key: String, kept: Bool, windows: Int)] = [:]
+      for session in sessions {
+        guard let key = session.target, key.hasPrefix("$") || key.hasPrefix("group:") else { continue }
+        let shown = session.windows.compactMap { window -> UUID? in
+          guard !window.detached, let target = window.target, let id = entry.nodes[target] else { return nil }
+          return owners[id]
+        }
+        guard let space = shown.first, shown.allSatisfy({ $0 == space }) else { continue }
+        let kept = entry.nodes[key] == space
+        if let other = best[space], other.kept || !kept && other.windows >= shown.count { continue }
+        best[space] = (key, kept, shown.count)
+      }
+      let matches = Dictionary(best.map { ($0.value.key, $0.key) }, uniquingKeysWith: { first, _ in first })
+      // Only a one-to-one match can change a space's identity. Pane and window keys stay untouched.
+      let ids = Set(matches.values)
+      guard required.isSubset(of: ids) else { return }
+      for (key, id) in entry.nodes where ids.contains(id) && matches[key] == nil {
+        entry.nodes[key] = nil
+        identity[Key(route: entry.route, entity: .node(key))] = nil
+      }
+      for (key, id) in matches {
+        entry.nodes[key] = id
+        identity[Key(route: entry.route, entity: .node(key))] = id
+      }
+    }
+
+    /// Whether a restore waits only for saved spaces the server's newest tree does not have as they were: every
+    /// terminal answered for, but a space's windows joined another's or are all detached there.
+    var restoresPartly: Bool { !incomplete.isEmpty }
+    private var incomplete: [Route: Set<UUID>] {
+      unmatched.compactMapValues { ids in
+        let left = ids.subtracting(pendingSpaces)
+        return left.count == ids.count ? left : nil
+      }.filter { restoring[$0.key] != nil && trees[$0.key] != nil }
+    }
+
+    /// Shows what the server has instead of waiting on for `incomplete`: those saved spaces go (their tabs are in the
+    /// spaces that have them now, or among the detached windows). Returns them.
+    func finishPartly() -> Set<UUID> {
+      var dropped: Set<UUID> = []
+      for (route, ids) in incomplete {
+        guard var entry = restoring[route], let tree = trees[route], let workspace else { continue }
+        let selected = workspace.selectedSpace, active = workspace.activeTab?.id
+        let leaving = entry.presentation.filter { ids.contains($0.id) }
+        entry.presentation.removeAll { ids.contains($0.id) }
+        for (key, id) in entry.nodes where ids.contains(id) { identity[Key(route: route, entity: .node(key))] = nil }
+        // Their terminals are the server's to place now: left in the saved view, `apply` would take them for closed ones.
+        let nodes = ids.union(leaving.flatMap(\.containers).map(\.id)).union(leaving.flatMap(\.tabs).map(\.id))
+        entry.nodes = entry.nodes.filter { !nodes.contains($0.value) }
+        unmatched[route] = nil
+        restoring[route] = entry.presentation.isEmpty ? nil : entry
+        do { try apply(tree, route: route) } catch { fail(error); continue }
+        dropped.formUnion(ids)
+        workspace.updateLayout { next in
+          next.spaces.removeAll { ids.contains($0.id) }
+          guard let selected, ids.contains(selected) || next.selectedSpace == nil else { return }
+          next.selectedSpace = next.spaces.first { $0.tabs.contains { $0.id == active } }?.id ?? next.spaces.first?.id
+        }
+        restored(route)
+        diagnostic("Helper restore shows the server's own spaces: route=\(route.mux), dropped=\(ids.count)")
+      }
+      return dropped
+    }
+
     private func reopen(_ entry: Detached) {
       let route = entry.route
+      unmatched[route] = nil
       for (key, value) in entry.nodes {
         identity[Key(route: route, entity: .node(key))] = value
       }
@@ -2429,7 +2524,15 @@
       return task
     }
 
-    func dismissError() { error = nil; errorIsDisconnect = false }
+    func dismissError() { error = nil; errorIsDisconnect = false; errorIsNotice = false }
+
+    /// Shows `message` where errors show; a restore waiting on this workspace goes on. An error shown already stays.
+    private func tell(_ message: String) {
+      guard error == nil || errorIsNotice else { return }
+      error = message
+      errorIsDisconnect = false
+      errorIsNotice = true
+    }
 
     func fail(_ failure: any Error) {
       // A target that ended meanwhile (a session that exited, a closed window) is shown by the tree; its refused
@@ -2439,6 +2542,7 @@
       guard !disconnect || !stopped else { return }
       error = failure.localizedDescription
       errorIsDisconnect = disconnect
+      errorIsNotice = false
       inherited = false
     }
 
@@ -2528,7 +2632,7 @@
         tabs: Dictionary(tabs.compactMap { tab in tab.terminal.map { ($0, tab) } }, uniquingKeysWith: { first, _ in first }))
       defer { workspace.onCloseTabs(released) }
 
-      if let restored = restoring[route] {
+      if var restored = restoring[route] {
         let requested = Set(restored.presentation.flatMap(\.tabs).filter { $0.terminal != nil }.map(\.id))
         let available = Set(panes.compactMap { restored.nodes[$0.target ?? "#\($0.id)"] })
         if !requested.isSubset(of: available) {
@@ -2537,6 +2641,8 @@
           try apply(tree, route: route)
           return
         }
+        matchRestoredGroups(tree, entry: &restored)
+        restoring[route] = restored
         let roots = Set(restored.presentation.map(\.id))
         // Closing a retained pane while offline changes only its presentation, never the server.
         for pane in panes {
@@ -2810,12 +2916,16 @@
       // A transiently empty tree keeps what is shown; detached or closing windows really leave.
       if tree.tree.sessions.contains(where: { !$0.detached }), spaces.isEmpty, hidden.isEmpty, closing.isEmpty,
         !tree.tree.sessions.flatMap(\.windows).allSatisfy(\.collapsed) { return }
+      // A partial restore can show one tab under both its saved and its new space. Leave the saved
+      // layout in place for the next tree or a retry until the whole route can be published together.
+      let identities = Set(spaces.map(\.id))
+      unmatched[route] = saved.isSubset(of: identities) ? nil : saved.subtracting(identities)
+      guard unmatched[route] == nil else { return }
       let old = owned.filter { $0.backend == tree.backend }
       let removed = old.flatMap(\.tabs).filter(gone).map(\.id)
       if !spaces.isEmpty || !old.filter(\.structured).isEmpty {
         workspace.updateLayout { next in
           // The tree's spaces replace those it showed before and any space with the same identity.
-          let identities = Set(spaces.map(\.id))
           let shown = { (space: Space) in
             identities.contains(space.id)
               || !space.containers.isEmpty && !self.pendingSpaces.contains(space.id) && space.backend == tree.backend && space.remote == self.endpoint.connection
@@ -2862,7 +2972,7 @@
       }
       if let focus = tree.focus { lastFocus[route] = focus }
       var restoredSpace: UUID?
-      if let restored = restoring[route], restored.presentation.allSatisfy({ requested in spaces.contains { $0.id == requested.id } }) {
+      if let restored = restoring[route] {
         inherit(tree.backend)
         for tab in spaces.flatMap(\.tabs) { _ = TerminalRuntime.shared.view(for: tab) }
         restoreViews()

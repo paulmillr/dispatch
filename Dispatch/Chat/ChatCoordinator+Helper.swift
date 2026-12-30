@@ -1236,17 +1236,42 @@ extension ChatCoordinator {
     func installHelperIntegrations(on connection: SSHConnectionID) {
         integrationWork { chat in
             guard chat.enabled, TerminalRuntime.shared.ssh.helperConnections(granting: .hooks).contains(connection) else { return }
-            for key in (chat.helperLaunches ?? []).map(\.key) where !chat.disabledIntegrations.contains(key) {
-                guard chat.permits(key, on: .remote(connection)) else { continue }
-                do {
-                    _ = try await HelperChat.setup(.remote(connection), key: key, enabled: true, terminal: nil)
-                    chat.installed(key, endpoint: .remote(connection), error: nil)
-                } catch { chat.installed(key, endpoint: .remote(connection), error: error) }
-            }
-            // A turned-off integration stays off on this host too (its helper starts with hooks enabled).
-            // Sorted: a Set's order changes with every launch, and the host sees these calls in this order.
-            for key in chat.disabledIntegrations.sorted() { _ = try? await HelperChat.setup(.remote(connection), key: key, enabled: false, terminal: nil) }
+            let install = Task { await chat.installIntegrations(on: connection) }
+            Self.installing[connection] = install
+            await install.value
+            Self.installing[connection] = nil
         }
+    }
+
+    private func installIntegrations(on connection: SSHConnectionID) async {
+        for key in (helperLaunches ?? []).map(\.key) where !disabledIntegrations.contains(key) {
+            guard permits(key, on: .remote(connection)) else { continue }
+            do {
+                _ = try await HelperChat.setup(.remote(connection), key: key, enabled: true, terminal: nil)
+                installed(key, endpoint: .remote(connection), error: nil)
+            } catch {
+                guard !Task.isCancelled else { return }
+                installed(key, endpoint: .remote(connection), error: error)
+            }
+        }
+        // A turned-off integration stays off on this host too (its helper starts with hooks enabled).
+        // Sorted: a Set's order changes with every launch, and the host sees these calls in this order.
+        for key in disabledIntegrations.sorted() where !Task.isCancelled {
+            _ = try? await HelperChat.setup(.remote(connection), key: key, enabled: false, terminal: nil)
+        }
+    }
+
+    /// Lets the installs on `connection`, which is about to end, finish: for at most `limit`, and no longer than the
+    /// calling task runs. What is left then is dropped (the next connection installs again): installs run one at a
+    /// time, so one a silent host never answers would hold back every host's.
+    func settleIntegrations(on connection: SSHConnectionID, within limit: Duration) async {
+        guard let tail = Self.integrationTail else { return }
+        let (settled, more) = AsyncStream<Void>.makeStream()
+        Task { await tail.value; more.finish() }
+        let timer = Task { try? await System.sleep(for: limit, "integrations"); more.finish() }
+        for await _ in settled {}
+        timer.cancel()
+        Self.installing[connection]?.cancel()
     }
 
     /// The first-launch answer to whether agents run on this Mac (LocalAgentsConsent). Yes (the launch keys whose

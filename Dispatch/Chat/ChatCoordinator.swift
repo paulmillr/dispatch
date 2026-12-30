@@ -70,6 +70,8 @@ final class ChatCoordinator {
     /// All coordinators install into shared profiles; teardown joins the same queue.
     var integrationChanges: Task<Void, Never>? { Self.integrationTail }
     static var integrationTail: Task<Void, Never>?
+    /// The installs running on a connection (`installHelperIntegrations`), to drop with it.
+    static var installing: [SSHConnectionID: Task<Void, Never>] = [:]
     /// Messages on their way back from a host's queue, by chat (`withdrawQueued`).
     @ObservationIgnored var withdrawing: [UUID: (HelperWorkspace.Endpoint, Task<Void, Never>)] = [:]
     /// Settings › Chat mode's choice for Return while the agent works (`returnSteers`).

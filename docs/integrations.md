@@ -56,6 +56,12 @@ moved to another space keeps them.
     the helper lists them again and attaches a control client to each it never had one for
     (`helper/bin/src/native/tmux/find.rs` `rescan`), so a session the app detached stays detached. With every session
     detached no notification comes, and a session started meanwhile shows at the next open.
+  - When the oldest window closes, tmux's session key can name a different window group on the next login.
+    The Mac matches the surviving groups by their windows when the old keys no longer cover the saved spaces.
+    It publishes the server's spaces together so a partial restore leaves the saved layout available for retry.
+    A saved space whose windows are in several groups keeps the group it had, else the one with most of them. One
+    whose windows all joined another space, or are all detached, is waited for 3 s; then the server's spaces show as
+    they are (`HelperWorkspace.finishPartly`).
   - A typed `tmux -CC` hands over its own session only.
   - A session another connection to that host already shows stays one space. `ssh` and `tmux -CC attach` typed again in
     another tab select it, the new client detaches, and its login closes like any handoff's
@@ -206,8 +212,13 @@ read-only.
   no server node (`ContainerTab.goneNode`), and closing it only removes it here (`Workspace.removeGone`).
 - A tab counts as gone only from a topology sent after the helper confirmed the reopen: an earlier one can predate the
   restore. Gone tabs are saved with the layout until closed.
-- A space a 0.1.11 build saved names its tmux server in a way this helper cannot read. It reopens on the host's first
-  running tmux server and says so, or says how to open its sessions with New Space.
+- A space a 0.1.11 build saved names its tmux server in a way this helper cannot read. It reopens on the account's
+  default tmux server and says so, which does not fail the reconnect, and is saved under that server's own key from
+  then on. With no such server running, the reconnect fails, saying how to open its sessions with New Space.
+
+**A failed attempt ends.** A restore that fails or is cancelled waits for the agent hook installs it started only as
+long as one reply may take (`ChatCoordinator.settleIntegrations`), and not at all once cancelled, then drops them: a
+host that stopped answering would otherwise keep the attempt, and with it every host's next Reconnect and installs.
 
 **When a helper ends.** If this Mac's helper ends under its tabs, their panes ended with it: each tab keeps its last
 screen, read-only, and names no node a new helper might number the same. A host whose helper sends a message the app

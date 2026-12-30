@@ -216,6 +216,11 @@ final class SSHReconnectController {
         }
         for surface in recipe.surfaces { runtime?.views[surface]?.updateFocus() }
     }
+    /// `recipe` as it was before an attempt that failed, with its bar as the attempt (or one asked since) has it.
+    func retain(_ recipe: Recipe, state: State?) {
+        if let state { states[recipe.connection] = state }
+        retain(recipe)
+    }
     func launchingRestoredShell(_ surface: UUID, recipe: Recipe) {
         launchingShells[surface] = .init(connection: SSHConnectionID(), host: recipe.host, shell: recipe.shell,
             scope: recipe.scope, origin: surface, surfaces: [surface], restored: true)

@@ -57,12 +57,14 @@ final class SSHTestServer {
     /// `accepting`: variables sshd takes from a client's `SendEnv` (`AcceptEnv`); none by default. `passwords`: sshd also
     /// takes the account's password (through PAM) and the keys in `authorizedKeys`, which a test can empty to make a later
     /// login fall back to the password.
+    /// `ownTmux`: its sessions' default tmux server is this fixture's (`defaultTmux`), never the account's.
+    var defaultTmux: String { root.path + "/tmux/tmux-\(getuid())/default" }
     /// The tests' host grant: every feature and UDP, which a user turns on per host (a profile grant has no UDP), so
     /// the tests' logins take the carrier they took before UDP became a choice.
     static let everything = HostGrant(helperEnabled: true, features: Set(HostIntegrationFeature.allCases))
 
     init(grant: HostGrant = SSHTestServer.everything, transportOnly: Bool = false, accepting: [String] = [],
-         passwords: Bool = false, systemPathOnly: Bool = false) async throws {
+         passwords: Bool = false, systemPathOnly: Bool = false, ownTmux: Bool = false) async throws {
         self.transportOnly = transportOnly
         privileged = !transportOnly && System.environment("DISPATCH_UNPRIVILEGED_SSHD") != "1"
         struct Created: Codable { let root: URL; let port: UInt16; let options: [String] }
@@ -79,6 +81,7 @@ final class SSHTestServer {
         if !accepting.isEmpty { input["accept"] = accepting.joined(separator: " ") }
         if passwords { input["passwords"] = "true" }
         if systemPathOnly { input["systemPathOnly"] = "true" }
+        if ownTmux { input["ownTmux"] = "true" }
         let created = try await AppReplay.call("fixture.ssh.start", input) {
             let root = URL(fileURLWithPath: "/tmp/hs-\(System.uuid().uuidString.prefix(8))")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
@@ -90,6 +93,10 @@ final class SSHTestServer {
                 // The fixture owns an empty source too when bootstrap fails before a helper can record.
                 try FileManager.default.createDirectory(at: home.appendingPathComponent(TestSupport.captureDirectory(pattern)),
                                                        withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            if ownTmux {
+                try FileManager.default.createDirectory(at: root.appendingPathComponent("tmux/tmux-\(getuid())"), withIntermediateDirectories: true,
+                                                       attributes: [.posixPermissions: 0o700])
             }
             // These are the real session's startup files, before its prompt/title reach a terminal capture.
             // Upstream 2dc162c9 writes no .zshenv: this line only keeps the machine's own name out of the session (prompts, captures).
@@ -124,7 +131,7 @@ final class SSHTestServer {
             PasswordAuthentication \(passwords ? "yes" : "no")
             KbdInteractiveAuthentication no
             PubkeyAuthentication yes
-            SetEnv \(([path, "TZ=UTC", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "DISPATCH_TESTING=1", "HOME=" + home.path, "ZDOTDIR=" + home.path, "ENV=" + home.appendingPathComponent(".shrc").path, "HOST=hostname", "PS1=fixture%#"] + homes + environment).map(ShellQuoting.quote).joined(separator: " "))
+            SetEnv \(([path, "TZ=UTC", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "DISPATCH_TESTING=1", "HOME=" + home.path, "ZDOTDIR=" + home.path, "ENV=" + home.appendingPathComponent(".shrc").path, "HOST=hostname", "PS1=fixture%#"] + (ownTmux ? ["TMUX_TMPDIR=" + root.path + "/tmux"] : []) + homes + environment).map(ShellQuoting.quote).joined(separator: " "))
             LogLevel ERROR
             """ + (accepting.isEmpty ? "" : "\nAcceptEnv " + accepting.joined(separator: " ") + "\n")).write(to: config, atomically: true, encoding: .utf8)
             let knownHosts = root.appendingPathComponent("known_hosts")

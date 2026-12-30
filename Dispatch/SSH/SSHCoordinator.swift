@@ -885,9 +885,11 @@ final class SSHCoordinator {
             // Not restored: the host goes, and its surfaces and spaces stay the recipe's, disconnected, for another try.
             // Once the integration work its connect queued (the agents' hooks there, `installHelperIntegrations`) has
             // run: that work names the host by its route, which goes with it, so the route's end would otherwise cut it
-            // off at whichever install it had reached by then.
-            if connections[id] != nil { await runtime.chat.integrationChanges?.value }
+            // off at whichever install it had reached by then. Only for so long, and not once cancelled: a host that
+            // stopped answering never ends it, and this attempt would hold every later Reconnect back.
+            if connections[id] != nil { await runtime.chat.settleIntegrations(on: id, within: SSHLinkTimeout.reply(for: id)) }
             if connections[id] != nil { finish(id) } else { await Task { try? await AppHelper.shared.close(opened) }.value }
+            let bar = runtime.hosts.reconnect.states[saved.connection]
             runtime.hosts.reconnect.forget(saved.connection)
             if var previous {
                 previous.surfaces.formIntersection(workspace.allSurfaceIDs)
@@ -900,7 +902,7 @@ final class SSHCoordinator {
                 for index in workspace.spaces.indices where workspace.spaces[index].remote == id {
                     workspace.spaces[index].remote = previous.connection
                 }
-                if !previous.surfaces.isEmpty { runtime.hosts.reconnect.retain(previous) }
+                if !previous.surfaces.isEmpty { runtime.hosts.reconnect.retain(previous, state: bar) }
             }
             diagnostic("SSH consumer restore settled: connection=\(saved.connection), completed=false, retained=\(previous?.surfaces.count ?? 0)")
             throw error
@@ -929,6 +931,7 @@ final class SSHCoordinator {
     /// Until a restored recipe's retained spaces are back on a connection of their own (at most 30 s), or why not.
     private func settle(_ recipe: SSHReconnectController.Recipe, restoring: Set<UUID> = []) async throws {
         let runtime = TerminalRuntime.shared
+        var partial = PartialRestore()
         try await poll(host: recipe.host, timeoutMessage: "The SSH shell reconnected, but its retained terminal spaces did not restore.") {
             let consumers = runtime.hosts.reconnect.recipes[recipe.connection]?.surfaces ?? []
             let retained = Set(recipe.backends.flatMap(\.presentation).filter { space in
@@ -948,7 +951,30 @@ final class SSHCoordinator {
                 return space.backend.flatMap { helper.multiplexer(of: $0) } != nil
                     && !helper.isRestoring(space.id) ? space.id : nil
             } ?? [])
-            return retained.isSubset(of: restored)
+            if retained.subtracting(partial.dropped).isSubset(of: restored) { return true }
+            partial.advance(runtime.helpers.values.filter { helper in
+                helper.endpoint.connection.map {
+                    $0 != recipe.connection && runtime.hosts.reconnect.recipes[$0]?.origin == recipe.origin
+                } == true
+            })
+            return false
+        }
+    }
+
+    /// Spaces the server no longer has as they were saved (`HelperWorkspace.restoresPartly`): waited for a while, since
+    /// windows can be moving, then shown as the server has them.
+    private struct PartialRestore {
+        static let wait: Duration = .seconds(3)
+        private(set) var dropped: Set<UUID> = []
+        private var since: ContinuousClock.Instant?
+
+        @MainActor mutating func advance(_ helpers: [HelperWorkspace]) {
+            let waiting = helpers.filter { $0.failure == nil && $0.restoresPartly }
+            guard !waiting.isEmpty else { since = nil; return }
+            guard let since else { self.since = .now; return }
+            guard ContinuousClock.now - since >= Self.wait else { return }
+            for helper in waiting { dropped.formUnion(helper.finishPartly()) }
+            self.since = nil
         }
     }
 
@@ -1203,14 +1229,16 @@ final class SSHCoordinator {
     /// Until `spaces` are published and rebound on connection `id`'s helper (019's latency-scaled bound), or why not.
     private func rebound(_ spaces: Set<UUID>, on id: SSHConnectionID, host: HostID) async throws {
         let runtime = TerminalRuntime.shared
+        var partial = PartialRestore()
         try await poll(host: host, timeoutMessage: "The SSH shell reconnected, but its retained terminal spaces did not restore.") {
             let helper = runtime.helpers[.remote(id)]
             let restored = Set(runtime.workspace?.spaces.filter { space in
                 space.remote == id && space.backend.flatMap { helper?.multiplexer(of: $0) } != nil
                     && helper?.isRestoring(space.id) == false
             }.map(\.id) ?? [])
-            if spaces.isSubset(of: restored) { return true }
+            if spaces.subtracting(partial.dropped).isSubset(of: restored) { return true }
             if let failure = helper?.failure { throw ShownFailure(failure) }
+            partial.advance([helper].compactMap { $0 })
             return false
         }
     }
