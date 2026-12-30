@@ -154,7 +154,15 @@ printf '%s' "$input" | /usr/bin/curl -sf --unix-socket {shlex.quote(str(state / 
                            if item.get('type') == 'function_call_output' and item.get('call_id') == call]
                 assert outputs, 'Codex did not return the approved or denied tool result'
                 assert any('DISPATCH_LOCAL_TOOL_OK' in str(output) for output in outputs) == (value != 'deny')
-            cli.submit('/compact')
+            # The TUI ends a turn a moment after its rollout does, and refuses the command until then.
+            for _ in range(10):
+                shown = len(cli.transcript)
+                cli.submit('/compact')
+                until = time.monotonic() + 0.5
+                while time.monotonic() < until:
+                    cli.pump()
+                if 'is disabled while a task is in progress' not in cli.transcript[shown:]:
+                    break
             wait_record(lambda row: row.get('type') == 'compacted')
             assert all(event['hook_event_name'] == 'PermissionRequest' for event in hook_events)
             cli.submit('/quit')

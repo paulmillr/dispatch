@@ -550,7 +550,7 @@ fn codex_takes_what_was_chosen_in_its_terminal() {
     let call = device.ask(commands::ChatModel::PART, commands::ChatModel::ID, params.encoded());
     let answer = device.answer(call, Duration::from_secs(40));
     assert!(matches!(&answer, Some(Outcome::Ok(bytes)) if api::ChatSent::decode(bytes).is_some_and(|s| s.written)), "{answer:?}");
-    shows("GPT-6-Luna medium ·");
+    shows("GPT-6 Luna medium ·");
     keys(&["settings-four", "Enter"]);
     let told = asked("settings-four");
     assert!(told.starts_with("gpt-6-luna medium tier=None"), "the model chosen in Chat holds in the terminal, at its own speed: {told}");
@@ -565,7 +565,7 @@ fn codex_takes_what_was_chosen_in_its_terminal() {
         let call = device.ask(commands::ChatModel::PART, commands::ChatModel::ID, params.encoded());
         let answer = device.answer(call, Duration::from_secs(10));
         assert!(matches!(&answer, Some(Outcome::Ok(bytes)) if api::ChatSent::decode(bytes).is_some_and(|s| s.written)), "{answer:?}");
-        shows("GPT-6-Luna low ·");
+        shows("GPT-6 Luna low ·");
         let told = send(&mut device, "settings-six");
         assert!(told.starts_with("gpt-6-luna low "), "the model chosen under a menu holds: {told}");
         // Codex can drop the key right after a turn: pressed until its footer says the mode, and the chat too.

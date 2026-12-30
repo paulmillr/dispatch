@@ -1527,6 +1527,8 @@ extension ChatCoordinator {
                                      binding: session.binding, host: session.host, conversation: session.sessionID, generation: session.queueGeneration)
             if let delivery = row.delivery { session.drafts.finish(delivery, success: true); row.delivery = nil }
             row.native = native; row.pending = false
+            // A listing from before the host took the row can drop it for a moment: it comes back as a new one.
+            if handedOver[session.id]?.contains(native.id) == true { row.handed = true }
             // Attachments show as chips: the text keeps what was typed. A row this Mac handed over keeps its own.
             let placeholders = native.previewAttachments
             row.text = placeholders.isEmpty ? native.text : native.typedText
@@ -1634,15 +1636,20 @@ extension ChatCoordinator {
                 if let delay { self.drainQueue(session, after: delay); return }
                 throw error
             }
-            update { row in
-                if let delivery = row.delivery { session.drafts.finish(delivery, success: true) }
-                row.delivery = nil
-                row.native = added
-                row.handed = true
-                row.pending = false
-            }
+            self.handOver(row.id, as: added, session: session)
         } failed: { _ in }
         return true
+    }
+
+    /// The host's queue took the row `id` as `added`.
+    func handOver(_ id: UUID, as added: HelperChat.Queued, session: ChatSession) {
+        handedOver[session.id, default: []].insert(added.id)
+        guard let index = session.queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        if let delivery = session.queuedMessages[index].delivery { session.drafts.finish(delivery, success: true) }
+        session.queuedMessages[index].delivery = nil
+        session.queuedMessages[index].native = added
+        session.queuedMessages[index].handed = true
+        session.queuedMessages[index].pending = false
     }
 
     /// Edit (and optionally send) a helper-owned row; the editor keeps the draft on failure.
@@ -1728,7 +1735,7 @@ extension ChatCoordinator {
             return nil
         }
         if closing { helper.receive = nil }
-        let task = operations.run(for: session.id) { [weak session] in
+        let task = operations.run(for: session.id) { [weak self, weak session] in
             defer { if closing { helper.close() } }
             // One being handed over just now is the host's once this returns.
             await upload?.value
@@ -1737,6 +1744,7 @@ extension ChatCoordinator {
                 let back = await Self.takeBack(native, from: helper)
                 guard let index = session.queuedMessages.firstIndex(where: { $0.id == row.id }) else { continue }
                 session.queuedMessages[index].handed = false
+                self?.handedOver[session.id]?.remove(native.id)
                 switch back {
                 case true?: session.queuedMessages[index].native = nil; session.queuedMessages[index].pause = .destinationChanged
                 case false?: session.queuedMessages.remove(at: index)

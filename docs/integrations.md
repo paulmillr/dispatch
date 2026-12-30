@@ -428,6 +428,8 @@ Observed CLI behaviour names the version it was seen in; the pinned versions are
     default of every new chat. The TUI shows the change, and closes a menu it had open. In Plan mode the helper walks
     the menu all the same, since Codex asks there whether an effort is for that mode only; and to and from
     Ultra, which the menu applies to Plan mode too (any other effort leaves Plan mode its own, either way).
+    That menu numbers only its first nine rows, and since 0.180 says "GPT-5.6 Sol" where the catalog says "GPT-5.6-Sol"
+    (the footer too), so names are compared without their hyphens.
   - Commands still go through the TUI.
   - On the shared daemon, with `--profile`, or with `DISPATCH_CODEX_INPUT=terminal` in the helper's environment, input
     is typed. Codex's prompt is not read then, so a message joins text left there.
@@ -526,7 +528,7 @@ Observed CLI behaviour names the version it was seen in; the pinned versions are
 
 Google's Antigravity CLI (`agy`), used through its own terminal UI as you run it. Dispatch never starts it headless to
 chat (`agy -p`, `agy acp`), never reads its sign-in, and talks to no Google service. Observed with agy 1.5.23, 1.5.30,
-1.6.0, 1.6.1 and 1.6.2; its optional shared server (`agy server`, off by default) is untested.
+1.6.0, 1.6.1, 1.6.2 and 1.6.6; its optional shared server (`agy server`, off by default) is untested.
 
 - **Discovery.** An interactive `agy` (no print mode, no subcommand) is identified by its process and the one
   `~/.gemini/antigravity-cli/presence/<conversation>.lock` it holds open: agy keeps exactly the shown conversation's

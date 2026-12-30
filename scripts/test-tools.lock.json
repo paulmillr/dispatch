@@ -1,43 +1,43 @@
 {
   "codex": {
-    "version": "0.179.0",
+    "version": "0.180.0",
     "check": [
       "--version"
     ],
     "banner": "codex-cli {version}",
     "archives": {
       "arm64": {
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-aarch64-apple-darwin.tar.gz",
-        "sha256": "f5ddaf7d46079c0129c96a7f338aaa45720dc01ff0c27354c211e7beeecc9333",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-aarch64-apple-darwin.tar.gz",
+        "sha256": "5f97f7d00c22de7823bfd2da5561a0f76c444749b7b0917fd6ffaa33831934b1",
         "binary": "bin/codex"
       }
     }
   },
   "claude": {
-    "version": "2.1.355",
+    "version": "2.1.358",
     "check": [
       "--version"
     ],
     "banner": "{version} (Claude Code)",
     "archives": {
       "arm64": {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.355/darwin-arm64/claude",
-        "sha256": "6242fc4c883d615fa49ad051efe64b5879bc8d580252cf5e85ebb6860ee64853",
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/darwin-arm64/claude",
+        "sha256": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
         "binary": "bin/claude",
         "format": "binary"
       }
     }
   },
   "pi": {
-    "version": "1.11.0",
+    "version": "1.12.0",
     "check": [
       "--version"
     ],
     "banner": "{version}",
     "archives": {
       "arm64": {
-        "url": "https://github.com/earendil-works/pi/releases/download/v1.11.0/pi-darwin-arm64.tar.gz",
-        "sha256": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.12.0/pi-darwin-arm64.tar.gz",
+        "sha256": "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208",
         "binary": "pi/pi"
       }
     }
@@ -116,15 +116,15 @@
     ]
   },
   "agy": {
-    "version": "1.6.2",
+    "version": "1.6.6",
     "check": [
       "--version"
     ],
     "banner": "{version}",
     "archives": {
       "arm64": {
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/darwin-arm/cli_mac_arm64.tar.gz",
-        "sha256": "4efcdc73c64d8b4021f0eab2b448da902fad8d7398c632fc32de66964e82e59a",
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/darwin-arm/cli_mac_arm64.tar.gz",
+        "sha256": "1fd3af21a26eea3b43843e65047cc7be3d8fe6b4abb937ee561184bcb1745c8a",
         "binary": "agy"
       }
     },

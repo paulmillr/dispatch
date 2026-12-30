@@ -298,10 +298,14 @@ final class SSHReconnectIntegrationTests: RecordedCase {
             let other = try await app.server(["show-options", "-wv", "-t", "@2", option])
             _ = try await app.server(["set-option", "-w", "-t", "@1", option, other.trimmingCharacters(in: .newlines)])
             controller.reconnect(hostID: host, sourceSurfaceID: tab.id)
+            // Once: the wait looks again after it held, and the interrupted attempt's helper is gone by then.
+            var interrupted = false
             try await TestSupport.eventually(timeout: .seconds(30), diagnostic: "Incomplete tmux tree") {
+                if interrupted { return true }
                 guard let id = app.workspace.current?.remote, let helper = app.runtime.helpers[.remote(id)],
                       helper.trees.values.contains(where: { $0.tree.sessions.count == 5 }) else { return false }
                 helper.fail(ShownFailure("Interrupted restore"))
+                interrupted = true
                 return true
             }
             try await app.wait { controller.state(for: tab.id)?.error == "Interrupted restore" }
@@ -319,8 +323,11 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         let after = try await app.server(["list-panes", "-a", "-F", "#{pane_id}:#{pane_pid}"])
         XCTAssertEqual(after, processes)
         if scenario == .older {
-            try await app.wait { app.workspace.spaces.contains { $0.structured && $0.name == "now" && $0.tabs.allSatisfy { !$0.isConnecting && !$0.isGone } } }
-            XCTAssertEqual(app.workspace.spaces.count, spaces.count + 1)
+            // Counted in the wait: a replay can close the server's space, as the end of this test does, right after it.
+            try await app.wait {
+                app.workspace.spaces.count == spaces.count + 1
+                    && app.workspace.spaces.contains { $0.structured && $0.name == "now" && $0.tabs.allSatisfy { !$0.isConnecting && !$0.isGone } }
+            }
             XCTAssertTrue(tabs.allSatisfy(app.workspace.isGone), "What the older build saved stays, read-only")
             XCTAssertTrue(app.runtime.helpers.values.contains { $0.error?.contains("earlier version") == true }, "It says so")
             // Saved by this build now: the next launch finds the server by its own key.

@@ -177,6 +177,7 @@ struct Corpus {
         "DispatchTests/SSHReconnectIntegrationTests/testPermissionRevocationDuringReplacementShellStartupCanRetry",
         "DispatchTests/SSHReconnectIntegrationTests/testReconnectAnywayAfterFailedRelaunchRestoreShowsTheServerAsItIs",
         "DispatchTests/SSHReconnectIntegrationTests/testReconnectAnywayAfterLiveDropDropsGoneTabsAndSpaces",
+        "DispatchTests/SSHReconnectIntegrationTests/testReconnectWorksAfterARestoreTheHostStoppedAnsweringTimesOut",
         "DispatchTests/SSHReconnectIntegrationTests/testTypedAttachAfterFailedRelaunchRestoreNewTabAddsNoSpace",
         "DispatchTests/SSHShellIntegrationTests/testHostTintFollowsSSHAcrossMixedPanesAndReconnect",
         "DispatchTests/SSHSpaceTests/testConnectingSpinnerPrecedesAuthenticationAndClearsOnFailure",

@@ -775,6 +775,27 @@ pub fn status(screen: &str) -> Option<Status> {
     })
 }
 
+/// A model's name however Codex spells it: since 0.180 its menu and footer say "GPT-5.6 Sol" where its catalog says
+/// "GPT-5.6-Sol".
+fn plain(name: &str) -> String {
+    name.chars().map(|c| if c == '-' { ' ' } else { c.to_ascii_lowercase() }).collect()
+}
+
+/// A walked menu's choice: whether it is the selected one, and its text after the number. Codex numbers only the first
+/// nine (its number keys); the names after them stand where a two-digit number would leave them.
+fn choice(raw: &str) -> Option<(bool, &str)> {
+    let line = raw.trim();
+    let selected = line.starts_with('›');
+    let line = line.trim_start_matches('›').trim_start();
+    if let Some((number, value)) = line.split_once(". ") {
+        if (1..=3).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Some((selected, value));
+        }
+    }
+    let name = raw.strip_prefix(['›', ' '])?.strip_prefix("     ")?;
+    (!name.starts_with(char::is_whitespace) && !name.is_empty()).then_some((selected, line))
+}
+
 pub fn step(binding: &Binding, goal: &Selection, screen: &Screen, walk: &mut Walk) -> Step {
     if screen.text.len() > 65_536 {
         return Step::Fail(failure("menu", "The Codex menu is too large."));
@@ -824,7 +845,7 @@ pub fn step(binding: &Binding, goal: &Selection, screen: &Screen, walk: &mut Wal
                 && effort.as_ref().is_some_and(|effort| {
                     lines
                         .iter()
-                        .any(|line| line.starts_with(&format!("{label} {effort} ·")))
+                        .any(|line| plain(line).starts_with(&plain(&format!("{label} {effort} ·"))))
                 });
             if reported || scoped {
                 return Step::Done(Menu {
@@ -854,18 +875,10 @@ pub fn step(binding: &Binding, goal: &Selection, screen: &Screen, walk: &mut Wal
     }
     let mut choices = Vec::new();
     let mut current = None;
-    for line in lines[title + 1..].iter().take(160) {
-        let selected = line.starts_with('›');
-        let line = line.trim_start_matches('›').trim_start();
-        let Some((number, value)) = line.split_once(". ") else {
+    for raw in screen.text.lines().skip(title + 1).take(160) {
+        let Some((selected, value)) = choice(raw) else {
             continue;
         };
-        if number.is_empty()
-            || number.len() > 3
-            || !number.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            continue;
-        }
         let end = value
             .char_indices()
             .find_map(|(index, character)| {
@@ -964,8 +977,8 @@ pub fn step(binding: &Binding, goal: &Selection, screen: &Screen, walk: &mut Wal
                 .choices
                 .iter()
                 .position(|choice| {
-                    choice.id.eq_ignore_ascii_case(desired)
-                        || label.is_some_and(|label| &choice.id == label)
+                    plain(&choice.id) == plain(desired)
+                        || label.is_some_and(|label| plain(&choice.id) == plain(label))
                         || desired == "xhigh" && choice.id == "Extra high"
                 })
                 .or_else(|| {

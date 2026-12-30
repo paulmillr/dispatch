@@ -55,6 +55,21 @@ final class CodexQueueTests: RecordedCase {
         XCTAssertEqual(session.draft, "unfinished edit")
     }
 
+    /// The listing sent as the agent took the first message can be applied after the second was handed over: that row goes
+    /// and comes back, still this Mac's to take back when Chat is turned off.
+    func testAnOlderListingDoesNotForgetWhatThisMacHandedOver() throws {
+        let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
+        let session = try helperSession(chat); session.sessionID = "thread"
+        session.draft = "second"; queueHeld(chat, session)
+        let mine = try entry("mine", text: "second"), other = try entry("other", text: "typed elsewhere")
+        chat.handOver(try XCTUnwrap(session.queuedMessages.first).id, as: mine, session: session)
+        chat.receiveHelperQueue([], session: session)
+        XCTAssertTrue(session.queuedMessages.isEmpty)
+        chat.receiveHelperQueue([mine, other], session: session)
+        XCTAssertEqual(session.queuedMessages.map(\.text), ["second", "typed elsewhere"])
+        XCTAssertEqual(session.queuedMessages.map(\.handed), [true, false])
+    }
+
     func testDisconnectedNativeQueueNeverFallsBackToTerminalDelivery() throws {
         let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()))
         let session = try helperSession(chat); session.sessionID = "thread"; session.busy = false; session.showChat = true

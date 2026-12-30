@@ -2075,6 +2075,7 @@
     "DispatchTests/CodexMainThreadTests/testStopThinkingInterruptsOnlyTheCurrentCodexTurnAndKeepsTheCLIUsable": "full",
     "DispatchTests/CodexMainThreadTests/testStopWithoutTurnIdentityUsesTerminalAndKeepsCLIUsable": "full",
     "DispatchTests/CodexMainThreadTests/testTranscriptRecoversMissedAsyncQuestionAndRecognizesTerminalAnswer": "fast",
+    "DispatchTests/CodexQueueTests/testAnOlderListingDoesNotForgetWhatThisMacHandedOver": "fast",
     "DispatchTests/CodexQueueTests/testAttachmentsAndMentionsArePreservedAndCannotBeEditedAsPlainText": "fast",
     "DispatchTests/CodexQueueTests/testDisconnectedNativeQueueNeverFallsBackToTerminalDelivery": "fast",
     "DispatchTests/CodexQueueTests/testFailedSteerRecoveryKeepsTheComposerAndOriginalConversation": "fast",

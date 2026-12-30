@@ -231,6 +231,52 @@ fn a_model_below_the_window_is_scrolled_to() {
     assert_eq!(key(walked(&mut walk, "Model-C", scrolled)), Some(term::Key::Enter));
 }
 
+/// Codex 0.180's menu, its window scrolled down: no number after the ninth row, and names spelled without the catalog's
+/// hyphens.
+const LONG: &str = "
+  Select Model and Effort
+
+↑
+  7. GPT-6 Sol              Legacy model for coding and everyday work.
+  8. GPT-6 Luna             Fast and affordable model for easier tasks.
+  9. GPT-5.6 Sol (current)  Legacy model for coding and everyday work.
+›     GPT-5.6 Terra         Legacy balanced model for agentic coding.
+↓
+  enter select · esc back
+";
+
+fn labelled(model: &str, label: &str) -> Walk {
+    let mut walk = Walk::default();
+    walk.labels = vec![(model.into(), label.into())];
+    walk
+}
+
+#[test]
+fn a_model_is_found_however_codex_spells_it() {
+    let mut walk = labelled("gpt-5.6-sol", "GPT-5.6-Sol");
+    assert_eq!(key(walked(&mut walk, "gpt-5.6-sol", LONG)), Some(term::Key::Up));
+}
+
+#[test]
+fn models_after_the_ninth_have_no_number() {
+    let mut walk = labelled("gpt-5.6-terra", "GPT-5.6-Terra");
+    assert_eq!(key(walked(&mut walk, "gpt-5.6-terra", LONG)), Some(term::Key::Enter));
+    // The one after it is still below the window.
+    let mut walk = labelled("gpt-5.6-luna", "GPT-5.6-Luna");
+    assert_eq!(key(walked(&mut walk, "gpt-5.6-luna", LONG)), Some(term::Key::Down));
+    // A window in which no row has a number.
+    let last = "
+  Select Model and Effort
+
+↑
+      GPT-5.6 Terra         Legacy balanced model for agentic coding.
+›     GPT-5.6 Luna          Fast and affordable model for easier tasks.
+
+  enter select · esc back
+";
+    assert_eq!(key(walked(&mut walk, "gpt-5.6-luna", last)), Some(term::Key::Enter));
+}
+
 #[test]
 fn a_model_codex_does_not_list_closes_the_menu_before_failing() {
     let whole = MODEL.replace("↓\n", "");

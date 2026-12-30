@@ -70,6 +70,8 @@ final class ChatCoordinator {
     /// All coordinators install into shared profiles; teardown joins the same queue.
     var integrationChanges: Task<Void, Never>? { Self.integrationTail }
     static var integrationTail: Task<Void, Never>?
+    /// What this Mac handed to a host's queue, by chat: the queue's own ids (`ChatQueuedMessage.handed`).
+    @ObservationIgnored var handedOver: [UUID: Set<String>] = [:]
     /// The installs running on a connection (`installHelperIntegrations`), to drop with it.
     static var installing: [SSHConnectionID: Task<Void, Never>] = [:]
     /// Messages on their way back from a host's queue, by chat (`withdrawQueued`).
@@ -182,6 +184,7 @@ final class ChatCoordinator {
 
     func close(_ id: UUID) {
         guard let session = sessions.removeValue(forKey: id) else { return }
+        handedOver[id] = nil
         rememberRemotePresentation(session)
         session.helper?.close()
         session.helperTask?.cancel()
@@ -204,7 +207,7 @@ final class ChatCoordinator {
             $0.sideConversation?.close(); $0.sideConversation = nil
             $0.command = nil; $0.modelPicker?.abandon(); $0.modelPicker = nil; $0.relinquish()
         }
-        sessions.removeAll()
+        sessions.removeAll(); handedOver = [:]
     }
     func canEnterChat(_ session: ChatSession) -> Bool {
         enabled && (session.hasOpenedChat || session.sessionID != nil || !session.draft.isEmpty || (session.active && !session.discoveryBlocked))
