@@ -509,6 +509,10 @@ The policies below are the ones a change must keep; the screens themselves are d
     (`CodeComposer.sendOptions`): Send; Send now and Queue while the agent can take the draft into its turn; Queue alone
     while it cannot, since "Send" would promise what the tap does not do. Settings › Chat › While the agent works can
     make the tap Send now.
+  - *Quick messages* (`ChatQuickMessageRow`; the Mac's too, `ChatQuickMessages`) stand over the composer once the agent
+    has answered and is done, while the composer is empty (`MobileChatSession.offersQuickMessages`): "Work on this",
+    "Swarm it" and "TL;DR" until Settings › Chat › Quick messages changes them or turns the row off. A tap sends one as if
+    typed, with a reply's quote; a hold offers Edit First. They are this device's own.
   - *Keyboard.* As on the Mac: Return sends in compact mode, Option-Return and Shift-Return insert a newline,
     Command-Return and Control-Return send in either mode, Command-Option-Return takes the alternate way. A multi-line
     paste or ⌘E turns editor mode on; a typed newline does not. The first Esc arms the stop for a second, the second
@@ -563,7 +567,8 @@ The policies below are the ones a change must keep; the screens themselves are d
   - *Following.* The thread follows its end until something other than the app scrolls it toward older rows
     (`ChatFollow`): a drag, VoiceOver's scroll, the status bar's tap or Page Up. Rows, the keyboard and the composer
     changing height never do. A drag that only took the keyboard down keeps following; a send or Jump to latest returns
-    to the end. A thread opening at its end keeps following through its first 0.6 s whatever its layout does
+    to the end. The scroll view answers a change of its insets, height or rows in several steps, so a move of the offset
+    within three frames of one is the layout's too (`ChatFollow.Layout`). A thread opening at its end keeps following through its first 0.6 s whatever its layout does
     (`settlingTime`): without it, layout moves read as the user's and the thread opened short of its end. A thread that
     comes to rest away from the end it follows goes there (`ChatFollow.rested`).
   - *Reading place.* Left scrolled up, the thread opens again at the row that was at the visible top and how far past

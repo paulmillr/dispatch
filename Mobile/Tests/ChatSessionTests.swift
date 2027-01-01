@@ -322,6 +322,32 @@ final class ChatSessionTests: RecordedCase {
         XCTAssertEqual(helper.requests("chat.send").map { $0.params["text"] as? String }, ["after this turn"])
     }
 
+    /// Ready-made messages show once the agent has answered and is done, over an empty composer.
+    func testQuickMessagesAreOfferedOnlyToAnAgentThatIsDone() async throws {
+        let helper = ScriptedHelper()
+        script(helper)
+        let asked = [ChatFixture.record("s1", "turn_started", turn: "t1"), ChatFixture.record("u1", "user", turn: "t1", text: "Review it")]
+        let chat = try await opened(helper, records: asked)
+        XCTAssertFalse(chat.offersQuickMessages, "the agent has said nothing yet")
+        let id = try XCTUnwrap(helper.subscription("chat.open"))
+        helper.notify(id, "chat.history", ChatFixture.history(session: conversation, records: asked + [
+            ChatFixture.record("a1", "assistant", turn: "t1", text: "Three problems"), ChatFixture.record("e1", "turn_ended", turn: "t1")]))
+        try await TestSupport.eventually { chat.offersQuickMessages }
+        chat.receive(state: .init(busy: true, activity: "working", compacting: false))
+        XCTAssertFalse(chat.offersQuickMessages, "it works")
+        chat.receive(state: .init(busy: false, activity: "idle", compacting: false))
+        XCTAssertTrue(chat.offersQuickMessages)
+        chat.drafts.edit(text: "And")
+        XCTAssertFalse(chat.offersQuickMessages, "the user is typing")
+        // As the row's tap does: the message is the draft, sent.
+        chat.drafts.edit(text: "Swarm it")
+        chat.send()
+        XCTAssertFalse(chat.offersQuickMessages, "one is on its way")
+        XCTAssertTrue(chat.drafts.current.text.isEmpty)
+        let sent = try await helper.wait(for: "chat.send")
+        XCTAssertEqual(sent.first?.params["text"] as? String, "Swarm it")
+    }
+
     private let conversation = "00000000-0000-4000-8000-000000000201"
 
     /// The phone's session of a conversation started with `prompt` on the fixture's host, open.

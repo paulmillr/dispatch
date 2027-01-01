@@ -793,8 +793,10 @@ final class SettingsStatsPresentationTests: RecordedCase {
         let text = try await capture(window, "settings-chat-mode-agents").text()
         for words in ["Agents", "Codex", "Claude Code", "Antigravity", "set up on this Mac", "Set Up"] { XCTAssertTrue(text.contains(words), "\(words) in: \(text)") }
         XCTAssertFalse(text.contains("ready"), text)
+        for words in ["Quick messages", "Add Message"] { XCTAssertTrue(text.contains(words), "\(words) in: \(text)") }
+        XCTAssertEqual(PresentationTestSupport.accessibilityFrames("settings-quick-message", in: window).count, 3, "a field per message")
         // Each option's detail stays on one line beside its control: a wrapped one reads as two.
-        for detail in ["does the other", "what a tab shows when an agent starts", "when a turn's steps are listed"] {
+        for detail in ["does the other", "a click sends one", "what a tab shows when an agent starts", "when a turn's steps are listed"] {
             XCTAssertTrue(text.contains(detail), "\(detail) on one line in: \(text)")
         }
     }

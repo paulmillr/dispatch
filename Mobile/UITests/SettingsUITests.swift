@@ -110,4 +110,40 @@ final class SettingsUITests: XCTestCase {
         back(app, from: "Privacy & data")
         tap(app.navigationBars["Settings"].buttons["Done"])
     }
+
+    /// Settings › Chat › Quick messages: one added and one deleted are saved as they change, and the defaults come back.
+    func testQuickMessagesAreEditedInPlace() throws {
+        let app = launch()
+        openSettings(app)
+        tap(app.buttons["Chat"])
+        tap(app.buttons["settings-chat-quick-messages"])
+        XCTAssertTrue(app.navigationBars["Quick messages"].waitForExistence(timeout: 5))
+        let restore = app.buttons["settings-quick-messages-restore"]
+        if restore.waitForExistence(timeout: 1) { restore.tap() }
+        let fields = app.textFields.matching(identifier: "settings-quick-message")
+        XCTAssertEqual(fields.count, 3)
+        screenshot("quick-messages-settings")
+        tap(app.buttons["settings-quick-messages-add"])
+        XCTAssertTrue(fields.element(boundBy: 3).waitForExistence(timeout: 5))
+        app.typeText("Fix this\n")
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        back(app, from: "Quick messages")
+        let row = app.buttons["settings-chat-quick-messages"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("4"), row.label)
+        row.tap()
+        XCTAssertTrue(fields.element(boundBy: 3).waitForExistence(timeout: 5))
+        XCTAssertEqual(fields.element(boundBy: 3).value as? String, "Fix this")
+        screenshot("quick-messages-settings-edited")
+        tap(restore)
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(fields.count, 3)
+    }
+
+    private func screenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }

@@ -379,6 +379,59 @@ final class ChatPresentationTests: RecordedCase {
         XCTAssertFalse(compact.contains("editor"), compact)
     }
 
+    /// The quick messages over the composer of an agent that is done: typing and losing the focus hide them where they
+    /// are, so the composer and the transcript stay put; a working agent folds them away.
+    func testQuickMessagesStandOverTheComposerWithoutMovingIt() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let previousTheme = ChatThemeStore.shared.current, glass = LiquidGlassStore.shared.enabled
+        defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme; LiquidGlassStore.shared.enabled = glass } }
+        ChatThemeStore.shared.current = .standard
+        let coordinator = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: nil)
+        defer { AppReplay.retire { coordinator.stop() } }
+        coordinator.quickMessages = ["Work on this", "Swarm it", "TL;DR"]
+        let session = coordinator.session(for: System.uuid())
+        session.sessionID = "quick-messages"; session.active = true; session.showChat = true
+        session.agentID = "claude"; session.helper = HelperChat(terminal: 0)
+        session.turns = [ChatTurn(id: "t", started: Date(timeIntervalSince1970: 1), ended: Date(timeIntervalSince1970: 2), items: [
+            ChatItem(id: "u", kind: .user, text: "Review the billing webhook retries."),
+            ChatItem(id: "a", kind: .assistant, text: "The guard keys on the attempt counter, which goes up on every retry.")])]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 420), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { AppReplay.retire { window.close(); window.contentView = nil } }
+        for (name, glassy) in [("flat", false), ("glass", true)] {
+            LiquidGlassStore.shared.enabled = glassy
+            session.drafts.discard(); session.busy = false
+            func show(focused: Bool) { window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: focused, floatingSwitch: false)) }
+            show(focused: true)
+            window.makeKeyAndOrderFront(nil)
+            func shot(_ state: String) async throws -> String {
+                try await Task.sleep(for: .milliseconds(400))
+                return try await PresentationTestSupport.capture(window, named: "quick-messages-\(name)-\(state)", in: "chat-validation").text().lowercased()
+            }
+            func editor() throws -> CGRect {
+                let view = try XCTUnwrap(PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: XCTUnwrap(window.contentView)).first)
+                return view.convert(view.bounds, to: nil)
+            }
+            let idle = try await shot("idle")
+            XCTAssertTrue(idle.contains("work on this") && idle.contains("swarm it"), idle)
+            let place = try editor()
+            session.draft = "And then"
+            let typing = try await shot("typing")
+            XCTAssertFalse(typing.contains("swarm it"), typing)
+            XCTAssertEqual(try editor().maxY, place.maxY, accuracy: 0.5)
+            session.drafts.discard()
+            session.busy = true
+            let working = try await shot("working")
+            XCTAssertFalse(working.contains("swarm it"), working)
+            session.busy = false
+            let done = try await shot("done")
+            XCTAssertTrue(done.contains("swarm it"), done)
+            show(focused: false)
+            let unfocused = try await shot("unfocused")
+            XCTAssertFalse(unfocused.contains("swarm it"), unfocused)
+        }
+    }
+
     func testReplyButtonKeepsSizeAcrossSendSteerAndQueueStates() {
         AppFont.register()
         for fontSize in [14.0, 32.0] {

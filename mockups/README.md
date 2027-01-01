@@ -94,7 +94,7 @@ the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-grou
 | --- | --- | --- |
 | iPhone | H, F, C, P, A, W, S, G, T, B | A tab's and a space's screens draw the app's header (`Sources/TitleCapsule.swift`), Spaces and Agents the root's chips (`SectionChips.swift`). |
 | iPhone | H3, C2b | The uncommitted changes are Commits' first row and open as a commit does. |
-| iPhone | C1–C5, C6–C10 | The composer's modes; a thread's own states (`ChatThread.swift`): the working row, thoughts, an approval, queued messages, message details. |
+| iPhone | C1–C5, C6–C11 | The composer's modes; a thread's own states (`ChatThread.swift`, `QuickMessages.swift`): the working row, thoughts, an approval, queued messages, message details, quick messages. |
 | iPhone | W0–W7 | W1a–c the small stats sheet, W1–W3 the large one, W5–W7 disconnected, plain SSH, Low Power Mode. |
 | iPad | I1–I9, I11 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack; I9 the space switcher; I11 two panes. |
 | iPad | I10c | The sidebar folded to a rail of icons, as the Mac's (`PadRail`). |

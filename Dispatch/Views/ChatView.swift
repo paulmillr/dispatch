@@ -225,6 +225,13 @@ struct ChatView: View {
                     }.font(theme.typography.detail).foregroundStyle(theme.muted)
                         .modifier(QueueTipSurface()).accessibilityIdentifier("chat-queue-tip")
                 }
+                ChatInputFold(present: coordinator.offersQuickMessages(session), spacing: 8, reduceMotion: reduceMotion) {
+                    // Typing and another pane's focus only fade them: the transcript above must not move for either.
+                    let shown = focused && session.drafts.shape.isEmpty && session.draftUploads.isEmpty
+                    ChatQuickMessageRow(session: session, coordinator: coordinator)
+                        .opacity(shown ? 1 : 0).allowsHitTesting(shown).accessibilityHidden(!shown)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
+                }
                 VStack(spacing: 6) {
                     // Unfocused, the editor and details stay only while they hold a draft (composerShown); the footer only its activity.
                     Group {

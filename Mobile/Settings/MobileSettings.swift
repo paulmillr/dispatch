@@ -58,6 +58,10 @@ final class MobileSettings {
     /// Send's tap (and Return) while the agent works, as the Mac's Settings › Chat mode; the composer reads it
     /// (`@AppStorage`).
     nonisolated static let chatSendWhileWorkingKey = "chat.sendWhileWorking"
+    /// The ready-made messages over the composer and whether they show (Chat › Quick messages, `ChatQuickMessages`); the
+    /// thread and their settings read both (`@AppStorage`).
+    nonisolated static let quickMessagesKey = "chat.quickMessages"
+    nonisolated static let quickMessagesShownKey = "chat.quickMessages.shown"
     nonisolated static let chatKeepHistoryKey = "chat.keepHistory"
     nonisolated static let chatLogKey = "chat.log"
     /// What an agent tab opens on (`TabSegment.initial`), as the Mac's Settings › Chat mode.

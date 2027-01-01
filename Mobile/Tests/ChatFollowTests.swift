@@ -86,6 +86,19 @@ final class ChatFollowTests: XCTestCase {
         XCTAssertFalse(follow.moved(offset: 1262, atEnd: true))
     }
 
+    /// The layout's second step after a change is not the user's either, but a scroll up during an answer is.
+    func testAMoveRightAfterTheLayoutChangedIsTheLayouts() {
+        var layout = ChatFollow.Layout()
+        XCTAssertFalse(layout.owns(resized: false, grew: false, at: 10), "the user's")
+        XCTAssertTrue(layout.owns(resized: true, grew: false, at: 11))
+        XCTAssertTrue(layout.owns(resized: false, grew: false, at: 11.008), "put at its end")
+        XCTAssertTrue(layout.owns(resized: false, grew: false, at: 11.009), "and taken back")
+        XCTAssertFalse(layout.owns(resized: false, grew: false, at: 11.1))
+        XCTAssertFalse(layout.owns(resized: false, grew: true, at: 12), "a line arrived: what it moves is read from the offset")
+        XCTAssertTrue(layout.owns(resized: false, grew: false, at: 12.001))
+        XCTAssertFalse(layout.owns(resized: false, grew: false, at: 12.016), "only the next: lines come many times a second")
+    }
+
     /// A drag stops following the moment it starts, also when the end is out of view for another reason (right after
     /// the button, during the keyboard's animation, while an answer streams): nothing snaps back when it ends.
     func testADragStopsFollowingAtOnce() {

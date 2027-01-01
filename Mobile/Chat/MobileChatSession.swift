@@ -1313,6 +1313,14 @@ final class MobileChatSession: Identifiable {
     /// Nothing runs and nothing waits for the user: a command can go now.
     private var idle: Bool { sendContext.isIdle }
 
+    /// Ready-made messages can answer the agent (`ChatQuickMessageRow`): it has said something and is done, a message
+    /// goes to it at once, and the composer holds nothing. A shell it left running does not count as work.
+    var offersQuickMessages: Bool {
+        let draft = drafts.current
+        return route(steer: false) == .prompt && idle && !agentWorks && attention == nil && optimisticPrompt == nil && queueEdit == nil
+            && draft.text.isEmpty && draft.attachments.isEmpty && draftUploads.isEmpty && transcript.lastAgentItem != nil
+    }
+
     /// The composer's text and attachments, sent by `route(steer:)`. The draft leaves the composer only once its
     /// destination took it (for the queue, once it is saved on the device); a failure restores it, attachments too.
     func send(steer: Bool = false) {

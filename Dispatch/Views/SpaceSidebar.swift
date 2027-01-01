@@ -344,7 +344,7 @@ struct SpaceSidebar: View {
             return window.terminals.allSatisfy {
                 (workspace.hosts.terminals[$0.id]?.host ?? .local) == space.hostID
             }
-        case .host, .queued: return false
+        case .host, .queued, .quickMessage: return false
         }
     }
 
@@ -354,7 +354,7 @@ struct SpaceSidebar: View {
         case .tab(let id): workspace.moveTab(id, to: space.focusedPane)
         case .window(let id):
             if let last = space.windows.last { workspace.moveWindow(id, beside: last.id) }
-        case .host, .queued: break
+        case .host, .queued, .quickMessage: break
         }
     }
 

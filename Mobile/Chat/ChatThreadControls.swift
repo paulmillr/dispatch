@@ -391,6 +391,28 @@ struct ChatJumpButton: View {
 /// end, also not for a frame, nor during a drag that stays there; at the end again, after the button or a send, it
 /// follows again.
 struct ChatFollow: Equatable {
+    /// Whether a move of the offset is the layout's own. The scroll view answers a change of its insets, its height or its
+    /// rows in several steps: a frame or two after the thread was put at its end it takes the offset back once more (the
+    /// keyboard rising over a short thread, a line arriving while the thread scrolls to its end), and that sample says
+    /// nothing of the change.
+    struct Layout: Equatable {
+        /// About three frames.
+        static let moment: TimeInterval = 0.05
+        private var resized: TimeInterval?
+        private var grew: TimeInterval?
+
+        /// `resized`: the insets or the visible height changed with this sample; `grew`: the rows' height did. Rows stream
+        /// in many times a second, so a growth speaks only for the sample after it: a scroll up by the status bar or
+        /// VoiceOver still counts as one while an answer types.
+        mutating func owns(resized: Bool, grew: Bool, at now: TimeInterval) -> Bool {
+            let recent = { (time: TimeInterval?) in time.map { now - $0 < Self.moment } ?? false }
+            let owned = resized || recent(self.resized) || recent(self.grew)
+            if resized { self.resized = now }
+            self.grew = grew ? now : nil
+            return owned
+        }
+    }
+
     private(set) var following: Bool
     private(set) var unseen = 0
     /// The user's finger or fling moves the thread.

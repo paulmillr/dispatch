@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 
@@ -72,6 +73,9 @@ struct ChatThreadView: View {
     @State private var replying = false
     /// Settings › Chat: send's tap queues or steers while the agent works.
     @AppStorage(MobileSettings.chatSendWhileWorkingKey) private var sendWhileWorking = ChatSendWhileWorking.queue
+    /// Settings › Chat › Quick messages.
+    @AppStorage(MobileSettings.quickMessagesShownKey) private var quickMessagesShown = true
+    @AppStorage(MobileSettings.quickMessagesKey) private var quickMessages = ChatQuickMessages.standard
     @ScaledMetric(relativeTo: .callout) private var measure = ChatMeasure.standard
     @Environment(\.dynamicTypeSize) private var typeSize
     /// How long the thread rides out the moment after the agent stops or its turn ends (`settling`).
@@ -329,7 +333,8 @@ struct ChatThreadView: View {
                 // A row, the keyboard or the composer changing height takes the end out of view for a moment:
                 // the thread goes back rather than counting what comes meanwhile (`ChatFollow.moved`).
                 let resized = old.insets != sample.insets || old.height != sample.height
-                if updateFollow({ $0.moved(offset: sample.offset, atEnd: sample.atEnd, resized: resized) }) {
+                let layout = follower.layout.owns(resized: resized, grew: old.content != sample.content, at: CACurrentMediaTime())
+                if updateFollow({ $0.moved(offset: sample.offset, atEnd: sample.atEnd, resized: layout) }) {
                     if !pinToEnd() { scroll.scrollTo(Self.bottom, anchor: .bottom) }
                 } else if resized || old.content != sample.content {
                     // Within the end's 40 points the follow sees no need to move, and the anchor and a scroll to the
@@ -540,6 +545,14 @@ struct ChatThreadView: View {
                 if session.goal != nil, !session.goalStatus.isEmpty {
                     ChatGoalStatusLine(parts: session.goalStatus)
                 }
+                if showsQuickMessages {
+                    ChatQuickMessageRow(messages: quickMessages.texts, send: sendQuick, edit: { message in
+                        session.drafts.edit(text: message)
+                        focused = true
+                    })
+                    .padding(.bottom, 4)
+                    .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.15)), removal: .identity))
+                }
                 if session.queueEdit != nil {
                     ChatQueueEditBar { session.endQueueEdit(save: false) }
                 } else if let quote = session.replyQuote {
@@ -572,6 +585,19 @@ struct ChatThreadView: View {
                 }
             }
         }
+    }
+
+    /// The ready-made messages show (`MobileChatSession.offersQuickMessages`): not beside the working row's last moment,
+    /// nor while the composer is folded.
+    private var showsQuickMessages: Bool {
+        quickMessagesShown && !quickMessages.texts.isEmpty && session.offersQuickMessages && !showsWorkingRow && !composerFolded
+    }
+
+    /// A ready-made message goes as if typed and sent: the quote of a reply goes with it, a command is one, and a failed
+    /// send leaves it in the composer.
+    private func sendQuick(_ message: String) {
+        session.drafts.edit(text: message)
+        send()
     }
 
     /// The composer is the rail's Reply (a phone on its side), or in an iPad pane that is not the focused one a Reply
@@ -1234,6 +1260,8 @@ extension EnvironmentValues {
 /// `ChatThreadView`'s follow state, outside SwiftUI's state (it changes with every scrolled frame).
 @MainActor final class ChatFollower {
     var model: ChatFollow?
+    /// Tells the layout's moves of the offset from the user's (`ChatFollow.moved`).
+    var layout = ChatFollow.Layout()
     /// The thread's end is in view (within 40 points).
     var atEnd = true
     /// The thread is scrolled to within half a screen of its top (`ChatThreadView.reachedTop`).

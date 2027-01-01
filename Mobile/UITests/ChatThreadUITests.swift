@@ -69,6 +69,51 @@ final class ChatThreadUITests: XCTestCase {
                                     thenHoldForDuration: 0)
     }
 
+    /// The ready-made messages over the composer: a hold offers to edit one first, typing takes the row away, and a tap
+    /// sends one, after which the row waits for the agent.
+    func testAQuickMessageIsSentWithATapAndEditedAfterAHold() {
+        let app = launch(echo: 2)
+        let row = app.descendants(matching: .any).matching(identifier: "chat-quick-messages").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertEqual(["Work on this", "Swarm it", "TL;DR"].filter { app.buttons[$0].isHittable }.count, 3)
+        shot("quick-messages")
+        app.buttons["Swarm it"].press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Edit First"].waitForExistence(timeout: 5))
+        shot("quick-messages-held")
+        app.buttons["Edit First"].tap()
+        let field = app.textViews["Message"]
+        XCTAssertTrue(eventually(5) { field.value as? String == "Swarm it" }, "\(field.value ?? "")")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "a draft takes the row's place")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8))
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        shot("quick-messages-keyboard")
+        app.buttons["Work on this"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let sent = app.staticTexts.matching(NSPredicate(format: "label == 'Work on this'")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5), "the message in the thread")
+        shot("quick-messages-sent")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "back once the agent answered")
+    }
+
+    /// Typing takes the row away and clearing the draft brings it back: the thread stays at its end through both.
+    func testTheQuickMessagesComeAndGoWithoutMovingTheThreadOffItsEnd() {
+        let app = launch(echo: 2)
+        let row = app.descendants(matching: .any).matching(identifier: "chat-quick-messages").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        type("A", in: app)
+        XCTAssertEqual(sample(for: 1.5) { jump(app).exists }, 0, "the keyboard rose over a short thread")
+        app.textViews["Message"].typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(sample(for: 1) { jump(app).exists }, 0, "the row came")
+        app.textViews["Message"].typeText("Ab")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(sample(for: 1.5) { jump(app).exists }, 0, "typing")
+        app.textViews["Message"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(sample(for: 1.5) { jump(app).exists }, 0, "cleared")
+        shot("quick-messages-cleared")
+    }
+
     /// A drag through an opened stack of thoughts moves them and not the thread; past the oldest it scrolls the thread.
     func testAStackOfThoughtsIsTravelledWithoutScrollingTheThread() {
         let app = launch(echo: 1, demo: "M4t")

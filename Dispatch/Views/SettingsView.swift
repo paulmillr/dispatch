@@ -637,6 +637,12 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-chat-send-while-working")
                         .help("Queue sends the message after the turn; Steer sends it into the turn.")
                 }
+                cardOption("Quick messages", detail: "above the composer once the agent is done · a click sends one",
+                           detailBelow: true) {
+                    settingToggle("Quick messages", isOn: $draft.chatQuickMessagesShown)
+                        .accessibilityIdentifier("settings-chat-quick-messages")
+                }
+                if draft.chatQuickMessagesShown { QuickMessagesSetting(messages: $draft.chatQuickMessages) }
                 cardOption("Open agents in", detail: "what a tab shows when an agent starts",
                            detailBelow: true) {
                     choice("Open agents in", $draft.chatAgentStart)
@@ -1148,7 +1154,8 @@ struct SettingsView: View {
         let chat = TerminalRuntime.shared.chat
         // Every agent is on unless turned off here.
         return Fold(title: "Options", changed: chat.listedLaunches.filter { chat.disabledIntegrations.contains($0.key) }.count
-                        + changed { [$0.chatSendWhileWorking, $0.chatAgentStart, $0.chatToolSteps] },
+                        + changed { [$0.chatSendWhileWorking, [AnyHashable($0.chatQuickMessagesShown), AnyHashable($0.chatQuickMessages)],
+                                     $0.chatAgentStart, $0.chatToolSteps] },
                     isExpanded: $agentsExpanded)
     }
 

@@ -318,6 +318,9 @@ struct Preferences: Codable, Equatable {
     var gitEnabled: Bool = true
     /// Chat's Return while the agent works: queue the message (⌥⌘⏎ steers) or steer it into the turn (⌥⌘⏎ queues).
     var chatSendWhileWorking: ChatSendWhileWorking = .queue
+    /// The ready-made messages over Chat's composer once the agent is done, and whether they show (`ChatQuickMessages`).
+    var chatQuickMessagesShown: Bool = true
+    var chatQuickMessages: [String] = ChatQuickMessages.standard.texts
     /// A tab whose terminal starts an agent shows Chat, or stays on the terminal (`ChatCoordinator.agentStart`).
     var chatAgentStart: ChatAgentStart = .chat
     /// When tool groups list their steps until opened or closed (`ChatSession.toolSteps`).
@@ -368,7 +371,7 @@ struct Preferences: Codable, Equatable {
         case textContrast, colorVision, typicalTheme, typicalLightTheme, terminalOpacity
         case spaces, enableKittyGraphics
         case filesEnabled, filesDragAndDrop, filesPreviews, gitEnabled
-        case chatSendWhileWorking, chatAgentStart, chatToolSteps
+        case chatSendWhileWorking, chatQuickMessagesShown, chatQuickMessages, chatAgentStart, chatToolSteps
         case dictationEnabled, dictationKey, dictationNavigation, dictationReadReplies, dictationWakeWords, dictationEngine, whisperModel
         // Renamed when San Francisco became the default: every save had written the old default under the old key.
         case interfaceFont = "interfaceTypeface"
@@ -449,6 +452,9 @@ struct Preferences: Codable, Equatable {
         gitEnabled = try fields.decodeIfPresent(Bool.self, forKey: .gitEnabled) ?? gitEnabled
         chatSendWhileWorking = try fields.decodeIfPresent(String.self, forKey: .chatSendWhileWorking)
             .flatMap(ChatSendWhileWorking.init(rawValue:)) ?? chatSendWhileWorking
+        chatQuickMessagesShown = try fields.decodeIfPresent(Bool.self, forKey: .chatQuickMessagesShown) ?? chatQuickMessagesShown
+        chatQuickMessages = try fields.decodeIfPresent([String].self, forKey: .chatQuickMessages)
+            .map { ChatQuickMessages($0).texts } ?? chatQuickMessages
         chatAgentStart = try fields.decodeIfPresent(String.self, forKey: .chatAgentStart).flatMap(ChatAgentStart.init(rawValue:)) ?? chatAgentStart
         chatToolSteps = try fields.decodeIfPresent(String.self, forKey: .chatToolSteps)
             .flatMap(ChatStepsListed.init(rawValue:)) ?? chatToolSteps

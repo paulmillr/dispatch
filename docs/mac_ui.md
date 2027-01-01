@@ -110,6 +110,10 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
 - **Composer footer.** One row in words, or one row with every optional item folded at once
   (`ChatView.FooterDensity`). Only a pane too narrow for that takes two rows. A folded item keeps its help and
   shortcut.
+- **Quick messages** (`ChatQuickMessageRow`, `ChatQuickMessages`) stand over the composer once the agent has answered and
+  is done: a click sends one as if typed, a right click offers Edit First. Typing and another pane's focus only fade
+  them, so the transcript never moves for either. Settings › Features › Chat mode › Quick messages turns the row off and
+  edits the list.
 - **Model and effort picker.** Two lists, in the agent's order (Pi's by name), with a search field past 15 models.
 - **Permission cards.** One waits at the end of the transcript. Answered, it is history: it follows the step it was
   about, or what the agent had last written when it asked, and never the whole turn (`PendingApproval.receiptIndex`,

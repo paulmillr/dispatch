@@ -398,7 +398,7 @@ struct SpaceTabRow: View {
         switch item {
         case .tab(let id): return !tab.window && tab.pane.map { workspace.canMoveTab(id, to: $0) } == true
         case .window(let id): return tab.window && workspace.canMoveWindow(id, beside: tab.id)
-        case .space, .host, .queued: return false
+        case .space, .host, .queued, .quickMessage: return false
         }
     }
 
@@ -406,7 +406,7 @@ struct SpaceTabRow: View {
         switch item {
         case .tab(let id): if let pane = tab.pane { workspace.moveTab(id, to: pane, relativeTo: tab.id, after: after) }
         case .window(let id): workspace.moveContainer(id, beside: tab.id, edge: nil, after: after)
-        case .space, .host, .queued: break
+        case .space, .host, .queued, .quickMessage: break
         }
     }
 }

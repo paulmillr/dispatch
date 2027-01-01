@@ -94,6 +94,7 @@
 		1B3D86476C028457EC70EA99 /* AgentAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99C9F66836771DB0DBCE13E5 /* AgentAlerts.swift */; };
 		1B69B3CA2C305A59D18974EE /* AccessibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09365F4EDFF1F977BEAA94E7 /* AccessibilityTests.swift */; };
 		1BABFC68C16935B9B912FA4D /* Sparkline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56A2423A1D33B3D6ADC830A /* Sparkline.swift */; };
+		1BB0AD78E03827FEFBBB7FE4 /* QuickMessagesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90962576D25A99EDC3B427AE /* QuickMessagesSettingsView.swift */; };
 		1C12C7C1D88725B08C3A86D8 /* DemoHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795273B1B6F6539AED67EA53 /* DemoHelper.swift */; };
 		1C414E7BA8A0F934ED0AB792 /* LinkedHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64931F6D8ACA7EDBE094CC16 /* LinkedHelperTests.swift */; };
 		1C972CBF07A5D826BDB0EBBB /* WatchSpacesViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9010806654F7443C56B4968E /* WatchSpacesViewTests.swift */; };
@@ -231,6 +232,7 @@
 		5E922D0C80DC03E79FC7E4F6 /* ChatMessageDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 179AAC9BEB3DA28D5061EF05 /* ChatMessageDetails.swift */; };
 		5F824A44A2A190C0D15CD970 /* KeyLoginsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0CF621BB852B8CE736B33B /* KeyLoginsTests.swift */; };
 		5FA41A06AD0FF8978A44E051 /* HostTint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E39269DB453FEEB4F0FD0FE /* HostTint.swift */; };
+		609CAD1AFD00BC9DCA154B34 /* ChatQuickMessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FC1FA30DD7E85EA0C0577D3 /* ChatQuickMessageRow.swift */; };
 		60FCD932050A4F3689552478 /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 28858C16B13BE4055D82151A /* Settings.bundle */; };
 		619A4A326D941FB3BE97F77D /* TerminalMenuKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92755C616C1F47B4AD149781 /* TerminalMenuKey.swift */; };
 		61DD23425825A684C90BD987 /* MobileTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98887D5A5E9DFA0B1AED0DEE /* MobileTranscript.swift */; };
@@ -774,6 +776,7 @@
 		2A94FD07FBEA26F466C6F6C5 /* DispatchWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DispatchWatchApp.swift; sourceTree = "<group>"; };
 		2B1BCAED92F751F55ABEE9BC /* IPadUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadUITests.swift; sourceTree = "<group>"; };
 		2F3929ED8E1E2EA81D5B2CF5 /* TerminalBenchmarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalBenchmarkTests.swift; sourceTree = "<group>"; };
+		2FC1FA30DD7E85EA0C0577D3 /* ChatQuickMessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatQuickMessageRow.swift; sourceTree = "<group>"; };
 		311BDF4AE244B3284AA1BB0E /* FileMarkdownReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileMarkdownReader.swift; sourceTree = "<group>"; };
 		311F10E7691B52B59E640440 /* ChatTypingParagraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTypingParagraph.swift; sourceTree = "<group>"; };
 		31F30267AD049D5FCB28CA50 /* MobileComposition+FilesMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MobileComposition+FilesMode.swift"; sourceTree = "<group>"; };
@@ -984,6 +987,7 @@
 		8EE0E89ADF9A6F970A254BB2 /* HostRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostRegistry.swift; sourceTree = "<group>"; };
 		9010806654F7443C56B4968E /* WatchSpacesViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSpacesViewTests.swift; sourceTree = "<group>"; };
 		9017BF4A4E82D319B13792F7 /* TabsTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabsTestSupport.swift; sourceTree = "<group>"; };
+		90962576D25A99EDC3B427AE /* QuickMessagesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickMessagesSettingsView.swift; sourceTree = "<group>"; };
 		9145EAE9BC7276B8CB197AAB /* TabsSample+Spaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TabsSample+Spaces.swift"; sourceTree = "<group>"; };
 		918AFB81B09B161C1FAA0EA8 /* CodeComposerStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeComposerStyle.swift; sourceTree = "<group>"; };
 		921B5EB2E148B9EAE99A137F /* FilePreviewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreviewScreen.swift; sourceTree = "<group>"; };
@@ -1377,6 +1381,7 @@
 				064EA4144BCCEE7A02ED8107 /* ChatMotion.swift */,
 				3D17BAD1F625297BD46FDBC1 /* ChatPalette.swift */,
 				89B2C4A3E8CB9804A8202632 /* ChatQueueCard.swift */,
+				2FC1FA30DD7E85EA0C0577D3 /* ChatQuickMessageRow.swift */,
 				8975AB9F3A62FC224F1D64A7 /* ChatReplyQuote.swift */,
 				D132B0BF4BFEA949FB3BBA73 /* ChatSearch.swift */,
 				727BBC92DA2C666E51DBBCED /* ChatSideScreen.swift */,
@@ -1864,6 +1869,7 @@
 				0DB384B7C21EC3B5AF84620B /* MobileColorVision.swift */,
 				40FC87894DA7C1440771DAE9 /* MobileSettings.swift */,
 				88B8D0715524169923480240 /* NotificationSettingsView.swift */,
+				90962576D25A99EDC3B427AE /* QuickMessagesSettingsView.swift */,
 				7681BCA7623FC60719E9AAC9 /* SchemeColors.swift */,
 				96C45E15FFF3C7789D5C6742 /* SettingsScreens.swift */,
 				A26ECB84E37152E281DCAE4E /* SettingsView.swift */,
@@ -2750,6 +2756,7 @@
 				9FEDFB082AE8859784AE00B5 /* ChatPalette.swift in Sources */,
 				58D19A39C948A0AF2C0E0F4A /* ChatPatch.swift in Sources */,
 				8EE5637B6B05048EEB9368F8 /* ChatQueueCard.swift in Sources */,
+				609CAD1AFD00BC9DCA154B34 /* ChatQuickMessageRow.swift in Sources */,
 				3EBB089C5044589B9865D41E /* ChatReliability.swift in Sources */,
 				A656EE7140EB96237436CE2F /* ChatReplyQuote.swift in Sources */,
 				90B25B9788D829588074D0DB /* ChatSearch.swift in Sources */,
@@ -2898,6 +2905,7 @@
 				BDE1776DF36D2F538EF7417C /* PadStrip.swift in Sources */,
 				22B21FC9B3D234BCD83992C2 /* PlainSSHMark.swift in Sources */,
 				DB53E689E62686EEB88C96A5 /* PrivacyCover.swift in Sources */,
+				1BB0AD78E03827FEFBBB7FE4 /* QuickMessagesSettingsView.swift in Sources */,
 				C841C0B9520F9851EF60498D /* SSHInvocation.swift in Sources */,
 				339DED5D75B6F4CE619C3FFB /* SafetyHistory.swift in Sources */,
 				7A9F8593D20A56DC82E99CA2 /* SchemeColors.swift in Sources */,

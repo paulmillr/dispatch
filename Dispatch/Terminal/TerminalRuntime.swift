@@ -148,6 +148,7 @@ final class TerminalRuntime {
         self.preferences = preferences
         workspace?.verticalTabs = preferences.verticalTabs
         chat.sendWhileWorking = preferences.chatSendWhileWorking
+        chat.quickMessages = preferences.chatQuickMessagesShown ? preferences.chatQuickMessages : []
         chat.agentStart = preferences.chatAgentStart
         chat.toolSteps = preferences.chatToolSteps
         hosts.reconnect.automatic = preferences.autoReconnectSSH
@@ -214,6 +215,7 @@ final class TerminalRuntime {
         if !preferences.filesEnabled { files.leaveFiles() }
         workspace?.verticalTabs = preferences.verticalTabs
         chat.sendWhileWorking = preferences.chatSendWhileWorking
+        chat.quickMessages = preferences.chatQuickMessagesShown ? preferences.chatQuickMessages : []
         chat.agentStart = preferences.chatAgentStart
         chat.toolSteps = preferences.chatToolSteps
         hosts.reconnect.automatic = preferences.autoReconnectSSH

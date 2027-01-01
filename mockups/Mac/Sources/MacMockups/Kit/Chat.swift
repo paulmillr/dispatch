@@ -501,9 +501,24 @@ struct ComposerCard: View {
     var handedOff = false
     var body: some View {
         let glass = Mock.glass
-        card
+        VStack(alignment: .leading, spacing: 8) {
+            // The quick messages (`ChatQuickMessageRow`): the agent is done and the composer empty.
+            if model.focused, model.working == nil, model.draft?.isEmpty != false { quickMessages }
+            card
+        }
             .padding(.horizontal, Chrome.paneContentInset)
             .padding(.top, glass ? 10 : 14).padding(.bottom, glass ? 6 : 14)
+    }
+
+    private var quickMessages: some View {
+        HStack(spacing: 6) {
+            ForEach(["Work on this", "Swarm it", "TL;DR"], id: \.self) { message in
+                Text(message).font(ChatType.detail).foregroundStyle(ChatColors.current.ink)
+                    .padding(.horizontal, 10).frame(height: 24)
+                    .background(Mock.glass ? GlassTone.track : .clear, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Mock.glass ? GlassTone.trackEdge : ChatColors.current.border, lineWidth: 1))
+            }
+        }
     }
 
     private var line: CGFloat { ChatType.replyLineHeight + 14 }

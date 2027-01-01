@@ -7,6 +7,7 @@ enum ReorderItem: Equatable {
     case window(UUID)
     case host(HostID)
     case queued(UUID)
+    case quickMessage(UUID)
 }
 
 /// Reordering is entirely local, with a lightweight tab label and destination

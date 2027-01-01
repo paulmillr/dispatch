@@ -140,6 +140,7 @@ enum SettingsExport {
         "colorVision": "Colorblind-friendly", "terminalOpacity": "Terminal opacity", "spaces": "Tmux sessions as spaces",
         "enableKittyGraphics": "Kitty graphics", "filesEnabled": "Files", "filesDragAndDrop": "Drag and drop",
         "filesPreviews": "File previews", "gitEnabled": "Git", "chatSendWhileWorking": "While the agent works",
+        "chatQuickMessagesShown": "Show quick messages", "chatQuickMessages": "Quick messages",
         "chatAgentStart": "Open agents in", "chatToolSteps": "Tool steps",
         "dictationEnabled": "Dictation", "dictationKey": "Dictate key", "dictationNavigation": "Navigate by voice",
         "dictationReadReplies": "Read replies aloud", "dictationWakeWords": "Wake words", "dictationEngine": "Dictation engine",

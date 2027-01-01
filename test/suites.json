@@ -1703,6 +1703,8 @@
     "DispatchTests/ChatLimitsTests/testResetTimes": "full",
     "DispatchTests/ChatLimitsTests/testTitles": "full",
     "DispatchTests/ChatModeSettingsTests/testEscapeTwiceArmsTheStopFirst": "fast",
+    "DispatchTests/ChatModeSettingsTests/testQuickMessagesAreOfferedOnlyToAnAgentThatIsDone": "fast",
+    "DispatchTests/ChatModeSettingsTests/testQuickMessagesRoundTripAndAnEmptiedListStaysEmpty": "fast",
     "DispatchTests/ChatModeSettingsTests/testRemovedKeyboardSettingsAreIgnoredAndCurrentChoicesRoundTrip": "fast",
     "DispatchTests/ChatModeSettingsTests/testTerminalStartKeepsTheLaunchCoverAway": "fast",
     "DispatchTests/ChatModeSettingsTests/testToolStepsSetHowGroupsStartUntilTheUserChooses": "fast",

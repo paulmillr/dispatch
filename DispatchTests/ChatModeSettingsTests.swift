@@ -67,4 +67,41 @@ import XCTest
         XCTAssertFalse(session.groupIsExpanded(group), "the user's choice wins")
         XCTAssertEqual(chat.session(for: System.uuid()).toolSteps, .all, "and new chats start with it")
     }
+
+    func testQuickMessagesRoundTripAndAnEmptiedListStaysEmpty() throws {
+        let old = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
+        XCTAssertEqual(old.chatQuickMessages, ["Work on this", "Swarm it", "TL;DR"])
+        XCTAssertTrue(old.chatQuickMessagesShown)
+        var changed = Preferences()
+        changed.chatQuickMessages = ["Fix this", "/compact"]
+        changed.chatQuickMessagesShown = false
+        XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(changed)), changed)
+        let edited = try JSONDecoder().decode(Preferences.self, from: Data(#"{"chatQuickMessages":[" Fix this ","","Fix this"]}"#.utf8))
+        XCTAssertEqual(edited.chatQuickMessages, ["Fix this"])
+        XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: Data(#"{"chatQuickMessages":[]}"#.utf8)).chatQuickMessages, [])
+    }
+
+    func testQuickMessagesAreOfferedOnlyToAnAgentThatIsDone() {
+        let chat = ChatCoordinator(enabled: true, draftRepository: ChatDraftRepository(store: ChatDraftMemoryStore()), defaults: nil)
+        defer { AppReplay.retire { chat.stop() } }
+        let session = chat.session(for: System.uuid())
+        session.active = true; session.showChat = true
+        session.helper = HelperChat(terminal: 0)
+        session.turns = [ChatTurn(id: "t", started: Date(timeIntervalSince1970: 1), ended: Date(timeIntervalSince1970: 2), items: [
+            ChatItem(id: "u", kind: .user, text: "Review it"), ChatItem(id: "a", kind: .assistant, text: "Three problems")])]
+        XCTAssertFalse(chat.offersQuickMessages(session), "turned off in Settings")
+        chat.quickMessages = ["Work on this"]
+        XCTAssertTrue(chat.offersQuickMessages(session))
+        session.busy = true
+        XCTAssertFalse(chat.offersQuickMessages(session), "the agent works")
+        session.busy = false
+        chat.editQuickMessage("Work on this", in: session)
+        XCTAssertEqual(session.draft, "Work on this")
+        XCTAssertEqual(session.drafts.current.selection, NSRange(location: 12, length: 0), "the caret after it")
+        XCTAssertTrue(chat.offersQuickMessages(session), "typing keeps the row's place")
+        chat.sendQuickMessage("Swarm it", to: session)
+        XCTAssertEqual(session.draft, "Work on this", "a draft is never replaced")
+        session.turns = []
+        XCTAssertFalse(chat.offersQuickMessages(session), "the agent has said nothing yet")
+    }
 }

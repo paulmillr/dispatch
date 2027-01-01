@@ -78,6 +78,8 @@ final class ChatCoordinator {
     @ObservationIgnored var withdrawing: [UUID: (HelperWorkspace.Endpoint, Task<Void, Never>)] = [:]
     /// Settings › Chat mode's choice for Return while the agent works (`returnSteers`).
     var sendWhileWorking = ChatSendWhileWorking.queue
+    /// Settings › Chat mode: the ready-made messages over the composer; none while they are turned off.
+    var quickMessages: [String] = []
     /// Settings › Chat mode: a tab whose terminal starts an agent shows Chat, or stays on its terminal.
     var agentStart = ChatAgentStart.chat
     /// Settings › Chat mode: how tool groups show until opened or closed; every chat takes it.
@@ -523,6 +525,29 @@ final class ChatCoordinator {
     /// (`sendNow`) or queueing as Settings' `sendWhileWorking` and the draft say (`returnSteers`).
     func sendFromComposer(_ session: ChatSession, alternate: Bool) {
         if alternate != returnSteers(session) { sendNow(session) } else { sendFromComposer(session) }
+    }
+
+    /// Ready-made messages can answer the agent (`ChatQuickMessageRow`): it has said something and is done, and a message
+    /// goes to it at once. The draft is not asked: the row keeps its place while the user types.
+    func offersQuickMessages(_ session: ChatSession) -> Bool {
+        // The transcript last: read only while the agent is idle, so its records never redraw the composer.
+        !quickMessages.isEmpty && session.queuedMessages.isEmpty && session.editingQueuedID == nil
+            && directSubmissionReady(session) && !session.agentWorks
+            && session.turns.contains { $0.items.contains { $0.kind == .assistant } }
+    }
+
+    /// Sends a ready-made message as if it had been typed: a command is one, and a failed send leaves it in the composer.
+    func sendQuickMessage(_ message: String, to session: ChatSession) {
+        guard offersQuickMessages(session), session.drafts.shape.isEmpty else { return }
+        session.draft = message
+        sendFromComposer(session, alternate: false)
+    }
+
+    /// Puts a ready-made message in the empty composer, the caret after it.
+    func editQuickMessage(_ message: String, in session: ChatSession) {
+        guard session.drafts.shape.isEmpty else { return }
+        session.drafts.edit(text: message, selection: NSRange(location: message.utf16.count, length: 0))
+        session.focusRequest = System.uuid()
     }
 
     private func directSubmissionReady(_ session: ChatSession) -> Bool {

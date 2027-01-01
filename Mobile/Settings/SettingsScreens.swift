@@ -68,10 +68,13 @@ struct LooksSettingsView: View {
     }
 }
 
-/// Settings › Chat: what Send does while the agent works, where an agent opens, the code keys, dictation and the voice.
+/// Settings › Chat: what Send does while the agent works, where an agent opens, the quick messages, the code keys,
+/// dictation and the voice.
 struct ChatSettingsView: View {
     @Bindable var settings: MobileSettings
     @AppStorage(MobileSettings.composerCodeKeysKey) private var codeKeys = false
+    @AppStorage(MobileSettings.quickMessagesShownKey) private var quickMessagesShown = true
+    @AppStorage(MobileSettings.quickMessagesKey) private var quickMessages = ChatQuickMessages.standard
 
     var body: some View {
         SettingsScreen(title: "Chat") {
@@ -84,6 +87,14 @@ struct ChatSettingsView: View {
                     ForEach(ChatAgentStart.allCases) { Text($0.title).tag($0) }
                 }
                 .accessibilityIdentifier("settings-chat-agent-start")
+                NavigationLink {
+                    QuickMessagesSettingsView()
+                } label: {
+                    LabeledContent("Quick messages") {
+                        Text(quickMessagesShown && !quickMessages.texts.isEmpty ? "\(quickMessages.texts.count)" : "Off")
+                    }
+                }
+                .accessibilityIdentifier("settings-chat-quick-messages")
             }
             Section {
                 Toggle("Show code keys in chat", isOn: $codeKeys)

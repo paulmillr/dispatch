@@ -71,6 +71,7 @@ enum Screens {
         case "G5-notifications": NotificationsScreen()
         case "G6-chat": ChatSettingsScreen()
         case "G7-privacy": PrivacySettingsScreen()
+        case "G8-quick-messages": QuickMessagesSettingsScreen()
         // Terminal.
         case "T1-terminal-search": TerminalSearchScreen()
         case "T2-terminal-menu": TerminalMenuScreen()
@@ -95,6 +96,7 @@ enum Screens {
         case "C9b-queued-offline": ChatQueuedScreen(offline: true)
         case "C10-message-details": ChatDetailsScreen()
         case "C10b-checklist": ChatDetailsScreen(checklist: true)
+        case "C11-quick-messages": ChatQuickMessagesScreen()
         // Host stats.
         case "W1a-host-small": HostStatsCompactHost()
         case "W1b-host-dragging": HostStatsCompactHost(dragging: true)
