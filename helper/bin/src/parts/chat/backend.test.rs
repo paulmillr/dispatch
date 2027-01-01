@@ -15,6 +15,7 @@ fn launches_and_setup_answer_before_chats_first_step() {
         api::ChatLaunch{key:"pi".into(),label:"Pi".into(),program:Some("pi".into())},
         api::ChatLaunch{key:"codex".into(),label:"Codex".into(),program:Some("codex".into())},
         api::ChatLaunch{key:"agy".into(),label:"Antigravity".into(),program:Some("agy".into())},
+        api::ChatLaunch{key:"grok".into(),label:"Grok".into(),program:Some("grok".into())},
     ]};
     let reply=|call,outcome|api::Envelope::Result(api::EnvelopeResult{route:0,call,outcome});
     assert_eq!(out.envelopes,vec![
@@ -222,7 +223,7 @@ fn walking(waiting:bool)->Backend {
     let mut backend=Backend::new();backend.attach(helper);
     backend.receive(Event::Bound{binding:binding(1),value:api::ChatValue{key:"claude".into(),..Default::default()}});
     backend.clients.insert(3,Client::default());backend.requests.insert(9,(3,69,crate::parts::permission::required("chat.send")));
-    let mut walk=Control::new(9,binding(1),Navigation{agy:Default::default(),menu:Menu::Select(api::ChatModelParams{chat:1,model:"opus".into(),effort:None}),walk:Default::default(),submitted:false,typed:false,identifying:false},0);
+    let mut walk=Control::new(9,binding(1),Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Select(api::ChatModelParams{chat:1,model:"opus".into(),effort:None}),walk:Default::default(),submitted:false,typed:false,identifying:false},0);
     walk.waiting=waiting;backend.controls.insert(1,walk);backend
 }
 /// The walk of chat 1 ends with its own result.
@@ -492,6 +493,30 @@ fn an_agy_limits_read_runs_the_sessions_own_agy_usage_in_its_home() {
     let window=api::ChatLimitWindow{name:"seven_day".into(),used:Some(75),resets_at:None,group:Some("Gemini".into())};
     assert_eq!(replies(&backend)[1],(10,Outcome::Ok(api::ChatLimits{windows:vec![window]}.encoded())));
     assert_eq!(std::fs::read_to_string(home.join("ran")).unwrap(),format!("--json|{}|http://127.0.0.1:9|unset",home.display()));
+    agent.kill().unwrap();agent.wait().unwrap();std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Grok's the same way, with the folder of its own that the session uses.
+#[test]
+fn a_grok_limits_read_runs_the_sessions_own_grok_usage() {
+    let home=std::env::temp_dir().join(format!("dispatch-grok-limits-{}",std::process::id()));
+    let _=std::fs::remove_dir_all(&home);std::fs::create_dir_all(&home).unwrap();
+    let program=crate::process::stand_in(&home,"grok");
+    std::fs::write(home.join("usage"),concat!("printf '%s|%s|%s|%s' \"$1\" \"$HOME\" \"$GROK_HOME\" \"${XAI_API_KEY-unset}\" > ran\n",
+        r#"printf '%s' '{"status":"ok","plan":"Pro","period":"weekly","usedPercent":42.5,"resetsAt":null}'"#)).unwrap();
+    let mut agent=std::process::Command::new(&program).arg("30").env("HOME",&home).env("GROK_HOME","/work/grok").env("XAI_API_KEY","fixture-key").spawn().unwrap();
+    let mut backend=Backend::new();
+    let mut session=binding(1);session.process=crate::process::identity(agent.id()).unwrap();session.directory=home.clone();
+    backend.bound(session,api::ChatValue{key:"grok".into(),..Default::default()});
+    assert!(backend.limits(3,10,100,1,0).unwrap());
+    let until=std::time::Instant::now()+std::time::Duration::from_secs(20);
+    let reply=loop {
+        if let Some(reply)=backend.clients.get_mut(&3).and_then(|client|client.replies.pop_front()){break reply}
+        assert!(std::time::Instant::now()<until,"grok usage did not answer");std::thread::sleep(std::time::Duration::from_millis(5));backend.step(0).unwrap();
+    };
+    let window=api::ChatLimitWindow{name:"seven_day".into(),used:Some(43),resets_at:None,group:None};
+    assert_eq!(reply,(10,Outcome::Ok(api::ChatLimits{windows:vec![window]}.encoded())));
+    assert_eq!(std::fs::read_to_string(home.join("ran")).unwrap(),format!("--json|{}|/work/grok|unset",home.display()));
     agent.kill().unwrap();agent.wait().unwrap();std::fs::remove_dir_all(&home).unwrap();
 }
 

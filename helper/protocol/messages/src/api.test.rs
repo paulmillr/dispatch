@@ -265,3 +265,15 @@ fn writers_emit_default_fields_and_readers_accept_missing_tails() {
     crate::wire::optional::<String>(&mut missing_tail, &None, |out, value| crate::wire::bytes(out, value.as_bytes()));
     assert_eq!(UdpOpenParams::decode(&missing_tail), Some(UdpOpenParams::default()));
 }
+
+/// A chat without subagents keeps the bytes it had before `subagents`, and so its state's hash and every recording of it.
+#[test]
+fn an_omitted_list_is_written_only_when_it_holds_something() {
+    use crate::api::{ChatSubagent, ChatValue};
+    let none = ChatValue { harness: "Grok".into(), ..Default::default() }.encoded();
+    let one = ChatValue { harness: "Grok".into(), subagents: vec![ChatSubagent { id: "a".into(), kind: "explore".into(), tokens: Some(180), ..Default::default() }], ..Default::default() };
+    let bytes = one.encoded();
+    assert!(bytes.starts_with(&none) && bytes[none.len()] == 1, "its count is the first byte past the value without it");
+    assert_eq!(none.last(), Some(&0), "shells, which is always written");
+    assert_eq!((ChatValue::decode(&bytes), ChatValue::decode(&none).map(|value| value.subagents)), (Some(one), Some(Vec::new())));
+}

@@ -163,6 +163,8 @@ final class MobileChatSession: Identifiable {
     /// The model as the Mac's footer names it (opus 5.5), never the menu's alias or the raw ID (claude-opus-5-5).
     var modelLabel: String? { model.map(AgentModelMenu.label(for:)) }
     private(set) var effort: String?
+    /// The agent's own mode (`State.mode`): Codex's and Grok's plan mode, Grok's always-approve (`AlwaysApprove`).
+    private(set) var mode: String?
     private(set) var attention: String?
     private(set) var title: String?
     private(set) var compacting = false
@@ -1140,6 +1142,7 @@ final class MobileChatSession: Identifiable {
             update(\.model, model)
             update(\.effort, state.effort)
         }
+        update(\.mode, state.mode)
         update(\.attention, state.attention)
         update(\.dialog, state.dialog)
         if let title = state.title { update(\.title, title) }
@@ -1224,12 +1227,8 @@ final class MobileChatSession: Identifiable {
     static func choices(for interaction: HelperChat.Interaction) -> [ApprovalChoice] {
         guard interaction.approval, let question = interaction.questions.first, question.options.count >= 2 else { return [] }
         var choices = [ApprovalChoice(role: .deny, index: 1)]
-        if let session = question.options.indices.dropFirst(2).first(where: { index in
-            let option = question.options[index]
-            return [option.id, option.label].contains { $0.range(of: "session", options: .caseInsensitive) != nil }
-        }) {
-            choices.append(ApprovalChoice(role: .session, index: session))
-        }
+        if let session = interaction.sessionOption { choices.append(ApprovalChoice(role: .session, index: session)) }
+        if let always = interaction.alwaysOption { choices.append(ApprovalChoice(role: .always, index: always)) }
         choices.append(ApprovalChoice(role: .allow, index: 0))
         return choices
     }
@@ -1237,6 +1236,7 @@ final class MobileChatSession: Identifiable {
     func answer(_ approval: Approval, with choice: ApprovalChoice) {
         guard let index = approvals.firstIndex(where: { $0.id == approval.id }), approval.pending.pending else { return }
         approvals[index].chosen = choice
+        if choice.role == .always { return approval.pending.resolveAlways() }
         approval.pending.resolve(choice.role == .deny ? .deny : .allow, forSession: choice.role == .session)
     }
 
@@ -2320,17 +2320,17 @@ final class MobileChatSession: Identifiable {
 
     // MARK: Goal (C4, C4b)
 
-    /// Pause, resume or stop (`clear`) the goal: Codex's own `/goal` commands, as the Mac's goal controls send them.
+    /// Pause, resume or stop (`clear`) the goal: the agent's own `/goal` commands, as the Mac's goal controls send them.
     func goal(_ action: String) {
         runCommand("/goal " + action)
     }
 
-    /// Sets the goal's objective: `/goal <objective>` without one; with one, Codex's goal editor (`/goal edit`), which
-    /// asks for the new text (answered with it in `receive(interaction:)`).
+    /// Sets the goal's objective: `/goal <objective>` without one and in Grok, which has no editor; with one, Codex's goal
+    /// editor (`/goal edit`), which asks for the new text (answered with it in `receive(interaction:)`).
     func setGoal(_ objective: String) {
         let objective = objective.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !objective.isEmpty, !objective.contains(where: \.isNewline), objective != goal?.objective else { return }
-        if goal == nil {
+        if goal == nil || agentKey == "grok" {
             runCommand("/goal " + objective)
         } else {
             goalEdit = objective
@@ -2457,13 +2457,14 @@ final class MobileChatSession: Identifiable {
 
 /// One approval chip (M4b): which option of the helper's approval question it answers.
 struct ApprovalChoice: Identifiable, Equatable {
-    enum Role: Equatable { case deny, session, allow }
+    /// `always` ends the agent's questions for good: the card asks once more before it answers (`AlwaysApprove`).
+    enum Role: Equatable { case deny, session, always, allow }
     let role: Role
     /// The option index in the interaction's question (option 0 allows, 1 denies: the chat_interaction schema, helper/protocol/messages/versions).
     let index: Int
     var id: Int { index }
     var label: String {
-        switch role { case .deny: "Deny"; case .session: "This session"; case .allow: "Allow" }
+        switch role { case .deny: "Deny"; case .session: "This session"; case .always: AlwaysApprove.choice; case .allow: "Allow" }
     }
 }
 

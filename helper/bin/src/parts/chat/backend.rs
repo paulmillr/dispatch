@@ -1,6 +1,7 @@
 //! Physical Chat ownership retained across client subscriptions.
-use super::{agy,claude,codex,hooks};
+use super::{agy,claude,codex,grok,hooks};
 #[path="agy/backend.rs"] mod agy_backend;
+#[path="grok/backend.rs"] mod grok_backend;
 use messages::api::{self,Outcome};
 use std::collections::{BTreeMap,BTreeSet,VecDeque};
 
@@ -23,6 +24,8 @@ pub(super) struct Live {
     agy_agents:(Vec<claude::Launched>,Option<Vec<String>>),
     /// agy's own name for the conversation (`agy::discovery`), which `value.title` is once it has one.
     agy_title:Option<String>,
+    /// Grok: the card its screen shows, and the conversations its process has open.
+    grok:grok_backend::State,
     pub(super) binding: crate::chat::Binding,
     pub(super) value: api::ChatValue,
     pub(super) retired:bool,
@@ -193,6 +196,7 @@ pub(crate) struct Backend {
     pub(super) launches:BTreeMap<(u16,String),(api::SshProcess,api::SshProcess)>,
     pub(super) codex: Option<codex::Codex>,
     pub(super) agy: Option<agy::discovery::Discovery>,
+    pub(super) grok: Option<grok::discovery::Discovery>,
     pub(super) claude: Option<claude::discovery::Discovery>,
     pub(super) pi:Option<super::pi::Pi>,
     pub(super) sides:claude::sides::Sides,
@@ -239,7 +243,10 @@ pub(crate) struct Backend {
     /// Claude chat.limits reads under way, one per session folder (019 claude limits).
     pub(super) claude_limits: BTreeMap<std::path::PathBuf, ClaudeReading>,
     /// Antigravity chat.limits runs (`agy usage --json`): started with the first read, one at a time.
-    pub(super) agy_limits: Option<AgyLimits>,
+    /// The limits reads that run an agent's own `usage`, by its key (Antigravity, Grok).
+    pub(super) usages: BTreeMap<&'static str,Usage>,
+    /// What Claude's files say of its running subagents (made with the first).
+    pub(super) subagents: Option<claude::subagents::Reader>,
     storage: Option<std::path::PathBuf>,
     hook: Option<String>,
     /// Chats whose records or value changed since their last build (`flush`).
@@ -253,7 +260,7 @@ pub(crate) struct Backend {
 
 /// Antigravity chat.limits: the worker that runs `agy usage --json`, the last run's number, and the run under way
 /// with the client and call it answers.
-pub(super) struct AgyLimits { pub(super) worker:crate::parts::work::Worker<std::io::Result<Vec<u8>>>, serial:u64, running:Option<(u64,u64,u64)> }
+pub(super) struct Usage { pub(super) worker:crate::parts::work::Worker<std::io::Result<Vec<u8>>>, serial:u64, running:Option<(u64,u64,u64)> }
 
 /// A Claude chat.limits read: its status line is set in the folder until the session's run of it, or `WAIT`.
 pub(super) struct ClaudeReading { session:String, client:u64, call:u64, pub(super) deadline:u64, written:claude::limits::Written }
@@ -264,7 +271,7 @@ impl Live {
     fn clear_goal(&mut self){self.value.goal=None;self.cleared=Some(self.goal);}
 }
 impl Backend {
-    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,finish:None,leftover:BTreeMap::new(),reported:BTreeMap::new(),guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),turns:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), agy_limits: None, storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
+    pub(crate) fn new() -> Self { Self { queues:None,queue_failure:None,now:0,preparation:None,preparing:BTreeMap::new(),pinned:BTreeMap::new(),installs:BTreeMap::new(), live: BTreeMap::new(), listed: false, launches:BTreeMap::new(), codex: None, claude:None,agy:None,grok:None,pi:None,sides:Default::default(),claude_revision:0,history:None,summaries:None,controls:BTreeMap::new(),queued:BTreeMap::new(),reads:BTreeMap::new(),hooked:Vec::new(),catalogs:BTreeMap::new(),closing:false,finish:None,leftover:BTreeMap::new(),reported:BTreeMap::new(),guards:BTreeMap::new(), serial: 0,source:0,sent:0,written:BTreeMap::new(),turns:BTreeMap::new(),native:None,tape:Default::default(),policy:Default::default(),questions:BTreeMap::new(),expires:BTreeMap::new(),interactions:BTreeMap::new(),agents:BTreeMap::new(),answered:BTreeMap::new(),reductions:BTreeMap::new(),clients: BTreeMap::new(), requests: BTreeMap::new(), ending: BTreeSet::new(), claude_limits: BTreeMap::new(), usages:BTreeMap::new(),subagents:None, storage: None, hook: None, dirty: BTreeSet::new(), stamps: 0, listing: Default::default() } }
 
     pub(crate) fn enabled(&self,harness:&str)->bool {
         !matches!(self.installs.get(harness),Some(Installed::Off|Installed::Disabled))
@@ -312,6 +319,7 @@ impl Backend {
         if self.queues.is_none(){self.queues=Some(super::queue::Queues::new(helper.storage(),helper.tape(),format!("chat/{}/queue",self.source)));}
         if self.preparation.is_none(){self.preparation=Some(super::attachments::Preparation::new(helper.io(),super::attachments::root(&helper.storage()),helper.tape(),format!("chat/{}/prepare/worker",self.source)));}
         if helper.programs.contains("agy")&&self.agy.is_none(){self.agy=Some(agy::discovery::Discovery::new(&helper));}
+        if helper.programs.contains("grok")&&self.grok.is_none(){self.grok=Some(grok::discovery::Discovery::new(&helper));}
         if self.claude.is_none(){self.claude=Some(claude::discovery::Discovery::new(&helper));}
         if self.pi.is_none(){self.pi=Some(super::pi::Pi::new(&helper));}
         if self.history.is_none(){self.history=Some(super::transcript::Manager::new(helper.io(),super::attachments::root(&helper.storage()),helper.tape(),format!("chat/{}/live/watch",self.source)));}
@@ -332,6 +340,7 @@ impl Backend {
         (!self.active("claude")||self.claude.as_ref().is_none_or(|d|d.scanned(pane,owner,generation)))
             &&(!self.active("codex")||self.codex.as_ref().is_none_or(|d|d.scanned(pane,owner,generation)))
             &&(!self.active("agy")||!value.programs.iter().any(agy::discovery::accepts)||self.agy.as_ref().is_none_or(|d|d.scanned.contains(pane,owner,generation)))
+            &&(!self.active("grok")||!value.programs.iter().any(grok::discovery::accepts)||self.grok.as_ref().is_none_or(|d|d.scanned.contains(pane,owner,generation)))
             &&(!self.active("pi")||self.pi.as_ref().is_none_or(|d|d.scanned(pane,owner,generation)))
     }
 
@@ -421,18 +430,56 @@ impl Backend {
         result
     }
 
+    /// The running subagents of the Claude chats a client shows, for their files to be read.
+    pub(super) fn claude_running(&self)->Vec<claude::subagents::Running> {
+        self.live.iter().filter(|(chat,live)|!live.retired&&live.value.key=="claude"&&self.shown(**chat)).flat_map(|(&chat,live)|{
+            let hooks=self.agents.get(&chat).into_iter().flatten().map(|(id,_)|id);
+            let ids=hooks.chain(live.launched.iter().filter_map(|entry|entry.agent.as_ref())).cloned().collect::<BTreeSet<_>>();
+            live.binding.transcript.iter().flat_map(move|transcript|ids.clone().into_iter().map(move|id|(transcript.clone(),id)))
+        }).collect()
+    }
+    /// Reads what Claude's files say of them, and gives it to their chats.
+    fn read_subagents(&mut self,now:u64)->std::io::Result<()> {
+        let running=self.claude_running();
+        if self.subagents.is_none() {
+            if running.is_empty(){return Ok(())}
+            self.subagents=Some(claude::subagents::Reader::new(self.tape.clone(),format!("chat/{}/subagents",self.source)));
+        }
+        let allowed=!self.closing&&self.active("claude")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
+        let Some(reader)=&mut self.subagents else {return Ok(())};
+        if !reader.step(now,if allowed{&running}else{&[]})?{return Ok(())}
+        for chat in self.live.iter().filter(|(_,live)|!live.retired&&live.value.key=="claude").map(|(&chat,_)|chat).collect::<Vec<_>>() {
+            let (agents,subagents)=self.claude_agents(chat);
+            let Some(live)=self.live.get_mut(&chat).filter(|live|live.value.agents!=agents||live.value.subagents!=subagents) else {continue};
+            live.value.agents=agents;live.value.subagents=subagents;self.rebuild(chat);
+        }
+        Ok(())
+    }
+    /// A Claude chat's running subagents: their kinds, and in full once their files are read (never for a recording from
+    /// before they were).
+    fn claude_agents(&mut self,chat:u32)->(Vec<String>,Vec<api::ChatSubagent>) {
+        let hooks=self.agents.get(&chat).map_or(&[][..],Vec::as_slice);let live=self.live.get(&chat);
+        let (launched,since)=(live.map_or(&[][..],|live|live.launched.as_slice()),live.and_then(|live|live.started_ms));
+        let reader=self.subagents.as_ref();
+        let agents=claude::agents(hooks,launched,since,|id|reader?.known(id));
+        let kinds=agents.iter().map(|agent|agent.kind.clone()).collect();
+        (kinds,if self.subagents.as_mut().is_some_and(claude::subagents::Reader::active){agents}else{Vec::new()})
+    }
+
     /// The kinds of a chat's running subagents: its hooks' and those its transcript says run (claude::agents).
     fn running_agents(&self,chat:u32)->Vec<String> {
         let live=self.live.get(&chat);
         if let Some(live)=live&&live.value.key=="agy"{return Self::agy_agents(live)}
-        claude::agents(self.agents.get(&chat).map_or(&[][..],Vec::as_slice),live.map_or(&[][..],|live|live.launched.as_slice()),live.and_then(|live|live.started_ms))
+        if let Some(live)=live&&live.value.key=="grok"{return live.value.agents.clone()}
+        claude::agents(self.agents.get(&chat).map_or(&[][..],Vec::as_slice),live.map_or(&[][..],|live|live.launched.as_slice()),live.and_then(|live|live.started_ms),|_|None)
+            .into_iter().map(|agent|agent.kind).collect()
     }
 
     fn clear_activity(&mut self, chat:u32) {
         self.agents.remove(&chat);
         self.questions.retain(|_,(owner,_)| *owner != chat);
         if let Some(live) = self.live.get_mut(&chat) {
-            live.value.agents.clear(); live.agy_agents = Default::default(); live.value.compacting = false;
+            live.value.agents.clear(); live.value.subagents.clear(); live.agy_agents = Default::default(); live.value.compacting = false;
             live.approval = false;
             if live.value.dialog.as_deref() == Some("approval") { live.value.dialog = None; }
         }
@@ -473,7 +520,7 @@ impl Backend {
             let prompt=if live.binding!=binding{live.prompt.take()}else{None};live.binding = binding.clone();live.retired=false;
             live.wanted.extend(wanted.iter().cloned());live.value = value.clone();
             if let Some(prompt)=prompt{live.value.interactions.retain(|form|form.id!=prompt.id);}
-        }).or_insert_with(|| Live { agy:Default::default(), agy_tasks:Default::default(), agy_agents:Default::default(), agy_title:Default::default(), binding, value, retired:false,failed:false,standalone:Ok(false),cleared:None,goal:None,approval:false,surface:None,prompt:None, merge: Default::default(),
+        }).or_insert_with(|| Live { agy:Default::default(), agy_tasks:Default::default(), agy_agents:Default::default(), agy_title:Default::default(), grok:Default::default(), binding, value, retired:false,failed:false,standalone:Ok(false),cleared:None,goal:None,approval:false,surface:None,prompt:None, merge: Default::default(),
             sender: Default::default(), frozen: Vec::new(),generation:None,started_ms:None,configured:None,chosen:None,wanted,rollout:Default::default(),walk:Default::default(),held:Vec::new(),read:None,launched:Vec::new(),startup:Default::default(),named:false,row:Default::default(),stamp:0,base:None });
         if self.live[&chat].value.key!="codex" {
             let binding=self.live[&chat].binding.clone();let harness=self.live[&chat].value.key.clone();
@@ -520,7 +567,7 @@ impl Backend {
         if let Some((chat,text,attachments))=attachments.filter(|(_,_,attachments)|!attachments.is_empty()) {
             let live=self.live.get(&chat).ok_or(std::io::ErrorKind::NotFound)?;
             // A direct send's files: Codex's natively, Claude Code's, Pi's and agy's as the text fallback (`execute`).
-            if matches!(command,api::command::Chat::Send(_))&&!matches!(live.value.key.as_str(),"codex"|"claude"|"pi"|"agy"){return Ok(false)}
+            if matches!(command,api::command::Chat::Send(_))&&!matches!(live.value.key.as_str(),"codex"|"claude"|"pi"|"agy"|"grok"){return Ok(false)}
             if text.chars().any(|c|c<' '&&!matches!(c,'\n'|'\t')){return Err(std::io::ErrorKind::InvalidInput.into())}
             let binding=live.binding.clone();
             let job=self.preparation.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.start(attachments.clone())?;
@@ -618,14 +665,18 @@ impl Backend {
                 let revision=self.claude.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.refresh()?;
                 self.reads.insert(id,(self.live[&params.chat].binding.clone(),revision));
             }
-            api::command::Chat::Model(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.model(id,params,now)?,
+            api::command::Chat::Model(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"|"grok"))=>self.model(id,params,now)?,
             api::command::Chat::Answer(params) if self.live.get(&params.chat).and_then(|live|live.prompt.as_ref()).is_some_and(|form|form.id==params.interaction)=>self.choose(id,params,now)?,
             api::command::Chat::Answer(params) if self.controls.contains_key(&params.chat)=>self.model_answer(id,params,now)?,
-            api::command::Chat::Get(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="agy")=>{
+            api::command::Chat::Get(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"agy"|"grok"))=>{
                 self.clients.entry(client).or_default().replies.push_back((call,Outcome::Ok(Vec::new())));return Ok(true)
             }
             api::command::Chat::Send(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="agy")=>{
                 let text=super::attachments::fallback(&params.text,&as_files(&attachments));
+                self.navigate(id,params.chat,claude::menu::Goal::Send{text,mode:params.mode,command:false},now)?;
+            }
+            api::command::Chat::Send(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="grok")=>{
+                let text=super::attachments::fallback(&grok::literal(&params.text),&as_files(&attachments));
                 self.navigate(id,params.chat,claude::menu::Goal::Send{text,mode:params.mode,command:false},now)?;
             }
             // Claude Code's files, images too, as the text fallback after the fenced text: Claude opens the stored copies
@@ -634,16 +685,16 @@ impl Backend {
                 let text=super::attachments::fallback(&fence(&params.text),&as_files(&attachments));
                 self.navigate(id,params.chat,claude::menu::Goal::Send{text,mode:params.mode,command:false},now)?;
             }
-            api::command::Chat::Stop(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.navigate(id,params.chat,claude::menu::Goal::Stop,now)?,
+            api::command::Chat::Stop(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"|"grok"))=>self.navigate(id,params.chat,claude::menu::Goal::Stop,now)?,
             api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|live.value.key=="pi")=>{
                 if self.controls.contains_key(&params.chat)||self.written.values().any(|pending|pending.chat==params.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
                 let mut words=params.text.split_whitespace();
                 if matches!(words.next(),Some("/settings"|"/new"|"/resume"|"/tree"|"/fork"|"/reload"|"/quit"))&&words.next().is_some(){return Err(std::io::Error::other("command_arguments: This command does not accept those arguments. Use its listed form."))}
                 let binding=self.live[&params.chat].binding.clone();self.owner(&binding,None)?;
                 if matches!(params.text.split_whitespace().next(),Some("/new"|"/reload"|"/quit")){self.input(id,params.chat,codex::native::menu::Input::Line(params.text.clone()),None,now)?;}
-                else{self.controls.insert(params.chat,Control::new(id,binding,Navigation{agy:Default::default(),menu:Menu::Pi{text:params.text.clone(),command:Default::default()},walk:Default::default(),submitted:false,typed:false,identifying:false},now));}
+                else{self.controls.insert(params.chat,Control::new(id,binding,Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Pi{text:params.text.clone(),command:Default::default()},walk:Default::default(),submitted:false,typed:false,identifying:false},now));}
             }
-            api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"))=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:api::ChatMode::PROMPT,command:true},now)?,
+            api::command::Chat::Command(params) if self.live.get(&params.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"|"grok"))=>self.navigate(id,params.chat,claude::menu::Goal::Send{text:params.text.clone(),mode:api::ChatMode::PROMPT,command:true},now)?,
             api::command::Chat::Side(params)=>{
                 if !crate::parts::permission::permits(&self.policy,api::permission_capability_names::AGENT_SIDE){return Err(std::io::ErrorKind::PermissionDenied.into())}
                 let parent=&self.live[&params.chat];
@@ -692,7 +743,7 @@ impl Backend {
     }
 
     /// chat.limits (019): Codex asks its App Server, else reads its rollout's tail; Claude runs its status line;
-    /// Antigravity runs `agy usage --json`; other agents report none.
+    /// Antigravity and Grok run their own `usage --json`; other agents report none.
     fn limits(&mut self,client:u64,call:u64,id:u64,chat:u32,now:u64)->std::io::Result<bool>{
         let binding=self.live[&chat].binding.clone();
         let outcome=match self.live[&chat].value.key.as_str() {
@@ -706,7 +757,9 @@ impl Backend {
             "claude" if !self.enabled("claude")||!crate::parts::permission::permits(&self.policy,messages::api::permission_capability_names::HOOKS_CONFIGURE)=>Outcome::Error("permission_denied: This SSH feature is disabled".into()),
             "claude"=>match self.claude_read(binding,client,call,now) {Ok(())=>return Ok(true),Err(error)=>Outcome::Error(error.to_string())},
             "agy" if self.closing||!self.active("agy")=>Outcome::Error("unavailable: Antigravity is not available here".into()),
-            "agy"=>match self.agy_read(&binding,client,call) {Ok(())=>return Ok(true),Err(error)=>Outcome::Error(error.to_string())},
+            "agy"=>match self.usage_read("agy",&binding,client,call) {Ok(())=>return Ok(true),Err(error)=>Outcome::Error(error.to_string())},
+            "grok" if self.closing||!self.active("grok")=>Outcome::Error("unavailable: Grok is not available here".into()),
+            "grok"=>match self.usage_read("grok",&binding,client,call) {Ok(())=>return Ok(true),Err(error)=>Outcome::Error(error.to_string())},
             _=>Outcome::Unsupported,
         };
         self.clients.entry(client).or_default().replies.push_back((call,outcome));Ok(true)
@@ -714,30 +767,34 @@ impl Backend {
 
     fn limits_section(&self)->String{format!("chat/{}/limits",self.source)}
 
-    /// An Antigravity limits read: the session's own agy runs `agy usage --json` on the worker (agy::limits::run),
-    /// the whole run on the tape; `agy_limits_done` answers it. A second read while one runs is `busy`.
-    fn agy_read(&mut self,binding:&crate::chat::Binding,client:u64,call:u64)->std::io::Result<()>{
-        if self.agy_limits.as_ref().is_some_and(|limits|limits.running.is_some()){return Err(std::io::Error::other("busy: Limits are being read"))}
-        if self.agy_limits.is_none(){
-            let worker=crate::parts::work::Worker::new(1,1,self.tape.clone(),format!("{}/agy",self.limits_section()))?;
-            self.agy_limits=Some(AgyLimits{worker,serial:0,running:None});
-        }
-        let section=format!("{}/agy",self.limits_section());let limits=self.agy_limits.as_mut().ok_or(std::io::ErrorKind::NotConnected)?;
-        let id=limits.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;
+    /// An Antigravity or Grok limits read: the session's own program runs `usage --json` on the worker (agy::limits::run),
+    /// the whole run on the tape; `usages_done` answers it. A second read of that agent's while one runs is `busy`.
+    fn usage_read(&mut self,agent:&'static str,binding:&crate::chat::Binding,client:u64,call:u64)->std::io::Result<()>{
+        use std::collections::btree_map::Entry;
+        let section=format!("{}/{agent}",self.limits_section());
+        let usage=match self.usages.entry(agent) {
+            Entry::Occupied(usage)=>usage.into_mut(),
+            Entry::Vacant(place)=>place.insert(Usage{worker:crate::parts::work::Worker::new(1,1,self.tape.clone(),section.clone())?,serial:0,running:None}),
+        };
+        if usage.running.is_some(){return Err(std::io::Error::other("busy: Limits are being read"))}
+        let id=usage.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;
+        let own:&[&str]=if agent=="grok"{&grok::limits::ENVIRONMENT}else{&[]};
         let (tape,process)=(self.tape.clone(),binding.process.clone());
-        limits.worker.submit(id,move||tape.call(&format!("{section}/{id}"),"usage",process.encoded(),||agy::limits::run(&process)))?;
-        limits.serial=id;limits.running=Some((id,client,call));Ok(())
+        usage.worker.submit(id,move||tape.call(&format!("{section}/{id}"),"usage",process.encoded(),||agy::limits::run(&process,own)))?;
+        usage.serial=id;usage.running=Some((id,client,call));Ok(())
     }
 
-    /// Answers the Antigravity limits run that finished (a cancelled one: `cancelled`).
-    fn agy_limits_done(&mut self)->std::io::Result<()>{
-        let Some(limits)=&mut self.agy_limits else {return Ok(())};
-        let mut done=Vec::new();limits.worker.drain(|completion|done.push(completion))?;
-        for completion in done {
-            let (id,client,call)=limits.running.take().ok_or(std::io::ErrorKind::InvalidData)?;
-            if id!=completion.id{return Err(std::io::ErrorKind::InvalidData.into())}
-            let outcome=completion.value.map_or_else(||Outcome::Error("cancelled: The limits read was cancelled".into()),agy::limits::answer);
-            self.clients.entry(client).or_default().replies.push_back((call,outcome));
+    /// Answers the `usage` runs that finished (a cancelled one: `cancelled`).
+    fn usages_done(&mut self)->std::io::Result<()>{
+        for (agent,usage) in &mut self.usages {
+            let mut done=Vec::new();usage.worker.drain(|completion|done.push(completion))?;
+            for completion in done {
+                let (id,client,call)=usage.running.take().ok_or(std::io::ErrorKind::InvalidData)?;
+                if id!=completion.id{return Err(std::io::ErrorKind::InvalidData.into())}
+                let read=if *agent=="grok"{grok::limits::outcome}else{agy::limits::outcome};
+                let outcome=completion.value.map_or_else(||Outcome::Error("cancelled: The limits read was cancelled".into()),|ran|agy::limits::answer(ran,agent,read));
+                self.clients.entry(client).or_default().replies.push_back((call,outcome));
+            }
         }
         Ok(())
     }
@@ -888,6 +945,11 @@ impl Backend {
                 return Err(io::Error::other("destination_changed: The Antigravity conversation changed."))
             }
         }
+        if live.value.key=="grok" {
+            // Its process opened or closed a conversation since discovery: which one the screen shows is read again first.
+            let open=self.tape.call(&section,"open",pending.binding.process.encoded(),||grok::discovery::verify(&pending.binding))?;
+            if open!=live.grok.sessions(){return Err(io::Error::other("destination_changed: Grok's open conversations changed."))}
+        }
         let owner=self.owner(&pending.binding,pending.owner.as_ref())?;pending.owner=Some(owner);
         let mut native=self.native.as_ref().ok_or(io::ErrorKind::NotConnected)?.borrow_mut();
         let kind=kind(&native,pending.pane);
@@ -938,7 +1000,7 @@ impl Backend {
         if let Some(live)=self.live.get_mut(&chat){
             live.retired=true;live.walk=Default::default();live.value.process=None;live.value.owner.clear();
             live.value.busy=false;live.value.activity=None;live.value.dialog=None;live.value.compacting=false;
-            live.value.interactions.clear();live.value.agents.clear();live.value.shells.clear();live.launched.clear();live.agy_agents=Default::default();
+            live.value.interactions.clear();live.value.agents.clear();live.value.subagents.clear();live.value.shells.clear();live.launched.clear();live.agy_agents=Default::default();
         }
         self.questions.retain(|_,(id,_)|*id!=chat);self.interactions.remove(&chat);self.agents.remove(&chat);self.guards.remove(&chat);self.rebuild(chat);
     }
@@ -1022,7 +1084,8 @@ impl Backend {
     pub(super) fn step(&mut self,now:u64)->std::io::Result<()> {
         self.now=now;if let Some(error)=self.queue_failure.take(){return Err(error)}
         self.expire_questions(now)?;
-        self.agy_limits_done()?;
+        self.usages_done()?;
+        self.read_subagents(now)?;
         for directory in self.claude_limits.iter().filter(|(_,reading)|reading.deadline<=now).map(|(directory,_)|directory.clone()).collect::<Vec<_>>() {
             self.claude_finish(&directory,Err("expired: Claude Code did not run its status line".into()))?;
         }
@@ -1039,6 +1102,7 @@ impl Backend {
             if let Some(claude)=&mut self.claude{claude.refresh()?;}
         }
         self.discover_agy(now)?;
+        self.discover_grok(now)?;
         let allowed=!self.closing&&self.active("claude")&&crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.open"));
         if !allowed{self.hooked.clear();}
         let discovered=self.claude.as_mut().map_or(Ok(None),|claude|claude.step(allowed,now))?;
@@ -1102,7 +1166,7 @@ impl Backend {
         let listed=self.clients.values().any(|client|client.listing);
         // 019 overview reads never page a live Claude/Codex chat. Pi's list read is its page; a channel-less Codex state
         // still reads its recent page, as upstream chat.state does. A real open chat continues its own history.
-        let keys:BTreeSet<_>=self.live.iter().filter(|(chat,live)|history_allowed&&(live.value.key!="pi"||pi_allowed)&&(self.shown(**chat)||listed&&(matches!(live.value.key.as_str(),"pi"|"agy")||live.value.key=="codex"&&live.standalone==Ok(true))))
+        let keys:BTreeSet<_>=self.live.iter().filter(|(chat,live)|history_allowed&&(live.value.key!="pi"||pi_allowed)&&(self.shown(**chat)||listed&&(matches!(live.value.key.as_str(),"pi"|"agy"|"grok")||live.value.key=="codex"&&live.standalone==Ok(true))))
             .filter_map(|(_,live)|transcript_key(live)).collect();
         if let Some(history)=&mut self.history {
             if history_allowed&&history.resume()? {
@@ -1136,7 +1200,7 @@ impl Backend {
                     }
                     let latest=key.harness=="claude"&&key.earlier.is_none();
                     Self::page(live,latest,&generation,&parsed);
-                    if latest{let agents=self.running_agents(chat);self.live.get_mut(&chat).unwrap().value.agents=agents;}
+                    if latest{let (agents,subagents)=self.claude_agents(chat);if let Some(live)=self.live.get_mut(&chat){live.value.agents=agents;live.value.subagents=subagents;}}
                     self.rebuild(chat);
                 }
             }
@@ -1278,6 +1342,7 @@ impl Backend {
         }
         for (call,result) in receipts {if !self.model_written(call,result.clone())&&let Some(codex)=&mut self.codex{codex.written(call,result);}}
         self.observe_agy();
+        self.observe_grok();
         self.observe_claude();
         self.menus(now)?;
         for (id,(binding,revision)) in std::mem::take(&mut self.reads) {
@@ -1435,6 +1500,7 @@ impl Backend {
             live.merge.receive(&parsed.items.iter().map(|(_,item)|item.clone()).collect::<Vec<_>>(),true,false);
             return
         }
+        if live.value.key=="grok"{grok_backend::page(live,generation,parsed);return}
         live.configured=parsed.configuration.clone();
         if let Some((stamp,model,effort))=&live.chosen&&stamp==&live.configured {
             live.value.model=Some(model.clone());live.value.effort=effort.clone();
@@ -1461,16 +1527,18 @@ impl Backend {
         // `unknown`: the queue is being read or written, as with every message added: neither held nor not.
         let (mut found,mut unknown)=(BTreeMap::new(),BTreeSet::new());
         for (&chat,live) in &self.live {
-            if self.closing||live.retired||live.value.busy||live.value.dialog.is_some()||!matches!(live.value.key.as_str(),"claude"|"agy")||self.controls.contains_key(&chat){continue}
+            if self.closing||live.retired||live.value.busy||live.value.dialog.is_some()||!matches!(live.value.key.as_str(),"claude"|"agy"|"grok")||self.controls.contains_key(&chat){continue}
             let Some(queues)=&self.queues else{continue};
             if queues.moving(&live.binding){unknown.insert(chat);continue}
             let Some((id,text))=queues.uncertain(&live.binding)else{continue};
             let Some(screen)=self.native.as_ref().and_then(|native|sample(&native.borrow(),&live.binding).ok())else{continue};
             let held=if live.value.key=="claude" {
                 claude::menu::drafted(&claude::menu::Screen{text:screen.text.clone(),cursor:screen.cursor,faint_tail:screen.faint_tail},false,live.value.title.as_deref())
+            }else if live.value.key=="grok"{
+                grok::screen::composer(&codex::native::menu::Screen{text:screen.text.clone()}).filter(|shown|!shown.cut).map(|shown|shown.text)
             }else{agy::screen::composer(&codex::native::menu::Screen{text:screen.text.clone()}).map(|shown|shown.text)};
             let words=|text:&str|text.split_whitespace().collect::<String>();
-            let typed=if live.value.key=="claude"{fence(text)}else{text.to_owned()};
+            let typed=match live.value.key.as_str(){"claude"=>fence(text),"grok"=>grok::literal(text),_=>text.to_owned()};
             // Claude puts a message it was stopped on back into its prompt: the transcript's newest one with this text was
             // submitted, whatever the prompt shows.
             let said=live.merge.records().iter().rev().find(|item|item.record.kind==api::ChatKind::USER).is_some_and(|item|words(&item.record.text)==words(&typed)||words(&item.record.text)==words(text));
@@ -1506,7 +1574,7 @@ impl Backend {
                     self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;let id=self.serial;
                     self.queues.as_mut().unwrap().check(id,key,binding.clone());
                     let result=if self.live.get(&binding.chat).is_none_or(|live|live.retired||live.binding!=binding)||self.owner(&binding,None).is_err(){Err(std::io::Error::from(std::io::ErrorKind::NotFound))}
-                    else if self.live[&binding.chat].value.key=="agy"{self.receive(crate::chat::Event::Reply{call:id,outcome:Outcome::Ok(Vec::new())});Ok(())}
+                    else if matches!(self.live[&binding.chat].value.key.as_str(),"agy"|"grok"){self.receive(crate::chat::Event::Reply{call:id,outcome:Outcome::Ok(Vec::new())});Ok(())}
                     else if self.live[&binding.chat].value.key=="claude" {self.claude.as_mut().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|claude|claude.refresh()).map(|revision|{self.reads.insert(id,(binding.clone(),revision));})}
                     else {self.pi.as_mut().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|pi|pi.call(id,&api::command::Chat::Get(api::ChatRef{chat:binding.chat}),now).and_then(|accepted|if accepted{Ok(())}else{Err(std::io::ErrorKind::NotConnected.into())}))};
                     if let Err(error)=result{self.receive(crate::chat::Event::Reply{call:id,outcome:Outcome::Error(error.to_string())});}
@@ -1515,12 +1583,13 @@ impl Backend {
                     self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;let id=self.serial;
                     self.queues.as_mut().unwrap().send(id,key,client,claimed.then_some(item.id.clone()));
                     // Claude Code's text is fenced before the path lines (the walk pastes it as it is); a command has no paths.
-                    let typed=if !item.command&&self.live.get(&binding.chat).is_some_and(|live|live.value.key=="claude"){fence(&item.text)}else{item.text.clone()};
+                    let key=self.live.get(&binding.chat).map_or("",|live|live.value.key.as_str());
+                    let typed=if !item.command&&key=="claude"{fence(&item.text)}else if !item.command&&key=="grok"{grok::literal(&item.text)}else{item.text.clone()};
                     let text=if item.attachments.is_empty(){typed}else{let paths=item.attachments.iter().map(|a|a.path.as_str()).collect::<Vec<_>>().join("\n");if item.text.trim().is_empty(){paths}else{format!("{typed}\n\n{paths}")}};
                     let result=(||{
                         if self.live.get(&binding.chat).is_none_or(|live|live.retired||live.binding!=binding){return Err(std::io::ErrorKind::NotFound.into())}
                         self.owner(&binding,None)?;
-                        if matches!(self.live[&binding.chat].value.key.as_str(),"claude"|"agy"){self.navigate(id,binding.chat,claude::menu::Goal::Send{text,mode:item.mode,command:item.command},now)}
+                        if matches!(self.live[&binding.chat].value.key.as_str(),"claude"|"agy"|"grok"){self.navigate(id,binding.chat,claude::menu::Goal::Send{text,mode:item.mode,command:item.command},now)}
                         else if let Some(pi)=&mut self.pi{if pi.call(id,&api::command::Chat::Send(api::ChatSendParams{chat:binding.chat,text,mode:item.mode,attachments:Vec::new()}),now)?{Ok(())}else{Err(std::io::ErrorKind::NotConnected.into())}}
                         else{Err(std::io::ErrorKind::NotConnected.into())}
                     })();
@@ -1586,7 +1655,7 @@ impl Backend {
     pub(super) fn retire(&mut self)->std::io::Result<()> {
         self.closing=true;self.finish.get_or_insert(self.now.saturating_add(FINISH));
         let kept=if self.finish.is_some_and(|until|self.now<until){self.finishing()}else{BTreeSet::new()};
-        if let Some(queues)=&mut self.queues{queues.close()?;}for pending in self.written.values_mut().filter(|pending|!kept.contains(&pending.call)){pending.settle=0;pending.drain=None;pending.wait=None;}let cancelled=self.cancel(None);let closed=self.preparation.as_mut().map_or(Ok(()),super::attachments::Preparation::close);let sealed=self.agy_limits.as_mut().map_or(Ok(()),|limits|limits.worker.close());cancelled?;closed?;sealed?;if let Some(history)=&mut self.history{history.close();}if let Some(summaries)=&mut self.summaries{summaries.close();}
+        if let Some(queues)=&mut self.queues{queues.close()?;}for pending in self.written.values_mut().filter(|pending|!kept.contains(&pending.call)){pending.settle=0;pending.drain=None;pending.wait=None;}let cancelled=self.cancel(None);let closed=self.preparation.as_mut().map_or(Ok(()),super::attachments::Preparation::close);if let Some(reader)=&mut self.subagents{reader.close()}let sealed=self.usages.values_mut().try_for_each(|usage|usage.worker.close());cancelled?;closed?;sealed?;if let Some(history)=&mut self.history{history.close();}if let Some(summaries)=&mut self.summaries{summaries.close();}
         let connections=self.questions.keys().copied().collect();
         self.fallback(&connections)
     }
@@ -1616,6 +1685,9 @@ impl Backend {
         if side_withdrawn&&(!self.sides.finished()||!self.codex.as_mut().map_or(Ok(true),|codex|codex.sides_finished())?){return Ok(false)}
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(agy)=&mut self.agy {
             if !agy.close()?{return Ok(false)}
+        }
+        if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(grok)=&mut self.grok {
+            if !grok.close()?{return Ok(false)}
         }
         if matches!(phase,Phase::Release)&&withdrawn("chat.open")&&let Some(claude)=&mut self.claude {
             claude.close();if !claude.finished()?{return Ok(false)}
@@ -1738,7 +1810,7 @@ impl Backend {
             }
             api::ChatHook::Limits(_)|api::ChatHook::Unknown(..)=>return Err(io::ErrorKind::InvalidInput.into()),
         }
-        value.agents=self.running_agents(chat);
+        if value.key=="claude"{(value.agents,value.subagents)=self.claude_agents(chat);}else{value.agents=self.running_agents(chat);}
         let _connected=self.bind(binding,value,now);
         self.listed=true;self.rebuild_questions(chat);
         if self.questions.contains_key(&connection){Ok(None)}else{
@@ -1826,7 +1898,7 @@ impl Backend {
     pub(super) fn list_ready(&self)->bool {
         self.listed&&self.live.values().filter(|live|!live.retired&&live.binding.terminal!=0).all(|live| {
             let Some(key)=transcript_key(live)else{return true};
-            let manager=if matches!(live.value.key.as_str(),"pi"|"agy"){self.history.as_ref()}else{self.summaries.as_ref()};
+            let manager=if matches!(live.value.key.as_str(),"pi"|"agy"|"grok"){self.history.as_ref()}else{self.summaries.as_ref()};
             manager.is_none_or(|manager|manager.ready(&key))
         })
     }
@@ -1839,7 +1911,7 @@ impl Backend {
             let key=transcript_key(live);
             let summary=key.as_ref().and_then(|key|self.summaries.as_ref()?.row(key));
             let (preview,time_ms,reply)=match summary {Some(row)=>(row.preview.clone(),row.time_ms,row.reply_ms),None=>live.row.clone()};
-            let manager=if matches!(live.value.key.as_str(),"pi"|"agy"){self.history.as_ref()}else{self.summaries.as_ref()};
+            let manager=if matches!(live.value.key.as_str(),"pi"|"agy"|"grok"){self.history.as_ref()}else{self.summaries.as_ref()};
             let history_error=key.as_ref().and_then(|key|manager?.error(key)).or_else(||(live.value.key=="claude"&&live.binding.transcript.is_none()).then(||"transcript: Claude has no transcript path".into()));
             api::ChatRow {
                 chat,terminal:Some(live.binding.terminal),harness:live.value.harness.clone(),
@@ -1858,7 +1930,7 @@ impl Backend {
 /// The newest page a live chat reads of its transcript, if it reads one.
 fn transcript_key(live: &Live) -> Option<super::transcript::Key> {
     use std::os::unix::ffi::OsStrExt;
-    if live.retired || !["claude","pi","codex","agy"].contains(&live.value.key.as_str()) { return None }
+    if live.retired || !["claude","pi","codex","agy","grok"].contains(&live.value.key.as_str()) { return None }
     Some(super::transcript::Key{harness:live.value.key.clone(),path:live.binding.transcript.as_ref()?.as_os_str().as_bytes().to_vec(),
         session:live.binding.session.clone()?,earlier:None,leaf:(live.value.key=="pi").then(||live.value.leaf.clone())})
 }
@@ -1966,7 +2038,7 @@ pub(super) fn fence(text:&str)->String {
     format!("{mark}\n{text}{}{mark}",if text.ends_with('\n'){""}else{"\n"})
 }
 
-enum Menu {Pi{text:String,command:super::pi::screen::Command},Reading{reading:codex::native::menu::Reading,session:Option<String>},Catalog(Option<String>),Select(api::ChatModelParams),Input(claude::menu::Goal),Choice{form:api::ChatInteraction,choice:Option<u32>,turn:Option<String>,entered:bool}}
+enum Menu {Pi{text:String,command:super::pi::screen::Command},Reading{reading:codex::native::menu::Reading,session:Option<String>},Catalog(Option<String>),Select(api::ChatModelParams),Input(claude::menu::Goal),Card{form:api::ChatInteraction,reply:api::ChatReply},Choice{form:api::ChatInteraction,choice:Option<u32>,turn:Option<String>,entered:bool}}
 impl Menu {
     fn goal(&self)->claude::menu::Goal {
         use claude::menu::Goal;
@@ -1975,11 +2047,11 @@ impl Menu {
             Menu::Catalog(Some(model))=>Goal::Efforts{model:model.clone()},
             Menu::Select(params)=>Goal::Select{model:params.model.clone(),effort:params.effort.clone()},
             Menu::Input(goal)=>goal.clone(),
-            Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>unreachable!(),
+            Menu::Card{..}|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>unreachable!(),
         }
     }
 }
-pub(super) struct Navigation {agy:agy::screen::Walk,menu:Menu,walk:claude::menu::Walk,submitted:bool,typed:bool,identifying:bool}
+pub(super) struct Navigation {agy:agy::screen::Walk,grok:grok::screen::Walk,menu:Menu,walk:claude::menu::Walk,submitted:bool,typed:bool,identifying:bool}
 fn selected(text:&str)->Vec<String> {
     claude::menu::read(text).map(|view|vec![view.selected,view.effort.unwrap_or_default()])
         .or_else(||claude::menu::confirmation(text).map(|view|vec![view.selected])).unwrap_or_default()
@@ -1988,23 +2060,23 @@ impl Backend {
     pub(super) fn catalog_open(&mut self,key:&api::ChatKeyCatalog,now:u64)->std::io::Result<()> {
         if self.sides.contains(key.chat){return Err(std::io::Error::new(std::io::ErrorKind::Unsupported,"A Claude side has no terminal model menu."))}
         let live=self.live.get(&key.chat).filter(|live|!live.retired).ok_or(std::io::ErrorKind::NotFound)?;
-        if !matches!(live.value.key.as_str(),"claude"|"agy") {let standalone=*live.standalone.as_ref().map_err(|bytes|crate::value::failure(bytes).unwrap_or_else(|error|error))?;return self.codex.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.catalog_open(live.binding.clone(),live.value.clone(),standalone,now)}
+        if !matches!(live.value.key.as_str(),"claude"|"agy"|"grok") {let standalone=*live.standalone.as_ref().map_err(|bytes|crate::value::failure(bytes).unwrap_or_else(|error|error))?;return self.codex.as_mut().ok_or(std::io::ErrorKind::NotConnected)?.catalog_open(live.binding.clone(),live.value.clone(),standalone,now)}
         if self.closing||!self.active(&live.value.key)||!crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.models")){return Err(std::io::ErrorKind::PermissionDenied.into())}
         if self.controls.contains_key(&key.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();self.serial=self.serial.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;
         let walk=std::mem::take(&mut self.live.get_mut(&key.chat).unwrap().walk);
-        self.controls.insert(key.chat,Control::new(self.serial,binding,Navigation{agy:Default::default(),menu:Menu::Catalog(key.model.clone()),walk,submitted:false,typed:false,identifying:false},now));
+        self.controls.insert(key.chat,Control::new(self.serial,binding,Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Catalog(key.model.clone()),walk,submitted:false,typed:false,identifying:false},now));
         self.catalogs.remove(&(key.chat,key.model.clone()));Ok(())
     }
     pub(super) fn catalog(&self,key:&api::ChatKeyCatalog)->Option<api::ChatCatalog> {
-        if self.live.get(&key.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy")) {return self.catalogs.get(&(key.chat,key.model.clone())).cloned()}
+        if self.live.get(&key.chat).is_some_and(|live|matches!(live.value.key.as_str(),"claude"|"agy"|"grok")) {return self.catalogs.get(&(key.chat,key.model.clone())).cloned()}
         self.codex.as_ref()?.catalog(key.chat,key.model.as_deref())
     }
     fn model(&mut self,call:u64,params:&api::ChatModelParams,now:u64)->std::io::Result<()> {
-        let live=self.live.get(&params.chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"claude"|"agy")).ok_or(std::io::ErrorKind::NotFound)?;
+        let live=self.live.get(&params.chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"claude"|"agy"|"grok")).ok_or(std::io::ErrorKind::NotFound)?;
         if self.controls.contains_key(&params.chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();let walk=std::mem::take(&mut self.live.get_mut(&params.chat).unwrap().walk);
-        self.controls.insert(params.chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Select(params.clone()),walk,submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(params.chat,Control::new(call,binding,Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Select(params.clone()),walk,submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn reading(&mut self,call:u64,chat:u32,reading:codex::native::menu::Reading,now:u64)->std::io::Result<()> {
         let live=self.live.get(&chat).filter(|live|!live.retired&&live.value.key=="codex"&&live.standalone.is_ok()).ok_or(std::io::ErrorKind::NotConnected)?;
@@ -2016,25 +2088,28 @@ impl Backend {
         // A TUI with no private server holds the parent's rollout beside the fork's: until /status shows where it is,
         // it stays the session it was bound to (0.1.9 harness.rs identify(): the confirmed session selects the rollout).
         if live.standalone==Ok(true)&&reading.replacement()&&binding.transcript.is_some()&&let Some(session)=session.clone()&&let Some(codex)=self.codex.as_mut(){codex.select(&binding.process,Some((session,true)));}
-        self.controls.insert(chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Reading{reading,session},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(chat,Control::new(call,binding,Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Reading{reading,session},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn navigate(&mut self,call:u64,chat:u32,goal:claude::menu::Goal,now:u64)->std::io::Result<()> {
-        let live=self.live.get(&chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"claude"|"agy")).ok_or(std::io::ErrorKind::NotFound)?;
+        let live=self.live.get(&chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"claude"|"agy"|"grok")).ok_or(std::io::ErrorKind::NotFound)?;
         if self.closing||!self.active(&live.value.key)||!crate::parts::permission::permits(&self.policy,crate::parts::permission::required("chat.send")){return Err(std::io::ErrorKind::PermissionDenied.into())}
         if self.controls.contains_key(&chat)||self.written.values().any(|pending|pending.chat==chat){return Err(std::io::ErrorKind::WouldBlock.into())}
         let binding=live.binding.clone();let walk=std::mem::take(&mut self.live.get_mut(&chat).unwrap().walk);
-        self.controls.insert(chat,Control::new(call,binding,Navigation{agy:Default::default(),menu:Menu::Input(goal),walk,submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(chat,Control::new(call,binding,Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Input(goal),walk,submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn choose(&mut self,call:u64,params:&api::ChatAnswerParams,now:u64)->std::io::Result<()> {
         use std::io;
-        let live=self.live.get(&params.chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"codex"|"agy")).ok_or(io::ErrorKind::NotFound)?;
+        let live=self.live.get(&params.chat).filter(|live|!live.retired&&matches!(live.value.key.as_str(),"codex"|"agy"|"grok")).ok_or(io::ErrorKind::NotFound)?;
         if self.controls.contains_key(&params.chat)||self.written.values().any(|pending|pending.chat==params.chat){return Err(io::ErrorKind::WouldBlock.into())}
         let form=live.prompt.as_ref().filter(|form|form.id==params.interaction).ok_or(io::ErrorKind::NotFound)?.clone();
         let [answer]=params.answers.as_slice()else{return Err(io::ErrorKind::InvalidInput.into())};
         if answer.question!="prompt"{return Err(io::ErrorKind::InvalidInput.into())}
+        if live.value.key=="grok" {
+            self.controls.insert(params.chat,Control::new(call,live.binding.clone(),Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Card{form,reply:answer.reply.clone()},walk:Default::default(),submitted:false,typed:false,identifying:false},now));return Ok(())
+        }
         let choice=match &answer.reply {api::ChatReply::Options(value)=>{let [index]=value.indices.as_slice()else{return Err(io::ErrorKind::InvalidInput.into())};if usize::from(*index)>=form.questions[0].options.len(){return Err(io::ErrorKind::InvalidInput.into())}Some(u32::from(*index))},api::ChatReply::Skip=>None,_=>return Err(io::ErrorKind::InvalidInput.into())};
         let turn=live.merge.records().last().and_then(|item|item.record.turn.clone()).or_else(||live.rollout.records().last().and_then(|item|item.record.turn.clone()));
-        self.controls.insert(params.chat,Control::new(call,live.binding.clone(),Navigation{agy:Default::default(),menu:Menu::Choice{form,choice,turn,entered:false},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
+        self.controls.insert(params.chat,Control::new(call,live.binding.clone(),Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Choice{form,choice,turn,entered:false},walk:Default::default(),submitted:false,typed:false,identifying:false},now));Ok(())
     }
     fn model_answer(&mut self,call:u64,params:&api::ChatAnswerParams,now:u64)->std::io::Result<()> {
         let control=self.controls.get_mut(&params.chat).filter(|control|control.asked).ok_or(std::io::ErrorKind::NotFound)?;
@@ -2097,7 +2172,7 @@ impl Backend {
                 };
                 Some(outcome)
             }
-            Menu::Choice{..}=>Some(match result {Ok(_)=>api::Outcome::Ok(api::ChatSent{written:true,uncertain:false,reason:None}.encoded()),Err(api::Outcome::Error(reason)) if control.state.typed=>api::Outcome::Ok(api::ChatSent{written:false,uncertain:true,reason:Some(reason)}.encoded()),Err(outcome)=>outcome}),
+            Menu::Card{..}|Menu::Choice{..}=>Some(match result {Ok(_)=>api::Outcome::Ok(api::ChatSent{written:true,uncertain:false,reason:None}.encoded()),Err(api::Outcome::Error(reason)) if control.state.typed=>api::Outcome::Ok(api::ChatSent{written:false,uncertain:true,reason:Some(reason)}.encoded()),Err(outcome)=>outcome}),
             Menu::Pi{..}=>{
                 let result=match result {
                     Ok(menu)=>Ok(match menu.result{Some((title,text))=>api::ChatOutcome::Result(api::ChatOutcomeResult{title,text,rejected:false}),None=>api::ChatOutcome::Sent(api::ChatSent{written:true,uncertain:false,reason:None})}),
@@ -2136,7 +2211,7 @@ impl Backend {
             if result.written{control.waiting=false;}
             else{let control=self.controls.remove(&chat).unwrap();let mut bytes=Vec::new();api::ChatOutcome::Sent(result).write(&mut bytes);self.model_finished(chat,control,Err(api::Outcome::Ok(bytes)));}return true
         }
-        if matches!(control.state.menu,Menu::Input(_)|Menu::Choice{..}) {result.uncertain|=!result.written&&control.state.typed;control.state.typed|=result.written;}
+        if matches!(control.state.menu,Menu::Input(_)|Menu::Card{..}|Menu::Choice{..}) {result.uncertain|=!result.written&&control.state.typed;control.state.typed|=result.written;}
         if result.written&&!(control.state.submitted&&control.keys.is_empty()) {control.waiting=false;}
         else {let control=self.controls.remove(&chat).unwrap();self.model_finished(chat,control,if result.written{Ok(Default::default())}else{Err(api::Outcome::Ok(result.encoded()))});}
         true
@@ -2144,8 +2219,8 @@ impl Backend {
     fn menus(&mut self,now:u64)->std::io::Result<()> {
         use codex::native::menu::Step;
         for (chat,mut control) in std::mem::take(&mut self.controls) {
-                let capability=crate::parts::permission::required(match &control.state.menu{Menu::Catalog(_)=>"chat.models",Menu::Select(_)|Menu::Input(_)|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>"chat.send"});
-            let is_agy=self.live.get(&chat).is_some_and(|live|live.value.key=="agy");
+                let capability=crate::parts::permission::required(match &control.state.menu{Menu::Catalog(_)=>"chat.models",Menu::Select(_)|Menu::Input(_)|Menu::Card{..}|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..}=>"chat.send"});
+            let is_agy=self.live.get(&chat).is_some_and(|live|live.value.key=="agy");let is_grok=self.live.get(&chat).is_some_and(|live|live.value.key=="grok");
             // A walk started before agy's first conversation goes on in it once discovery names it: the same chat
             // (`discover_agy`; `write` checks the process and its lock before each key).
             if is_agy&&control.binding.session.is_none()&&let Some(live)=self.live.get(&chat)&&!live.retired&&live.binding.session.is_some()
@@ -2153,11 +2228,11 @@ impl Backend {
             let pi=matches!(control.state.menu,Menu::Pi{..});let choice=matches!(control.state.menu,Menu::Choice{..});let reading=matches!(control.state.menu,Menu::Reading{..});
             if reading&&let Some(live)=self.live.get(&chat)&&let Menu::Reading{reading,..}=&control.state.menu&&reading.replaces()&&live.binding.process==control.binding.process&&live.binding.terminal==control.binding.terminal{control.binding=live.binding.clone();}
             let finishing=self.closing&&self.finishes(control.call)||self.closing&&control.state.typed&&self.finish.is_some_and(|until|now<until)&&matches!(control.state.menu,Menu::Input(claude::menu::Goal::Send{..}));
-            let valid=(!self.closing||finishing)&&self.active(if is_agy{"agy"}else if pi{"pi"}else if choice||reading{"codex"}else{"claude"})&&crate::parts::permission::permits(&self.policy,capability)
+            let valid=(!self.closing||finishing)&&self.active(if is_agy{"agy"}else if is_grok{"grok"}else if pi{"pi"}else if choice||reading{"codex"}else{"claude"})&&crate::parts::permission::permits(&self.policy,capability)
                 &&self.live.get(&chat).is_some_and(|live|!live.retired&&live.binding==control.binding)&&(!pi||self.enabled("pi")&&self.pi.as_ref().is_some_and(|pi|pi.owned(chat)));
-            let input=matches!(control.state.menu,Menu::Input(_)|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..});
+            let input=matches!(control.state.menu,Menu::Input(_)|Menu::Card{..}|Menu::Choice{..}|Menu::Reading{..}|Menu::Pi{..});
             if input&&!valid&&self.written.values().any(|pending|pending.call==control.call){self.controls.insert(chat,control);continue}
-            let identified=finishing||is_agy||pi||choice||reading||self.hooked.iter().any(|binding|binding.process==control.binding.process&&binding.session==control.binding.session&&binding.terminal==control.binding.terminal)
+            let identified=finishing||is_agy||is_grok||pi||choice||reading||self.hooked.iter().any(|binding|binding.process==control.binding.process&&binding.session==control.binding.session&&binding.terminal==control.binding.terminal)
                 &&self.live.get(&chat).and_then(|live|live.value.activity.as_deref()).is_some_and(|status|status!="unknown");
             if valid&&!identified&&control.steps<64 {
                 if !control.state.identifying {if let Some(claude)=&mut self.claude{claude.refresh()?;}control.state.identifying=true;}
@@ -2170,14 +2245,14 @@ impl Backend {
                 control.at=now;control.next=now.saturating_add(AGAIN);
                 self.controls.insert(chat,control);continue
             }
-            let selection=|text:&str|if input||is_agy{vec![text.to_owned()]}else{selected(text)};
+            let selection=|text:&str|if input||is_agy||is_grok{vec![text.to_owned()]}else{selected(text)};
             let progress=self.native.as_ref().ok_or_else(||std::io::Error::from(std::io::ErrorKind::NotConnected)).and_then(|native|control.progress(&native.borrow(),valid,false,now,selection));
             let step=match progress {
                 Ok(Progress::Wait)=>{self.controls.insert(chat,control);continue},
                 Ok(Progress::Input(input))=>{
                     // A planned key is applied on the following reactor pass. A
                     // changed selection needs a new decision before that write.
-                    if is_agy && let Menu::Choice{form,..}=&control.state.menu {
+                    if let Menu::Card{form,..}|Menu::Choice{form,..}=&control.state.menu && (is_agy||is_grok) {
                         if self.live[&chat].prompt.as_ref()!=Some(form) {
                             self.model_finished(chat,control,Err(api::Outcome::Error("question: The native prompt changed.".into())));
                             continue
@@ -2192,7 +2267,17 @@ impl Backend {
                     match self.input(control.call,chat,input,Some(capability),now){Ok(())=>{self.controls.insert(chat,control);},Err(error)=>self.model_finished(chat,control,Err(api::Outcome::Error(error.to_string())))}continue
                 },
                 Ok(Progress::Screen(screen))=>{
-                    if is_agy {
+                    if is_grok {
+                        let shown=codex::native::menu::Screen{text:screen.text};
+                        let live=&self.live[&chat];
+                        match &control.state.menu {
+                            Menu::Card{form,reply} if live.prompt.as_ref()==Some(form)=>control.state.grok.answer(form,reply,&shown,screen.settled),
+                            Menu::Card{..}=>Step::Fail(std::io::Error::other("question: The native prompt changed.")),
+                            // Nothing is typed until the screen proves it shows this conversation; what it typed itself stays its own.
+                            _ if !control.state.typed&&!live.grok.proven(&shown,control.binding.session.as_deref())=>if screen.settled{Step::Fail(grok::screen::unproven())}else{Step::Wait},
+                            _=>control.state.grok.next(&control.state.menu.goal(),&shown,screen.settled),
+                        }
+                    } else if is_agy {
                         let shown=codex::native::menu::Screen{text:screen.text};
                         match &control.state.menu {
                             Menu::Catalog(_)|Menu::Select(_)|Menu::Input(_)=>control.state.agy.next(&control.state.menu.goal(),&shown,screen.settled),

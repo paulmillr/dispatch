@@ -22,8 +22,9 @@ A version is frozen once an app release ships it (the release's tag has the file
 adding another.
 
 Only add, in both cases: ids, names, types and the order of fields stay, and new fields go at the end, optional or with
-a default. Between two files `api::check` refuses anything else. Inside an unreleased file nothing checks it, but
-development builds and the helpers they left on hosts already talk by it.
+a default. A list added to a value inside a state (a chat's, which is compared by its hash) is also `omitted`: otherwise
+every recording of such a state has another root. Between two files `api::check` refuses anything else. Inside an
+unreleased file nothing checks it, but development builds and the helpers they left on hosts already talk by it.
 
 The number is for the definitions only. It is never sent: peers skip what they do not know and default what they lack.
 
@@ -77,7 +78,8 @@ Both runtimes implement exactly these.
   and maps.
 - Messages, structs and unions nested more than 32 levels below the top are malformed. At the top (a call's params, a
   result, a notification's data), a type is its body: no length of its own.
-- Writers write every field they know, defaults included. A field with `bits` holds only that many low bits.
+- Writers write every field they know, defaults included, except an `omitted` list (codegen README) at a message's end
+  while it is empty. A field with `bits` holds only that many low bits.
 - `ranges` (a set of positions in a universe a field names or a number gives): a length, then
   `lead segment (gap segment)*` (`ranges.rs` has the encoder every writer shares: the greedy pass over both
   representable polarities, the smaller kept, with the present set winning a tie). Borrowed read validates without

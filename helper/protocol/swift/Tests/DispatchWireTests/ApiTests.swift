@@ -17,6 +17,15 @@ final class ApiTests: XCTestCase {
         XCTAssertEqual(Api.UdpOpenParams.decode(prefix), value)
     }
 
+    func testAnOmittedListIsWrittenOnlyWhenItHoldsSomething() {
+        let none = Api.ChatValue(harness: "Grok"), bytes = none.encoded()
+        var one = none
+        one.subagents = [Api.ChatSubagent(id: "a", kind: "explore", tokens: 180)]
+        XCTAssertEqual(one.encoded().prefix(bytes.count + 1), bytes + [1])
+        XCTAssertEqual(Api.ChatValue.decode(one.encoded()), one)
+        XCTAssertEqual(Api.ChatValue.decode(bytes), none)
+    }
+
     func testExample() throws {
         let echo = E.ExampleEcho(text: "héllo", times: .max, tags: ["a", ""], color: .green)
         let calls: [(E.Command, [UInt8])] = [

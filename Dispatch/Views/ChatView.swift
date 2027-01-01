@@ -553,7 +553,7 @@ struct ChatView: View {
 
     @ViewBuilder private var composerDetails: some View {
         if session.drafts.repository.error != nil || session.collaborationMode == "plan"
-            || session.serviceTier == "priority" {
+            || session.collaborationMode == AlwaysApprove.id || session.serviceTier == "priority" {
             VStack(alignment: .leading, spacing: 8) {
                 if let error = session.drafts.repository.error {
                     HStack {
@@ -570,6 +570,9 @@ struct ChatView: View {
     private var sessionReadout: some View {
         HStack(spacing: 8) {
             if session.collaborationMode == "plan" { Text("Plan mode").foregroundStyle(theme.blue) }
+            if session.collaborationMode == AlwaysApprove.id {
+                Text(AlwaysApprove.notice(session.agentTitle)).foregroundStyle(theme.red).accessibilityIdentifier("chat-always-approve")
+            }
             if session.serviceTier == "priority" { Text("Fast").foregroundStyle(theme.blue) }
         }
     }

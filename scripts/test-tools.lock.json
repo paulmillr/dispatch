@@ -140,5 +140,35 @@
         ]
       }
     ]
+  },
+  "grok": {
+    "version": "1.0.122",
+    "check": [
+      "--version"
+    ],
+    "banner": "grok {version} (6601fc1d2a9d)",
+    "archives": {
+      "arm64": {
+        "url": "https://x.ai/cli/grok-1.0.122-macos-aarch64",
+        "sha256": "0a819a8818d0fa17c3bba861eb733e4d92998730af2c786bd9e616bd8501fd39",
+        "format": "binary",
+        "binary": "grok"
+      }
+    }
+  },
+  "grok-unified": {
+    "version": "2.0.31",
+    "check": [
+      "--version"
+    ],
+    "banner": "grok {version} (6601fc1d2a9d, public 1.0.122) [unified]",
+    "archives": {
+      "arm64": {
+        "url": "https://x.ai/cli/unified/agent-host-2.0.31-macos-aarch64",
+        "sha256": "f2bcda2e0fa5c9a0606d3e52f75ffe0956ee2c999265bbe5273b42c9e0cbf5c0",
+        "format": "binary",
+        "binary": "agent-host-2.0.31-macos-aarch64"
+      }
+    }
   }
 }

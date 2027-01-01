@@ -101,12 +101,16 @@ struct ChatCaption: View {
 /// the user's side. A chip sends its answer and becomes the user's reply; the caption counts the wait.
 struct ChatApprovalView: View {
     let approval: MobileChatSession.Approval
+    /// The agent's name, for the question before it stops asking.
+    var agent = "the agent"
     let answer: (ApprovalChoice) -> Void
     /// The chosen chip becomes the user's reply (`ChatAnswerMorph`).
     @Namespace private var replies
     @ReduceMotion private var reduceMotion
     /// Counts the answers given here, for their haptic.
     @State private var answered = 0
+    /// Don't ask again was tapped, and waits to be confirmed.
+    @State private var always: ApprovalChoice?
 
     var body: some View {
         let presentation = approval.interaction.approvalPresentation
@@ -140,12 +144,21 @@ struct ChatApprovalView: View {
                     ChatCaption(text: "Waiting · " + ChatTurnSummary.elapsed(context.date.timeIntervalSince(approval.arrived)))
                 }
                 ChatChips(choices: MobileChatSession.choices(for: approval.interaction), morph: reduceMotion ? nil : replies) { choice in
+                    if choice.role == .always { return always = choice }
                     answer(choice)
                     answered += 1
                 }
                 .padding(.top, 2)
+                .confirmationDialog(AlwaysApprove.question(agent), isPresented: Binding(get: { always != nil }, set: { if !$0 { always = nil } }),
+                                    titleVisibility: .visible, presenting: always) { choice in
+                    Button(AlwaysApprove.confirm, role: .destructive) {
+                        answer(choice)
+                        answered += 1
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in Text(AlwaysApprove.explanation(agent)) }
             } else if let chosen = approval.chosen {
-                ChatBubble(side: .user) { Text(chosen.label).chatAnswerMorph(id: AnyHashable(chosen.id), in: reduceMotion ? nil : replies) }
+                ChatBubble(side: .user) { Text(chosen.role == .always ? AlwaysApprove.receipt : chosen.label).chatAnswerMorph(id: AnyHashable(chosen.id), in: reduceMotion ? nil : replies) }
                     .padding(.top, 3)
             } else if approval.pending.decision == .expired {
                 ChatCaption(text: "No longer waiting · continue in Terminal if it still asks")

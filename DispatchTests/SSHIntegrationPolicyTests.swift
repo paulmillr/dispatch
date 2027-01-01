@@ -119,7 +119,7 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         let store = SSHIntegrationPermissions(defaults: defaults), target = scope()
         let grant = HostGrant(profile: .full, hooks: true)
         store.save(grant, for: target)
-        XCTAssertEqual(HostHookAgent.allCases.map { store.hooks(target, agent: $0) }, [nil, nil, nil, nil])
+        XCTAssertEqual(HostHookAgent.allCases.map { store.hooks(target, agent: $0) }, [nil, nil, nil, nil, nil])
         for (agent, answer) in [(HostHookAgent.codex, true), (.claude, false)] {
             let result = await store.chooseHooks(target, agent: agent) { answer }
             XCTAssertEqual(result, answer)
@@ -128,16 +128,16 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         XCTAssertNil(canceled)
         store.save(grant, for: target)
         let restored = SSHIntegrationPermissions(defaults: defaults)
-        XCTAssertEqual(HostHookAgent.allCases.map { restored.hooks(target, agent: $0) }, [true, false, nil, nil])
+        XCTAssertEqual(HostHookAgent.allCases.map { restored.hooks(target, agent: $0) }, [true, false, nil, nil, nil])
         for agent in [HostHookAgent.codex, .claude] {
             let result = await restored.chooseHooks(target, agent: agent) { XCTFail("A saved decision must not prompt again"); return nil }
             XCTAssertEqual(result, agent == .codex)
         }
-        XCTAssertEqual(HostHookAgent.allCases.map { restored.hooks(scope(user: "bob"), agent: $0) }, [nil, nil, nil, nil])
+        XCTAssertEqual(HostHookAgent.allCases.map { restored.hooks(scope(user: "bob"), agent: $0) }, [nil, nil, nil, nil, nil])
         let installedLater = await restored.chooseHooks(target, agent: .pi) { true }
         XCTAssertEqual(installedLater, true)
         restored.reset(target)
-        XCTAssertEqual(HostHookAgent.allCases.map { restored.hooks(target, agent: $0) }, [nil, nil, nil, nil])
+        XCTAssertEqual(HostHookAgent.allCases.map { restored.hooks(target, agent: $0) }, [nil, nil, nil, nil, nil])
     }
 
     @MainActor

@@ -32,7 +32,7 @@ impl Installer {
         if self.worker.contains(call) { return Err(io::ErrorKind::AlreadyExists.into()) }
         if params.chat.is_some() && params.terminal.is_some()
             || (params.chat.is_some() || params.terminal.is_some()) && binding.is_none()
-            || !matches!(params.harness.as_str(), "claude" | "codex" | "pi" | "agy") {
+            || !matches!(params.harness.as_str(), "claude" | "codex" | "pi" | "agy" | "grok") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let args = crate::value::map(vec![("call", crate::value::unsigned(call)),

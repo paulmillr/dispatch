@@ -72,10 +72,11 @@ final class ChatDiscoveryTests: RecordedCase {
     /// Return on an agent's launch line covers the terminal until discovery opens Chat, in the same turn, so the
     /// agent's first terminal frames never show; lines that print and exit, or a tab kept on its terminal, do not.
     func testAgentLaunchLineCoversTheTerminalUntilChatOpens() {
-        let programs = ["agy": "agy", "claude": "claude", "codex": "codex"]
+        let programs = ["agy": "agy", "claude": "claude", "codex": "codex", "grok": "grok"]
         for (line, agent) in [("claude", "claude"), ("codex", "codex"), ("agy", "agy"), ("  claude --resume  ", "claude"),
                               ("/opt/bin/codex resume --last", "codex"), ("CLAUDE_DEBUG=1 claude \"fix it\"", "claude"),
-                              ("codex -m gpt-5", "codex"), ("codex -p work", "codex"), ("agy \"fix it\"", "agy")] {
+                              ("codex -m gpt-5", "codex"), ("codex -p work", "codex"), ("agy \"fix it\"", "agy"), ("grok", "grok"), ("grok --resume", "grok"),
+                              ("grok dashboard", "grok"), ("~/.grok/bin/grok -m fixture-one", "grok")] {
             XCTAssertEqual(ChatCoordinator.launchedAgent(line, programs: programs), agent, line)
         }
         for line in ["claude -p hi", "claude --print=hi", "claude --bg", "claude --version", "claude logs", "claude doctor",

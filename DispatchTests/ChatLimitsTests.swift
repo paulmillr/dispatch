@@ -81,6 +81,8 @@ import XCTest
         XCTAssertEqual(ChatLimitsWording.of("claude")?.agent, "Claude Code")
         XCTAssertEqual(ChatLimitsWording.of("codex")?.plan, "Your ChatGPT plan")
         XCTAssertEqual(ChatLimitsWording.of("agy")?.agent, "Antigravity")
+        XCTAssertEqual(ChatLimitsWording.of("grok")?.plan, "Your Grok plan")
+        XCTAssertEqual(ChatLimitWindow(name: "Monthly", used: 7, resets_at: 0).title, "Monthly", "Grok's own word for a period without one length")
         XCTAssertNil(ChatLimitsWording.of("pi"))
     }
 

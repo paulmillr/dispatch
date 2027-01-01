@@ -237,7 +237,7 @@ struct AgentsEmptyScreen: View {
                         text: "studio and vps are not connected.\nvps: Connection refused", action: "Try Again")
             case .noAgents:
                 message(symbol: "bubble.left.and.bubble.right", title: "No agents running",
-                        text: "Start Claude, Codex, Pi or Antigravity in a space's tab, or start a chat here.", action: "New Chat")
+                        text: "Start Claude, Codex, Pi, Antigravity or Grok in a space's tab, or start a chat here.", action: "New Chat")
             }
         }
     }

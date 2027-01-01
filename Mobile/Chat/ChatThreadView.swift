@@ -723,7 +723,7 @@ struct ChatThreadView: View {
                 if approval.pending.questions != nil {
                     ChatQuestionFormView(approval: approval) { session.answerDraft(approval, skip: $0) }
                 } else {
-                    ChatApprovalView(approval: approval) { session.answer(approval, with: $0) }
+                    ChatApprovalView(approval: approval, agent: session.agentName) { session.answer(approval, with: $0) }
                 }
             }
         }
@@ -892,6 +892,9 @@ struct ChatThreadView: View {
         }
         if case .paused(let reason) = session.phase {
             ChatNote(text: reason)
+        }
+        if session.mode == AlwaysApprove.id, session.phase == .verified {
+            ChatNote(text: AlwaysApprove.notice(session.agentName)).accessibilityIdentifier("chat-always-approve")
         }
         if let result = session.commandResult {
             ChatNote(text: result.title + (result.text.isEmpty ? "" : "\n" + result.text))

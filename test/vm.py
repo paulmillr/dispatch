@@ -701,7 +701,7 @@ def test_guest(vm, tests, linux=False, recheck=False, benchmarks=False, selectio
     try:
         version = prepare_test_inputs(vm, profile, needs_codex=not fast, prebuilt=not guest_build)
         profile.data['tool_versions'] = {} if fast else {'codex': version.strip()}
-        for name, match in [('claude', 'Claude'), ('agy', 'Antigravity')]:
+        for name, match in [('claude', 'Claude'), ('agy', 'Antigravity'), ('grok', 'Grok')]:
             if not fast and (not selected or 'DispatchTests' in selected or any(match in test for test in selected)):
                 with profile.stage(name + '_sync'):
                     profile.data['tool_versions'][name] = sync_native_agent(vm, name)

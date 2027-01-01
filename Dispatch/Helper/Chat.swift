@@ -1321,7 +1321,9 @@ final class ChatLink {
     // The app names fast by its service tier (Codex's "priority").
     .init(version: v.version, busy: v.busy, activity: v.activity, model: v.model, model_label: v.modelLabel, effort: v.effort,
           usage: v.usage, goal: v.goal, draft: v.draft, attention: v.attention, leaf: v.leaf, dialog: v.dialog, title: v.title,
-          compacting: v.compacting, service_tier: v.fast ? "priority" : nil, mode: v.mode, agents: v.agents.map { HelperChat.Agent(id: $0, kind: $0) },
+          compacting: v.compacting, service_tier: v.fast ? "priority" : nil, mode: v.mode,
+          agents: v.subagents.isEmpty ? v.agents.map { HelperChat.Agent(id: $0, kind: $0) }
+            : v.subagents.map { HelperChat.Agent(id: $0.id, kind: $0.kind, name: $0.name, tokens: $0.tokens, started_ms: $0.startedMs) },
           shells: v.shells.isEmpty ? nil : v.shells)
   }
 

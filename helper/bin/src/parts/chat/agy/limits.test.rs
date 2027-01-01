@@ -79,6 +79,7 @@ fn an_api_key_or_a_signed_out_agy_has_no_limits_and_other_failures_say_agys_reas
 fn a_recorded_run_answers_with_its_windows_or_its_failure() {
     let ran = |code: i64, stdout: &[u8], stderr: &[u8]| Ok(crate::value::list(vec![crate::value::signed(code), crate::value::bytes(stdout), crate::value::bytes(stderr)]).encoded());
     let report = br#"{"command":{"data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.25,"reset_time":"2026-12-27T00:00:00Z"}]}]}}}"#;
+    let answer = |ran| answer(ran, "agy", outcome);
     assert_eq!(answer(ran(0, report, b"")), Outcome::Ok(ChatLimits { windows: vec![limit(Some("Gemini"), "seven_day", 75, Some(WEEK))] }.encoded()));
     assert_eq!(answer(ran(3, b"", b"Error: quota service unavailable\n")), Outcome::Error("unavailable: quota service unavailable".into()));
     assert_eq!(answer(Err(io::ErrorKind::TimedOut.into())), Outcome::Error("expired: agy usage did not answer in time".into()));

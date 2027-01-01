@@ -863,3 +863,24 @@ fn an_agent_typed_in_a_tmux_session_started_from_a_helper_shell_runs_as_a_plain_
     for _ in 0.. {if status.exists(){break}assert!(Instant::now()<until,"the typed session's launcher did not finish: {:?}",std::fs::read_to_string(&log));io::wait(&[],Some(10));}
     assert_eq!((std::fs::read_to_string(&status).unwrap().trim().to_owned(),std::fs::read_to_string(&marker).ok()),("0".into(),Some("executed".into())),"{}",std::fs::read_to_string(&log).unwrap_or_default());
 }
+
+/// Grok runs Claude Code's hooks as its own. Dispatch's answers Claude alone: the helper hears nothing of Grok's.
+#[test]
+fn a_claude_hook_that_grok_runs_says_nothing() {
+    let root = std::env::temp_dir().join(format!("grok-hook-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let endpoint = root.join("endpoint");
+    let listener = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut hook = Command::new(App::helper()).args(["hook", "claude"]).env("DISPATCH_HELPER_ENDPOINT", &endpoint)
+        .env("DISPATCH_HELPER_CAPABILITY", "00".repeat(16)).env("GROK_HOOK_EVENT", "pre_tool_use")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let event = r#"{"hook_event_name":"PreToolUse","session_id":"01a2d098-0e7a-7360-9760-ffc66be6fbc4","cwd":"/work","tool_name":"AskUserQuestion",
+        "tool_input":{"questions":[{"question":"Which?","header":"Colour","options":[{"label":"Red"},{"label":"Blue"}]}]}}"#;
+    // It may end before it is told anything.
+    let _ = hook.stdin.take().unwrap().write_all(event.as_bytes());
+    let out = hook.wait_with_output().unwrap();
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert_eq!(listener.accept().err().map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
+    std::fs::remove_dir_all(root).unwrap();
+}

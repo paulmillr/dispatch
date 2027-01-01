@@ -494,6 +494,7 @@ pub fn read<'a>(
                             call: item.record.id.clone(),
                             agent: Some(agent),
                             kind,
+                            name: None,
                             started_ms: step.time_ms.and_then(|ms| u64::try_from(ms).ok()).filter(|ms| *ms > 0),
                         });
                     }

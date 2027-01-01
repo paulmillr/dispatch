@@ -52,7 +52,7 @@ enum AgentsGlyph {
     /// its agent by label.
     static func key(_ agent: String?) -> String? {
         guard let agent = agent?.lowercased(), !agent.isEmpty else { return nil }
-        for known in ["claude", "codex", "pi", "agy"] where agent == known || agent.hasPrefix(known + " ") { return known }
+        for known in ["claude", "codex", "pi", "agy", "grok"] where agent == known || agent.hasPrefix(known + " ") { return known }
         if agent == "antigravity" || agent.hasPrefix("antigravity ") { return "agy" }
         return agent
     }
@@ -62,13 +62,14 @@ enum AgentsGlyph {
         key(agent) == nil ? "apple.terminal" : "dispatch.chat"
     }
 
-    /// The agent's short name for "Codex wants to run": "Claude", "Codex", "Pi", "Antigravity", else the label as it is.
+    /// The agent's short name for "Codex wants to run": "Claude", "Codex", "Pi", "Antigravity", "Grok", else the label as it is.
     static func shortName(_ agent: String?) -> String? {
         switch key(agent) {
         case "claude"?: "Claude"
         case "codex"?: "Codex"
         case "pi"?: "Pi"
         case "agy"?: "Antigravity"
+        case "grok"?: "Grok"
         default: agent
         }
     }

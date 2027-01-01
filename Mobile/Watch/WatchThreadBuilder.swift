@@ -159,16 +159,21 @@ enum WatchThreadBuilder {
 
     static func approval(_ approval: MobileChatSession.Approval) -> WatchApproval {
         let presentation = approval.interaction.approvalPresentation
-        let choices = MobileChatSession.choices(for: approval.interaction).map { choice in
-            let role: WatchChoiceRole = switch choice.role {
+        return WatchApproval(id: approval.interaction.id, title: presentation.text, detail: presentation.code,
+                             arrived: approval.arrived, choices: choices(approval.interaction), verb: verb(approval.interaction))
+    }
+
+    /// The answers a wrist offers: not the one that ends all questions, as it has no second question before it.
+    static func choices(_ interaction: HelperChat.Interaction) -> [WatchChoice] {
+        MobileChatSession.choices(for: interaction).compactMap { choice -> WatchChoice? in
+            let role: WatchChoiceRole? = switch choice.role {
             case .allow: .allow
             case .deny: .deny
             case .session: .session
+            case .always: nil
             }
-            return WatchChoice(index: choice.index, label: choice.label, role: role)
+            return role.map { WatchChoice(index: choice.index, label: choice.label, role: $0) }
         }
-        return WatchApproval(id: approval.interaction.id, title: presentation.text, detail: presentation.code,
-                             arrived: approval.arrived, choices: choices, verb: verb(approval.interaction))
     }
 
     /// What the approval's code block is, as `approvalPresentation` picks it: a command runs, a URL is fetched; a file

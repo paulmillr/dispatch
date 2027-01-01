@@ -33,9 +33,9 @@ import os, sys
 from pathlib import Path
 agent, scripts, state, tools, helper, bridge = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), sys.argv[5], sys.argv[6]
 os.environ['DISPATCH_HELPER_EXECUTABLE'] = helper
-script = {'claude': 'claude_fixture.py', 'codex': 'codex_fixture.py', 'pi': 'pi_fixture.py', 'agy': 'agy_fixture.py'}[agent]
+script = {'claude': 'claude_fixture.py', 'codex': 'codex_fixture.py', 'pi': 'pi_fixture.py', 'agy': 'agy_fixture.py', 'grok': 'grok_fixture.py'}[agent]
 arguments = {'claude': ['launch', '--integration', '--claude', str(tools / 'claude')], 'codex': ['launch', '--dispatch', '--codex', str(tools / 'codex')],
-             'pi': ['--pi', str(tools / 'pi'), '--extension', bridge], 'agy': ['launch', '--agy', str(tools / 'agy')]}[agent]
+             'pi': ['--pi', str(tools / 'pi'), '--extension', bridge], 'agy': ['launch', '--agy', str(tools / 'agy')], 'grok': ['launch', '--grok', str(tools / os.environ.get('DISPATCH_TEST_GROK', 'grok'))]}[agent]
 os.execv(sys.executable, [sys.executable, str(scripts / script), *arguments, '--state', state])
 "#;
 
@@ -87,6 +87,9 @@ struct Device {
     calls: u64,
     chat: Option<u32>,
     value: Option<api::ChatValue>,
+    /// Its open records and the menu asked for.
+    records: Vec<api::ChatRecord>,
+    catalog: Option<api::ChatCatalog>,
     ended: bool,
 }
 
@@ -99,7 +102,7 @@ impl Device {
         io::nonblocking(output.as_raw_fd()).unwrap();
         // The test owns the account's folder: a device's end leaves it (`App`'s drop removes its own root).
         let app = App { child, input, output, bytes: Vec::new(), received: Some(0), records: VecDeque::new(), root: root.join("no-such-device") };
-        Self { app, calls: 0, chat: None, value: None, ended: false }
+        Self { app, calls: 0, chat: None, value: None, records: Vec::new(), catalog: None, ended: false }
     }
 
     /// Reads for `time`, or until the helper ends.
@@ -129,6 +132,8 @@ impl Device {
                         }
                         self.value = value;
                     }
+                    Some(Notify::Chat(notify::Chat::Records(v))) if v.object == 4 => self.records = v.records.map_or(Vec::new(), |r| r.records),
+                    Some(Notify::Chat(notify::Chat::Catalog(v))) => self.catalog = v.catalog,
                     Some(Notify::Mux(notify::Mux::Tree(v))) =>
                         self.chat = v.tree.sessions.iter().flat_map(|s| &s.windows).flat_map(|w| &w.panes).find_map(|p| p.chat).or(self.chat),
                     _ => {}
@@ -246,13 +251,16 @@ impl Drop for Terminal { fn drop(&mut self) { self.run(&["kill-server".as_ref()]
 struct Account { root: PathBuf, state: PathBuf, terminal: Terminal, _server: Running, _keeper: App }
 impl Account {
     fn new(agent: &str) -> Self {
+        Self::with(agent, match agent { "codex" => "codex_fixture.py", "agy" => "agy_fixture.py", "grok" => "grok_fixture.py", _ => "claude_fixture.py" })
+    }
+    /// With the model `fixture` serves.
+    fn with(agent: &str, fixture: &str) -> Self {
         unsafe extern "C" { fn getuid() -> u32; }
         // Its own helper keeps nothing open: the folder is what it is for.
         let mut keeper = App::peer(true);
         keeper.input.take();
         let root = keeper.root.clone();
         let (scripts, state, tools) = (checkout().join("scripts"), root.join("state"), checkout().join("build/test-tools/bin"));
-        let fixture = match agent { "codex" => "codex_fixture.py", "agy" => "agy_fixture.py", _ => "claude_fixture.py" };
         let mut serve = Command::new(PYTHON);
         serve.arg(scripts.join(fixture)).args(["serve", "--delay", "0.01", "--state"]).arg(&state);
         if agent == "codex" { serve.args(["--no-hooks", "--codex"]).arg(tools.join("codex")); }
@@ -468,6 +476,23 @@ fn torture(agent: &str) {
 #[test] #[ignore = "minutes long, with real Codex: test/chat-torture.py"] fn torture_codex() { torture("codex") }
 #[test] #[ignore = "minutes long, with real Pi: test/chat-torture.py"] fn torture_pi() { torture("pi") }
 #[test] #[ignore = "minutes long, with real Antigravity: test/chat-torture.py"] fn torture_agy() { torture("agy") }
+#[test] #[ignore = "minutes long, with real Grok: test/chat-torture.py"] fn torture_grok() { torture("grok") }
+#[path = "grok.rs"]
+mod grok;
+
+/// Real Claude Code's subagent while it works: its task and its tokens, from the files Claude keeps of it.
+#[test] #[ignore = "real Claude: test/chat-torture.py"]
+fn claude_subagents_show_their_task_and_tokens() {
+    let mut case = grok::Case::of(Account::with("claude", "claude_subagent_fixture.py"));
+    case.until("its conversation", |device, _| device.value.as_ref().is_some_and(|v| v.conversation.is_some() && v.activity.as_deref() == Some("idle")));
+    // Claude 2.1.358 drops what is typed in the first moments after it drew its prompt.
+    case.device.pump(Duration::from_secs(2));
+    case.send("subagent please");
+    case.until("the subagent", |device, _| device.value.as_ref().is_some_and(|v| v.agents == ["general-purpose"] && matches!(&v.subagents[..], [agent]
+        if agent.kind == "general-purpose" && agent.name.as_deref() == Some("Look around the harbour") && agent.tokens == Some(180) && agent.started_ms.is_some())));
+    case.until("its end", |device, _| device.value.as_ref().is_some_and(|v| !v.busy && v.agents.is_empty() && v.subagents.is_empty()));
+    case.device.end(false);
+}
 
 /// The newest turn's request as the model got it: its model and effort, and what it was told of its permissions.
 const SETTINGS: &str = r#"

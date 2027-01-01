@@ -30,7 +30,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   the first of: what Files shows while the tab shows it (`FilesTab.tabName`: the file opened in the list's
   place, with its folder; else the folder, also while a selected file previews beside the list; the open commit's
   subject, or "Commits" and the branch); the agent's conversation title; the program's title or the multiplexer's name;
-  the folder at a prompt. Antigravity's own terminal title shows as the conversation it names. A
+  the folder at a prompt. Antigravity's and Grok's own terminal titles show as the conversation they name. A
   launcher's name (`dispatch-helper launch claude`) shows as the agent, with Chat off too.
 - **Where a tab is.** The host by its name in its colour, then the folder's name (`build-box · app`). The folder is the
   tab's live one (`Workspace.liveTab`), never a space's launch folder, and none for a plain SSH tab, whose folder this
@@ -134,7 +134,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
     leaves none out.
   - An opened group with both thoughts and other steps has a brain button in its header: it lists the thoughts alone,
     in every group of the chat, until it is clicked again (`ChatSession.thoughtsOnly`, not kept).
-  - A command's row says what the agent said it is for (Claude Code's description, Antigravity's `toolSummary`), and
+  - A command's row says what the agent said it is for (Claude Code's and Grok's description, Antigravity's `toolSummary`), and
     opening it shows the command. A read, a search or a test run keeps its own label, which says more. Without a
     description (Codex, Pi) the command itself shows, a script handed to an interpreter as its first comment or
     "Python script · 24 lines". A permission card always leads with the command.
@@ -146,9 +146,9 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
     the user closes it; Show all shows the rest.
   - A diff opens by itself only with All steps, the newest one while the agent works. Elsewhere its row says the file and
     the counts.
-  - An agent's checklist (Antigravity's steps, Claude Code's tasks) opens as a list with a mark per step
+  - An agent's checklist (Antigravity's steps, Claude Code's and Grok's tasks) opens as a list with a mark per step
     (`ChatChecklist`), on the iPhone too.
-  - While the agent works through a checklist it sets whole (Antigravity's steps, Claude Code's `TodoWrite`), a line over
+  - While the agent works through a checklist it sets whole (Antigravity's steps, Claude Code's `TodoWrite`, Grok's `todo_write`), a line over
     the composer says the step under way and "2 of 5", wherever the transcript is scrolled; a click opens the list above
     it (`ChatChecklistBar`). It leaves as the turn's steps fold. In the message its updates are one step, the newest,
     where it was updated last.
@@ -158,7 +158,7 @@ pinned by tests. The iPhone's interface is in [ios](ios.md). Mockups: [mockups](
   - A reader scrolled up to the steps keeps them until they are back at the end, and an opened step keeps its group
     open. Reduce Motion, Low Power Mode and turns out of view fold without animation.
 - **Typed reveal.** Codex's and Pi's streamed replies type about 0.3 s behind what has arrived,
-  faster as more waits, pausing at punctuation, with an accent caret. A Claude Code or Antigravity message that would
+  faster as more waits, pausing at punctuation, with an accent caret. A Claude Code, Antigravity or Grok message that would
   type within 2 s does so too; a longer one shows at once. Code shows by line and tables by row. Everything else shows
   at once: history, other turns, messages shown again, and everything with Reduce Motion.
 - **Message actions.** Right-clicking a message has Copy Message (its Markdown), Reply, Info, and for an agent's message

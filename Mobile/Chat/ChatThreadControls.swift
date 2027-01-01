@@ -159,7 +159,7 @@ struct ChatGoalStatusLine: View {
 }
 
 /// C4b: Manage goal, a medium sheet: the objective (editable: Codex's own `/goal` sets it), the status the agent
-/// reports, Pause or Resume, Stop goal. Codex's `/goal` has no turn limit or confirmation rules, so neither is offered.
+/// reports, Pause or Resume, Stop goal. The agents' `/goal` has no turn limit or confirmation rules, so neither is offered.
 struct ChatGoalSheet: View {
     let session: MobileChatSession
     @State private var objective = ""
@@ -172,7 +172,7 @@ struct ChatGoalSheet: View {
                 Group {
                     if let goal = session.goal {
                         Section {
-                            // One line: Codex keeps an objective on a single line, so a pasted newline becomes a space.
+                            // One line: the agents keep an objective on a single line, so a pasted newline becomes a space.
                             TextField("Objective", text: Binding(get: { objective }, set: { objective = Self.oneLine($0) }))
                                 .focused($editing)
                                 .submitLabel(.done)
@@ -181,7 +181,7 @@ struct ChatGoalSheet: View {
                         } header: {
                             Text("Goal")
                         } footer: {
-                            Text("One line. Codex keeps the objective on a single line.")
+                            Text("One line. \(ChatSlashCommand.agentName(label: session.agentName, key: session.agentKey)) keeps the objective on a single line.")
                         }
                         Section("Status") {
                             // The strip says working or paused; another state (usage or budget limited) is said here.

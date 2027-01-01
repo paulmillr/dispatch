@@ -184,11 +184,11 @@ struct SSHHostsSettings: View {
         }
     }
 
-    /// Solid chips for what the helper may do, struck-through ones for what it may not.
+    /// Solid chips for what the helper may do, struck-through ones for what it may not; on more rows where one is too short.
     private func chips(_ draft: HostIntegrationDraft) -> some View {
         let allowed = HostIntegrationDraft.Choice.all.filter { draft.checked.contains($0) }.map(\.title)
         let withheld = HostIntegrationDraft.Choice.all.filter { !draft.checked.contains($0) }.map(\.title)
-        return HStack(spacing: 4) {
+        return WrappedRow(spacing: 4) {
             if draft.helper {
                 ForEach(HostIntegrationDraft.Choice.all, id: \.self) { choice in
                     chip(Self.chipLabel(choice), on: draft.checked.contains(choice))
@@ -198,8 +198,7 @@ struct SSHHostsSettings: View {
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
             }
-        }.fixedSize()
-            .accessibilityElement(children: .ignore)
+        }.accessibilityElement(children: .ignore)
             .accessibilityLabel(!draft.helper ? "Plain SSH, no helper" :
                 ["Allowed: " + allowed.joined(separator: ", "), "Not allowed: " + withheld.joined(separator: ", ")]
                     .filter { !$0.hasSuffix(": ") }.joined(separator: ". "))
@@ -346,12 +345,17 @@ struct SSHHostsSettings: View {
     }
 
     private func agentToggle(_ choice: HostIntegrationDraft.Choice, on: Bool, entry: Entry) -> some View {
-        toggleChip(choice.title, on: on, identifier: "settings-feature-\(Self.chipTitle(choice))-\(entry.id)") {
+        // Grok has no hooks to install: its switch is about Chat alone.
+        let hooks = choice != .agent(.grok)
+        return toggleChip(choice.title, on: on, label: hooks ? "\(choice.title) Chat hooks" : "\(choice.title) in Chat",
+                          help: hooks ? "Install \(choice.title) Chat hooks in this account’s configuration when it starts"
+                              : "Show and message \(choice.title) in Chat. Nothing is installed for it",
+                          identifier: "settings-feature-\(Self.chipTitle(choice))-\(entry.id)") {
             update(entry) { $0.toggle(choice) }
         }
     }
 
-    private func toggleChip(_ title: String, on: Bool, identifier: String, action: @escaping () -> Void) -> some View {
+    private func toggleChip(_ title: String, on: Bool, label: String, help: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(typography, .body)
                 .foregroundStyle(on ? Chrome.ink : SettingsControlStyle.detail)
@@ -363,10 +367,10 @@ struct SSHHostsSettings: View {
                 }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .accessibilityLabel("\(title) Chat hooks")
+            .accessibilityLabel(label)
             .accessibilityValue(on ? "On" : "Off")
             .accessibilityIdentifier(identifier)
-            .help("Install \(title) Chat hooks in this account’s configuration when it starts")
+            .help(help)
     }
 
     /// Offer to apply the selected additions to the current sessions.
@@ -705,5 +709,37 @@ struct SSHHostsSettings: View {
         change(&value)
         drafts[entry.id] = value
         permissions.save(value.selection, for: entry.scope)
+    }
+}
+
+/// Views in a row at their own size, going on in rows below where the width offered ends. Its ideal width is one row's.
+struct WrappedRow: Layout {
+    var spacing: CGFloat
+
+    private func arrange(_ subviews: Subviews, in width: CGFloat) -> (origins: [CGPoint], size: CGSize) {
+        var origins: [CGPoint] = [], row = CGPoint.zero, height: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if row.x > 0, row.x + size.width > width {
+                row = CGPoint(x: 0, y: row.y + height + spacing)
+                height = 0
+            }
+            origins.append(row)
+            widest = max(widest, row.x + size.width)
+            row.x += size.width + spacing
+            height = max(height, size.height)
+        }
+        return (origins, CGSize(width: widest, height: row.y + height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, in: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // Half a point more: the width it asked for can come back rounded down.
+        for (subview, origin) in zip(subviews, arrange(subviews, in: bounds.width + 0.5).origins) {
+            subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: .unspecified)
+        }
     }
 }

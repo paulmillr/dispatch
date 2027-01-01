@@ -271,6 +271,21 @@ private extension ChatTurn {
     var opener: ChatItem? { items.first { $0.kind != .notice || $0.source?.reportsTask == true } ?? items.first }
 }
 
+/// Grok's always-approve mode: it runs everything without asking, and keeps that for later sessions. Both apps ask once
+/// more before they choose it from a card, and say so for as long as it is on.
+enum AlwaysApprove {
+    /// The option's id on a card, and the mode the helper reports (helper/bin/src/parts/chat/grok/screen.rs `ALWAYS`).
+    static let id = "always-approve"
+    static let choice = "Don’t ask again…"
+    static let confirm = "Run everything without asking"
+    static let receipt = "Allowed, and no longer asks"
+    static func question(_ agent: String) -> String { "Let \(agent) run everything without asking?" }
+    static func explanation(_ agent: String) -> String {
+        "This allows the request and every later command and edit, in new \(agent) sessions too. Send /always-approve to turn it off."
+    }
+    static func notice(_ agent: String) -> String { "\(agent) runs everything without asking · /always-approve turns it off" }
+}
+
 @MainActor @Observable
 /// A helper interaction (permission or questions): the producer owns expiry; `complete` receives the
 /// decision and any answers.
@@ -293,6 +308,14 @@ final class PendingApproval: Identifiable {
     let anchorItemID: String?
     let questions: ClaudeQuestions?
     let questionDraft: ClaudeQuestionDraft?
+    /// The option that allows more of its kind until the agent's session ends, when the request offers one, and what it
+    /// allows in the agent's words.
+    let sessionOption: Int?
+    let sessionScope: String?
+    /// The option that ends the agent's questions for good (`AlwaysApprove`), when the request offers one.
+    let alwaysOption: Int?
+    /// The option chosen instead of plain Allow or Deny.
+    private(set) var chosenOption: Int?
     private(set) var answers: [String: String]?
     /// Present only for an explicit native-draft submission; string-payload callers keep their own semantics.
     private(set) var structuredAnswers: [HelperChat.Answer]?
@@ -302,7 +325,8 @@ final class PendingApproval: Identifiable {
     var expires: Date?
     @ObservationIgnored private let complete: (PendingApproval) -> Void
     init(key: String, interaction: String? = nil, operation: String, item: ChatItem? = nil, turnID: String? = nil, toolItemID: String? = nil,
-         anchorTurnID: String? = nil, anchorItemID: String? = nil, questions: ClaudeQuestions? = nil, complete: @escaping (PendingApproval) -> Void) {
+         anchorTurnID: String? = nil, anchorItemID: String? = nil, questions: ClaudeQuestions? = nil,
+         sessionOption: Int? = nil, sessionScope: String? = nil, alwaysOption: Int? = nil, complete: @escaping (PendingApproval) -> Void) {
         self.key = key
         self.interaction = interaction
         self.operation = operation
@@ -313,6 +337,9 @@ final class PendingApproval: Identifiable {
         self.anchorItemID = anchorItemID
         self.complete = complete
         self.questions = questions
+        self.sessionOption = sessionOption
+        self.sessionScope = sessionScope
+        self.alwaysOption = alwaysOption
         questionDraft = questions.map(ClaudeQuestionDraft.init)
     }
     var pending: Bool { decision == nil }
@@ -338,6 +365,7 @@ final class PendingApproval: Identifiable {
         guard decision == nil else { return }
         // Questions require the explicit, complete answer payload below.
         guard questions == nil || value != .allow else { return }
+        if value == .allow, forSession { chosenOption = sessionOption }
         decision = value
         if questions == nil, value != .expired {
             let choice: SafetyRecord.Choice = switch value {
@@ -348,6 +376,14 @@ final class PendingApproval: Identifiable {
             }
             history.record(.approval, choice, scope: interaction ?? key, operation: operation)
         }
+        complete(self)
+    }
+    /// Allows this and everything after it. The caller has asked once more.
+    func resolveAlways(history: SafetyHistory = .shared) {
+        guard decision == nil, questions == nil, let alwaysOption else { return }
+        chosenOption = alwaysOption
+        decision = .allow
+        history.record(.approval, .enabled, scope: interaction ?? key, operation: operation)
         complete(self)
     }
     /// Freeze both the receipt and the typed wire answers before invoking delivery.
@@ -2343,6 +2379,10 @@ struct ChatLimitsWording: Equatable {
             Self(agent: "Antigravity", title: "Show Antigravity limits here?", plan: "Your Gemini quota",
                  explanation: "Dispatch asks Antigravity only when you \(opening), at most \(pace). It runs agy usage, which asks Google for your quota.",
                  none: "No limits to show. Antigravity reports them when you sign in with Google, not with a Gemini API key.")
+        case "grok":
+            Self(agent: "Grok", title: "Show Grok limits here?", plan: "Your Grok plan",
+                 explanation: "Dispatch asks Grok only when you \(opening), at most \(pace). It runs grok usage, which asks xAI for your plan's usage.",
+                 none: "No limits to show. Grok reports them when you sign in with a plan of your own, not with an API key.")
         default: nil
         }
     }

@@ -749,6 +749,32 @@ final class ChatSessionTests: RecordedCase {
         let offered = MobileChatSession.choices(for: try interaction(["Allow", "Deny", "Terminal", "Allow for this session"]))
         XCTAssertEqual(offered.map(\.label), ["Deny", "This session", "Allow"])
         XCTAssertEqual(offered.map(\.index), [1, 3, 0])
+        // Grok words it for the folder; the Mac's card has the same one, and answers with its place among the options.
+        let edit = try interaction(["Yes", "No, reject", "Yes, allow edits in work/ and memory for this session"])
+        XCTAssertEqual(MobileChatSession.choices(for: edit).map(\.role), [.deny, .session, .allow])
+        var decided: PendingApproval?
+        guard case .permission(let allowed)? = edit.card(turns: [], session: nil, complete: { decided = $0 }) else { return XCTFail("no card") }
+        XCTAssertEqual(allowed.sessionScope, "Yes, allow edits in work/ and memory for this session")
+        allowed.resolve(.allow, forSession: true, history: SafetyHistory())
+        XCTAssertTrue(decided === allowed)
+        XCTAssertEqual(edit.answers(for: allowed)?.values.first, .options([2]))
+        // Grok's "don't ask again for anything" comes by its id, and the Watch, which could not ask once more, leaves it out.
+        var grok = ChatFixture.approval(options: ["Yes, proceed", "No, reject", "Never allow: echo", "Yes, and don't ask again for anything"])
+        var question = try XCTUnwrap((grok["questions"] as? [[String: Any]])?.first)
+        var options = try XCTUnwrap(question["options"] as? [[String: Any]])
+        XCTAssertEqual(MobileChatSession.choices(for: try interaction(options.compactMap { $0["label"] as? String })).map(\.role), [.deny, .allow], "not by its words")
+        options[3]["id"] = AlwaysApprove.id
+        question["options"] = options
+        grok["questions"] = [question]
+        let always = try JSONDecoder().decode(HelperChat.Interaction.self, from: JSONSerialization.data(withJSONObject: grok))
+        XCTAssertEqual(MobileChatSession.choices(for: always).map(\.role), [.deny, .always, .allow])
+        XCTAssertEqual(MobileChatSession.choices(for: always).map(\.index), [1, 3, 0])
+        var answered: PendingApproval?
+        guard case .permission(let pending)? = always.card(turns: [], session: nil, complete: { answered = $0 }) else { return XCTFail("no card") }
+        XCTAssertEqual(WatchThreadBuilder.choices(always).map(\.index), [1, 0])
+        pending.resolveAlways(history: SafetyHistory())
+        XCTAssertTrue(answered === pending && pending.decision == .allow)
+        XCTAssertEqual(always.answers(for: pending)?.values.first, .options([3]))
         let presentation = try interaction(["Allow", "Deny"]).approvalPresentation
         XCTAssertEqual(presentation.text, "Allow the local fixture to print its test marker?")
         XCTAssertEqual(presentation.code, "printf 'DISPATCH_LOCAL_TOOL_OK\\n'")

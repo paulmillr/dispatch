@@ -1,9 +1,10 @@
 //! Typed launch registration shared by native startup and the current helper CLI.
 /// Programs typed in a helper shell run through `launch <key>`; the helper invoked under such a name is that launch.
-pub const TYPED: [(&str, &str); 4] = [
+pub const TYPED: [(&str, &str); 5] = [
     ("agy", "agy"),
     ("claude", "claude"),
     ("codex", "codex"),
+    ("grok", "grok"),
     ("pi", "pi"),
 ];
 

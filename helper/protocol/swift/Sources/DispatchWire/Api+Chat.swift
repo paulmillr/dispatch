@@ -2121,7 +2121,7 @@ extension Api {
         }
     }
 
-    /// A folder an agent worked in: its path as the session store names it, when an agent last worked there (the newest session file's modification, Unix ms), which agents (claude, codex, pi; in the order found), and whether the folder exists now.
+    /// A folder an agent worked in: its path as the session store names it, when an agent last worked there (the newest session file's modification, Unix ms), which agents (claude, pi, codex, grok; in the order found), and whether the folder exists now.
     public struct ChatProject: Hashable, Sendable, WireNested, WireWritable {
         public var path: [Swift.UInt8]
         public var timeMs: Swift.Int64
@@ -3211,6 +3211,47 @@ extension Api {
         }
     }
 
+    /// A running subagent.
+    public struct ChatSubagent: Hashable, Sendable, WireNested, WireWritable {
+        /// The harness's id of it.
+        public var id: Swift.String
+        /// Its type, as in `chat_value.agents`.
+        public var kind: Swift.String
+        /// The task its parent gave it, in few words.
+        public var name: Swift.String?
+        /// The tokens in its context, once known.
+        public var tokens: Swift.UInt64?
+        /// When it started: Unix milliseconds on the host.
+        public var startedMs: Swift.UInt64?
+
+        public init(id: Swift.String = "", kind: Swift.String = "", name: Swift.String? = nil, tokens: Swift.UInt64? = nil, startedMs: Swift.UInt64? = nil) {
+            self.id = id
+            self.kind = kind
+            self.name = name
+            self.tokens = tokens
+            self.startedMs = startedMs
+        }
+
+        /// Its body, as a container holds it.
+        public func write(_ w: inout WireWriter) {
+            w.text(self.id)
+            w.text(self.kind)
+            w.optional(self.name) { w, v in w.text(v) }
+            w.optional(self.tokens) { w, v in w.varint(Swift.UInt64(v)) }
+            w.optional(self.startedMs) { w, v in w.varint(Swift.UInt64(v)) }
+        }
+
+        public static func body(_ c: inout WireCursor) -> ChatSubagent? {
+            var v = ChatSubagent()
+            guard c.field(&v.id, { c in c.text() }) else { return nil }
+            guard c.field(&v.kind, { c in c.text() }) else { return nil }
+            guard c.field(&v.name, { c in c.option { c in c.text() } }) else { return nil }
+            guard c.field(&v.tokens, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            guard c.field(&v.startedMs, { c in c.option { c in Swift.UInt64.element(&c) } }) else { return nil }
+            return v
+        }
+    }
+
     /// chat.text's value: what is open under an object id, as it is now.
     public struct ChatTextState: Hashable, Sendable, WireNested, WireWritable {
         /// The object id chat.open named it by.
@@ -3467,8 +3508,10 @@ extension Api {
         public var setup: Swift.String?
         /// Running background shells, oldest first. Empty for harnesses that do not report them and older helpers.
         public var shells: [Api.ChatBackgroundShell]
+        /// The running subagents of `agents`, oldest first, where the harness tells more of them than their types (Claude Code, Grok). Empty otherwise.
+        public var subagents: [Api.ChatSubagent]
 
-        public init(harness: Swift.String = "", busy: Swift.Bool = false, activity: Swift.String? = nil, model: Swift.String? = nil, modelLabel: Swift.String? = nil, effort: Swift.String? = nil, fast: Swift.Bool = false, usage: Api.ChatUsage? = nil, goal: Api.ChatGoal? = nil, draft: Swift.String? = nil, attention: Swift.String? = nil, dialog: Swift.String? = nil, title: Swift.String? = nil, version: Swift.String? = nil, leaf: Swift.String? = nil, pending: Swift.Bool = false, compacting: Swift.Bool = false, mode: Swift.String? = nil, agents: [Swift.String] = [], commands: [Swift.String] = [], queue: [Api.ChatQueued] = [], interactions: [Api.ChatInteraction] = [], key: Swift.String = "", owner: [Swift.UInt8] = [], process: Api.ChatProcess? = nil, conversation: Swift.String? = nil, transcript: [Swift.UInt8]? = nil, queueError: Swift.String? = nil, setup: Swift.String? = nil, shells: [Api.ChatBackgroundShell] = []) {
+        public init(harness: Swift.String = "", busy: Swift.Bool = false, activity: Swift.String? = nil, model: Swift.String? = nil, modelLabel: Swift.String? = nil, effort: Swift.String? = nil, fast: Swift.Bool = false, usage: Api.ChatUsage? = nil, goal: Api.ChatGoal? = nil, draft: Swift.String? = nil, attention: Swift.String? = nil, dialog: Swift.String? = nil, title: Swift.String? = nil, version: Swift.String? = nil, leaf: Swift.String? = nil, pending: Swift.Bool = false, compacting: Swift.Bool = false, mode: Swift.String? = nil, agents: [Swift.String] = [], commands: [Swift.String] = [], queue: [Api.ChatQueued] = [], interactions: [Api.ChatInteraction] = [], key: Swift.String = "", owner: [Swift.UInt8] = [], process: Api.ChatProcess? = nil, conversation: Swift.String? = nil, transcript: [Swift.UInt8]? = nil, queueError: Swift.String? = nil, setup: Swift.String? = nil, shells: [Api.ChatBackgroundShell] = [], subagents: [Api.ChatSubagent] = []) {
             self.harness = harness
             self.busy = busy
             self.activity = activity
@@ -3499,6 +3542,7 @@ extension Api {
             self.queueError = queueError
             self.setup = setup
             self.shells = shells
+            self.subagents = subagents
         }
 
         /// Its body, as a container holds it.
@@ -3533,6 +3577,7 @@ extension Api {
             w.optional(self.queueError) { w, v in w.text(v) }
             w.optional(self.setup) { w, v in w.text(v) }
             w.list(self.shells) { w, v in w.sized { v.write(&$0) } }
+            if !self.subagents.isEmpty { w.list(self.subagents) { w, v in w.sized { v.write(&$0) } } }
         }
 
         public static func body(_ c: inout WireCursor) -> ChatValue? {
@@ -3567,6 +3612,7 @@ extension Api {
             guard c.field(&v.queueError, { c in c.option { c in c.text() } }) else { return nil }
             guard c.field(&v.setup, { c in c.option { c in c.text() } }) else { return nil }
             guard c.field(&v.shells, { c in c.list { c in Api.ChatBackgroundShell.element(&c) } }) else { return nil }
+            guard c.field(&v.subagents, { c in c.list { c in Api.ChatSubagent.element(&c) } }) else { return nil }
             return v
         }
     }

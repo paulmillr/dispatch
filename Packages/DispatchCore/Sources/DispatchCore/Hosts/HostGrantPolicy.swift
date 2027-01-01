@@ -6,9 +6,10 @@ import CryptoKit
 
 private typealias Capability = Api.PermissionCapabilityNames
 
-/// Agents whose hooks a host login's consent covers (remembered per scope). Raw values match helper launch keys.
+/// Agents a host login's consent covers, each with its hooks (remembered per scope; Grok has none to install, and its
+/// answer is about Chat alone). Raw values match helper launch keys.
 public enum HostHookAgent: String, Codable, CaseIterable, Sendable {
-    case codex, claude, pi, agy
+    case codex, claude, pi, agy, grok
 }
 
 /// High-level helper authorization profile shared across Mac and iOS.
@@ -383,6 +384,7 @@ public struct HostIntegrationDraft: Equatable, Sendable {
             case .agent(.claude): "Claude"
             case .agent(.pi): "Pi"
             case .agent(.agy): "Antigravity"
+            case .agent(.grok): "Grok"
             }
         }
 
@@ -393,6 +395,7 @@ public struct HostIntegrationDraft: Equatable, Sendable {
             case .filesWrite: "create or replace files on this host"
             case .chat: "read and message agents"
             case .udp: "opens a UDP port on the host"
+            case .agent(.grok): "chat · attention"
             case .agent: "chat hooks · attention"
             }
         }

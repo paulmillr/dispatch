@@ -137,7 +137,8 @@ enum TestSupport {
         if !NSApp.isActive { print("Fixture activation: the app did not become active within 2 s") }
     }
 
-    /// The helper's chat launch keys.
+    /// The helper's chat launch keys a case starts with turned off: the agents whose integrations install something. Grok's
+    /// installs nothing, and turning it off too would be a call to each host that the recordings do not have.
     static let launches: Set<String> = ["claude", "codex", "pi", "agy"]
 
     /// Independent cases discover their own hosts; cache reuse remains scoped to each case.

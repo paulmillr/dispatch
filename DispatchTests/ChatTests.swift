@@ -1213,7 +1213,7 @@ final class ChatTests: RecordedCase {
     /// The "no CLI found" warning offers every agent Dispatch installs hooks for, as Settings › Hosts does.
     func testInstallGuideListsEveryAgent() {
         XCTAssertEqual(LocalAgentsConsent.guide.map(\.1).sorted(), LocalAgentsConsent.installs.values.sorted())
-        XCTAssertEqual(LocalAgentsConsent.guide.map(\.0), ["Claude Code", "Codex", "Pi", "Antigravity"])
+        XCTAssertEqual(LocalAgentsConsent.guide.map(\.0), ["Claude Code", "Codex", "Pi", "Antigravity", "Grok"])
     }
 
     /// Pi's activity details show what the session cost, as its footer does ("$0.042", "(sub)" through a subscription),

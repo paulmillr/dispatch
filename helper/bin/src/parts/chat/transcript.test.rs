@@ -677,13 +677,13 @@ fn a_background_agent_whose_call_lies_before_the_page_runs_until_stopped() {
 
 /// A chat shows the hooks' agents and those the transcript says run that no SubagentStart reached this helper for (one
 /// started before the helper: a phone's, after it reconnected), oldest first; never the same agent twice, and none from
-/// before the agent's process (upstream 82d7d1c subagents.test.rs; ours shows kinds and reads no meta file, so no hook
-/// agent's call is known).
+/// before the agent's process (upstream 82d7d1c subagents.test.rs), while no hook agent's call is known.
 #[test]
 fn transcript_agents_fill_in_what_the_hooks_missed() {
     use super::super::claude::{Launched,agents};
     let hooks=[("a2".to_owned(),"general-purpose".to_owned()),("a3".to_owned(),"Explore".to_owned())];
-    let entry=|call:&str,agent:Option<&str>,kind:&str,started:u64|Launched{call:call.into(),agent:agent.map(str::to_owned),kind:kind.into(),started_ms:Some(started)};
+    let entry=|call:&str,agent:Option<&str>,kind:&str,started:u64|Launched{call:call.into(),agent:agent.map(str::to_owned),kind:kind.into(),name:None,started_ms:Some(started)};
+    let agents=|hooks:&[(String,String)],launched:&[Launched],since|agents(hooks,launched,since,|_|None).into_iter().map(|agent|agent.kind).collect::<Vec<_>>();
     let transcript=[
         // Before this helper: no hook named it.
         entry("toolu_1",Some("a1"),"general-purpose",1_000),

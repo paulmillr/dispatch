@@ -13,7 +13,7 @@ final class SSHCoordinator {
     /// Auto-confirm uploads (Settings › Features › Remote helper) answers the consent sheet with this.
     static let fullFeatures = HostIntegrationSelection(
         grant: .init(helperEnabled: true, features: HostIntegrationDraft.defaultFeatures),
-        agents: [.codex: true, .claude: true, .pi: true, .agy: true])
+        agents: [.codex: true, .claude: true, .pi: true, .agy: true, .grok: true])
 
     /// First choice for a login: automatic with Auto-confirm uploads, otherwise the sheet.
     private func newHostSelection(_ scope: HostIntegrationScope, window: NSWindow?) async -> HostIntegrationSelection? {

@@ -441,7 +441,10 @@ extension ChatCoordinator {
                    "upgrade"],
         "codex": ["a", "agents", "app", "app-server", "apply", "archive", "cloud", "completion", "debug", "delete",
                   "doctor", "e", "exec", "exec-server", "features", "help", "login", "logout", "mcp", "mcp-server",
-                  "migrate-rollouts", "plugin", "queue", "remote-control", "review", "sandbox", "unarchive", "update"]]
+                  "migrate-rollouts", "plugin", "queue", "remote-control", "review", "sandbox", "unarchive", "update"],
+        "grok": ["agent", "clone", "completions", "disk-usage", "doctor", "du", "export", "help", "inspect", "leader", "login",
+                 "logout", "mcp", "memory", "models", "plugin", "sessions", "setup", "trace", "update", "usage", "v",
+                 "version", "worker", "worktree", "wrap"]]
 
     /// The agent `line` starts, by launch key: its program (by name or path, after any VAR=value words) alone or with
     /// options, a prompt or a resume; nil for a subcommand or an option that prints and exits (`claude -p`,
@@ -455,10 +458,12 @@ extension ChatCoordinator {
         case "agy": ["-p", "--print", "--prompt", "--version", "-v", "--help", "-h", "-help"]
         case "claude": ["-p", "--print", "--version", "-v", "--help", "-h", "--background", "--bg"]
         case "codex": ["--print", "-h", "--help", "-v", "-V", "--version"]
+        case "grok": ["-p", "--single", "--prompt-file", "--prompt-json", "-h", "--help", "-v", "--version"]
         default: ["-p", "--print", "-h", "--help", "-v", "-V", "--version"]
         }
         let exitingPrefixes: [String] = switch key {
         case "agy": ["-p=", "--print=", "--prompt="]
+        case "grok": ["-p=", "--single=", "--prompt-file=", "--prompt-json="]
         default: ["--print="]
         }
         if rest.contains(where: { arg in exitingFlags.contains(arg) || exitingPrefixes.contains(where: { arg.hasPrefix($0) }) }) {
@@ -470,9 +475,10 @@ extension ChatCoordinator {
         return key
     }
 
-    /// What Claude's or Codex's prompt shows on the terminal's screen ("" when empty); nil when the screen shows no
+    /// What Claude's, Codex's or Grok's prompt shows on the terminal's screen ("" when empty); nil when the screen shows no
     /// plain prompt. Reading a hidden terminal makes it follow again (`agentMenuScreen`).
     private func screenPromptText(_ session: ChatSession, _ terminal: TerminalView) -> String? {
+        if session.agentID == "grok" { return ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen) }
         let tail = terminal.surface?.cursorFaintTail()
         return ClaudeModelMenu.promptText(terminal.agentMenuScreen, column: Int(tail?.column ?? 0), row: Int(tail?.row ?? 0),
                                           faint: tail?.faint == true, codex: session.agentID == "codex")
@@ -508,7 +514,7 @@ extension ChatCoordinator {
     /// Text they don't agree on stays, and `terminalPromptNotice` says so instead of leaving a refusal to explain it.
     /// The keys are kept until the text has moved, so a refused send (`afterRefusal`) can try again.
     func adoptTerminalTypeahead(_ session: ChatSession, afterRefusal: Bool = false) {
-        guard ["claude", "codex", "pi"].contains(session.agentID), !session.adoptingTerminalPrompt,
+        guard ["claude", "codex", "pi", "grok"].contains(session.agentID), !session.adoptingTerminalPrompt,
               let terminal = TerminalRuntime.shared.views[session.id] else { return }
         guard let typed = terminal.typeahead, !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               // Delete removes one character; keep to characters that are one UTF-16 unit.

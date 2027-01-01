@@ -8,14 +8,28 @@ public enum TabNaming {
     public static let launcher = "dispatch-helper"
 
     /// A name as shown: the agent's in place of the launcher's, and Antigravity's title ("⚑ 1 needs you · Antigravity
-    /// CLI · Harbour plans") as the conversation it names.
+    /// CLI · Harbour plans") and Grok's ("Harbour plans - grok", while it works "⠹ - Responding - Harbour plans - grok")
+    /// as the conversation it names.
     public static func shown(_ name: String, agent: String?) -> String {
         if let title = name.range(of: "Antigravity CLI · ") {
             let conversation = name[title.upperBound...].trimmingCharacters(in: .whitespaces)
             if !conversation.isEmpty { return conversation }
         }
+        if let conversation = grokTitle(name) { return conversation }
         guard let agent, isLauncher(name) else { return name }
         return agent
+    }
+
+    /// The conversation in Grok's terminal title, without the mark that turns and what it does now; nil for another title
+    /// and for one that names no conversation.
+    private static func grokTitle(_ name: String) -> String? {
+        guard name.hasSuffix(" - grok") else { return nil }
+        var parts = name.dropLast(" - grok".count).components(separatedBy: " - ")
+        if let mark = parts.first, mark.count == 1, let first = mark.first, !first.isLetter, !first.isNumber {
+            parts.removeFirst(min(2, parts.count))
+        }
+        let conversation = parts.joined(separator: " - ").trimmingCharacters(in: .whitespaces)
+        return conversation.isEmpty ? nil : conversation
     }
 
     /// Whether a name is the launcher's (its path's last part, as a helper terminal's title has it).
@@ -40,13 +54,15 @@ public enum TabNaming {
     }
 
     /// The agent the names around a bound process give (its executable, its pane's title, its window's): claude, codex,
-    /// pi or agy (Antigravity), else "agent". The topology says an agent runs, not which; Chat's binding names it exactly.
+    /// pi, agy (Antigravity) or grok, else "agent". The topology says an agent runs, not which; Chat's binding names it exactly.
     public static func agent(named names: [String?]) -> String {
         for name in names.compactMap({ $0?.lowercased() }) {
             if name.contains("claude") { return "claude" }
             if name.contains("codex") { return "codex" }
             if name == "pi" || name.hasPrefix("pi ") || name.hasPrefix("pi-") { return "pi" }
             if name.contains("antigravity") || name == "agy" || name.hasPrefix("agy ") || name.hasPrefix("agy-") { return "agy" }
+            // Its installers name the program for the machine, 2.0's as agent-host: grok-macos-aarch64, agent-host-2.0.31-….
+            if name == "grok" || name.hasPrefix("agent-host") || name.hasPrefix("grok ") || name.hasPrefix("grok-") || name.hasSuffix(" - grok") { return "grok" }
         }
         return "agent"
     }

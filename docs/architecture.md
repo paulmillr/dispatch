@@ -83,7 +83,7 @@ with each app.
 - **Agent requests.** Chat attaches only after discovery establishes process and conversation ownership. Approvals and
   question replies belong to a live request and never migrate with presentation state. Losing verification pauses input
   but keeps history and drafts.
-- **Held queues live on the host.** A Claude Code, Pi or Antigravity queue is the host's queue store
+- **Held queues live on the host.** A Claude Code, Pi, Antigravity or Grok queue is the host's queue store
   (`helper/bin/src/parts/chat/queue/store.rs`): one private file per conversation that every helper of the account
   shares, changed only by checked replaces, so what the host accepted survives the helper and every client sees one
   queue. Any helper bound to the agent sends the head item once a claim on it lands in the file; a claim whose helper
@@ -257,7 +257,7 @@ with each app.
   (`prepareStepsFold`) snapshots the rows once and measures nothing per frame. A tick between an update and its layout
   pass moves nothing: the rows' indices are new and their positions still old.
 - **Typed reveal.** A reply that streams into the live turn while its chat shows types out through a per-message clock
-  (`ChatTypingClock`) instead of landing in bursts; a short whole message from Claude Code or Antigravity does too.
+  (`ChatTypingClock`) instead of landing in bursts; a short whole message from Claude Code, Antigravity or Grok does too.
   What types and how it looks is in [mac_ui](mac_ui.md#chat).
   - It cuts the rendered text, never the source, and never inside a half-arrived construct
     (`ChatTypingLayout.stableEnd`). The rest of the word being typed is laid out undrawn, so it never jumps lines.

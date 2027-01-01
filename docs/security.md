@@ -87,7 +87,7 @@ reached.
 
 ## Local shells
 
-**Wrappers.** In every local terminal, `ssh`, `mosh`, `tmux`, `codex`, `pi` and `agy` go through Dispatch's
+**Wrappers.** In every local terminal, `ssh`, `mosh`, `tmux`, `codex`, `pi`, `agy` and `grok` go through Dispatch's
 helper first. `claude` is wrapped only on SSH hosts.
 
 - The wrappers are shell functions, defined only when you have no function or alias with that name. In bash they are
@@ -205,14 +205,14 @@ bell never notifies or bounces the Dock.
 
 ## Agent chat
 
-Chat attaches to Codex, Claude Code, Pi and Antigravity (`agy`) sessions that are already running in a terminal. The
+Chat attaches to Codex, Claude Code, Pi, Antigravity (`agy`) and Grok Build (`grok`) sessions that are already running in a terminal. The
 helper on the agent's machine does the work described here; the app shows it.
 
 **Discovery.** Every 0.35 s, the helper inspects the foreground process group of each terminal:
 
 - It only looks at processes owned by you. It reads each one's path, full argument list and working directory.
-- To find agents' folders it reads only `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `PI_CODING_AGENT_DIR` from their
-  environment. Side conversations and Antigravity's limits read other named variables, listed below.
+- To find agents' folders it reads only `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR` and `GROK_HOME`
+  from their environment. Side conversations and Antigravity's limits read other named variables, listed below.
 - For Codex, it lists the process's open files to find the session transcript and reads that file's first line. It runs
   `codex --version` once per executable.
 - A Codex TUI that holds no transcript (it runs on Codex's managed daemon, [integrations](integrations.md#per-agent)) is
@@ -226,6 +226,14 @@ helper on the agent's machine does the work described here; the app shows it.
   and watches `brain/<conversation>/.system_generated/logs/transcript_full.jsonl`. It checks the process and
   conversation again before sending input. Dispatch never reads agy's sign-in credentials or contacts Google; the CLI
   handles model requests.
+- For Grok, it reads the list of open conversations Grok keeps (`active_sessions.json` in `$GROK_HOME`, default
+  `~/.grok`) and takes only the rows with the running process's own id and start time. In those conversations' folders
+  under `sessions/` it reads `summary.json` (the name) and reads and watches `updates.jsonl` (the transcript). While a
+  subagent of one runs, it reads the last 64 KB of that subagent's own `updates.jsonl`, found by its id, only if that is a
+  UUID, and keeps one token count. Grok 2.0 keeps a conversation in `agent-host/sessions/<id>/` instead: there it reads
+  `meta.json` (the name) and `session.sqlite` with its log (read-only, without a lock, never written), and looks a running
+  subagent's conversation up in `agent-host/data.sqlite`. It reads the list again before each key it types. It never reads `auth.json` or `config.toml`, and contacts neither xAI nor Grok's
+  services; the CLI handles model requests.
 
 **Transcripts.** The helper reads the agent's conversation file, newest pages first and older pages on demand. For a
 list of conversations it reads only the end of each Claude and Codex transcript (its last 256 KB, more only until it
@@ -235,14 +243,18 @@ file nested deeper than 512 levels is refused, not read. Transcript text is kept
 launch** set to Reopen spaces and history a normal quit saves what each chat had loaded
 ([Data stored on your Mac](#data-stored-on-your-mac)); nothing is fetched for that.
 
-**Subagents.** While a Claude Code subagent runs, the helper reads two of Claude's files for it, in the folder beside
-the session's verified transcript, never a path the hook names: `agent-<id>.meta.json` (only the task's `description`)
-and `agent-<id>.jsonl` (only message ids and token counts are kept). An agent id with anything but letters, digits, `-`
-and `_` is never made into a path.
+**Subagents.** While a Claude Code subagent runs and an app shows its chat, the helper reads two of Claude's files for it, in
+the folder beside the session's verified transcript, never a path the hook names: `agent-<id>.meta.json` (only the task's
+`description` and the id of the call that started it) and the end of `agent-<id>.jsonl` (at most 4 MB; only a token count
+is kept). An agent id with anything but letters, digits, `-` and `_` is never made into a path.
+
+**Recent projects.** When an app asks which folders the host's agents worked in (New space, New chat), the helper reads the
+first lines of at most 400 conversations of each agent, and for Grok their `summary.json` or `meta.json`, and keeps only the folder, the
+agent and the file's time.
 
 ### Agent limits
 
-The Mac's activity popover and the phone's unfolded working row can show your Claude or ChatGPT plan's or your
+The Mac's activity popover and the phone's unfolded working row can show your Claude, ChatGPT or Grok plan's or your
 Antigravity quota's usage windows. Nothing happens until you press Show Limits there (remembered on that device, for
 each agent). After that it happens only when you open the popover or unfold the row, at most once a minute per helper
 and agent on the Mac and every 10 minutes per host and agent on the phone. A reading stays in memory. Dispatch never
@@ -256,6 +268,9 @@ reads the agents' credentials and makes no network request of its own.
   executable, HOME and proxy variables, and none of its other variables, such as a `GEMINI_API_KEY`. agy asks Google
   with its own sign-in and writes its own log. Only each window's group name, length, share and reset are kept. One run
   at a time, stopped after 20 s.
+- **Grok:** the helper runs `grok usage --json` the same way, with the session's own `GROK_HOME` too and without an
+  `XAI_API_KEY`. Grok asks xAI with its own sign-in, and may use its own background service for it. Only the period, the
+  share used and the reset are kept; the plan's name and its pay-as-you-go amounts are dropped.
 - **Claude:** Claude Code gives these numbers only to its status line command. So the helper adds a `statusLine` that
   runs the installed hook command to `.claude/settings.local.json` in the session's own folder (creating the file, 0600,
   and the folder if missing), waits up to 5 seconds for that session's run, keeps only `rate_limits` from its JSON, and
@@ -288,6 +303,8 @@ hooks, because their configs are shared files; Pi's extension, which is Dispatch
   Installing replaces only the `dispatch` entry and removing deletes only it. agy's per-folder `.agents/hooks.json`
   files are never touched.
 - Pi: `~/.pi/agent/extensions/dispatch-chat.js` (0600) plus a checksum receipt ([Pi's extension](#pis-extension)).
+- Grok: nothing. Its list, transcript and screen say all Chat shows, and a hook of it could only deny. Its switches
+  (Install on this Mac, its agent box on a host) decide only whether Chat reads and messages it.
 
 **How the edit is made.** Dispatch only adds or removes entries whose command is its own. It refuses invalid JSON, a
 file over 1 MiB and one that others can write, and aborts if the file changed while it was working. It replaces the file
@@ -297,7 +314,7 @@ goes on one line, the others are pretty-printed. An existing file keeps its mode
 **What the hook does.** Its command is `~/.dispatch/bin/dispatch-helper hook {codex,claude,agy}`. It sends the hook's
 JSON (your prompts, tool inputs and outputs, and the agent's replies) to the running helper over a Unix socket in
 `~/.dispatch/run/`. It does nothing when no Dispatch helper is running, and a failure leaves the agent's own prompt in
-charge.
+charge. Grok also runs the hooks in Claude's `settings.json`; started by Grok, the command does nothing.
 
 **Removing hooks.**
 
@@ -350,11 +367,18 @@ once. After that the agent shows its own prompt.
 ### Approvals and questions
 
 - An approval card belongs to one live agent request. Before your decision is sent, Dispatch checks again that the
-  process, conversation and request still match. Subagent requests are never shown.
-- On the Mac only **Allow Once** and **Deny** decide a request. The phone also offers Claude's own **This session** when
-  Claude suggests allow rules for the request: Dispatch passes those rules back for that Claude session only, and Claude
-  then allows matching requests without asking until it exits. There is no auto-approve, no "always allow" and no saved
-  decision.
+  process, conversation and request still match. Subagent requests are never shown, except Grok's: they are cards in its
+  own terminal like any other and name the subagent.
+- **Don't ask again…** on a Grok approval ends its questions for good: Grok then runs every command and edit without
+  asking, in new sessions too. The Mac and the phone ask once more before they send it, and say so in the chat while it is
+  on; the Watch does not offer it. Dispatch never chooses it by itself, and `/always-approve` turns it off.
+- **Allow for This Session** (**This session** on the phone) shows only where the agent itself offers that choice:
+  - Claude, when it suggests allow rules for the request. Dispatch passes those rules back for that Claude session only, and
+    Claude then allows matching requests without asking until it exits.
+  - Grok, for edits: it then allows edits in that folder, and of its memory, without asking until the session ends. The
+    Mac's button says so in Grok's words when you point at it.
+- Otherwise only **Allow Once** and **Deny** decide a request. Dispatch itself has no auto-approve, no "always allow"
+  and no saved decision; the one saved by an agent is Grok's, above.
 - Expired or invalid requests get an empty reply, so the agent falls back to its own prompt.
 
 ### Sending prompts
@@ -614,7 +638,7 @@ option, or no terminal, runs your own `mosh` unchanged.
   macOS also one only the admin group may write).
 - **Who can use it.** It has no credentials of its own. Any process running as your remote user can reach what it holds
   and use everything the grant allows, including running commands. Only other users are kept out.
-- **Queued chat messages** for Claude Code, Pi and Antigravity are kept on the host, in `~/.dispatch/state/queue/`
+- **Queued chat messages** for Claude Code, Pi, Antigravity and Grok are kept on the host, in `~/.dispatch/state/queue/`
   (folder 0700, one file per conversation, 0600, full message text), until they are sent or you remove them. Every
   Dispatch connection to that host sees and edits the same queue. A message is sent only to the exact agent process and
   conversation it was queued for. One that may have been sent when a helper stopped is paused for you and never sent
@@ -659,8 +683,8 @@ Every grant includes the host's identity and running the login's shell. The rest
   allowlist of environment variables ([Agent chat](#agent-chat)). Agent processes are verified again (pid, start time,
   executable) before every operation.
 - **Agent sessions:** Codex rollout files and app-server socket, `~/.claude/sessions` and `~/.claude/projects`
-  transcripts (with running subagents' files), Pi session records, and Antigravity transcripts of conversations a
-  running `agy` holds open.
+  transcripts (with running subagents' files), Pi session records, and the transcripts of conversations a running
+  Antigravity or Grok has open, with those of Grok's running subagents.
 - **Files:** any regular file your remote account can read, by absolute path, with symlinks followed and no folder
   allowlist. Without this grant Chat can still read its own stored attachments.
   - Folders are listed one level at a time, without following symlinks: names, kinds, sizes and dates, at most 100,000
@@ -807,7 +831,7 @@ This side does not trust a host's helper with the Mac or the phone.
 - **Pi:** [Pi's extension](#pis-extension) is installed when the host's Pi hooks are on and Pi is on in Chat mode,
   whether or not your Mac has Pi. It is removed again when Pi hooks are turned off.
 - **Shell startup:** the login's shell starts through the same private startup files as a [local one](#local-shells).
-  They define `ssh`, `mosh` and `tmux`, with the hooks grant also `claude`, `codex`, `pi` and `agy`, unless
+  They define `ssh`, `mosh` and `tmux`, with the hooks grant also `claude`, `codex`, `pi`, `agy` and `grok`, unless
   you already have a function or alias with that name. Your rc files are sourced, never edited.
 - **Agent control:** with Chat, the helper can type prompts into a verified agent's terminal or tmux pane,
   start agents for side conversations, and create tmux windows.

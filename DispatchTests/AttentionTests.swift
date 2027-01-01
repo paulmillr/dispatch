@@ -39,7 +39,7 @@ final class AttentionTests: RecordedCase {
         let expected = SSHCoordinator.fullFeatures.grant
         XCTAssertEqual(decision.capabilities, expected.capabilities.sorted())
         XCTAssertEqual(coordinator.permissions.remembered(scope), expected)
-        XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true, .agy: true])
+        XCTAssertEqual(coordinator.permissions.agentHooks(scope), [.codex: true, .claude: true, .pi: true, .agy: true, .grok: true])
     }
 
     func testPreferencesMigrateAndRoundTrip() throws {

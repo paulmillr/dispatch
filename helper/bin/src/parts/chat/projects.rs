@@ -45,7 +45,7 @@ impl Projects {
 fn run(tape: &crate::tape::Tape, section: &str, home: PathBuf, limit: usize) -> io::Result<api::ChatProjects> {
     let bytes = tape.call(section, "recent", crate::value::unsigned(limit as u64).encoded(), || {
         let process = crate::process::identity(std::process::id())?;
-        let environment = crate::process::environment(&process, &["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"])?;
+        let environment = crate::process::environment(&process, &["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "GROK_HOME"])?;
         let variable = |name: &str| environment.get(name).filter(|value| !value.is_empty()).map(PathBuf::from);
         let base = variable("HOME").unwrap_or(home);
         let root = |name: &str, default: &str| {
@@ -53,7 +53,7 @@ fn run(tape: &crate::tape::Tape, section: &str, home: PathBuf, limit: usize) -> 
             match directory.strip_prefix("~") { Ok(path) => base.join(path), Err(_) => directory }
         };
         let (claude, codex, pi) = (root("CLAUDE_CONFIG_DIR", ".claude"), root("CODEX_HOME", ".codex"), root("PI_CODING_AGENT_DIR", ".pi/agent"));
-        Ok(collect(Some(&claude), Some(&codex), Some(&pi), limit).encoded())
+        Ok(collect(Some(&claude), Some(&codex), Some(&pi), Some(&root("GROK_HOME", ".grok")), limit).encoded())
     })?;
     api::ChatProjects::decode(&bytes).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
@@ -100,8 +100,8 @@ fn cwd(path: &Path) -> Option<PathBuf> {
         let Ok(text) = std::str::from_utf8(line) else { continue };
         let Ok(json) = Json::parse(text) else { continue };
         let value = json.get("cwd").or_else(|| json.get("payload").and_then(|payload| payload.get("cwd"))).and_then(Json::text);
-        if let Some(value) = value.filter(|value| value.starts_with('/') && value.len() <= 4096 && !value.contains('\0')) {
-            return Some(PathBuf::from(value));
+        if let Some(folder) = folder(value) {
+            return Some(folder);
         }
     }
     None
@@ -109,15 +109,30 @@ fn cwd(path: &Path) -> Option<PathBuf> {
 
 fn add(projects: &mut BTreeMap<PathBuf, Project>, agent: &'static str, files: Vec<(i64, PathBuf)>) {
     for (time, file) in files {
-        let Some(folder) = cwd(&file) else { continue };
-        let project = projects.entry(folder).or_default();
-        project.time_ms = project.time_ms.max(time);
-        if !project.agents.contains(&agent) { project.agents.push(agent); }
+        if let Some(folder) = cwd(&file) { noted(projects, agent, folder, time); }
     }
 }
 
+fn noted(projects: &mut BTreeMap<PathBuf, Project>, agent: &'static str, folder: PathBuf, time: i64) {
+    let project = projects.entry(folder).or_default();
+    project.time_ms = project.time_ms.max(time);
+    if !project.agents.contains(&agent) { project.agents.push(agent); }
+}
+
+/// The folder a Grok conversation's `summary.json` names (`info.cwd`), or 2.0's `meta.json` (`workspacePaths`, its first).
+fn summarized(path: &Path) -> Option<PathBuf> {
+    let mut text = String::new();
+    fs::File::open(path).ok()?.take(HEADER).read_to_string(&mut text).ok()?;
+    let root = Json::parse(&text).ok()?;
+    folder(root.get("info").and_then(|info| info.get("cwd")).or_else(|| root.get("workspacePaths")?.list()?.first())?.text())
+}
+
+fn folder(path: Option<&str>) -> Option<PathBuf> {
+    path.filter(|path| path.starts_with('/') && path.len() <= 4096 && !path.contains('\0')).map(PathBuf::from)
+}
+
 /// The agents' config roots (None: skip) and how many rows.
-pub(super) fn collect(claude: Option<&Path>, codex: Option<&Path>, pi: Option<&Path>, limit: usize) -> api::ChatProjects {
+pub(super) fn collect(claude: Option<&Path>, codex: Option<&Path>, pi: Option<&Path>, grok: Option<&Path>, limit: usize) -> api::ChatProjects {
     let mut projects = BTreeMap::new();
     // One folder per project (Claude) or per session folder (Pi); its newest conversation names the folder and the time.
     for (agent, root) in [("claude", claude.map(|root| root.join("projects"))), ("pi", pi.map(|root| root.join("sessions")))] {
@@ -139,6 +154,22 @@ pub(super) fn collect(claude: Option<&Path>, codex: Option<&Path>, pi: Option<&P
             }
         }
         add(&mut projects, "codex", files);
+    }
+    if let Some(grok) = grok {
+        // sessions/<folder>/<conversation>/: its summary names the folder, its transcript's time is when it was worked in.
+        let mut files: Vec<_> = directories(&grok.join("sessions")).iter().filter_map(|folder| {
+            directories(folder).into_iter().filter_map(|session| Some((modified(&session.join("updates.jsonl"))?, session.join("summary.json")))).max()
+        }).collect();
+        // 2.0 keeps each beside the others, with its folders and its own time.
+        files.extend(directories(&grok.join("agent-host/sessions")).into_iter().filter_map(|session| {
+            let meta = session.join("meta.json");
+            Some((modified(&meta)?, meta))
+        }));
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.truncate(FILES);
+        for (time, summary) in files {
+            if let Some(folder) = summarized(&summary) { noted(&mut projects, "grok", folder, time); }
+        }
     }
     let mut rows: Vec<_> = projects.into_iter().collect();
     rows.sort_by(|a, b| b.1.time_ms.cmp(&a.1.time_ms).then_with(|| a.0.cmp(&b.0)));

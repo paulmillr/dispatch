@@ -297,7 +297,7 @@ final class WatchRequestServer {
         if let approval = session.approvals.first(where: { $0.interaction.id == request && $0.pending.pending }) {
             if approval.pending.questions != nil { return form(session, approval, answer) }
             guard let index = answer.choice,
-                  let choice = MobileChatSession.choices(for: approval.interaction).first(where: { $0.index == index }) else {
+                  let choice = MobileChatSession.choices(for: approval.interaction).first(where: { $0.index == index && $0.role != .always }) else {
                 return Self.unanswerable
             }
             session.answer(approval, with: choice)

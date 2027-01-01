@@ -89,7 +89,7 @@ enum SSHIntegrationConsent {
                 switch self {
                 case .stats: HostIntegrationDraft.Choice.stats.detail
                 case .files: "list, read, copy in and out as you"
-                case .agents: "chat and hooks for codex, claude, pi, agy"
+                case .agents: "chat with codex, claude, pi, agy, grok"
                 case .udp: HostIntegrationDraft.Choice.udp.detail
                 }
             }
@@ -202,7 +202,7 @@ enum SSHIntegrationConsent {
                 // Answers that differ in Settings › Hosts (reading without copying in, some agents only) show as a dash.
                 button.allowsMixedState = row == .files || row == .agents
                 if row == .agents {
-                    button.toolTip = "Read these agents’ conversations, send them messages, and install Chat hooks in this account’s Codex, Claude, Pi and Antigravity configuration. Settings › Hosts has Chat and each agent’s hooks apart."
+                    button.toolTip = "Read these agents’ conversations, send them messages, and install Chat hooks in this account’s Codex, Claude, Pi and Antigravity configuration (Grok needs none). Settings › Hosts has Chat and each agent’s hooks apart."
                 }
                 if row == .files {
                     button.toolTip = "Read this account’s files and Git, and create or replace files you drop or paste. Settings › Hosts can turn copying in off."

@@ -171,6 +171,9 @@ pub(super) fn run(home:PathBuf, storage:PathBuf, remote:bool, params:api::ChatSe
     binding:Option<api::SshProcess>, cancelled:Arc<AtomicBool>, tape:crate::tape::Tape, section:String) -> io::Result<api::ChatSetup> {
     let mut effects=Effects{tape,section,cancelled,uid:0};
     effects.check()?;
+    // Grok needs nothing installed: its own list of open conversations, its transcript and its screen say all Chat shows,
+    // and a hook of it cannot approve. None of its files is changed.
+    if params.harness=="grok" {return Ok(api::ChatSetup{installed:true,..Default::default()})}
     let scope=effects.tape.call(&effects.section,"environment",binding.as_ref().map_or_else(||value::null().encoded(),|b|value::bytes(&b.encoded()).encoded()),|| {
         if remote&&params.enabled==Some(true)&&outside_home() {return Err(io::Error::other(HOOKS_UNAVAILABLE))}
         let process=binding.clone().map(Ok).unwrap_or_else(||crate::process::identity(std::process::id()))?;

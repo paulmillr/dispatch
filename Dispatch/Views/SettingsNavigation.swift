@@ -35,6 +35,8 @@ enum LocalAgentHooks {
 
     /// What installing `label`'s hooks does here, for its confirmation.
     static func installMessage(_ key: String, label: String) -> String {
+        // Grok lists its conversations itself, and a hook of it cannot approve: nothing of it is changed.
+        if key == "grok" { return "Dispatch reads \(label)’s conversations and types into its terminal. It changes none of \(label)’s files." }
         let file = file(key).map { "Dispatch adds its hooks to \($0)" } ?? "Dispatch adds its hooks to \(label)’s own configuration"
         let how = key == "pi" ? "." : ", rewriting the file pretty-printed with sorted keys and no backup."
         return file + how + " \(label) then sends its approvals, questions and activity to Chat. Remove takes them out again"

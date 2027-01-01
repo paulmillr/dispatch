@@ -169,7 +169,7 @@ final class HostGrantLifecycleTests: XCTestCase {
     /// and stays until the box is used.
     func testMergedConsentAnswersKeepDifferingChoicesUntilUsed() {
         let reading = HostGrant(helperEnabled: true, features: HostIntegrationDraft.defaultFeatures.subtracting([.filesWrite]))
-        let stored: [HostHookAgent: Bool] = [.codex: true, .claude: false, .pi: true, .agy: true]
+        let stored: [HostHookAgent: Bool] = [.codex: true, .claude: false, .pi: true, .agy: true, .grok: true]
         var draft = HostIntegrationDraft(current: reading, agents: stored)
         XCTAssertNil(draft.fileAccess)
         XCTAssertNil(draft.agentAccess)
@@ -194,6 +194,6 @@ final class HostGrantLifecycleTests: XCTestCase {
         draft.toggle(.agent(.pi))
         XCTAssertTrue(draft.features.isSuperset(of: [.chat, .hooks]))
         draft.toggle(.chat)
-        XCTAssertEqual(draft.selection.agents, [.codex: false, .claude: false, .pi: false, .agy: false])
+        XCTAssertEqual(draft.selection.agents, [.codex: false, .claude: false, .pi: false, .agy: false, .grok: false])
     }
 }

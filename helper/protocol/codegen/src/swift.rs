@@ -244,9 +244,14 @@ impl<'d> Gen<'d> {
         let params: Vec<String> = fields.iter().map(|f| format!("{}: {} = {}", ident(&f.name), self.own(&f.kind), self.field_default(f))).collect();
         let sets: String = fields.iter().map(|f| format!("            self.{0} = {0}\n", ident(&f.name))).collect();
         let mut puts = String::new();
-        for f in fields {
+        for (at, f) in fields.iter().enumerate() {
             let put = self.field(f).0;
-            puts += &format!("            {put}\n");
+            if f.omitted {
+                let held = fields[at..].iter().map(|f| format!("!self.{}.isEmpty", ident(&f.name))).collect::<Vec<_>>().join(" || ");
+                puts += &format!("            if {held} {{ {put} }}\n");
+            } else {
+                puts += &format!("            {put}\n");
+            }
         }
         let takes: String = fields.iter().map(|f| self.field_take(f)).collect();
         let var = if fields.is_empty() { "let" } else { "var" };

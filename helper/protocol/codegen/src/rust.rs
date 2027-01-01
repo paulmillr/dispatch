@@ -181,6 +181,7 @@ impl<'d> Gen<'d> {
             if f.default.is_some() { entries.push(format!("default = {}", self.literal(f, true, ""))); }
             entries.extend(f.kind.bound().map(|b| format!("max = {}", b.bytes)));
             entries.extend(f.bits.map(|b| format!("bits = {b}")));
+            entries.extend(f.omitted.then(|| "omitted".to_string()));
             let attr = if entries.is_empty() { String::new() } else { format!("    #[wire({})]\n", entries.join(", ")) };
             format!("{}{attr}    pub {}: {},\n", Self::docs(&f.doc, "    "), ident(&f.name), self.own(&f.kind))
         }).collect();

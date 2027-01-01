@@ -10,7 +10,7 @@ fn session(path: &Path, header: &str, age: u64) {
 }
 
 #[test]
-fn folders_from_claude_codex_and_pi_sessions_newest_first() {
+fn folders_from_every_agents_sessions_newest_first() {
     let root = std::env::temp_dir().join(format!("projects-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let (claude, codex, pi) = (root.join("claude"), root.join("codex"), root.join("pi"));
@@ -22,15 +22,24 @@ fn folders_from_claude_codex_and_pi_sessions_newest_first() {
     session(&codex.join("sessions/2026/10/18/rollout-1.jsonl"),
         &format!(r#"{{"type":"session_meta","payload":{{"id":"x","cwd":"{work_text}"}}}}"#), 10);
     session(&pi.join("sessions/--work--/s.jsonl"), r#"{"type":"session","cwd":"relative/ignored"}"#, 5);
-    let rows = collect(Some(&claude), Some(&codex), Some(&pi), 10).projects;
-    assert_eq!(rows.len(), 2, "the relative Pi cwd is not a folder");
+    // Grok's newest conversation in a folder, not one it only opened.
+    let grok = root.join("grok");
+    for (conversation, folder, age) in [("a", work_text, 200), ("b", "/nonexistent/moored", 400)] {
+        let conversation = grok.join("sessions").join(age.to_string()).join(conversation);
+        session(&conversation.join("updates.jsonl"), "{}", age);
+        fs::write(conversation.join("summary.json"), format!(r#"{{"info":{{"id":"x","cwd":"{folder}"}}}}"#)).unwrap();
+    }
+    fs::create_dir_all(grok.join("sessions/empty/c")).unwrap();
+    let rows = collect(Some(&claude), Some(&codex), Some(&pi), Some(&grok), 10).projects;
+    assert_eq!(rows.len(), 3, "the relative Pi cwd is not a folder");
     assert_eq!(rows[0].path, work_text.as_bytes(), "Codex touched it last");
-    assert_eq!(rows[0].agents, ["claude", "codex"]);
+    assert_eq!(rows[0].agents, ["claude", "codex", "grok"]);
+    assert_eq!((rows[2].path.as_slice(), &rows[2].agents), (b"/nonexistent/moored".as_slice(), &vec!["grok".to_owned()]));
     assert!(rows[0].exists);
     assert_eq!(rows[1].path, b"/nonexistent/gone");
     assert!(!rows[1].exists);
     assert!(rows[0].time_ms > rows[1].time_ms);
-    assert_eq!(collect(None, Some(&codex), None, 1).projects.len(), 1);
+    assert_eq!(collect(None, Some(&codex), None, None, 1).projects.len(), 1);
     fs::remove_dir_all(&root).unwrap();
 }
 

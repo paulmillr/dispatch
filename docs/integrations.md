@@ -268,7 +268,7 @@ while Dispatch was running:
 
 ## Chat
 
-Codex, Claude Code, Pi and Antigravity (`agy`) attach to the agent already running in a local terminal, tmux
+Codex, Claude Code, Pi, Antigravity (`agy`) and Grok Build (`grok`) attach to the agent already running in a local terminal, tmux
 pane, or SSH session (remote discovery needs that connection's Chat grant, the Agents box of the consent sheet).
 Terminal and Chat share that process. A verified conversation opens Chat in its tab unless the user chose a
 view there or Settings › Features › Chat mode › Open agents in is Terminal; the tab's Chat switch shows it. An agent
@@ -364,17 +364,19 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   refusal on (`ChatQueued.error`). One the agent never shows it took holds back the next for at most 30 s. After the agent exits, the queue says its messages were not
   sent and offers Copy All and Discard All.
   - Steer adds the message to the running turn: Codex takes it as `turn/steer` and Claude Code as text typed mid-turn,
-    both without stopping the turn; Pi takes it after the current tool, as part of the same turn. While the agent is idle the same key sends an
-    ordinary prompt.
+    both without stopping the turn; Pi takes it after the current tool, as part of the same turn; Grok ends the turn for
+    it, unless its own setting says to take it in ([Grok Build](#grok-build)). While the agent is idle the same key sends
+    an ordinary prompt.
   - *Who holds it.* The host, as soon as it takes the message, so it goes while this device is offline, asleep or elsewhere:
-    its queue store for Claude Code, Pi and Antigravity ([architecture](architecture.md), Held queues), Codex's own queue
+    its queue store for Claude Code, Pi, Antigravity and Grok ([architecture](architecture.md), Held queues), Codex's own queue
     for Codex (locally, or with the `agent.queue` grant over SSH). The Mac and the iPhone follow one rule
     (`ChatDeliveryPolicy.runsFromApp`): the app itself sends only what no queue takes, shell commands (iPhone) and Codex's
     commands, and on the Mac a message the host refused, once the agent is idle. An entry Codex took never falls back to
     terminal input.
 - **Subagents:** while an agent's subagents run, the composer shows their count, and the count opens one row per
-  agent: its task, its type, how long it has run, and for Claude its tokens (`agent-<id>.meta.json` and
-  `agent-<id>.jsonl` beside the transcript). What the activity says then is in [architecture](architecture.md#chat),
+  agent: its type and how long it has run, and for Claude and Grok also its task and the tokens in its context, counted as
+  the chat's own figure (`chat_value.subagents`; Codex and Antigravity send types only, `chat_value.agents`). Claude's come
+  from the files it keeps of each (`claude/subagents.rs`), looked at every 2 s while a client shows the chat. What the activity says then is in [architecture](architecture.md#chat),
   Agent activity.
   - Codex and Claude report them with SubagentStart and SubagentStop hooks; for Claude also those its transcript says
     run, for a helper that started after their hook, such as a phone's after it reconnects.
@@ -386,7 +388,7 @@ shows. While the helper reports a native dialog (the chat state's `dialog`: Code
   the task; its notification or `TaskStop` ends it). While only they run the chat says "working" and messages go at
   once: Claude's own status is then `shell`, which the helper reads as idle. A conversation resumed in a new Claude
   process drops the shells of the old one. The iPhone shows their count on its working row.
-- **Agent limits (Claude Code, Codex, Antigravity):** the activity popover (a click on "thinking"; on the phone, the
+- **Agent limits (Claude Code, Codex, Antigravity, Grok):** the activity popover (a click on "thinking"; on the phone, the
   unfolded working row) shows the plan's usage windows, only those the agent reports, read with `chat.limits`.
   Consent, how often and what each read touches: [security](security.md#agent-chat). Antigravity reports a 5-hour and
   a weekly window for each group of models; both apps show Gemini's alone (`ChatLimitWindow.shows`).
@@ -612,6 +614,119 @@ chat (`agy -p`, `agy acp`), never reads its sign-in, and talks to no Google serv
   both. The footer's right side is read from its end (the effort is its last part when that is one lowercase word, the
   model the part before it); status agy shows after them is skipped first: a count, a slash command, a flag or a key
   hint (1.6.1's `1 task(s) · /tasks`, `⚑ 1 needs you · alt+[ agents`). An existing terminal draft stays intact.
+
+#### Grok Build
+
+xAI's Grok Build (`grok`), used through its own terminal UI as you run it. Dispatch never starts it headless to chat
+(`grok -p`, `grok agent`), never reads its sign-in, and talks to no xAI service. xAI ships two lines of it, and both work:
+
+- **2.0**, the unified build (`x.ai/cli/unified/install.sh`, which the app shows): Grok's terminal over Cursor's agent.
+  `grok --version` ends in `[unified]`. Observed with 2.0.31.
+- **1.x**, the earlier one, still updated (`x.ai/cli/install.sh`). Observed with 1.0.122.
+
+The screen is nearly the same; where the conversation is kept is not ([below](#grok-20)). What follows is true of both
+unless it says otherwise. Both were run on macOS and on Linux (ARM64). The leader mode (`--leader`) and the minimal mode
+(`--minimal`) are untested.
+
+- **Discovery.** An interactive `grok` is found by its process: its installer makes `grok` a link, so the process is
+  named for the file behind it (`grok-macos-aarch64`, cut to 16 characters). Which conversations it has open is in
+  `~/.grok/active_sessions.json` (`$GROK_HOME`): rows with the process's id and its start time (`pid_start`:
+  microseconds since 1970 on a Mac, the kernel's clock ticks since the system started on Linux), written before the
+  first message. A crash leaves rows behind, so a row counts only for a process with both. Before Grok is past its own
+  questions (trust this folder, sign in) it has no row, and there is no chat.
+- **One process, several conversations.** `/new`, `/fork` and `/resume` keep the earlier ones open, all listed, and nothing
+  on disk says which is shown: `/resume` of an open one changes neither the list nor the header. With one open it is that
+  one; with several, the one the screen proves (`grok/screen.rs` `shown`), else the one shown last:
+  - a new or forked one names its id (`Session <id>, use /dashboard …`) until it has a message of its own;
+  - one opened from the dashboard has its name in the first row, beside its place (`‹ 2/3 ›`);
+  - the newest message typed is on screen however long its answer is, as Grok keeps it at the top.
+  - Two that fit prove nothing: a fork and its parent until either gets a message, two of one name. **Chat types nothing
+    then** (`not_ready`: a queued message waits), nor while you have scrolled back. Each key also checks that the list is
+    still the one the conversation was read from.
+- **Hooks.** None are installed: a Grok hook can deny a tool but not approve one. Grok runs the hooks of Claude Code's
+  `settings.json` as well, where Dispatch's do nothing (`GROK_HOOK_EVENT`, `cli.rs` `hook`).
+- **Transcript.** `sessions/<folder, percent-encoded>/<conversation>/updates.jsonl`; a folder whose name would be too long
+  has another, found by looking through `sessions`. A reply is written only once it is whole, so Chat shows the turn as
+  working (from the screen) and then the reply.
+  - Each message opens a turn that `turn_completed` ends. What Grok does by itself once a background command or a subagent
+    ends is a turn too (`syntheticPrompt`), opened by a notice in the words of Claude's. A message Grok took into a running
+    turn (`interjection`) stays in that turn, as it was typed (`displayText`).
+  - `/rewind` only appends a marker; what it took back is dropped. A page of older history read before the marker still
+    shows it.
+  - `todo_write` may name only the steps that changed; the `plan` record after it is the list shown.
+  - Background commands and subagents come from the transcript alone. Those started before the process did are dropped: a
+    process that ended never reports them. A subagent is a conversation of its own: its task is in the parent's transcript,
+    the tokens it has are the last `totalTokens` of its own, read as discovery looks at the process.
+  - The context figure is the first row's (`1.3k / 200k`): only the screen has the model's window. Where the row has no room
+    for it, the transcript's `totalTokens` shows without one.
+- **Input.** Messages are pasted into the prompt and sent with Return once it shows them; text already there refuses the
+  send (`terminal_draft`). Several lines show as `[Pasted: 30 lines]`, which counts when the number is the message's, and a
+  long line scrolls in its box, which counts when what shows is part of it.
+  - Text that begins with `/` is a command to Grok however many lines it has, a space before it included, so a message goes
+    in a code fence, as Claude's. A pasted `!` is literal.
+  - Return while a turn runs queues the message in Grok's own queue. Steer follows Grok's own setting, `[ui]
+    follow_up_behavior`, also **Follow-up behavior** in its `/settings`, which Dispatch never changes:
+    - `queue`, the default: Steer presses Return again, Grok's "send now" (`Queued · Enter to send now`). **That ends the
+      running turn**, puts a command it was running in the background, and takes the message next.
+    - `steer`: Grok takes the message into the turn at its next step. The hint is missing then, and Chat presses nothing
+      more.
+  - Stop is Ctrl+C, and Escape stops nothing. In an idle prompt Ctrl+C is the first half of quitting, with text in the
+    prompt it clears that, and on a question it only declines the question, so Chat presses it only where a turn runs, and
+    again after a question.
+  - The dashboard's box looks like the prompt's and starts a new agent. Chat knows the dashboard by its `+ New Agent` row
+    and types nothing there.
+- **Approvals and questions** are read from the card on screen. Rows are numbered from 2 and the last has no number, so a
+  choice moves the selection, checks it and presses Return; text pasted while a card is open is lost, and a Return then
+  takes the selected row.
+  - An approval's answers reach Chat as allow once, deny, then the card's other rows. Of those the apps draw one that allows
+    for the session and "don't ask again for anything"; the rest ("Never allow: …") are for Terminal.
+  - **Don't ask again…** turns on Grok's always-approve mode, which Grok saves (`[ui] permission_mode` in
+    `~/.grok/config.toml`): new sessions start in it. The helper names that row `always-approve`, and the card asks once
+    more before it sends it (`AlwaysApprove`). The Watch does not offer it.
+  - While the mode is on, the chat's state says so (`mode`, from the prompt's lower edge), and both apps show a line that
+    Grok runs everything without asking. `/always-approve` turns it off, for new sessions too.
+  - A question takes one choice, several, or your own words. Several questions come one card after the other.
+- **Plans.** When Grok has written a plan (`exit_plan_mode`), its review covers the screen, with a box under it that looks
+  like the prompt but sends its text as what to change. Chat types no message there (`grok/plan.rs`), and shows:
+  - the plan as a message of Grok's, from the edits of `plan.md` in the transcript (none when the page begins after the file
+    was written: it is in Terminal);
+  - a question: **Build it** (`a`), **Drop the plan** (`q`; Skip too), or your own words on what to change (`s`), after which
+    Grok plans again. The letters count only while the plan has the keys, so Chat presses Tab first where the box has them,
+    and each letter once. Text or a comment you began in Terminal stays, and the answer is refused.
+  - Stop drops the plan, then stops the turn: no key stops it there.
+- **Goals.** `goal_updated` in the transcript says where `/goal` stands, for the goal strip both apps have: every kind of
+  pause is "paused", and the time and tokens are Grok's. Each round of the work is a turn opened by the notice "Working on
+  the goal: …".
+  - Grok keeps commands until its turn ends, a goal's `pause` and `clear` too, which could be an hour. So while the first
+    row shows the goal at work, Chat presses Ctrl+C first, which pauses the goal, and then types the command if it is still
+    needed. A turn that is not the goal's is never stopped for it.
+  - Grok has no editor for a goal: a changed objective on the phone is a new `/goal`, which replaces it.
+- **Plan limits** are `grok usage --json`, as Antigravity's. Only the session's own account answers: with an API key or a
+  team's plan there is nothing to show, and a Grok that cannot tell (1.0.122 without its background service) says so. Not
+  tried with a real account: the report is read as Grok's own guide describes it.
+- **Model picker.** Chat types `/model ` to read the list and `/model <name> ` for that model's efforts, and clears the
+  prompt again: reading chooses nothing. Choosing types the whole command, and Grok makes it its default, as from Terminal.
+  A model that asks for its context window first lists no efforts here, and gets its own default.
+- Unavailable: side conversations.
+
+##### Grok 2.0
+
+- **Its program** is `agent-host-<version>-<system>-<processor>`; `grok` is a link to it. `active_sessions.json` is 1.x's.
+- **Its conversation** is a database, `~/.grok/agent-host/sessions/<conversation>/session.sqlite`, which Grok has open. There
+  is no transcript file. The helper reads it as it stands, its write-ahead log included (`grok/store.rs`: no lock, no write,
+  no shared memory; every record is checked against the hash that names it, and a read the writer overtook is made again),
+  and makes of it the log 1.x would have written (`grok/unified.rs`). Everything after that is 1.x's: pages, live updates,
+  `transcript.rs`. That log only grows while the conversation does; `/rewind` makes another.
+  - The records have no published schema: their fields are listed in `unified.rs` as observed. What an update of Grok changes
+    shows as missing text or "Tool" rows, never as wrong bytes. Run `test/chat-torture.py grok-unified` on a new version.
+  - After a compaction the tools' own records stand in for the inputs the model's messages lost, for the common tools.
+  - A command left running is shown until Grok reports its end; one killed in Terminal is not reported.
+- **Plans:** a turn ends with its plan, and building it is a turn of its own ("Building the plan"). Words on what to change
+  are a message of theirs, and the review comes back with the plan that stands.
+- **Goals:** whether one is paused is only on the screen (the hint `/goal pause` or `/goal resume`). Grok 2.0 cannot clear a
+  goal, so Stop on the strip says so instead of typing a command that does nothing.
+- **Steer:** as 1.x. A message taken into the turn is a record of its own there, shown in the turn it joined.
+- **Subagents** are named by the call that started them; `agent-host/data.sqlite` says which conversation is whose.
 
 ### Attachments
 

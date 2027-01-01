@@ -21,13 +21,21 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = ROOT / 'helper'
-AGENTS = ('claude', 'codex', 'pi', 'agy')
+# Grok 2.0 (the unified build) is another program with the same tests: DISPATCH_TEST_GROK names it.
+AGENTS = ('claude', 'codex', 'pi', 'agy', 'grok', 'grok-unified')
 # What the plans do not reach. Codex takes input over a channel of its own, which must run it as its terminal would.
 ALONE = {'claude': ('drain::queued_messages_go_after_the_connection_ended', 'drain::queued_messages_go_after_the_helper_was_killed',
-                    'drain::queued_messages_go_while_the_chat_is_not_open', 'drain::a_stopped_queue_waits_for_the_user'),
+                    'drain::queued_messages_go_while_the_chat_is_not_open', 'drain::a_stopped_queue_waits_for_the_user',
+                    'torture::claude_subagents_show_their_task_and_tokens'),
          'codex': ('codex_takes_what_was_chosen_in_its_terminal', 'codex_stops_its_turn_and_stays',
                    'codex_sends_its_queue_with_nobody_connected'),
-         'pi': ('pi_is_found_once_it_registers',)}
+         'pi': ('pi_is_found_once_it_registers',),
+         'grok': tuple('torture::grok::' + name for name in ('chat_does_what_the_terminal_can', 'messages_go_to_the_conversation_shown',
+                                                             'an_installed_grok_is_found_past_its_first_question',
+                                                             'a_plan_is_decided_in_chat', 'a_goal_is_paused_and_cleared_at_once',
+                                                             'tokens_subagents_and_limits_are_known',
+                                                             'a_steer_goes_where_groks_own_setting_puts_it'))}
+ALONE['grok-unified'] = ALONE['grok']
 
 
 def build(env):
@@ -99,17 +107,18 @@ def main():
         env['DISPATCH_TORTURE_TRACE'] = '1'
     seeds = args.seed or random.sample(range(1, 1_000_000), args.seeds)
     print('seeds', *seeds, flush=True)
-    jobs = [(agent, seed, f'torture_{agent}') for seed in seeds for agent in args.agents or AGENTS]
+    jobs = [(agent, seed, 'torture_' + agent.removesuffix('-unified')) for seed in seeds for agent in args.agents or AGENTS]
     jobs += [(agent, None, name) for agent in args.agents or AGENTS for name in ALONE.get(agent, ())]
     logs = binary.parent
     failed, asked = [], collections.Counter()
     results, fates = [], collections.defaultdict(collections.Counter)
     with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        running = {pool.submit(run, binary, name, dict(env, DISPATCH_TORTURE_SEED=str(seed or 1)), 120 + 10 * args.rounds): (agent, seed, name)
+        running = {pool.submit(run, binary, name, dict(env, DISPATCH_TORTURE_SEED=str(seed or 1), DISPATCH_TEST_GROK=agent), 120 + 10 * args.rounds): (agent, seed, name)
                    for agent, seed, name in jobs}
         for future in concurrent.futures.as_completed(running):
             agent, seed, name = running[future]
             code, text, seconds = future.result()
+            name = name.replace('grok', agent, 1) if agent == 'grok-unified' else name
             log = logs / f'{name}-{seed or 0}.log'
             log.write_text(text)
             results.append(f'| {name} | {seed or ""} | {"FAILED" if code else "passed"} | {seconds:.0f} s |')

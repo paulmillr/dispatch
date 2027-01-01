@@ -41,7 +41,8 @@ Rules of the type language, shared by both sets (`model::rules`, every refusal t
   type's name, `T?`, `[T]` (`[u8]` is refused: write `bytes`).
 - Field attributes: `bits` (an unsigned integer's low bits only), `universe`, `default` and `because` (a declared
   default: a number, a bool, a string or an enum value's name, `[]`/`{}`; required for every field a later version
-  appends, unless optional).
+  appends, unless optional), `omitted` (a list at a message's end, not written while it and the fields after it are
+  empty: the value then keeps the bytes, and the hash, it had before the list was added).
 - `secret` and `clock` mark a field for captures and never change the wire. A `secret` value is masked in recordings. A
   `clock` is a time, so on an integer only. A later version may add a mark, and may unmask a value that turned out to be
   public, but never removes or moves a clock.

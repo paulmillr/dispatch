@@ -20,6 +20,24 @@ final class ClaudeModelMenuTests: RecordedCase {
         XCTAssertEqual(ClaudeModelMenu.promptText(suggestion, column: 2, row: 1, faint: false, codex: false), "try fixing the build")
     }
 
+    /// Grok Build 1.0.122's box, a long draft wrapped in it, and what takes its place or looks like it.
+    func testGrokComposerTextReadsItsBox() {
+        func screen(_ rows: [String], label: String = "Fixture One", above: String = "     Worked for 0.5s") -> String {
+            let edge = String(repeating: "─", count: 60)
+            let box = rows.map { "  │ " + $0.padding(toLength: 73, withPad: " ", startingAt: 0) + "│" }
+            return ([above, "", "  ╭" + String(repeating: "─", count: 74) + "╮"] + box
+                + ["  ╰\(edge) \(label) ─╯", "", "  Shift+Tab:mode  │  Ctrl+x:shortcuts", ""]).joined(separator: "\n")
+        }
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯"])), "")
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯ hello there"], label: "Fixture Deep (high) · plan")), "hello there")
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯ the quick brown fox", "  jumps over"])), "the quick brown fox jumps over")
+        XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["  the end of a long draft"])), "its beginning is out of sight")
+        XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯ Build anything"], label: "Fixture One · plan approval")))
+        XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯ note"], label: "Fixture One · commenting L1")))
+        XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯"], above: "  + New Agent")), "the dashboard's box")
+        XCTAssertNil(ClaudeModelMenu.grokComposerText("  ┃  ›  Fixture command\n  ┃  2 (●) Yes, proceed\n\n  2/4:select\n"))
+    }
+
     func testComposerTextReadsOnlyTheComposer() {
         let empty = "Claude Code v2.1.287\n──── design ─\n❯ \n───\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent\n"
         XCTAssertEqual(ClaudeModelMenu.composerText(empty), "")

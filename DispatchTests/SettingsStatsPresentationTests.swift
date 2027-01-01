@@ -334,11 +334,11 @@ final class SettingsStatsPresentationTests: RecordedCase {
         for label in ["homelab", "ops@homelab.test", "Stats", "Other logins", "archive.test"] {
             XCTAssertTrue(compact(grouped).contains(compact(label)), grouped)
         }
+        XCTAssertTrue(grouped.contains("UDP transport"), "The chips wrap inside the card: \(grouped)")
         let homelab = try XCTUnwrap(grouped.range(of: "homelab")), carol = try XCTUnwrap(grouped.range(of: "archive.test"))
         XCTAssertTrue(homelab.lowerBound < carol.lowerBound, "Unmatched logins follow the hosts: \(grouped)")
 
         // Clicking a host edits its login in place, and each change is saved at once.
-        // The rows' chips read like the editor's controls ("Codex"); the controls sit rightmost.
         func click(_ title: String, in snapshot: PresentationTestSupport.Snapshot) throws {
             let observation = try XCTUnwrap(snapshot.recognizedText().filter { $0.topCandidates(1).first?.string.contains(title) == true }
                 .max { $0.boundingBox.midX < $1.boundingBox.midX })
@@ -355,7 +355,9 @@ final class SettingsStatsPresentationTests: RecordedCase {
             XCTAssertTrue(editorText.contains(label), editorText)
         }
         XCTAssertNil(permissions.agentHooks(reached)[.codex])
-        try click("Codex", in: editor)
+        // The editor's switch: the row's chip above it says Codex too, and only shows.
+        let codex = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(matching: { $0.hasPrefix("settings-feature-codex-") }, in: window).first)
+        try PresentationTestSupport.click(window, at: NSPoint(x: codex.midX, y: codex.midY))
         try await TestSupport.eventually { permissions.agentHooks(reached)[.codex] == true }
         let saved = try XCTUnwrap(permissions.remembered(reached))
         // UDP stays off until the user turns it on for this host.

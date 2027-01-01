@@ -11,7 +11,7 @@ struct ChatSlashCommand: Identifiable, Equatable {
     var id: String { name }
 
     /// Handled by Dispatch rather than the agent: `/btw` and `/side` open a side conversation, `/terminal` switches to
-    /// Terminal, `/goal` has the goal strip and its sheet (Codex).
+    /// Terminal, `/goal` has the goal strip and its sheet.
     static let dispatch: Set<String> = ["/btw", "/side", "/terminal", "/goal"]
 
     /// The agent's name as the Mac shows it: the helper's label, else the harness's product name by its key.
@@ -22,6 +22,7 @@ struct ChatSlashCommand: Identifiable, Equatable {
         case "codex": return "Codex"
         case "pi": return "Pi"
         case "agy": return "Antigravity"
+        case "grok": return "Grok"
         default: return label ?? key ?? "The agent"
         }
     }

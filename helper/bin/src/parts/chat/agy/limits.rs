@@ -20,17 +20,18 @@ pub(crate) const ENVIRONMENT: [&str; 9] =
     ["HOME", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
 const PROXIES: [&str; 8] = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
 
-/// Runs `agy usage --json` as `process` would, in its HOME: the encoded `[exit code (-1 for a signal), stdout,
-/// stderr]`. The caller keeps the whole run on its tape.
-pub(crate) fn run(process: &SshProcess) -> io::Result<Vec<u8>> {
-    let environment = crate::process::environment(process, &ENVIRONMENT)?;
+/// Runs `agy usage --json` (Grok's is the same command of its own) as `process` would, in its HOME: the encoded `[exit
+/// code (-1 for a signal), stdout, stderr]`. `own`: more of the session's variables it takes over. The caller keeps the
+/// whole run on its tape.
+pub(crate) fn run(process: &SshProcess, own: &[&str]) -> io::Result<Vec<u8>> {
+    let environment = crate::process::environment(process, &[&ENVIRONMENT, own].concat())?;
     let home = Path::new(environment.get("HOME").ok_or_else(|| io::Error::other("unavailable: The agent's HOME is unknown"))?);
     if !home.is_absolute() { return Err(io::Error::other("unavailable: The agent's HOME is not an absolute path")) }
     let program = Path::new(&process.executable);
     if !program.is_absolute() { return Err(io::Error::other("unavailable: The agent's executable is unknown")) }
     let mut command = std::process::Command::new(program);
     command.args(["usage", "--json"]).current_dir(home).env("HOME", home);
-    for name in PROXIES {
+    for name in PROXIES.iter().chain(own).copied() {
         match environment.get(name) { Some(value) => command.env(name, value), None => command.env_remove(name) };
     }
     let ran = crate::collect::collect(command, Instant::now() + DEADLINE, OUTPUT, ERRORS)?;
@@ -39,8 +40,8 @@ pub(crate) fn run(process: &SshProcess) -> io::Result<Vec<u8>> {
 }
 
 /// A recorded `run`'s answer: the windows, none for an account agy has no quota for (a Gemini API key, signed out),
-/// else the failure agy gave.
-pub(crate) fn answer(ran: io::Result<Vec<u8>>) -> Outcome {
+/// else the failure agy gave. `outcome` reads the exit of the program `name`.
+pub(crate) fn answer(ran: io::Result<Vec<u8>>, name: &str, outcome: fn(i64, &[u8], &[u8]) -> Result<Vec<ChatLimitWindow>, String>) -> Outcome {
     let ran = ran.and_then(|bytes| {
         let value = crate::value::read(&bytes)?;
         let parts = crate::value::view(&value).array().ok_or(io::ErrorKind::InvalidData)?.collect::<Vec<_>>();
@@ -53,7 +54,7 @@ pub(crate) fn answer(ran: io::Result<Vec<u8>>) -> Outcome {
             Ok(windows) => Outcome::Ok(ChatLimits { windows }.encoded()),
             Err(message) => Outcome::Error(message),
         },
-        Err(error) if error.kind() == io::ErrorKind::TimedOut => Outcome::Error("expired: agy usage did not answer in time".into()),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Outcome::Error(format!("expired: {name} usage did not answer in time")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Outcome::Error("unavailable: The agent's executable is gone".into()),
         Err(error) => Outcome::Error(error.to_string()),
     }

@@ -2,7 +2,7 @@
 
 Minimal & open-source Mac + iOS terminal with native tmux tabs and chat for coding agents.
 
-- 💬 Chat: for Codex, Claude, Pi & Antigravity: TUI transforms into GUI. Also via SSH!
+- 💬 Chat: for Codex, Claude, Pi, Antigravity & Grok: TUI transforms into GUI. Also via SSH!
 - 📁 Files: browse, preview, edit and drag files to and from any host, with git commits and diffs
 - 🪟 Native tmux: sessions & windows are spaces and tabs, with real scrolling, search and copy
 - 🌐 SSH: spaces grouped by host, live stats, auto-reconnect and an optional mosh-like UDP transport
@@ -17,7 +17,7 @@ Minimal & open-source Mac + iOS terminal with native tmux tabs and chat for codi
 
 ## Under the hood
 
-- **Every agent works the same way.** Codex, Claude, Pi and Antigravity share one chat. Queue a message or steer the agent mid-turn, approve commands from a card, answer its questions in a form, or ask something on the side without derailing it. Attach files, switch model and effort, and read changes as proper diffs. Drafts are kept per tab.
+- **Every agent works the same way.** Codex, Claude, Pi, Antigravity and Grok share one chat. Queue a message or steer the agent mid-turn, approve commands from a card, answer its questions in a form, or ask something on the side without derailing it. Attach files, switch model and effort, and read changes as proper diffs. Drafts are kept per tab.
 - **You always know which machine you're on.** Each SSH host gets its own color and live stats. If the connection drops, Dispatch reconnects on its own.
 - **You can talk to it.** Dictate prompts, move around by voice, or have replies read aloud. Choose from three speech engines (Apple, Whisper, Parakeet). They all run on your Mac, so your voice never leaves it.
 - **It's still a terminal.** There's one window to keep track of. The tmux ⌃B keys work, and native spaces can use them too. It comes with coding fonts, classic themes and an editor for making your own in OKLCH and P3 color. Kitty graphics are there, but off until you want them.

@@ -147,6 +147,9 @@ pub struct Field {
     /// (0, false, empty, an enum's 0, a union's first variant).
     pub default: Option<Literal>,
     pub because: String,
+    /// A list at a message's end that is not written while it and the fields after it are empty: a value without it stays
+    /// byte for byte what it was before the field was appended, and so does a hash over it.
+    pub omitted: bool,
     pub doc: String,
 }
 
@@ -508,7 +511,17 @@ fn fields(item: &Json, what: &str) -> Result<Vec<Field>, String> {
         if clock && !(integer(&kind) || matches!(&kind, Kind::Optional(k) if integer(k))) {
             return Err(format!("{what}.{name}: a clock is an integer, or an optional one"));
         }
-        out.push(Field { name: name.into(), kind, id, secret, clock, bits, universe, default, because, doc: doc(field) });
+        let omitted = match field.get("omitted") {
+            None => false, Some(Json::Bool(value)) => *value,
+            Some(_) => return Err(format!("{what}.{name}: omitted is a boolean")),
+        };
+        if omitted && !(matches!(kind, Kind::List(_)) && default == Some(Literal::Empty)) {
+            return Err(format!("{what}.{name}: only a list whose default is empty can be omitted"));
+        }
+        if let Some(before) = out.last().filter(|before: &&Field| before.omitted && !omitted) {
+            return Err(format!("{what}.{name}: {} is omitted when empty, so what follows it is too", before.name));
+        }
+        out.push(Field { name: name.into(), kind, id, secret, clock, bits, universe, default, because, omitted, doc: doc(field) });
     }
     Ok(out)
 }

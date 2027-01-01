@@ -48,6 +48,21 @@ enum ClaudeModelMenu {
         return ([String(rest)] + continued).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }
 
+    /// Grok's prompt (1.0.122): the box at the bottom with only its row of hints below, its rows joined by spaces, "" when
+    /// empty; nil while a card, the dashboard, a plan under review or a text longer than the box shows.
+    static func grokComposerText(_ screen: String) -> String? {
+        guard screen.utf8.count <= 65_536 else { return nil }
+        let lines = screen.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        func edge(_ line: String, _ corners: (String, String)) -> Bool { line.count > 2 && line.hasPrefix(corners.0) && line.hasSuffix(corners.1) }
+        guard let end = lines.lastIndex(where: { edge($0, ("╰", "╯")) }), lines[(end + 1)...].filter({ !$0.isEmpty }).count <= 1,
+              let top = lines[..<end].lastIndex(where: { edge($0, ("╭", "╮")) }), top + 1 < end,
+              !["plan approval ─╯", "New Agent", "Dispatch a new agent"].contains(where: { words in lines.contains { $0.contains(words) } }),
+              !lines[end].contains(" · commenting L") else { return nil }
+        let rows = lines[(top + 1)..<end].map { $0.hasPrefix("│") && $0.hasSuffix("│") ? $0.dropFirst().dropLast().trimmingCharacters(in: .whitespaces) : nil }
+        guard !rows.contains(nil), let first = rows[0], first.hasPrefix("❯") else { return nil }
+        return ([String(first.dropFirst())] + rows.dropFirst().compactMap { $0 }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+
     /// What the agent's prompt holds on `screen` (`composerText`, `codexComposerText`). A faint tail right after the
     /// marker, at the cursor (`column`, `row`), is a placeholder or a suggestion: nothing typed.
     static func promptText(_ screen: String, column: Int, row: Int, faint: Bool, codex: Bool) -> String? {

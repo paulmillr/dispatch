@@ -94,6 +94,8 @@ pub(super) struct Manager {
     listing:bool,
     tails:std::sync::Arc<std::sync::Mutex<(u64,std::collections::BTreeMap<Key,super::overview::Saved>)>>,
     ancestry:std::sync::Arc<std::sync::Mutex<Ancestry>>,
+    /// What is kept of the databases Grok 2.0's conversations are in, by their path.
+    stores:std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<Vec<u8>,super::grok::unified::Memo>>>,
     views:std::collections::BTreeMap<Key,View>,
     queue:std::collections::VecDeque<(Key,bool)>,
     worker:Option<crate::parts::work::Worker<Done>>,
@@ -110,7 +112,7 @@ pub(super) struct Manager {
 
 impl Manager {
     pub fn new(source:std::sync::Arc<dyn Io>,attachments:std::path::PathBuf,tape:crate::tape::Tape,section:String)->Self {
-        Self{source,listing:false,tails:Default::default(),ancestry:Default::default(),views:Default::default(),queue:Default::default(),worker:None,
+        Self{source,listing:false,tails:Default::default(),ancestry:Default::default(),stores:Default::default(),views:Default::default(),queue:Default::default(),worker:None,
             busy:None,delayed:None,closing:false,joined:false,attachments,tape,section,observer:None,failure:None}
     }
 
@@ -139,7 +141,9 @@ impl Manager {
             Some(view)=>(view.cursor.take(),view.watch),
             None if key.earlier.is_none()=>{
                 if self.observer.is_none(){self.observer=Some(crate::watch::Observer::new(self.tape.clone(),self.section.clone())?);}
-                {let watch=self.observer.as_ref().unwrap().borrow_mut().watch(path,false);(None,if self.listing{watch.ok()}else{Some(watch?)})}
+                // A database's changes go to the log beside it first.
+                let log=super::grok::unified::owns(path).then(||path.with_extension("sqlite-wal"));
+                {let watch=self.observer.as_ref().unwrap().borrow_mut().watch(log.as_deref().unwrap_or(path),false);(None,if self.listing{watch.ok()}else{Some(watch?)})}
             }
             None=>(None,None),
         };
@@ -271,7 +275,7 @@ impl Manager {
             let owner=format!("{}/worker",self.section);
             let expected=self.views.get(&key).and_then(|view|view.cursor.clone());
             let attachments=self.attachments.clone();
-            let ancestry=self.ancestry.clone();
+            let ancestry=self.ancestry.clone();let stores=self.stores.clone();
             let (listing,tails)=(self.listing,self.tails.clone());
             let keys=self.views.keys().cloned().map(|mut key|{key.earlier=None;key}).collect::<std::collections::BTreeSet<_>>();
             let run=move |stop:std::sync::Arc<AtomicBool>| {
@@ -286,18 +290,28 @@ impl Manager {
                     if tails.1.len()>256&&let Some(old)=tails.1.iter().min_by_key(|(_,saved)|saved.used).map(|(key,_)|key.clone()){tails.1.remove(&old);}
                     return Ok(Some(Resolved::Listing(row)))
                 }
+                // Grok 2.0 keeps a conversation in a database: its log is made from that, once for this read.
+                let mut facts=None;
+                let made=if request.harness=="grok"&&super::grok::unified::owns(path) {
+                    let mut stores=stores.lock().map_err(|_|io::Error::other("Transcript store worker failed"))?;
+                    stores.retain(|path,_|keys.iter().any(|key|key.path==*path));
+                    let (file,said)=super::grok::unified::open(source.as_ref(),(&owner,id),path,stores.entry(request.path.clone()).or_default(),&stop)?;
+                    facts=Some(said);Some(file)
+                }else{None};
+                let open=||->io::Result<Box<dyn crate::parts::files::source::File>>{match &made{Some(file)=>Ok(Box::new(file.clone())),None=>source.open((&owner,id),path)}};
                 let grown=match (kept,&expected) {
-                    (Some(kept),Some(cursor))=>grow(source.as_ref(),(&owner,id),path,&request,cursor,kept,&stop)?,
+                    (Some(kept),Some(cursor))=>grow(&open,&request,cursor,kept,&stop)?,
                     _=>None,
                 };
                 let mut page=match grown {
                     Some(Grown::Same(kept))=>return Ok(Some(Resolved::Same(kept))),
                     Some(Grown::Page(page))=>page,
-                    None=>page(source.as_ref(),(&owner,id),path,&request,expected,&stop)?,
+                    None=>page(&open,&request,expected,&stop)?,
                 };
                 let mut ancestry=ancestry.lock().map_err(|_|io::Error::other("Transcript ancestry worker failed"))?;
                 ancestry.retain(|key,_|keys.contains(key));
-                let parsed=project(&request,&mut page,&stop,&attachments,&mut ancestry)?;
+                let mut parsed=project(&request,&mut page,&stop,&attachments,&mut ancestry)?;
+                if let Some(facts)=facts{parsed.goal=Some(0);parsed.value.goal=facts.goal;parsed.value.usage=facts.usage;}
                 Ok(Some(Resolved::Page{parsed,before:page.before,cursor:page.cursor,kept:Kept{lines:page.lines,head:page.head,older:page.kept}}))
             };
             // A worker that cannot start now (descriptors or threads exhausted) reads on a later pass: the page waits,
@@ -330,10 +344,13 @@ impl Manager {
     }
 }
 
+/// Opens the file a page is read from.
+type Open<'a>=&'a dyn Fn()->io::Result<Box<dyn crate::parts::files::source::File>>;
+
 /// The retained native readers use these byte bounds before projection. Record
 /// selection is separate: one native JSON line can contain several content items.
-pub(super) fn page(source:&dyn Io,owner:(&str,u64),path:&Path,key:&Key,expected:Option<Cursor>,stop:&AtomicBool)->io::Result<Page> {
-    let file=source.open(owner,path)?;
+pub(super) fn page(open:Open,key:&Key,expected:Option<Cursor>,stop:&AtomicBool)->io::Result<Page> {
+    let file=open()?;
     let metadata=file.metadata()?;
     let mut expected=key.earlier.as_ref().map(|text|Cursor::read(key,text)).transpose()?.or(expected);
     if let Some(cursor)=&expected&&let Err(error)=cursor.check(file.as_ref(),&metadata,stop) {
@@ -386,14 +403,14 @@ enum Grown {Same(Kept),Page(Page)}
 /// from there, joined to `kept` and cut to a page as `page` cuts one (Claude's). Same: the file read before (only its
 /// attributes changed; any harness), `kept` given back. None: read it whole (`page`): another file, a rewrite, an append past CAP, or a Pi
 /// page that grew.
-fn grow(source:&dyn Io,owner:(&str,u64),path:&Path,key:&Key,expected:&Cursor,kept:Kept,stop:&AtomicBool)->io::Result<Option<Grown>> {
-    let file=source.open(owner,path)?;
+fn grow(open:Open,key:&Key,expected:&Cursor,kept:Kept,stop:&AtomicBool)->io::Result<Option<Grown>> {
+    let file=open()?;
     let metadata=file.metadata()?;
     if expected.check(file.as_ref(),&metadata,stop).is_err(){return Ok(None)}
     if metadata.size==expected.metadata.size{return Ok(Some(Grown::Same(kept)))}
     // A Pi page is its session tree's branch, read back to its root as it reads (pi::read): read whole. A Codex page reads
     // back only for turns its lines lack (codex::read), from where its kept lines begin.
-    if !matches!(key.harness.as_str(),"claude"|"codex"|"nanocodex"|"agy"){return Ok(None)}
+    if !matches!(key.harness.as_str(),"claude"|"codex"|"nanocodex"|"agy"|"grok"){return Ok(None)}
     let mut lines=kept.lines;
     if lines.last().is_some_and(|line|!line.complete){lines.pop();}
     let Some(from)=lines.last().map(|line|line.end) else {return Ok(None)};
@@ -480,6 +497,23 @@ fn project(key:&Key,page:&mut Page,stop:&AtomicBool,attachments:&Path,ancestry:&
             let mut parsed=super::agy::transcript::read(page.lines.iter().map(|line|(line.start,line.bytes.as_slice())),place,stop)?;
             parsed.value.key=key.harness.clone();
             parsed.value.harness="Antigravity".into();
+            parsed.value.conversation=Some(key.session.clone());
+            Ok(parsed)
+        },
+        "grok"=>{
+            use super::grok::transcript::{self,opens,turn};
+            // A page that starts inside a turn looks back for the message that opened it, to CAP as Claude's.
+            let mut place=None;
+            if page.lines.first().is_some_and(|line|!opens(&line.bytes)) {
+                let floor=page.floor(key);page.keeping=true;
+                while let Some(line)=page.older(stop)?.filter(|line|line.start>=floor) {
+                    if opens(&line.bytes){place=Some(turn(line.start));break}
+                }
+                page.keeping=false;
+            }
+            let mut parsed=transcript::read(page.lines.iter().map(|line|(line.start,line.bytes.as_slice())),place,stop)?;
+            parsed.value.key=key.harness.clone();
+            parsed.value.harness="Grok".into();
             parsed.value.conversation=Some(key.session.clone());
             Ok(parsed)
         },

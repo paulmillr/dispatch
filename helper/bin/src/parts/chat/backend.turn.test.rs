@@ -35,7 +35,7 @@ fn a_helper_that_froze_while_typing_holds_nobody_for_good() {
 #[test]
 fn a_walk_that_waits_for_the_user_keeps_no_turn() {
     let ((mut mac,at),(mut phone,_))=(device("tmux",4_100_003),device("tmux",4_100_003));
-    let walk=Navigation{agy:Default::default(),menu:Menu::Input(claude::menu::Goal::Stop),walk:Default::default(),submitted:false,typed:false,identifying:false};
+    let walk=Navigation{agy:Default::default(),grok:Default::default(),menu:Menu::Input(claude::menu::Goal::Stop),walk:Default::default(),submitted:false,typed:false,identifying:false};
     mac.controls.insert(1,Control::new(9,at.clone(),walk,0));
     assert!(mac.turn(&at,0));mac.turns_over();
     assert!(!phone.turn(&at,0),"a walk keeps it between its keys");

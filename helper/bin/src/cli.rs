@@ -1226,6 +1226,8 @@ fn hook(args:&[String])->std::io::Result<()>{
     let result=(||->std::io::Result<()>{
         use std::io::{Read,Write};use messages::api::{self,Call,commands,Outcome};
         let Some(key)=args.first()else{return Ok(())};if !["agy","claude","codex","pi"].contains(&key.as_str()){return Ok(())}
+        // Grok runs the hooks of ~/.claude/settings.json too (its own variable marks each): they are not Claude's events.
+        if std::env::var_os("GROK_HOOK_EVENT").is_some(){return Ok(())}
         let endpoint=args.get(1).map(PathBuf::from).or_else(||crate::hooks::endpoint().map(PathBuf::from));
         let mut input=File::from(std::io::stdin().as_fd().try_clone_to_owned()?);crate::io::nonblocking(input.as_raw_fd())?;
         let deadline=std::time::Instant::now()+std::time::Duration::from_secs(2);let mut original=Vec::new();for _ in 0..{

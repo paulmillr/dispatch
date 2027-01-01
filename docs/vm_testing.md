@@ -113,7 +113,7 @@ Closing the Screen Sharing window tart opens stops the VM.
 
 ### Updating the agent CLIs
 
-`vm.py` copies Claude Code, Codex, Pi and Antigravity from the pins in `scripts/test-tools.lock.json` (prepared by
+`vm.py` copies Claude Code, Codex, Pi, Antigravity and Grok from the pins in `scripts/test-tools.lock.json` (prepared by
 `./build.sh --test`), never from the host's `PATH` or Homebrew. Codex lands at the guest's Homebrew npm path (`CODEX`
 in `test/vm.py`). To upgrade, change a pin's version, URL and the publisher's SHA-256, run `./build.sh --test` and
 replay; the next `vm.py test` installs it in each guest. A guest's tmux is its own Homebrew's: after a tmux pin

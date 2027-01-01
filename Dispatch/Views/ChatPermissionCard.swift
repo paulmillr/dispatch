@@ -12,6 +12,8 @@ struct ChatPermissionCard: View {
     @MotionReduced private var reduceMotion
     @State private var arrived = false
     @State private var details = false
+    /// Don't ask again was pressed: the card asks once more in its buttons' place.
+    @State private var confirming = false
     private var allowButton: some View {
         Button { approval.resolve(.allow) } label: { ApprovalKeyLabel(title: "Allow Once", key: keyed ? "⇧⌘⏎" : nil) }
             .buttonStyle(ApprovalButtonStyle(primary: true))
@@ -21,6 +23,24 @@ struct ChatPermissionCard: View {
         Button { approval.resolve(.deny) } label: { ApprovalKeyLabel(title: "Deny", key: keyed ? "⇧⌘⌫" : nil) }
             .buttonStyle(ApprovalButtonStyle())
             .help(keyed ? "Deny · ⇧⌘⌫" : "Deny").accessibilityLabel("Deny")
+    }
+    private var sessionButton: some View {
+        Button("Allow for This Session") { approval.resolve(.allow, forSession: true) }.buttonStyle(ApprovalButtonStyle())
+            .help(approval.sessionScope ?? "").accessibilityHint(approval.sessionScope ?? "")
+    }
+    private var alwaysButton: some View {
+        Button(AlwaysApprove.choice) { confirming = true }.buttonStyle(ApprovalButtonStyle())
+            .accessibilityHint(AlwaysApprove.question(agent))
+    }
+    private var confirmation: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(AlwaysApprove.question(agent)).foregroundStyle(theme.red)
+            Text(AlwaysApprove.explanation(agent)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Cancel") { confirming = false }.buttonStyle(ApprovalButtonStyle(primary: true)).fixedSize()
+                Button(AlwaysApprove.confirm) { approval.resolveAlways() }.buttonStyle(ApprovalButtonStyle()).fixedSize()
+            }
+        }
     }
     private var terminalButton: some View { Button("Open in Terminal", action: openTerminal).buttonStyle(ApprovalButtonStyle()) }
 
@@ -60,11 +80,16 @@ struct ChatPermissionCard: View {
                     }
                     }
                     operation
-                    // One row while the buttons fit unwrapped, else Open in terminal on a row of its own.
+                    if confirming {
+                        confirmation
+                    } else {
+                    // One row while the buttons fit unwrapped, else what follows Allow and Deny on a row of its own.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             allowButton.fixedSize()
                             denyButton.fixedSize()
+                            if approval.sessionOption != nil { sessionButton.fixedSize() }
+                            if approval.alwaysOption != nil { alwaysButton.fixedSize() }
                             terminalButton.fixedSize()
                             Spacer(minLength: 0)
                         }
@@ -73,8 +98,13 @@ struct ChatPermissionCard: View {
                                 allowButton.fixedSize()
                                 denyButton.fixedSize()
                             }
-                            terminalButton.fixedSize()
+                            WrappedRow(spacing: 8) {
+                                if approval.sessionOption != nil { sessionButton }
+                                if approval.alwaysOption != nil { alwaysButton }
+                                terminalButton
+                            }
                         }
+                    }
                     }
                     }
                 } else {
@@ -154,7 +184,8 @@ struct ChatPermissionCard: View {
     }
     private var receipt: String {
         switch approval.decision {
-        case .allow: approval.questions == nil ? "Allowed once" : "Answered"
+        case .allow: approval.questions != nil ? "Answered" : approval.chosenOption == nil ? "Allowed once"
+            : approval.chosenOption == approval.sessionOption ? "Allowed for this session" : AlwaysApprove.receipt
         case .deny: approval.questions == nil ? "Denied" : "Skipped questions"
         case .terminal: "Continued in terminal"
         case .expired, nil: "Expired"

@@ -146,7 +146,7 @@ final class SSHConsentPresentationTests: RecordedCase {
         }
         XCTAssertEqual(result?.selectedFeatures, HostIntegrationDraft.defaultFeatures.subtracting([.files, .filesWrite, .git]))
         XCTAssertTrue(result?.isCurrent == true)
-        XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true, .agy: true])
+        XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true, .agy: true, .grok: true])
     }
 
     func testTheSheetSaysStatsGoesOnRecordingAfterDisconnect() async throws {
@@ -163,16 +163,16 @@ final class SSHConsentPresentationTests: RecordedCase {
 
     func testAgentChoicesAnswerHookSetupInTheSameSheet() async throws {
         let all = try await prompt { _, buttons in
-            XCTAssertEqual(buttons.first { $0.title == "Agents" }?.accessibilityHelp(), "chat and hooks for codex, claude, pi, agy")
+            XCTAssertEqual(buttons.first { $0.title == "Agents" }?.accessibilityHelp(), "chat with codex, claude, pi, agy, grok")
             try click("Connect", buttons)
         }
-        XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true, .agy: true])
+        XCTAssertEqual(lastAgents, [.codex: true, .claude: true, .pi: true, .agy: true, .grok: true])
         XCTAssertTrue(all?.hooks == true)
         let none = try await prompt { _, buttons in
             try click("Agents", buttons)
             try click("Connect", buttons)
         }
-        XCTAssertEqual(lastAgents, [.codex: false, .claude: false, .pi: false, .agy: false])
+        XCTAssertEqual(lastAgents, [.codex: false, .claude: false, .pi: false, .agy: false, .grok: false])
         XCTAssertFalse(none?.selectedFeatures.contains(.hooks) ?? true, "No agent means no hook permission")
         XCTAssertFalse(none?.selectedFeatures.contains(.chat) ?? true, "No agents means no Chat either")
         XCTAssertFalse(none?.capabilities.contains { $0.hasPrefix("agent.") } ?? true)
@@ -187,9 +187,9 @@ final class SSHConsentPresentationTests: RecordedCase {
 
     /// Answers that differ per agent (Settings › Hosts) show as a dash. Saving keeps them; a click answers for all.
     func testDifferingAgentAnswersSurviveASaveAndAClickAnswersForAll() async throws {
-        let stored: [HostHookAgent: Bool] = [.codex: true, .claude: false, .pi: true, .agy: true]
-        for (clicks, state, expected) in [(0, .mixed, stored), (1, .on, [.codex: true, .claude: true, .pi: true, .agy: true]),
-                                          (2, .off, [.codex: false, .claude: false, .pi: false, .agy: false])]
+        let stored: [HostHookAgent: Bool] = [.codex: true, .claude: false, .pi: true, .agy: true, .grok: true]
+        for (clicks, state, expected) in [(0, .mixed, stored), (1, .on, [.codex: true, .claude: true, .pi: true, .agy: true, .grok: true]),
+                                          (2, .off, [.codex: false, .claude: false, .pi: false, .agy: false, .grok: false])]
             as [(Int, NSControl.StateValue, [HostHookAgent: Bool])] {
             let grant = try await prompt(current: .init(profile: .full, hooks: true), agents: stored) { _, buttons in
                 let agents = try XCTUnwrap(buttons.first { $0.title == "Agents" })
@@ -243,8 +243,8 @@ final class SSHConsentPresentationTests: RecordedCase {
         let store = SSHIntegrationPermissions(defaults: nil)
         let target = try XCTUnwrap(HostIntegrationScope(executable: "/usr/bin/ssh", destination: "fixture", configuration: "user alice\n"))
         store.save(HostIntegrationSelection(grant: .init(helperEnabled: true, features: Set(HostIntegrationFeature.allCases)),
-                                           agents: [.codex: false, .claude: true, .pi: true, .agy: true]), for: target)
-        XCTAssertEqual(store.agentHooks(target), [.codex: false, .claude: true, .pi: true, .agy: true])
+                                           agents: [.codex: false, .claude: true, .pi: true, .agy: true, .grok: true]), for: target)
+        XCTAssertEqual(store.agentHooks(target), [.codex: false, .claude: true, .pi: true, .agy: true, .grok: true])
         for agent in HostHookAgent.allCases {
             let answer = await store.chooseHooks(target, agent: agent) { XCTFail("Answered in the consent sheet"); return nil }
             XCTAssertEqual(answer, agent != .codex)

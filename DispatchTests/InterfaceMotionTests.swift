@@ -631,4 +631,62 @@ final class InterfaceMotionTests: RecordedCase {
         approval.resolve(.allow)
         XCTAssertEqual(approval.decision, .deny)
     }
+
+    /// Grok's "don't ask again for anything" holds for later sessions too: the card asks once more, and Cancel is the
+    /// prominent answer.
+    func testDontAskAgainIsConfirmedOnTheCard() async throws {
+        try DesktopTestSupport.requireUnlocked(); AppFont.register()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { AppReplay.retire { window.contentView = nil; window.close() } }
+        var sent = 0
+        let approval = PendingApproval(key: "always", operation: "make test", alwaysOption: 3) { _ in sent += 1 }
+        window.contentView = NSHostingView(rootView: ChatPermissionCard(approval: approval, agent: "Grok", openTerminal: {})
+            .padding(22).frame(maxWidth: .infinity, maxHeight: .infinity).background(Chrome.terminal).foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
+        window.makeKeyAndOrderFront(nil)
+        // The card's own identifier is its buttons' too: they are found by what they say.
+        func shows(_ label: String) -> Bool { !PresentationTestSupport.accessibilityFrames(label: label, in: window).isEmpty }
+        func press(_ label: String) async throws {
+            try await TestSupport.eventually(diagnostic: label) { shows(label) }
+            let button = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(label: label, in: window).first)
+            try PresentationTestSupport.click(window, at: NSPoint(x: button.midX, y: button.midY))
+        }
+        let first = try await PresentationTestSupport.capture(window, named: "always-offered", in: "chat-validation").text(separator: " ")
+        XCTAssertTrue(first.contains("Allow Once") && first.contains("ask again"), first)
+        try await press(AlwaysApprove.choice)
+        try await TestSupport.eventually { shows(AlwaysApprove.confirm) }
+        let asked = try await PresentationTestSupport.capture(window, named: "always-confirm", in: "chat-validation").text(separator: " ")
+        XCTAssertTrue(asked.contains("Let Grok run everything") && asked.contains("new Grok sessions") && !asked.contains("Allow Once"), asked)
+        XCTAssertEqual(sent, 0, "nothing is sent before the second answer")
+        try await press("Cancel")
+        try await TestSupport.eventually { !shows(AlwaysApprove.confirm) }
+        XCTAssertTrue(approval.pending)
+        try await press(AlwaysApprove.choice)
+        try await press(AlwaysApprove.confirm)
+        try await TestSupport.eventually { sent == 1 }
+        XCTAssertEqual(approval.decision, .allow); XCTAssertEqual(approval.chosenOption, 3)
+        let receipt = try await PresentationTestSupport.capture(window, named: "always-receipt", in: "chat-validation").text(separator: " ")
+        XCTAssertTrue(receipt.contains("no longer asks"), receipt)
+
+        // An edit's card also offers the rest of its session, in the agent's words.
+        let edit = PendingApproval(key: "edit", operation: "Allow Edit to notes.txt?", sessionOption: 2,
+                                   sessionScope: "Yes, allow edits in work/ for this session", alwaysOption: 3) { _ in }
+        window.contentView = NSHostingView(rootView: ChatPermissionCard(approval: edit, agent: "Grok", openTerminal: {})
+            .padding(22).frame(maxWidth: .infinity, maxHeight: .infinity).background(Chrome.terminal).foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
+        try await TestSupport.eventually { shows("Allow for This Session") && shows(AlwaysApprove.choice) && shows("Open in Terminal") }
+        _ = try await PresentationTestSupport.capture(window, named: "session-offered", in: "chat-validation")
+        try await press("Allow for This Session")
+        try await TestSupport.eventually { edit.decision == .allow }
+        XCTAssertEqual(edit.chosenOption, 2)
+        // The receipt fades in over the card.
+        try await TestSupport.eventually { !shows("Allow Once") }
+        try await Task.sleep(for: .milliseconds(400))
+        let allowed = try await PresentationTestSupport.capture(window, named: "session-receipt", in: "chat-validation").text(separator: " ")
+        XCTAssertTrue(allowed.contains("for this session"), allowed)
+
+        // Another agent's card has no such button.
+        window.contentView = NSHostingView(rootView: ChatPermissionCard(approval: PendingApproval(key: "once", operation: "make test") { _ in }, openTerminal: {}))
+        try await TestSupport.eventually { shows("Allow Once") }
+        XCTAssertFalse(shows(AlwaysApprove.choice) || shows("Allow for This Session"))
+    }
 }

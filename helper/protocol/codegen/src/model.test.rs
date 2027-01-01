@@ -40,6 +40,18 @@ fn field_limits() {
 }
 
 #[test]
+fn only_empty_lists_at_the_end_are_omitted() {
+    let file=|tail:&str|file(1,&format!(r#"{{"id":1,"name":"a","class":"c","fields":[{{"name":"x","type":"u8"}}{tail}]}}"#),"","");
+    let list=r#", {"name":"y","type":"[string]","default":[],"because":"none before","omitted":true}"#;
+    assert!(read(&file(list),1).unwrap().frames[0].name=="a");
+    for (tail,error) in [
+        (format!(r#"{list}, {{"name":"z","type":"u8?"}}"#),"a.z: y is omitted when empty, so what follows it is too"),
+        (r#", {"name":"y","type":"u8?","omitted":true}"#.into(),"a.y: only a list whose default is empty can be omitted"),
+        (r#", {"name":"y","type":"[string]","omitted":true}"#.into(),"a.y: only a list whose default is empty can be omitted"),
+    ] { assert_eq!(read(&file(&tail),1).map(|_|()),Err(error.into())); }
+}
+
+#[test]
 fn bounded_shapes() {
     assert_eq!(bounded(&base()),Ok(()));
     let cases=[
@@ -59,7 +71,7 @@ fn bounded_shapes() {
 #[test]
 fn header_graph() {
     let mut d=base();
-    let field=|name:&str,kind| Field { name:name.into(),kind,id:false,secret:false,clock:false,bits:None,universe:None,default:None,because:String::new(),doc:String::new() };
+    let field=|name:&str,kind| Field { name:name.into(),kind,id:false,secret:false,clock:false,bits:None,universe:None,default:None,because:String::new(),omitted:false,doc:String::new() };
     let Body::Message(fields)=&mut d.types[0].body else { unreachable!() };
     fields.push(field("items",Kind::List(Box::new(Kind::Named("r".into())))));
     d.types.push(Type { name:"r".into(),doc:String::new(),body:Body::Message(vec![

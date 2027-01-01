@@ -26,7 +26,7 @@ the iPhone suite only once the Mac full run's host Release build has finished
 ## XCTest on the current Mac
 
 `./build.sh --test [options]` sets up a Mac and runs the tests. It asks before installing the pinned Codex, Claude
-Code, Pi, Antigravity and tmux ([`scripts/test-tools.lock.json`](../scripts/test-tools.lock.json), by version
+Code, Pi, Antigravity, Grok and tmux ([`scripts/test-tools.lock.json`](../scripts/test-tools.lock.json), by version
 and SHA-256). They stay under `build/`, linked from `build/test-tools/bin`; ordinary app builds do not install them.
 `bash test/run.sh` runs without any download.
 
@@ -261,7 +261,8 @@ python3 scripts/pi_fixture.py [--session ID] [--pi PATH]
 ```
 
 Prompt keywords combine: `thinking`, `tool`, `permission tool`, `question`/`multiple questions`, `formatting`/`long`;
-anything else echoes. Claude runs with an isolated `CLAUDE_CONFIG_DIR`. With `--api-key-helper` its settings'
+anything else echoes. `claude_subagent_fixture.py` adds `subagent`, in a file of its own: the Linux recordings hold
+`claude_fixture.py` as it is. Claude runs with an isolated `CLAUDE_CONFIG_DIR`. With `--api-key-helper` its settings'
 `apiKeyHelper` prints the dummy key from `FIXTURE_CLAUDE_KEY` instead of `ANTHROPIC_API_KEY`, and `requests.jsonl`
 marks such requests `"auth": "helper"`. Pi runs with `STATE/pi-home` and only `bash`. Pi RPC waits for
 `agent_settled`, not `agent_end`.
@@ -314,6 +315,45 @@ Anything else echoes `Antigravity fixture reply: <prompt>` word by word. A `FIXT
 - `requests.jsonl` has one line per request with a `kind` (`post`, `get`, `connect`). Model calls also record `model`,
   `method`, `request` (the prompt), `after_tool`, `scenario`, the tool names and `contents`. Each new conversation
   also sends a tool-less title request (`scenario` `title`).
+
+
+### Grok Build fixture
+
+```sh
+python3 test/chat-torture.py grok grok-unified          # real Grok 1.x and 2.0 in tmux: each feature, then the torture plans
+(cd helper && cargo test --offline -p dispatch-helper --lib grok)
+python3 scripts/grok_fixture.py serve                  # state /tmp/dispatch-grok-demo; --port, --delay
+python3 scripts/grok_fixture.py launch [--grok PATH] [--home DIR] [--untrusted] [--steer] [-- grok args...]
+```
+
+`grok-unified` is the 2.0 line (`DISPATCH_TEST_GROK=grok-unified` picks it for one process test); the model calls whichever
+tools the Grok that asks has. The VMs have 1.x only.
+
+An OpenAI-style model on localhost. No account is needed: `launch` writes `STATE/grok-home/.grok/config.toml` with three
+models of the fixture's own, and the same server is Grok's proxy, which refuses every tunnel and logs it
+(`requests.jsonl`, `"kind": "connect"`). Grok runs in `STATE/work` with a minimal environment and what its own tests switch
+off. It draws its UI on stderr: do not redirect that.
+
+Prompt keywords are substrings of the newest message, the first that fits; `thinking` combines with the others:
+
+| Keyword | What the model does |
+| --- | --- |
+| `slow` | 30 one-second ticks; stops when the client disconnects |
+| `question`, `two questions` | `ask_user_question`: Red/Blue; then also sizes, of which several can be chosen |
+| `write file`, `read file`, `edit file` | `search_replace` and `read_file` on `work/fixture-written.txt` |
+| `steps` | `todo_write`, a three-step checklist |
+| `background task` | A 90-second command run in the background |
+| `parallel`, `tool` | Two commands, one command. Each writes a file, so a test sees whether it ran |
+| `sleepy tool` | A command of 8 seconds |
+| `subagent` | `spawn_subagent`, which works 12 ticks; Grok then reports it in a turn of its own |
+| `make a plan` | Plan mode, a plan in `plan.md`, and its review; then the answer Grok got to it |
+| `/goal …` | Its planner writes a plan Grok accepts, asking first; then the goal's text is the keyword. The model Grok asks whether the goal is done answers nothing usable, so the goal pauses after a round |
+| `long` | A long reply |
+| `error 400`, `error 429`, `error 500` | That error. Grok retries 500 up to 50 times: cancel the turn with Ctrl+C |
+
+Anything else echoes `Grok fixture reply: <prompt>`. With `--untrusted` Grok starts in `STATE/untrusted`, which has hooks of
+its own: Grok asks only about a folder that has something to trust. With `--steer` it takes a message sent while it works
+into the running turn (`GROK_FOLLOW_UP_BEHAVIOR`).
 
 ### Chat torture test
 

@@ -54,6 +54,172 @@ final class ChatEndToEndTests: RecordedCase {
         passed = true
     }
 
+    /// Real Grok Build in a tab: Chat opens by itself, and sends, approves, asks, chooses a model and follows `/new`.
+    func testGrokChatSendsAndApprovesThroughTerminal() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        let binary = TestSupport.tool("grok")
+        let script = System.checkout.appendingPathComponent("scripts/grok_fixture.py").path
+        let state = System.temporary.appendingPathComponent("grok-\(System.uuid().uuidString)")
+        let fixture = Process()
+        fixture.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        fixture.arguments = [script, "serve", "--state", state.path, "--delay", "0.01"]
+        fixture.standardOutput = FileHandle.nullDevice
+        let child = try await System.Child(fixture)
+        defer { await AppReplay.retire {
+            await child.stop()
+            try? await System.remove(state)
+        } }
+        try await TestSupport.eventually { await System.exists(state.appendingPathComponent("endpoint.json")) }
+
+        let runtime = TerminalRuntime.shared, previous = runtime.chat
+        runtime.chat = ChatCoordinator(enabled: true)
+        defer { AppReplay.retire { runtime.chat = previous } }
+        let app = try await TmuxWalkthrough(server: false)
+        defer { await AppReplay.retire { await app.close() } }
+        let id = try XCTUnwrap(app.workspace.activeSurfaceID)
+        try await app.wait { runtime.views[id]?.surface != nil }
+        let terminal = try XCTUnwrap(runtime.views[id]), session = runtime.chat.session(for: id)
+        let command = ["/usr/bin/python3", script, "launch", "--state", state.path, "--grok", binary]
+        TerminalTestSupport.send(command.map(ShellQuoting.quote).joined(separator: " "), to: terminal)
+        func diagnostic() -> String {
+            "\(session.status ?? "no status") / \(session.submissionFailure ?? "no failure")\n\(terminal.agentMenuScreen)"
+        }
+        func replied(_ text: String) -> Bool {
+            !session.busy && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text.contains(text) }
+        }
+        func send(_ text: String) {
+            session.draft = text
+            runtime.chat.sendFromComposer(session)
+        }
+        // Grok lists its conversation before the first message: Chat opens by itself.
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.agentID == "grok" && session.sessionID != nil && session.showChat && session.model == "Fixture One"
+        }
+        let first = try XCTUnwrap(session.sessionID)
+        send("hello from Dispatch")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { replied("Grok fixture reply: hello from Dispatch") }
+        try await TestSupport.eventually(diagnostic: diagnostic()) { session.usage?.contextTokens == 180 && session.usage?.contextWindow == 200_000 }
+
+        // Typed into Grok's prompt in Terminal: it moves to the Chat draft.
+        runtime.chat.chooseChat(false, session: session)
+        terminal.insertText("typed in Terminal", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await TestSupport.eventually(diagnostic: diagnostic()) { ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen) == "typed in Terminal" }
+        runtime.chat.chooseChat(true, session: session)
+        runtime.chat.adoptTerminalTypeahead(session)
+        try await TestSupport.eventually(diagnostic: "draft \(session.draft): \(diagnostic())") { session.draft == "typed in Terminal" }
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen), "")
+        XCTAssertNil(session.terminalPromptNotice)
+
+        send("tool please")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+        let card = try XCTUnwrap(session.approvals.first { $0.pending })
+        XCTAssertTrue(card.operation.contains("echo fixture-tool-ran"), card.operation)
+        card.resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { replied("The tool finished.") }
+
+        // Its tools show as the other agents' do.
+        for (prompt, approved) in [("write file", true), ("steps", false)] {
+            let ended = session.turns.count
+            send(prompt)
+            if approved {
+                try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+                let edit = try XCTUnwrap(session.approvals.first { $0.pending })
+                XCTAssertTrue(edit.sessionScope?.contains("for this session") == true, edit.sessionScope ?? "no session choice")
+                edit.resolve(.allow, forSession: true)
+            }
+            try await TestSupport.eventually(timeout: .seconds(20), diagnostic: "\(prompt): \(diagnostic())") {
+                !session.busy && session.turns.count > ended && session.turns.last?.items.last?.text == "The tool finished."
+            }
+        }
+        let steps = session.turns.flatMap(\.items).filter { $0.kind == .tool }.map(ToolPresentation.init)
+        XCTAssertEqual(steps.map(\.title), ["Shell", "Patch", "Tasks"])
+        XCTAssertEqual(steps[1].documents.map(\.diff), ["@@ Written content @@\n+Grok fixture file"])
+
+        send("question please")
+        func asked() -> PendingApproval? { session.approvals.last { $0.pending && $0.questions != nil } }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { asked() != nil }
+        let form = try XCTUnwrap(asked()), question = try XCTUnwrap(form.questions?.questions.first)
+        XCTAssertEqual(question.options.map(\.label), ["Red", "Blue"])
+        form.answer([question.id: "Blue"])
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { replied("\"Blue\"") }
+
+        // The session's edits were allowed above: this one asks nothing.
+        let edits = session.approvals.count
+        send("edit file")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.last?.items.first?.text == "edit file" && session.turns.last?.items.last?.text == "The tool finished."
+        }
+        XCTAssertEqual(session.approvals.count, edits, "allowed for the session")
+
+        // A plan shows in the conversation, with a question about it.
+        send("make a plan")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { asked() != nil }
+        let plan = try XCTUnwrap(asked()), decision = try XCTUnwrap(plan.questions?.questions.first)
+        XCTAssertEqual(decision.options.map(\.label), ["Build it", "Drop the plan"])
+        try await TestSupport.eventually(diagnostic: diagnostic()) {
+            session.collaborationMode == "plan" && session.turns.flatMap(\.items).contains { $0.kind == .assistant && $0.text.contains("# Harbour plan") }
+        }
+        plan.answer([decision.id: "Build it"])
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { replied("Your plan has been approved") && session.collaborationMode == nil }
+
+        // A goal: its strip follows it, and Stop ends its work.
+        send("/goal Tidy the notes with a sleepy tool")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+        XCTAssertEqual(session.goal?.objective, "Tidy the notes with a sleepy tool")
+        XCTAssertEqual(session.goal?.status, "active")
+        XCTAssertEqual(session.subagents.first?.name, "goal plan writer")
+        session.approvals.first { $0.pending }?.resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending && $0.operation.contains("sleep") } }
+        session.approvals.first { $0.pending }?.resolve(.allow)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("Fixture command…") }
+        runtime.chat.submitCommand(.goal("pause"), text: "/goal pause", session: session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !session.busy && session.goal?.status == "paused" && session.submissionID == nil }
+        runtime.chat.submitCommand(.goal("clear"), text: "/goal clear", session: session)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !session.busy && session.goal == nil && session.submissionID == nil }
+
+        // No more questions, and Chat says so until /always-approve turns them on again.
+        send("tool for good")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.approvals.contains { $0.pending } }
+        let last = try XCTUnwrap(session.approvals.first { $0.pending })
+        XCTAssertNotNil(last.alwaysOption)
+        last.resolveAlways()
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { !session.busy && session.collaborationMode == AlwaysApprove.id }
+        let count = session.approvals.count, turns = session.turns.count
+        send("tool unasked")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            !session.busy && session.turns.count > turns && session.turns.last?.items.last?.text == "The tool finished."
+        }
+        XCTAssertEqual(session.approvals.count, count, "nothing was asked")
+        send("/always-approve")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { session.collaborationMode == nil }
+
+        runtime.chat.openModelPicker(session, column: .model)
+        let picker = try XCTUnwrap(session.modelPicker)
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertNil(picker.error, diagnostic())
+        XCTAssertEqual(picker.models.map(\.name), ["Fixture One", "Fixture Two", "Fixture Deep"])
+        picker.selectModel("Fixture Deep")
+        try await TestSupport.eventually(diagnostic: diagnostic()) { !picker.loading }
+        XCTAssertEqual(picker.efforts.map(\.name), ["low", "medium", "high"])
+        picker.selectEffort(try XCTUnwrap(picker.efforts.first { $0.name == "high" }))
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.modelPicker == nil && session.model == "Fixture Deep" && session.effort == "high"
+        }
+
+        // Another conversation in the same Grok: Chat shows it, and sends to it alone.
+        runtime.chat.chooseChat(false, session: session)
+        terminal.surface?.text("/new")
+        try await TestSupport.eventually(diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("❯ /new") }
+        key(36, "\r", terminal)
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) {
+            session.active && session.sessionID.map { $0 != first } == true
+        }
+        runtime.chat.chooseChat(true, session: session)
+        send("after new")
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { replied("Grok fixture reply: after new") }
+        XCTAssertFalse(session.turns.flatMap(\.items).contains { $0.text.contains("hello from Dispatch") })
+    }
+
     func testAntigravityChatSendsAndApprovesThroughTerminal() async throws {
         try DesktopTestSupport.requireUnlocked()
         let binary = TestSupport.tool("agy")

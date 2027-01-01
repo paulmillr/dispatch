@@ -27,6 +27,13 @@ final class SharedModelTests: RecordedCase {
         XCTAssertEqual(TabNaming.shown("/usr/local/bin/dispatch-helper", agent: "codex"), "codex")
         XCTAssertEqual(TabNaming.shown("⚑ 1 needs you · Antigravity CLI · Harbour plans", agent: nil), "Harbour plans")
         XCTAssertEqual(TabNaming.shown("Antigravity CLI", agent: "agy"), "Antigravity CLI", "no conversation named yet")
+        for title in ["Harbour plans - grok", "⠹ - Compacting - Harbour plans - grok"] {
+            XCTAssertEqual(TabNaming.shown(title, agent: "grok"), "Harbour plans", title)
+        }
+        XCTAssertEqual(TabNaming.shown("Ports - and harbours - grok", agent: "grok"), "Ports - and harbours")
+        XCTAssertEqual(TabNaming.shown("grok", agent: "grok"), "grok", "no conversation named yet")
+        XCTAssertEqual(["grok", "grok-macos-aarch64", "agent-host-2.0.3", "Harbour plans - grok", "ngrok http 80"].map { TabNaming.agent(named: [$0]) },
+                       ["grok", "grok", "grok", "grok", "agent"])
         XCTAssertFalse(TabNaming.named("claude", renamed: true, agent: "claude"))
         XCTAssertTrue(TabNaming.named("deploy", renamed: true, agent: "claude"))
         XCTAssertEqual(TabNaming.paneLabel("~/src/app", folder: "app", directory: "/srv/app", tab: "1", agent: nil), "app")

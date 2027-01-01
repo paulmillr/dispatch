@@ -4,7 +4,8 @@
 //! Standard library only: the declarations are the generator's, so a reader of their few shapes is enough.
 //!
 //! `#[wire(...)]`: on a field `default = <expr>` (where reading starts: a field an older writer lacked),
-//! `universe = <field or number>` (a ranges field), `max = <bytes>` (a fail-fast bound), `bits = <n>`, a flag's
+//! `universe = <field or number>` (a ranges field), `max = <bytes>` (a fail-fast bound), `bits = <n>`, `omitted` (a list
+//! not written while it and the fields after it are empty), a flag's
 //! `bit = <n>`; on a variant `id = <tag>` (and `max`); on a type `fixed` (a struct: fixed-width fields, packed in
 //! lists), `flags` (bools by bit, `unknown` the rest), or an open enum's width (`u8`, `u16`) and `<value> = <number>`
 //! per name.
@@ -168,12 +169,17 @@ pub fn wire(input: TokenStream) -> TokenStream {
         }
         Shape::Fields(fields) => {
             let mut puts = String::new();
-            for f in &fields {
+            for (at, f) in fields.iter().enumerate() {
                 let put = match get(&f.attrs, "universe") {
                     Some(u) => format!("messages::ranges::write(out, &self.{}, {});", f.name, universe(u, "self")),
                     None => format!("{w}::Put::put(&self.{}, out);", f.name),
                 };
-                puts += &put;
+                if get(&f.attrs, "omitted").is_some() {
+                    let held = fields[at..].iter().map(|f| format!("!self.{}.is_empty()", f.name)).collect::<Vec<_>>().join("||");
+                    puts += &format!("if {held} {{ {put} }}");
+                } else {
+                    puts += &put;
+                }
             }
             let takes: String = fields.iter().map(|f| {
                 let take = match (get(&f.attrs, "universe"), get(&f.attrs, "max")) {

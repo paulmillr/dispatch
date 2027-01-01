@@ -5,6 +5,7 @@ use std::{collections::{BTreeMap,BTreeSet,VecDeque},io,path::{Path,PathBuf}};
 mod identity;
 pub(crate) mod limits;
 pub(super) mod discovery;
+pub(crate) mod subagents;
 
 use super::tool::text;
 /// The commands a Claude chat lists (0.1.9 helper/harnesses/claude harness.rs `commands`): `/btw` and `/side` open
@@ -17,6 +18,13 @@ fn yes(value:Option<&Json>)->bool {matches!(value,Some(Json::Bool(true)))}
 fn unsigned(value:&Json)->Option<u64> {
     match value {Json::Number(value)=>(*value).try_into().ok(),Json::Decimal(value)=>value.parse().ok(),_=>None}
 }
+/// The tokens in the context after a model call, from its record's `usage`.
+fn spent(usage:&Json)->Option<u64> {
+    matches!(usage,Json::Object(_)).then(||["input_tokens","cache_creation_input_tokens","cache_read_input_tokens","output_tokens"].iter()
+        .filter_map(|key|usage.get(key).and_then(unsigned)).fold(0u64,u64::saturating_add))
+}
+/// A subagent's task in one line, at most 200 characters.
+fn task(description:&str)->String {description.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect()}
 fn content(value:Option<&Json>)->String {
     let Some(value)=value else {return String::new()};
     if let Some(text)=value.text() {return text.into()}
@@ -95,8 +103,7 @@ pub(crate) struct Parser {
 
 /// A subagent the transcript says runs (upstream 82d7d1c history.rs `Launched`): an Agent call (earlier Task) with no
 /// result yet (a foreground agent), or one whose result launched it in the background (`toolUseResult.status`
-/// "async_launched", naming its `agentId`) until its task notification or a successful stop. Ours shows kinds only
-/// (`ChatValue.agents`), so upstream's task name is not kept.
+/// "async_launched", naming its `agentId`) until its task notification or a successful stop.
 #[derive(Clone,Debug,PartialEq,Eq,Default)]
 pub(crate) struct Launched {
     /// The call that started it.
@@ -106,30 +113,42 @@ pub(crate) struct Launched {
     /// The call's `subagent_type` ("general-purpose", Claude's default, when it names none; "agent" when the call lies
     /// before the page).
     pub kind:String,
+    /// The call's `description`.
+    pub name:Option<String>,
     pub started_ms:Option<u64>,
 }
 
 /// Most agents the transcript keeps running at once; the oldest goes past it (upstream history.rs AGENTS).
 const AGENTS:usize=64;
 
-/// The running subagents' kinds a chat shows (upstream 82d7d1c subagents.rs `merged`): the hooks' (SubagentStart until
+/// The running subagents a chat shows (upstream 82d7d1c subagents.rs `merged`): the hooks' (SubagentStart until
 /// SubagentStop, id and kind), then those the transcript says run that no hook reached this helper for (a helper
-/// started after their SubagentStart: a phone's, after it reconnected), oldest first. A transcript agent is the hooks'
-/// when its agent id is one of theirs (that hook agent then starts when the transcript says); a foreground call waiting
-/// for its result is taken for a hook agent of its kind (ours reads no meta file, so no hook agent's call is known).
-/// One that started before the agent's process (`since`, a resumed conversation's) ended with that process.
-pub(crate) fn agents(hooks:&[(String,String)],launched:&[Launched],since:Option<u64>)->Vec<String> {
-    let started=|id:&str|launched.iter().find(|entry|entry.agent.as_deref()==Some(id)).and_then(|entry|entry.started_ms);
-    let mut shown:Vec<(Option<u64>,String)>=hooks.iter().map(|(id,kind)|(started(id),kind.clone())).collect();
+/// started after their SubagentStart: a phone's, after it reconnected), oldest first. `known` is what was read of one by
+/// its id. A transcript agent is the hooks' when its agent id is one of theirs or its call is one a hook agent's file names
+/// (that hook agent then has the transcript's start and task); a foreground call waiting for its result is taken for a
+/// hook agent of its kind whose call is not known. One that started before the agent's process (`since`, a resumed
+/// conversation's) ended with that process.
+pub(crate) fn agents<'a>(hooks:&[(String,String)],launched:&[Launched],since:Option<u64>,known:impl Fn(&str)->Option<&'a subagents::Known>)->Vec<api::ChatSubagent> {
+    let call=|id:&str|known(id).and_then(|known|known.call.as_deref());
+    let mut shown:Vec<api::ChatSubagent>=hooks.iter().map(|(id,kind)|{
+        let entry=launched.iter().find(|entry|entry.agent.as_deref()==Some(id)||call(id)==Some(entry.call.as_str()));
+        let known=known(id);
+        api::ChatSubagent{id:id.clone(),kind:kind.clone(),name:known.and_then(|known|known.name.clone()).or_else(||entry?.name.clone()),
+            tokens:known.and_then(|known|known.tokens),started_ms:entry.and_then(|entry|entry.started_ms)}
+    }).collect();
     for entry in launched {
-        let hooked=hooks.iter().any(|(id,_)|entry.agent.as_deref()==Some(id.as_str()))
-            ||(entry.agent.is_none()&&hooks.iter().any(|(_,kind)|*kind==entry.kind));
+        let hooked=hooks.iter().any(|(id,_)|entry.agent.as_deref()==Some(id.as_str())||call(id)==Some(entry.call.as_str()))
+            ||(entry.agent.is_none()&&hooks.iter().any(|(id,kind)|*kind==entry.kind&&call(id).is_none()));
         let before=since.is_some_and(|since|entry.started_ms.is_some_and(|ms|ms<since));
-        if !hooked&&!before{shown.push((entry.started_ms,entry.kind.clone()));}
+        if !hooked&&!before{
+            let known=entry.agent.as_deref().and_then(&known);
+            shown.push(api::ChatSubagent{id:entry.agent.clone().unwrap_or_else(||entry.call.clone()),kind:entry.kind.clone(),
+                name:entry.name.clone().or_else(||known?.name.clone()),tokens:known.and_then(|known|known.tokens),started_ms:entry.started_ms});
+        }
     }
     // Oldest first; an agent whose start is not known stays where it is among those after.
-    shown.sort_by_key(|(started,_)|started.unwrap_or(u64::MAX));
-    shown.into_iter().map(|(_,kind)|kind).collect()
+    shown.sort_by_key(|agent|agent.started_ms.unwrap_or(u64::MAX));
+    shown
 }
 
 impl Parser {
@@ -163,7 +182,7 @@ impl Parser {
         if self.launched.iter().any(|agent|agent.call==call){return}
         let field=|key|input.and_then(|input|text(input,key)).map(str::trim).filter(|s|!s.is_empty());
         if self.launched.len()==AGENTS{self.launched.remove(0);}
-        self.launched.push(Launched{call:call.into(),agent:None,kind:field("subagent_type").unwrap_or("general-purpose").into(),started_ms:u64::try_from(time).ok().filter(|ms|*ms>0)});
+        self.launched.push(Launched{call:call.into(),agent:None,kind:field("subagent_type").unwrap_or("general-purpose").into(),name:field("description").map(task),started_ms:u64::try_from(time).ok().filter(|ms|*ms>0)});
     }
     /// An Agent call's result: launched in the background (`async_launched`, naming its `agentId`, in `toolUseResult`
     /// or the result's text) it runs on under that id, else it ended. A launch whose call lies before the page runs from
@@ -182,7 +201,7 @@ impl Parser {
             (Some(id),None)=>{
                 if self.launched.iter().any(|agent|agent.agent.as_deref()==Some(id.as_str())){return}
                 if self.launched.len()==AGENTS{self.launched.remove(0);}
-                self.launched.push(Launched{call:call.into(),agent:Some(id),kind:"agent".into(),started_ms:u64::try_from(time).ok().filter(|ms|*ms>0)});
+                self.launched.push(Launched{call:call.into(),agent:Some(id),kind:"agent".into(),name:None,started_ms:u64::try_from(time).ok().filter(|ms|*ms>0)});
             }
             (None,Some(at))=>{self.launched.remove(at);}
             (None,None)=>{}
@@ -230,9 +249,7 @@ impl Parser {
             self.value.model=Some(model.into());
             self.value.effort=text(root,"effort").map(str::to_owned);
             self.configured=Some(id.into());self.changed=Some(id.into());
-            if let Some(usage)=message.get("usage") {
-                let tokens=["input_tokens","cache_creation_input_tokens","cache_read_input_tokens","output_tokens"].iter()
-                    .filter_map(|key|usage.get(key).and_then(unsigned)).fold(0u64,u64::saturating_add);
+            if let Some(tokens)=message.get("usage").and_then(spent) {
                 self.value.usage=Some(api::ChatUsage {last:tokens.try_into().ok(),..Default::default()});
             }
         }

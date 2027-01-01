@@ -486,6 +486,21 @@ final class HelperChat {
         language: language)
     }
 
+    /// The option of an approval that allows more of its kind until the agent's session ends ("allow edits in work/ … for
+    /// this session"), by its words: never Allow or Deny.
+    var sessionOption: Int? {
+      guard approval, let options = questions.first?.options else { return nil }
+      return options.indices.dropFirst(2).first { index in
+        [options[index].id, options[index].label].contains { $0.range(of: "session", options: .caseInsensitive) != nil }
+      }
+    }
+
+    /// The option of an approval that ends the agent's questions for good (`AlwaysApprove`), by its id: never Allow or Deny.
+    var alwaysOption: Int? {
+      guard approval, let options = questions.first?.options else { return nil }
+      return options.indices.dropFirst(2).first { options[$0].id == AlwaysApprove.id }
+    }
+
     /// The UI card an interaction turns into: a permission approval, an inline question form, or a standalone question.
     enum Card { case permission(PendingApproval), toolQuestions(PendingApproval), standalone(ChatSideQuestion) }
 
@@ -498,7 +513,9 @@ final class HelperChat {
       case .permission(let permission):
         return .permission(PendingApproval(key: key ?? id, interaction: id, operation: permission.operation,
                                            item: tool(in: turns), turnID: turn, toolItemID: record,
-                                           anchorTurnID: anchorTurnID, anchorItemID: anchorItemID, complete: complete))
+                                           anchorTurnID: anchorTurnID, anchorItemID: anchorItemID,
+                                           sessionOption: sessionOption, sessionScope: sessionOption.map { questions[0].options[$0].label },
+                                           alwaysOption: alwaysOption, complete: complete))
       case .toolQuestions:
         let form = ClaudeQuestions(questions.map { question in
           ClaudeQuestions.Question(text: question.text, header: question.header,
@@ -519,7 +536,7 @@ final class HelperChat {
       switch (approval.decision, approval.questionDraft) {
       case (.allow, _?): approval.structuredAnswers.map(Response.ordered) ?? .labels(approval.answers ?? [:])
       case (.deny, _?): .skip
-      case (.allow, nil), (.deny, nil): .option(chosenOption ?? (approval.decision == .allow ? 0 : 1))
+      case (.allow, nil), (.deny, nil): .option(chosenOption ?? approval.chosenOption ?? (approval.decision == .allow ? 0 : 1))
       default: nil
       }
     }
