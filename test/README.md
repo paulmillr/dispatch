@@ -323,10 +323,11 @@ Anything else echoes `Antigravity fixture reply: <prompt>` word by word. A `FIXT
 python3 test/chat-torture.py grok grok-unified          # real Grok 1.x and 2.0 in tmux: each feature, then the torture plans
 (cd helper && cargo test --offline -p dispatch-helper --lib grok)
 python3 scripts/grok_fixture.py serve                  # state /tmp/dispatch-grok-demo; --port, --delay
-python3 scripts/grok_fixture.py launch [--grok PATH] [--home DIR] [--untrusted] [--steer] [-- grok args...]
+python3 scripts/grok_fixture.py launch [--grok PATH] [--home DIR] [--untrusted] [--steer] [--status-line] [-- grok args...]
 ```
 
-`grok-unified` is the 2.0 line (`DISPATCH_TEST_GROK=grok-unified` picks it for one process test); the model calls whichever
+`--minimal` runs them in Grok's minimal mode (`DISPATCH_TEST_SCREEN=minimal` for one process test); run both before taking a new
+version. `grok-unified` is the 2.0 line (`DISPATCH_TEST_GROK=grok-unified` picks it for one process test); the model calls whichever
 tools the Grok that asks has. The VMs have 1.x only.
 
 An OpenAI-style model on localhost. No account is needed: `launch` writes `STATE/grok-home/.grok/config.toml` with three

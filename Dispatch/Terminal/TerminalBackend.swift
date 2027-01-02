@@ -70,6 +70,8 @@ protocol TerminalBackend: AnyObject {
     func readSelection() -> String?
     /// The cursor, and whether the text after it on its row is all faint (a shell's suggestion).
     func cursorFaintTail() -> (column: UInt32, row: UInt32, faint: Bool)
+    /// How many characters the program offers to type from the cursor on (Grok's prompt): none of them typed.
+    func cursorSuggestion() -> Int
 }
 
 struct TerminalGrid: Equatable {

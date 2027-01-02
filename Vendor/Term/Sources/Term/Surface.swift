@@ -253,6 +253,23 @@ public final class Surface {
         return (s.cursor.x, s.cursor.y, found)
     }
 
+    /// How many characters a program offers to type from the cursor on, as Grok does in its prompt: words all italic, then
+    /// nothing but its box's edge, or nothing at all behind a bare prompt's '❯' (the helper's native.rs `suggestion`). 0: none.
+    public func cursorSuggestion() -> Int {
+        let s = screen, page = s.page, y = s.pin.y
+        var count = 0, end = 0
+        for x in s.cursor.x..<page.cols {
+            let c = page.cell(page.cellAt(y, x))
+            if c.wide == .spacerTail { continue }
+            count += 1
+            if c.codepoint == 0 || c.codepoint == 0x20 { continue }
+            if c.styleID != 0, page.style(c.styleID).flags.italic { end = count; continue }
+            guard c.codepoint == 0x2502, (x + 1..<page.cols).allSatisfy({ [0, 0x20].contains(page.cell(page.cellAt(y, $0)).codepoint) }) else { return 0 }
+            return end
+        }
+        return page.cell(page.cellAt(y, 0)).codepoint == 0x276F ? end : 0
+    }
+
     /// Whether there is a selection (ghostty_surface_has_selection).
     public var hasSelection: Bool { screen.selection != nil }
 

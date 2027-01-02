@@ -16,15 +16,18 @@ struct Page {
 
 fn page(screen: &Screen) -> Option<Page> {
     let all = lines(&screen.text)?;
-    let frame = frame(&all)?;
-    let rule = |row: &str| {
-        let row = row.trim();
-        row.starts_with("──") && row.trim_matches('─').chars().all(|c| c.is_ascii_digit())
+    // In minimal mode it is under the prompt, with a foot in place of its lower rule.
+    let below = minimal::bottom(&all);
+    let list = match &below {
+        Some(bottom) => bottom.list,
+        None => {
+            let bottom = frame(&all)?.top.checked_sub(1).filter(|&at| rule(all[at]))?;
+            &all[all[..bottom].iter().rposition(|row| rule(row))?..bottom]
+        }
     };
-    let bottom = frame.top.checked_sub(1).filter(|&at| rule(all[at]))?;
-    let top = all[..bottom].iter().rposition(|row| rule(row))?;
+    let (upper, listed) = list.split_first()?;
     let (mut selected, mut current, mut rows) = (None, None, Vec::new());
-    for row in &all[top + 1..bottom] {
+    for row in listed {
         let row = row.trim();
         let name = row.strip_prefix("❯ ").inspect(|_| selected = Some(rows.len())).unwrap_or(row);
         let marked = [" (current", " (active"].iter().find_map(|mark| name.split_once(mark));
@@ -38,7 +41,7 @@ fn page(screen: &Screen) -> Option<Page> {
         }
         rows.push(name.to_owned());
     }
-    let total = all[top].trim().trim_matches('─').parse().unwrap_or(rows.len());
+    let total = upper.trim().trim_matches('─').parse().unwrap_or(rows.len());
     Some(Page { selected: selected?, rows, current, total })
 }
 

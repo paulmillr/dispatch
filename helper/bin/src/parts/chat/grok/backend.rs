@@ -60,6 +60,22 @@ pub(super) fn page(live: &mut Live, generation: &str, parsed: &crate::chat::Pars
     live.merge.receive(&parsed.items.iter().map(|(_, item)| item.clone()).collect::<Vec<_>>(), true, false);
 }
 
+fn unified(live: &Live) -> bool {
+    live.binding.transcript.as_deref().is_some_and(grok::unified::owns)
+}
+
+/// What a walk in minimal mode is told (`screen::Facts`).
+pub(super) fn facts(live: &Live) -> screen::Facts {
+    // A goal's turns begin with the command that set it or with Grok's own notice.
+    let records = live.merge.records();
+    let begun = records.iter().rev().find(|item| [api::ChatKind::USER, api::ChatKind::NOTICE].contains(&item.record.kind));
+    screen::Facts {
+        unified: unified(live),
+        pursuing: live.value.goal.as_ref().is_some_and(|goal| goal.status == "active")
+            && begun.is_some_and(|item| ["Working on the goal: ", "/goal "].iter().any(|words| item.record.text.starts_with(words))),
+    }
+}
+
 fn rested(live: &mut Live) {
     if let (Some(goal), Some(rests)) = (&mut live.value.goal, live.grok.rests) {
         goal.status = if rests { "paused" } else { "active" }.into();
@@ -206,7 +222,7 @@ impl Backend {
             if let Some((last, window)) = screen::context(&shown) {
                 live.value.usage = Some(api::ChatUsage { last: Some(last), window: Some(window), ..Default::default() });
             }
-            if let Some(rests) = screen::rests(&shown) {
+            if let Some(rests) = screen::rests(&shown).or_else(|| unified(live).then(|| screen::halted(&shown)).flatten()) {
                 live.grok.rests = Some(rests);
                 rested(live);
             }

@@ -2270,6 +2270,7 @@ impl Backend {
                     if is_grok {
                         let shown=codex::native::menu::Screen{text:screen.text};
                         let live=&self.live[&chat];
+                        control.state.grok.facts=grok_backend::facts(live);
                         match &control.state.menu {
                             Menu::Card{form,reply} if live.prompt.as_ref()==Some(form)=>control.state.grok.answer(form,reply,&shown,screen.settled),
                             Menu::Card{..}=>Step::Fail(std::io::Error::other("question: The native prompt changed.")),

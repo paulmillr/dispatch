@@ -48,19 +48,57 @@ enum ClaudeModelMenu {
         return ([String(rest)] + continued).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }
 
-    /// Grok's prompt (1.0.122): the box at the bottom with only its row of hints below, its rows joined by spaces, "" when
-    /// empty; nil while a card, the dashboard, a plan under review or a text longer than the box shows.
-    static func grokComposerText(_ screen: String) -> String? {
+    /// Grok's prompt (1.0.122): the box at the bottom with only its row of hints below (and a status line of the user's own
+    /// between them), in minimal mode the rows between its status and its facts. Its rows joined by spaces without the
+    /// `offered` last characters, which Grok suggests, "" when empty; nil while a card, the dashboard, a plan under review or
+    /// a text longer than its room shows.
+    static func grokComposerText(_ screen: String, offered: Int = 0) -> String? {
         guard screen.utf8.count <= 65_536 else { return nil }
         let lines = screen.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
         func edge(_ line: String, _ corners: (String, String)) -> Bool { line.count > 2 && line.hasPrefix(corners.0) && line.hasSuffix(corners.1) }
-        guard let end = lines.lastIndex(where: { edge($0, ("╰", "╯")) }), lines[(end + 1)...].filter({ !$0.isEmpty }).count <= 1,
+        func hinted(_ below: [String]) -> Bool {
+            guard below.count > 1, let hints = below.last else { return true }
+            return below.count <= 6 && !below.contains { $0.hasPrefix("┃") }
+                && ["Shift+Tab:", "Ctrl+", "Enter:", "Tab/→:", "[unified]"].contains { hints.contains($0) }
+        }
+        if let rows = grokMinimalRows(screen.components(separatedBy: .newlines)) {
+            let parts = ([String(rows[0].dropFirst())] + rows.dropFirst()).map { $0.trimmingCharacters(in: .whitespaces) }
+            let text = parts.filter { !$0.isEmpty }.joined(separator: " ")
+            return String(text.dropLast(offered)).trimmingCharacters(in: .whitespaces)
+        }
+        guard let end = lines.lastIndex(where: { edge($0, ("╰", "╯")) }), hinted(lines[(end + 1)...].filter { !$0.isEmpty }),
               let top = lines[..<end].lastIndex(where: { edge($0, ("╭", "╮")) }), top + 1 < end,
               !["plan approval ─╯", "New Agent", "Dispatch a new agent"].contains(where: { words in lines.contains { $0.contains(words) } }),
               !lines[end].contains(" · commenting L") else { return nil }
         let rows = lines[(top + 1)..<end].map { $0.hasPrefix("│") && $0.hasSuffix("│") ? $0.dropFirst().dropLast().trimmingCharacters(in: .whitespaces) : nil }
-        guard !rows.contains(nil), let first = rows[0], first.hasPrefix("❯") else { return nil }
-        return ([String(first.dropFirst())] + rows.dropFirst().compactMap { $0 }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !rows.contains(nil), let first = rows[0], first.hasPrefix("❯"), !barred(rows.compactMap { $0 }) else { return nil }
+        let text = ([String(first.dropFirst())] + rows.dropFirst().compactMap { $0 }).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return String(text.dropLast(offered)).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The prompt's rows in Grok's minimal mode (`--minimal`, `/minimal`), which has no box: flush left from its '❯' on,
+    /// under the status row and over the row of facts, or of a list (the helper's grok/minimal.rs).
+    private static func grokMinimalRows(_ screen: [String]) -> [String]? {
+        let lines = screen.map { String($0.reversed().drop { $0 == " " }.reversed()) }
+        func status(_ row: String) -> Bool {
+            guard let first = row.unicodeScalars.first else { return false }
+            return row.hasPrefix("minimal · /") || row.dropFirst().first == " " && ("○◎◉◆".unicodeScalars.contains(first) || (0x2801...0x28FF).contains(first.value))
+        }
+        func facts(_ row: String) -> Bool {
+            row.components(separatedBy: " · ").dropFirst().contains { part in
+                part == "/transcript" || part.hasPrefix("ctrl+o") || part.range(of: #"^[0-9.]+[kM]? / [0-9.]+[kM]? \("#, options: .regularExpression) != nil
+            }
+        }
+        guard let last = lines.lastIndex(where: { !$0.isEmpty }),
+              let end = (max(0, last - 5)...last).reversed().first(where: { facts(lines[$0]) }),
+              let top = lines[..<end].lastIndex(where: { $0 == "❯" || $0.hasPrefix("❯ ") }), top > 0, status(lines[top - 1]),
+              lines[(top + 1)..<end].allSatisfy({ $0.isEmpty || $0.hasPrefix("  ") }) else { return nil }
+        let rows = Array(lines[top..<end])
+        return barred(rows) ? nil : rows
+    }
+    /// Whether Grok's prompt has a bar at its right edge: its text is longer than its room.
+    private static func barred(_ rows: [String]) -> Bool {
+        rows.count > 2 && rows.contains { $0.unicodeScalars.last.map { (0x2580...0x2588).contains($0.value) } == true }
     }
 
     /// What the agent's prompt holds on `screen` (`composerText`, `codexComposerText`). A faint tail right after the

@@ -36,6 +36,7 @@ os.environ['DISPATCH_HELPER_EXECUTABLE'] = helper
 script = {'claude': 'claude_fixture.py', 'codex': 'codex_fixture.py', 'pi': 'pi_fixture.py', 'agy': 'agy_fixture.py', 'grok': 'grok_fixture.py'}[agent]
 arguments = {'claude': ['launch', '--integration', '--claude', str(tools / 'claude')], 'codex': ['launch', '--dispatch', '--codex', str(tools / 'codex')],
              'pi': ['--pi', str(tools / 'pi'), '--extension', bridge], 'agy': ['launch', '--agy', str(tools / 'agy')], 'grok': ['launch', '--grok', str(tools / os.environ.get('DISPATCH_TEST_GROK', 'grok'))]}[agent]
+if agent == 'grok' and os.environ.get('DISPATCH_TEST_SCREEN') == 'minimal': arguments.append('--minimal')
 os.execv(sys.executable, [sys.executable, str(scripts / script), *arguments, '--state', state])
 "#;
 
@@ -53,6 +54,8 @@ best, merged = [], set()
 log = Path(sys.argv[1]) / 'requests.jsonl'
 for line in log.read_text().splitlines() if log.exists() else []:
     record = json.loads(line)
+    # Grok asks for a next message to suggest with the whole conversation in one text.
+    if record.get('scenario') == 'suggestion': continue
     body = record.get('body') or record
     turns = body.get('messages') or body.get('input') or body.get('contents') or []
     said = []

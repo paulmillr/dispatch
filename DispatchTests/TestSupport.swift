@@ -356,9 +356,10 @@ struct TestState {
         state.captureKeys("TerminalRuntime.chat") {
             ["enabled": runtime.chat.enabled, "queueTipShown": runtime.chat.queueTipShown]
         }
-        // Which integrations are installed (preserveRuntime's notion); the cache filling in is no change.
+        // Which integrations are installed (preserveRuntime's notion); the cache filling in is no change, nor is Grok's,
+        // which installs nothing and which no case starts with off (`launches`): opening Settings reads it.
         state.captureKeys("TerminalRuntime.chat.helperInstalls") {
-            runtime.chat.helperInstalls.filter { runtime.chat.hookStatus($0.key) != .off }.mapValues { _ in "installed" }
+            runtime.chat.helperInstalls.filter { $0.key != "grok" && runtime.chat.hookStatus($0.key) != .off }.mapValues { _ in "installed" }
         }
         state.capture("TerminalRuntime.workspace") { runtime.workspace.map(ObjectIdentifier.init) }
         state.capture("TerminalRuntime.views") { Set(runtime.views.keys) }

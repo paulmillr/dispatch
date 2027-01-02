@@ -121,6 +121,20 @@ fn the_prompt_is_read_with_whether_a_turn_runs() {
     assert_eq!(read(&over(&["     Worked for 0.3s"], &[""], "Fixture One", "  Ctrl+c:press again to quit")), Some((String::new(), false, false)));
 }
 
+/// `[ui.status_line]` puts up to five rows of the user's own between the prompt and the hints.
+#[test]
+fn a_status_line_of_ones_own_hides_neither_the_prompt_nor_a_turn() {
+    let read = |screen: &Screen| composer(screen).map(|shown| (shown.text, shown.busy));
+    let own = "  work │ Fixture One │ 2% ctx";
+    let under = |hints: &str| format!("{own}\n\n{hints}");
+    assert_eq!(read(&over(&["     Worked for 0.5s"], &[""], "Fixture One", &under(IDLE))), Some((String::new(), false)));
+    assert_eq!(read(&over(&["     Worked for 0.5s"], &["typed"], "Fixture One", &under(TYPED))), Some(("typed".into(), false)));
+    assert_eq!(read(&over(&["     thinking"], &[""], "Fixture One", &under(RUNNING))), Some((String::new(), true)));
+    assert_eq!(read(&over(&[""], &[""], "Fixture One", &format!("{own}\n{}", under(IDLE)))), Some((String::new(), false)));
+    assert_eq!(read(&over(&[""], &[""], "Fixture One", &under("  words of a conversation"))), None, "a box above something else");
+    assert_eq!(read(&over(&[""], &[""], "Fixture One", &format!("  ┃  ›  Fixture command\n\n{COMMAND_KEYS}"))), None, "a box above a card");
+}
+
 /// The dashboard's box is drawn as the prompt's: a message typed there would start another agent.
 /// Grok 2.0.31's rows between the status and the prompt, and its hints.
 #[test]
@@ -292,6 +306,22 @@ fn a_message_goes_once_the_prompt_holds_exactly_it() {
     let mut walk = Walk::default();
     walk.next(&send(&long, Mode::PROMPT), &idle(&[]), false);
     assert_eq!(step(walk.next(&send(&long, Mode::PROMPT), &scrolled, false)), "Enter!");
+}
+
+/// Taller than the box lets it be, a message shows in part: its first row has the mark though its beginning is out of sight.
+#[test]
+fn a_message_longer_than_the_box_goes_too() {
+    let text = (1..=40).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" ");
+    let wide = |row: &str, bar: &str| format!("{row:<99}{bar}");
+    let rows = [wide("word20 word21", ""), wide("word22 word23", "▄"), wide("word24 word25", "█"), wide("word26 word27", "█")];
+    let part = over(&[""], &rows.iter().map(String::as_str).collect::<Vec<_>>(), "Fixture One", TYPED);
+    let shown = composer(&part).unwrap();
+    assert!(shown.cut && shown.text == "word20 word21 word22 word23 word24 word25 word26 word27", "{shown:?}");
+    let mut walk = Walk::default();
+    assert!(step(walk.next(&send(&text, Mode::PROMPT), &idle(&[""]), false)).starts_with("paste"));
+    assert_eq!(step(walk.next(&send(&text, Mode::PROMPT), &part, false)), "Enter!");
+    assert!(step(walk.next(&send("other words", Mode::PROMPT), &part, true)).starts_with("Enter!"), "the walk's own text counts");
+    assert!(step(Walk::default().next(&send("other words", Mode::PROMPT), &part, true)).starts_with("terminal_draft"));
 }
 
 /// Return queues what is typed while a turn runs; a second one on the emptied prompt sends it now.

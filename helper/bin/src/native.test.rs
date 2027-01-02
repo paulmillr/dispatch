@@ -27,6 +27,25 @@ fn a_pane_reads_its_screen_again_only_once_the_terminal_changed() {
     assert_eq!((second.text.as_str(), second.cursor), ("hello!    \n          ", (6, 0)));
 }
 
+/// Grok offers a next message in its empty prompt after each turn: read as typed text, it held every message of Chat's back.
+#[test]
+fn words_a_program_offers_in_its_box_are_no_typed_text() {
+    // `before` is typed, `offered` italic from the cursor on.
+    let row = |before: &str, offered: &str, after: &str| {
+        let mut term = term::Term::new(term::Config { cols: 40, rows: 1, ..Default::default() });
+        let _ = term.feed(format!("{before}\x1b7\x1b[3m\x1b[38;2;88;88;88m{offered}\x1b[0m{after}\x1b8").as_bytes());
+        shown(&term).text.trim_end().to_owned()
+    };
+    let blank = |text: &str| " ".repeat(text.len());
+    assert_eq!(row("│ ❯ ", "run the tests", "   │"), format!("│ ❯ {}   │", blank("run the tests")));
+    assert_eq!(row("│ ❯ run", " the tests", "   │"), format!("│ ❯ run{}   │", blank(" the tests")), "the rest of what is typed");
+    assert_eq!(row("│ ❯ ", "", "run the tests   │"), "│ ❯ run the tests   │", "typed, the cursor at its start");
+    assert_eq!(row("│ ❯ ", "run the tests", " now   │"), "│ ❯ run the tests now   │", "not all of it offered");
+    assert_eq!(row("❯ ", "run the tests", ""), "❯", "a bare prompt");
+    assert_eq!(row("❯ run", " the tests", ""), "❯ run");
+    assert_eq!(row("> ", "run the tests", ""), "> run the tests", "neither");
+}
+
 /// A typed launch in a terminal a multiplexer started (a tmux pane: not this helper's child) reaches this helper on the
 /// hook endpoint of the terminal its server was started from, and belongs to the pane whose verified shell it descends
 /// from on that shell's terminal: without it the launch could not configure its agent's hooks, and a Claude Code that

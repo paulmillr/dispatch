@@ -10,6 +10,17 @@ fn written(answer: &Option<Outcome>) -> bool {
 fn unified() -> bool { std::env::var("DISPATCH_TEST_GROK").is_ok_and(|tool| tool == "grok-unified") }
 fn tool() -> PathBuf { checkout().join("build/test-tools/bin").join(std::env::var("DISPATCH_TEST_GROK").unwrap_or_else(|_| "grok".into())) }
 
+/// Whether Grok runs in its minimal mode.
+fn minimal() -> bool { std::env::var("DISPATCH_TEST_SCREEN").is_ok_and(|screen| screen == "minimal") }
+/// Starts Grok in the account's pane again, with an option of the fixture's launcher.
+fn relaunch(account: &Account, option: &str, grok: &std::path::Path) {
+    let script = checkout().join("scripts/grok_fixture.py");
+    let mut words: Vec<&std::ffi::OsStr> = vec!["respawn-pane".as_ref(), "-k".as_ref(), "-t".as_ref(), "torture".as_ref(), PYTHON.as_ref(),
+        script.as_ref(), "launch".as_ref(), option.as_ref(), "--state".as_ref(), account.state.as_ref(), "--grok".as_ref(), grok.as_ref()];
+    if minimal() { words.push("--minimal".as_ref()); }
+    account.terminal.run(&words);
+}
+
 pub(super) struct Case { pub(super) account: Account, pub(super) device: Device }
 impl Case {
     fn new() -> Self { Self::of(Account::new("grok")) }
@@ -178,6 +189,11 @@ fn chat_does_what_the_terminal_can() {
     case.send("slow two");
     case.until("a running turn", |device, _| busy(device) && device.records.iter().any(|r| r.text.contains("slow two")));
     case.say("steer me", api::ChatMode::STEER);
+    // 1.x's minimal mode does not say whether it waits: it goes when the turn ends, here by a Stop.
+    if minimal() && !unified() {
+        case.until("the message in Grok's queue", |_, account| account.terminal.screen().contains("1 queued"));
+        case.keys(&["C-c"]);
+    }
     case.replied("Grok fixture reply: steer me");
 
     // The model picker, which reads without choosing.
@@ -186,7 +202,8 @@ fn chat_does_what_the_terminal_can() {
         (vec!["Fixture One", "Fixture Two", "Fixture Deep"], Some("Fixture One"), &None));
     let efforts = case.catalog(Some("Fixture Deep"));
     assert_eq!(efforts.efforts.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["low", "medium", "high"], "{efforts:?}");
-    assert!(case.account.terminal.screen().contains("Fixture One ─╯"), "only read:\n{}", case.account.terminal.screen());
+    let screen = case.account.terminal.screen();
+    assert!(screen.contains(if minimal() { "Fixture One · " } else { "Fixture One ─╯" }) && !screen.contains("/model"), "only read:\n{}", case.account.terminal.screen());
     for (model, effort) in [("Fixture Deep", Some("high")), ("Fixture Two", None)] {
         let params = api::ChatModelParams { chat: chat(&case.device), model: model.into(), effort: effort.map(str::to_owned) };
         let call = case.device.ask(commands::ChatModel::PART, commands::ChatModel::ID, params.encoded());
@@ -332,13 +349,44 @@ fn paused(mut case: Case) {
     case.device.end(false);
 }
 
+/// After each turn Grok shows a next message of its own in the empty prompt: nobody typed it, so Chat's messages go, one that
+/// begins as it does too, sent or queued. What is typed there still holds them. With a status line of the user's own below.
+#[test] #[ignore = "real Grok: test/chat-torture.py"]
+fn a_suggestion_in_the_prompt_holds_no_message_back() {
+    let account = Account::new("grok");
+    relaunch(&account, "--status-line", &tool());
+    let mut device = Device::start(&account.root);
+    assert!(device.open(Duration::from_secs(60)), "the chat did not open:\n{}", account.terminal.screen());
+    let mut case = Case { account, device };
+    case.records();
+    let offered = |_: &Device, account: &Account| account.terminal.screen().contains("❯ review the staged changes") && account.terminal.screen().contains("% ctx");
+    case.send("hello");
+    case.replied("Grok fixture reply: hello");
+    case.until("the suggestion", offered);
+    case.send("review");
+    case.replied("Grok fixture reply: review");
+    case.until("the next suggestion", offered);
+    let call = case.device.queue("from the queue".into());
+    assert!(matches!(case.device.answer(call, Duration::from_secs(20)), Some(Outcome::Ok(_))));
+    case.replied("Grok fixture reply: from the queue");
+    case.until("another suggestion", offered);
+    case.send("review the staged changes");
+    case.replied("Grok fixture reply: review the staged changes");
+
+    case.until("the last suggestion", offered);
+    case.account.terminal.run(&["send-keys".as_ref(), "-t".as_ref(), "torture".as_ref(), "-l".as_ref(), "half a thought".as_ref()]);
+    case.until("what is typed", |_, account| account.terminal.screen().contains("❯ half a thought"));
+    let call = case.device.send("not now".into(), api::ChatMode::PROMPT);
+    let answer = case.device.answer(call, Duration::from_secs(20));
+    assert!(matches!(&answer, Some(Outcome::Error(why)) if why.starts_with("terminal_draft") && why.contains("half a thought")), "{answer:?}");
+    case.device.end(false);
+}
+
 /// A steer where Grok is set to take it into the turn: nothing is cut off.
 #[test] #[ignore = "real Grok: test/chat-torture.py"]
 fn a_steer_goes_where_groks_own_setting_puts_it() {
     let account = Account::new("grok");
-    account.terminal.run(&["respawn-pane".as_ref(), "-k".as_ref(), "-t".as_ref(), "torture".as_ref(), PYTHON.as_ref(),
-        checkout().join("scripts/grok_fixture.py").as_ref(), "launch".as_ref(), "--steer".as_ref(), "--state".as_ref(), account.state.as_ref(),
-        "--grok".as_ref(), tool().as_ref()]);
+    relaunch(&account, "--steer", &tool());
     let mut device = Device::start(&account.root);
     assert!(device.open(Duration::from_secs(60)), "the chat did not open:\n{}", account.terminal.screen());
     let mut case = Case { account, device };
@@ -379,6 +427,8 @@ fn messages_go_to_the_conversation_shown() {
     let asked = case.conversation("more of the first");
     assert!(asked.contains("first talk") && !asked.contains("second talk"), "{asked}");
 
+    // Minimal mode has no dashboard.
+    if minimal() { return case.device.end(false) }
     // The dashboard's box starts another agent: nothing is typed into it.
     case.keys(&["C-\\"]);
     case.until("the dashboard", |_, account| account.terminal.screen().contains("+ New Agent"));
@@ -401,6 +451,27 @@ fn account_shows(case: &Case) -> &'static str {
     if case.account.terminal.screen().lines().find(|line| !line.trim().is_empty()).is_some_and(|line| line.contains("first talk")) { "first" } else { "second" }
 }
 
+/// `/minimal` and `/fullscreen` change how the same Grok draws, in the middle of a conversation: chat goes on in either.
+#[test] #[ignore = "real Grok: test/chat-torture.py"]
+fn a_switch_of_modes_keeps_the_chat() {
+    let mut case = Case::new();
+    case.send("hello");
+    case.replied("Grok fixture reply: hello");
+    let first = chat(&case.device);
+    for (there, text) in [(!minimal(), "in the other"), (minimal(), "and back")] {
+        case.keys(&[if there { "/minimal" } else { "/fullscreen" }, "Enter"]);
+        case.until("the other mode", |_, account| account.terminal.screen().contains(if there { "Switched to minimal mode" } else { "[Dashboard]" }));
+        case.send(text);
+        case.replied(&format!("Grok fixture reply: {text}"));
+        // Taller than the prompt's room.
+        let long = (1..=900).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" ");
+        case.send(&format!("{long} {text} at last"));
+        case.replied(&format!("{text} at last"));
+    }
+    assert_eq!(chat(&case.device), first);
+    case.device.end(false);
+}
+
 /// As Grok's installer leaves it: `grok` is a link to a file named for the machine, which is its process's name. In a
 /// folder not trusted yet it asks first: there is no chat until that is answered in the terminal.
 #[test] #[ignore = "real Grok: test/chat-torture.py"]
@@ -415,9 +486,7 @@ fn an_installed_grok_is_found_past_its_first_question() {
     // A clone where the disk has them: the program is hundreds of megabytes.
     assert!(Command::new("/bin/cp").arg(if cfg!(target_os = "macos") { "-c" } else { "--reflink=auto" }).arg(&binary).arg(installed.join("downloads").join(&file)).status().unwrap().success());
     std::os::unix::fs::symlink(PathBuf::from("../downloads").join(file), installed.join("bin/grok")).unwrap();
-    account.terminal.run(&["respawn-pane".as_ref(), "-k".as_ref(), "-t".as_ref(), "torture".as_ref(), PYTHON.as_ref(),
-        checkout().join("scripts/grok_fixture.py").as_ref(), "launch".as_ref(), "--untrusted".as_ref(), "--state".as_ref(), account.state.as_ref(),
-        "--grok".as_ref(), installed.join("bin/grok").as_ref()]);
+    relaunch(&account, "--untrusted", &installed.join("bin/grok"));
     let until = Instant::now() + Duration::from_secs(30);
     while !account.terminal.screen().contains("Do you trust the contents of this directory?") {
         assert!(Instant::now() < until, "{}", account.terminal.screen());

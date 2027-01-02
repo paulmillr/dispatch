@@ -100,14 +100,23 @@ final class ChatEndToEndTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { replied("Grok fixture reply: hello from Dispatch") }
         try await TestSupport.eventually(diagnostic: diagnostic()) { session.usage?.contextTokens == 180 && session.usage?.contextWindow == 200_000 }
 
+        // What Grok offers as the next message is nobody's text: Chat does not take it for a draft.
+        func prompt() -> String? { ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen, offered: terminal.surface?.cursorSuggestion() ?? 0) }
+        try await TestSupport.eventually(timeout: .seconds(20), diagnostic: diagnostic()) { terminal.agentMenuScreen.contains("❯ review the staged changes") }
+        runtime.chat.chooseChat(false, session: session)
+        XCTAssertEqual(prompt(), "")
+        runtime.chat.chooseChat(true, session: session)
+        runtime.chat.adoptTerminalTypeahead(session)
+        XCTAssertNil(session.terminalPromptNotice)
+
         // Typed into Grok's prompt in Terminal: it moves to the Chat draft.
         runtime.chat.chooseChat(false, session: session)
         terminal.insertText("typed in Terminal", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await TestSupport.eventually(diagnostic: diagnostic()) { ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen) == "typed in Terminal" }
+        try await TestSupport.eventually(diagnostic: diagnostic()) { prompt() == "typed in Terminal" }
         runtime.chat.chooseChat(true, session: session)
         runtime.chat.adoptTerminalTypeahead(session)
         try await TestSupport.eventually(diagnostic: "draft \(session.draft): \(diagnostic())") { session.draft == "typed in Terminal" }
-        XCTAssertEqual(ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen), "")
+        XCTAssertEqual(prompt(), "")
         XCTAssertNil(session.terminalPromptNotice)
 
         send("tool please")

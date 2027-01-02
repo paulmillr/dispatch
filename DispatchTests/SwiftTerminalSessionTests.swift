@@ -257,6 +257,25 @@ final class SwiftTerminalSessionTests: RecordedCase {
         XCTAssertEqual(plain.readUnmarkedText(), plain.readText(.active))
     }
 
+    /// What a program offers to type in its box, as Grok does, is italic from the cursor to the box's edge (native.test.rs).
+    func testWordsAProgramOffersInItsBoxAreCounted() {
+        func offered(_ before: String, _ words: String, _ after: String) -> Int {
+            let surface = Surface(terminal: Terminal(TerminalOptions(cols: 40, rows: 2)), options: HandlerOptions(),
+                                  size: RenderSize(screen: (400, 40), cell: (10, 20)), now: { 0 }, entropy: { [UInt8](repeating: 0, count: $0) })
+            let text = "\(before)\u{1B}7\u{1B}[3m\u{1B}[38;2;88;88;88m\(words)\u{1B}[0m\(after)\u{1B}8"
+            Array(text.utf8).withUnsafeBufferPointer { surface.feed($0) }
+            return surface.cursorSuggestion()
+        }
+        XCTAssertEqual(offered("│ ❯ ", "run the tests", "   │"), 13)
+        XCTAssertEqual(offered("│ ❯ run", " the tests", "   │"), 10)
+        XCTAssertEqual(offered("│ ❯ ", "測試 it", "   │"), 5, "characters, not columns")
+        XCTAssertEqual(offered("│ ❯ ", "", "run the tests   │"), 0, "typed, the cursor at its start")
+        XCTAssertEqual(offered("│ ❯ ", "run the tests", " now   │"), 0)
+        XCTAssertEqual(offered("❯ ", "run the tests", ""), 13, "a bare prompt")
+        XCTAssertEqual(offered("> ", "run the tests", ""), 0)
+        XCTAssertEqual(offered("│ ❯ ", "", "   │"), 0)
+    }
+
     /// A restored tab shows its saved text dimmed on the primary screen with no process, and reading
     /// history ignores an active alternate screen.
     func testRestoredHistoryPrecedesTheProcessDimmedAndIsReadFromThePrimaryScreen() async throws {

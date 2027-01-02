@@ -32,10 +32,36 @@ final class ClaudeModelMenuTests: RecordedCase {
         XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯ hello there"], label: "Fixture Deep (high) · plan")), "hello there")
         XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯ the quick brown fox", "  jumps over"])), "the quick brown fox jumps over")
         XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["  the end of a long draft"])), "its beginning is out of sight")
+        XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯ word9", "  word10", "  word11                 █"])), "nor its first row's, with a bar")
         XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯ Build anything"], label: "Fixture One · plan approval")))
         XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯ note"], label: "Fixture One · commenting L1")))
         XCTAssertNil(ClaudeModelMenu.grokComposerText(screen(["❯"], above: "  + New Agent")), "the dashboard's box")
+        let own = screen(["❯"]).replacingOccurrences(of: "\n  Shift+Tab", with: "\n  work │ Fixture One │ 2% ctx\n\n  Shift+Tab")
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(own), "", "with a status line of the user's own")
+        XCTAssertNil(ClaudeModelMenu.grokComposerText(own.replacingOccurrences(of: "  Shift+Tab:mode  │  Ctrl+x:shortcuts", with: "  words")))
+        // Grok's suggestion for the next message, whole and for what is typed of it.
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯ run the tests"]), offered: 13), "")
+        XCTAssertEqual(ClaudeModelMenu.grokComposerText(screen(["❯ run the tests"]), offered: 10), "run")
         XCTAssertNil(ClaudeModelMenu.grokComposerText("  ┃  ›  Fixture command\n  ┃  2 (●) Yes, proceed\n\n  2/4:select\n"))
+    }
+
+    /// Grok's minimal mode (1.0.122, 2.0.31) has no box: only what stands between its own two rows is its prompt.
+    func testGrokComposerTextReadsMinimalModesPrompt() {
+        func screen(_ rows: [String], status: String = "minimal · /help", facts: String = "Fixture One · 180 / 200k (0%) · ctrl+o transcript") -> String {
+            (["╭────────╮", "│  Grok  │", "╰────────╯", "", "❯ an earlier message", "", "Grok fixture reply", "Worked for 0.5s", status] + rows + [facts, "", ""]).joined(separator: "\n")
+        }
+        func read(_ text: String, offered: Int = 0) -> String? { ClaudeModelMenu.grokComposerText(text, offered: offered) }
+        XCTAssertEqual(read(screen(["❯"])), "")
+        XCTAssertEqual(read(screen(["❯ hello", "", "  there"])), "hello there")
+        XCTAssertEqual(read(screen(["❯ run the tests"]), offered: 13), "")
+        for status in ["minimal · /fullscreen to go back · /help", "⠴ Responding… 1.4s    1.5s ⇣180", "◉ 1 command still running"] {
+            XCTAssertEqual(read(screen(["❯ typed"], status: status)), "typed", status)
+        }
+        XCTAssertEqual(read(screen(["❯ typed"], facts: "Fixture One · always-approve · 1.3k / 200k (1%) · 1 queued · /queue · ctrl+o tr…\nwork │ 2% ctx")), "typed")
+        XCTAssertNil(read(screen(["❯ word9", "  word10      █", "  word11      █"])), "longer than its room")
+        XCTAssertNil(read(screen(["❯ typed"], status: "a reply's last line")), "a '❯' in the conversation")
+        XCTAssertNil(read(screen(["❯ typed"], facts: "Fixture One · words")))
+        XCTAssertNil(read(screen(["Waiting for plan approval", "a approve · s request changes · q quit plan"], facts: "")))
     }
 
     func testComposerTextReadsOnlyTheComposer() {

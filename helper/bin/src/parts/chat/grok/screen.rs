@@ -6,6 +6,8 @@
 //! screen's last rows. What a wrong read would do here: a text pasted while a card is open is lost and the Return after it
 //! approves the card's selected row; the dashboard's box, which looks like the prompt's, starts a new agent; the box under
 //! a plan sends its text as what to change; Ctrl+C in an idle prompt is half of quitting.
+#[path = "minimal.rs"]
+mod minimal;
 #[path = "models.rs"]
 mod models;
 #[path = "plan.rs"]
@@ -38,6 +40,11 @@ const UNIFIED: &str = "[unified]";
 /// Goal commands that are to end the goal's work. Grok keeps them, as every command, until the turn ends.
 const PAUSE: &str = "/goal pause";
 const CLEAR: &str = "/goal clear";
+/// The bar at the right edge of a prompt longer than its room, whole blocks and parts of one at its ends.
+const BAR: std::ops::RangeInclusive<char> = '▀'..='█';
+/// Most rows of a status line of the user's own (`[ui.status_line]`, off unless set), and what the hints under it have one of.
+const OWN_ROWS: usize = 5;
+const HINTS: [&str; 5] = ["Shift+Tab:", "Ctrl+", "Enter:", "Tab/→:", UNIFIED];
 /// What the dashboard's first row and its box say; the box is otherwise drawn as the prompt's.
 const DASHBOARD: [&str; 2] = ["+ New Agent", "Dispatch a new agent"];
 const CTRL_C: &[u8] = b"\x03";
@@ -65,6 +72,11 @@ fn edge(row: &str, corners: [char; 2]) -> Option<&str> {
     (inner.contains('─') && !label.contains(['─', '│', '┌', '┐', '└', '┘', '╭', '╮', '╰', '╯'])).then_some(label)
 }
 
+/// Whether a row is Grok's hints.
+fn hinted(row: &str) -> bool {
+    HINTS.iter().any(|words| row.contains(words))
+}
+
 /// The prompt's box: its edges' rows, the rows of text in it and the label of its lower edge (model and mode).
 struct Frame<'a> {
     top: usize,
@@ -75,8 +87,12 @@ struct Frame<'a> {
 
 fn frame<'a>(all: &[&'a str]) -> Option<Frame<'a>> {
     let bottom = all.iter().rposition(|row| edge(row, ['╰', '╯']).is_some())?;
-    // Under it only the row of hints, or nothing on a small screen.
-    if all[bottom + 1..].iter().filter(|row| !row.is_empty()).count() > 1 {
+    // Under it only the row of hints, or nothing on a small screen; between the two a status line of the user's own.
+    let below = all[bottom + 1..].iter().filter(|row| !row.is_empty()).collect::<Vec<_>>();
+    if let [own @ .., hints] = &below[..]
+        && !own.is_empty()
+        && (own.len() > OWN_ROWS || own.iter().any(|row| row.trim_start().starts_with('┃')) || !hinted(hints))
+    {
         return None;
     }
     let top = all[..bottom].iter().rposition(|row| edge(row, ['╭', '╮']).is_some())?;
@@ -86,6 +102,15 @@ fn frame<'a>(all: &[&'a str]) -> Option<Frame<'a>> {
     }
     let rows = all[top + 1..bottom].iter().map(|row| row.trim_start().strip_prefix('│')?.strip_suffix('│')).collect::<Option<Vec<_>>>()?;
     Some(Frame { top, bottom, rows, label: edge(all[bottom], ['╰', '╯'])? })
+}
+
+/// A prompt's rows without the bar, and whether it has one. Its first row has the mark even where that is no beginning.
+fn held<'a>(rows: &[&'a str]) -> (Vec<&'a str>, bool) {
+    let bar = |c: char| BAR.contains(&c);
+    let edge = rows.iter().filter(|row| row.ends_with(bar)).map(|row| row.chars().count()).max().unwrap_or(0);
+    let barred = |row: &str| row.ends_with(bar) && row.chars().count() == edge;
+    let cut = rows.len() > 2 && rows.iter().any(|row| barred(row)) && rows.iter().all(|row| barred(row) || row.chars().count() < edge);
+    (rows.iter().map(|row| if cut && barred(row) { row.trim_end_matches(bar).trim_end() } else { row }).collect(), cut)
 }
 
 /// The prompt, when it is what takes the keys: no card, picker, dashboard or window over it.
@@ -104,20 +129,28 @@ pub fn composer(screen: &Screen) -> Option<Composer> {
     plan::focus(screen).is_none().then(|| boxed(screen)).flatten()
 }
 
-/// What the box at the bottom holds, whatever its text is for.
+/// What the box at the bottom holds, whatever its text is for; in minimal mode what stands in its place.
 fn boxed(screen: &Screen) -> Option<Composer> {
     let all = lines(&screen.text)?;
+    if let Some(bottom) = minimal::bottom(&all) {
+        return Some(bottom.composer());
+    }
+    if let Some((_, text)) = minimal::review(&all) {
+        // One row of it shows, its end where it is longer.
+        return Some(Composer { cut: !text.is_empty(), text, ..Default::default() });
+    }
     let frame = frame(&all)?;
     if all.iter().any(|row| DASHBOARD.iter().any(|words| row.trim_start_matches([' ', '▏', '│', '❯']).starts_with(words))) {
         return None;
     }
-    let first = frame.rows.iter().position(|row| row.trim_start().starts_with('❯'));
+    let (rows, cut) = held(&frame.rows.iter().map(|row| row.trim_end()).collect::<Vec<_>>());
+    let first = rows.iter().position(|row| row.trim_start().starts_with('❯'));
     if first.is_some_and(|first| first > 0) {
         return None;
     }
-    let joined = frame.rows.join(" ");
+    let joined = rows.join(" ");
     let text = if first.is_some() { joined.trim_start().strip_prefix('❯').unwrap_or_default() } else { &joined };
-    let hints = all[frame.bottom + 1..].iter().find(|row| !row.is_empty()).copied().unwrap_or_default();
+    let hints = all[frame.bottom + 1..].iter().rev().find(|row| !row.is_empty()).copied().unwrap_or_default();
     // Above the box: short words at the right edge (a toast, the queue's hint), then the status row.
     let width = all[frame.bottom].chars().count();
     let above = || all[..frame.top].iter().rev().filter(|row| !row.is_empty());
@@ -128,7 +161,7 @@ fn boxed(screen: &Screen) -> Option<Composer> {
     let queued = lists.is_some() && hints.contains(SEND) && above().take(40).any(|row| row.trim_start().starts_with("▾ Queued "));
     Some(Composer {
         text: text.split_whitespace().collect::<Vec<_>>().join(" "),
-        cut: first.is_none(),
+        cut: cut || first.is_none(),
         busy: hints.contains(CANCEL) || status().is_some_and(|row| row.ends_with(STOP)),
         queued: queued || above().take_while(aside).any(|row| row.contains(QUEUED)),
     })
@@ -149,8 +182,9 @@ fn tokens(word: &str) -> Option<u32> {
 
 /// Whether the goal is being worked on, from the first row: its state then has a spinner ('[ ⸬ Goal: Executing]'), else
 /// none ('[Goal: Paused]'). None without a goal, or where the row has no room for it.
+/// Minimal mode does not show it.
 fn pursued(screen: &Screen) -> Option<bool> {
-    let all = lines(&screen.text)?;
+    let all = lines(&screen.text).filter(|all| !minimal::drawn(all))?;
     let (before, _) = all.iter().find(|row| !row.is_empty())?.rsplit_once("Goal: ")?;
     Some(!before.rsplit_once('[')?.1.trim().is_empty())
 }
@@ -162,9 +196,18 @@ pub fn rests(screen: &Screen) -> Option<bool> {
     if hints.contains("/goal resume:") { Some(true) } else { hints.contains("/goal pause:").then_some(false) }
 }
 
+/// Whether 2.0's goal is at rest as minimal mode tells it, which has no such hints: any turn there is the goal's or sets it
+/// going again, and Grok says when it paused it. None where nothing says so.
+pub fn halted(screen: &Screen) -> Option<bool> {
+    minimal::halted(&lines(&screen.text)?)
+}
+
 /// The conversation's tokens and its model's window, from the first row ('… │ 1.3k / 200k │ [Dashboard]').
 pub fn context(screen: &Screen) -> Option<(u32, u32)> {
     let all = lines(&screen.text)?;
+    if minimal::drawn(&all) {
+        return minimal::bottom(&all)?.context();
+    }
     let words = all.iter().find(|row| !row.is_empty())?.split_whitespace().collect::<Vec<_>>();
     words.windows(3).rev().find_map(|part| match part {
         [used, "/", window] => Some((tokens(used)?, tokens(window).filter(|window| *window > 0)?)),
@@ -176,18 +219,21 @@ pub fn context(screen: &Screen) -> Option<(u32, u32)> {
 /// several lines ('[Pasted: 30 lines]'), whose number is this text's.
 fn holds(shown: &Composer, typed: &str) -> bool {
     let (held, whole) = (compact(&shown.text), compact(typed));
-    if shown.cut {
-        return !held.is_empty() && whole.contains(&held);
-    }
     let pasted = shown.text.strip_prefix("[Pasted: ").and_then(|rest| rest.strip_suffix(" lines]"))
         .and_then(|lines| lines.parse::<usize>().ok());
-    held == whole || pasted.is_some_and(|lines| lines == typed.trim_end_matches(['\n', '\r']).split('\n').count())
+    if pasted.is_some_and(|lines| lines == typed.trim_end_matches(['\n', '\r']).split('\n').count()) {
+        return true;
+    }
+    held == whole || shown.cut && !held.is_empty() && whole.contains(&held)
 }
 
 /// The permission mode in the prompt's lower edge ('Fixture One · always-approve'); None for Grok's ordinary one, which asks.
 pub fn mode(screen: &Screen) -> Option<String> {
     composer(screen)?;
     let all = lines(&screen.text)?;
+    if let Some(bottom) = minimal::bottom(&all) {
+        return bottom.mode().map(str::to_owned);
+    }
     let parts = frame(&all)?.label.split(" · ").skip(1).map(str::trim).collect::<Vec<_>>();
     ["always-approve", "auto-review", "plan"].into_iter().find(|mode| parts.contains(mode)).map(str::to_owned)
 }
@@ -196,6 +242,9 @@ pub fn mode(screen: &Screen) -> Option<String> {
 pub fn model(screen: &Screen) -> Option<(String, Option<String>)> {
     composer(screen)?;
     let all = lines(&screen.text)?;
+    if let Some(bottom) = minimal::bottom(&all) {
+        return bottom.model().map(models::named);
+    }
     let part = frame(&all)?.label.split(" · ").next()?.trim();
     (!part.is_empty()).then(|| models::named(part))
 }
@@ -211,6 +260,14 @@ pub fn shown(screen: &Screen, open: &[Conversation]) -> Option<usize> {
         let mut found = open.iter().enumerate().filter(|(_, conversation)| fits(conversation)).map(|(index, _)| index);
         found.next().filter(|_| found.next().is_none())
     };
+    if minimal::drawn(&all) {
+        // All of them are in one scrollback, each from the line that names it or from its messages on: the last one counts.
+        let end = minimal::bottom(&all).map_or(all.len(), |bottom| bottom.top);
+        return all[..end].iter().rev().find_map(|row| {
+            let named = row.strip_prefix("Session ").and_then(|rest| rest.split([' ', ',']).next()).filter(|id| super::super::hooks::uuid(id));
+            named.map(|id| only(&|conversation| conversation.session == id)).or_else(|| row.strip_prefix("❯ ").map(|text| said(text, &only)))
+        })?;
+    }
     let header = all.iter().find(|row| !row.is_empty())?;
     if let Some((name, _)) = header.split_once(" │ ").filter(|_| header.contains('‹') && header.contains('›')) {
         return only(&|conversation| conversation.title.as_deref() == Some(name.trim()));
@@ -222,13 +279,24 @@ pub fn shown(screen: &Screen, open: &[Conversation]) -> Option<usize> {
         let id = all[..end].iter().rev().find_map(|row| row.trim_start().strip_prefix("Session ")?.split([' ', ',']).next())?;
         return only(&|conversation| conversation.session == id);
     };
-    let said = compact(last.rsplit_once("  ").filter(|(_, time)| clock(time)).map_or(last, |(text, _)| text).trim_end_matches('…'));
+    said(last.rsplit_once("  ").filter(|(_, time)| clock(time)).map_or(last, |(text, _)| text), &only)
+}
+
+/// The conversation whose newest message is the one that shows as `text`, cut or wrapped.
+fn said(text: &str, only: &dyn Fn(&dyn Fn(&Conversation) -> bool) -> Option<usize>) -> Option<usize> {
+    let said = compact(text.trim_end_matches('…'));
     only(&|conversation| conversation.prompt.as_deref().is_some_and(|prompt| {
         let prompt = compact(prompt);
         // A goal's turns are logged with the goal, whichever command of it began them.
         let goal = [&prompt, &said].iter().all(|text| text.starts_with("/goal"));
         !said.is_empty() && (goal || prompt == said || said.chars().count() >= 12 && prompt.starts_with(&said))
     }))
+}
+
+/// A list's upper or lower rule, with the number of its rows at the end where it has more than it shows.
+fn rule(row: &str) -> bool {
+    let row = row.trim();
+    row.starts_with("──") && row.trim_matches('─').chars().all(|c| c.is_ascii_digit())
 }
 
 /// '10:36 AM' or '22:36'.
@@ -297,17 +365,27 @@ impl Card {
     }
 }
 
-/// The rows of the card at the screen's bottom, each behind its bar ('┃'), and the row of hints under it.
+/// The rows of the card at the screen's bottom, each behind its bar ('┃'), and the row of hints under it. Minimal mode has no
+/// hints, and no bar before the text field while one types in it.
 fn bars<'a>(all: &[&'a str]) -> Option<(Vec<&'a str>, &'a str)> {
     let bar = |row: &&str| row.trim_start().starts_with('┃');
     let end = all.iter().rposition(|row| bar(row))?;
-    let below = all[end + 1..].iter().filter(|row| !row.is_empty()).copied().collect::<Vec<_>>();
-    if below.len() > 1 {
+    let flush = all[end].starts_with('┃');
+    // A card takes the prompt's place: with one below, it is the words of a reply.
+    if flush && minimal::bottom(all).is_some() {
         return None;
     }
+    let field = all.get(end + 1).is_some_and(|row| flush && option(row).is_some_and(|row| row.key == OWN));
     let start = all[..=end].iter().rposition(|row| !bar(row)).map_or(0, |before| before + 1);
+    let end = end + usize::from(field);
+    let below = all[end + 1..].iter().filter(|row| !row.is_empty()).copied().collect::<Vec<_>>();
+    // A status line of the user's own can stand above the hints.
+    let room = if flush { OWN_ROWS } else if below.last().is_some_and(|row| hinted(row)) { OWN_ROWS + 1 } else { 1 };
+    if below.len() > room {
+        return None;
+    }
     let rows = all[start..=end].iter().map(|row| row.trim_start().trim_start_matches('┃').trim_end()).collect();
-    Some((rows, below.first().copied().unwrap_or_default()))
+    Some((rows, below.last().copied().filter(|_| !flush).unwrap_or_default()))
 }
 
 fn card(text: &str) -> Option<Card> {
@@ -317,7 +395,8 @@ fn card(text: &str) -> Option<Card> {
     let head = rows[..first].iter().filter(|row| !row.trim().is_empty()).copied().collect::<Vec<_>>();
     let approval = head.iter().take(2).any(|row| row.trim_start().starts_with('›'));
     // A question's foot names its keys; a rewind's card and others have none and are no question of the agent's.
-    let foot = rows[first..].iter().any(|row| row.contains("navigate ·"));
+    // In minimal mode it has no foot either; its text field tells.
+    let foot = rows[first..].iter().any(|row| row.contains("navigate ·") || option(row).is_some_and(|row| row.key == OWN));
     if !approval && !foot {
         return None;
     }
@@ -396,9 +475,19 @@ impl ActivePrompt {
     }
 }
 
+/// What a walk in minimal mode has to be told: the full screen shows it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Facts {
+    /// It is a 2.0.
+    pub unified: bool,
+    /// A turn that runs is the goal's.
+    pub pursuing: bool,
+}
+
 /// A walk for one goal, one step per screen.
 #[derive(Debug, Default)]
 pub struct Walk {
+    pub facts: Facts,
     picker: models::Picker,
     review: plan::Review,
     /// The text pasted into the prompt.
@@ -430,13 +519,15 @@ impl Walk {
 
     /// Pastes into the empty prompt, and presses Return once the prompt holds exactly that. While a turn runs Return only
     /// queues the message. A steer's second Return, on the emptied prompt, has Grok stop its turn and take it at once; with
-    /// Grok's own setting to steer there is none, as Grok takes the message into the turn. A goal's pause or end would wait
+    /// Grok's own setting to steer there is none, as Grok takes the message into the turn. 1.x's minimal mode does not tell
+    /// that setting, and the Return would end the turn: there is none, and the message goes where the setting puts it. A goal's pause or end would wait
     /// for the goal's work to be done: that is stopped first, which pauses the goal by itself.
     fn send(&mut self, text: &str, mode: Mode, command: bool, screen: &Screen, settled: bool) -> Step {
         let shown = composer(screen);
+        let minimal = lines(&screen.text).is_some_and(|all| minimal::drawn(&all));
         if self.queued {
             return match shown {
-                Some(shown) if shown.text.is_empty() && shown.queued => Step::Submit(vec![key(Key::Enter)]),
+                Some(shown) if shown.text.is_empty() && shown.queued && !(minimal && !self.facts.unified) => Step::Submit(vec![key(Key::Enter)]),
                 // Its turn came by itself, or it is in the queue and goes next.
                 _ if settled => Step::Done(Menu::default()),
                 _ => Step::Wait,
@@ -449,8 +540,9 @@ impl Walk {
             if text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') || command && text.contains('\n') {
                 return Step::Fail(error("invalid_input", "The message has characters Grok cannot take as typed input."));
             }
-            let pursued = pursued(screen);
-            if command && text.trim() == CLEAR && lines(&screen.text).is_some_and(|all| all.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with(UNIFIED))) {
+            let pursued = if minimal { shown.as_ref().map(|shown| shown.busy && self.facts.pursuing) } else { pursued(screen) };
+            let unified = if minimal { self.facts.unified } else { lines(&screen.text).is_some_and(|all| all.iter().rev().find(|row| !row.is_empty()).is_some_and(|row| row.ends_with(UNIFIED))) };
+            if command && text.trim() == CLEAR && unified {
                 return Step::Fail(error("unsupported", "Grok 2.0 cannot clear a goal. Pause it, or tell Grok to finish it."));
             }
             return match shown {

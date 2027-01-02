@@ -478,7 +478,7 @@ extension ChatCoordinator {
     /// What Claude's, Codex's or Grok's prompt shows on the terminal's screen ("" when empty); nil when the screen shows no
     /// plain prompt. Reading a hidden terminal makes it follow again (`agentMenuScreen`).
     private func screenPromptText(_ session: ChatSession, _ terminal: TerminalView) -> String? {
-        if session.agentID == "grok" { return ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen) }
+        if session.agentID == "grok" { return ClaudeModelMenu.grokComposerText(terminal.agentMenuScreen, offered: terminal.surface?.cursorSuggestion() ?? 0) }
         let tail = terminal.surface?.cursorFaintTail()
         return ClaudeModelMenu.promptText(terminal.agentMenuScreen, column: Int(tail?.column ?? 0), row: Int(tail?.row ?? 0),
                                           faint: tail?.faint == true, codex: session.agentID == "codex")

@@ -930,6 +930,7 @@ final class PaneBackend: TerminalBackend {
     show()
   }
   func readText(_ region: PointTag) -> String { drawPending(); return session.locked { String(decoding: session.surface.readText(region), as: UTF8.self) } }
+  func cursorSuggestion() -> Int { drawPending(); return session.locked { session.surface.cursorSuggestion() } }
   func readHistory() -> String { drawPending(); return session.locked { String(decoding: session.surface.readPrimaryText(), as: UTF8.self) } }
   func readSelection() -> String? { session.locked { session.surface.readSelection().map { String(decoding: $0, as: UTF8.self) } } }
   func cursorFaintTail() -> (column: UInt32, row: UInt32, faint: Bool) {

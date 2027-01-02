@@ -34,7 +34,9 @@ ALONE = {'claude': ('drain::queued_messages_go_after_the_connection_ended', 'dra
                                                              'an_installed_grok_is_found_past_its_first_question',
                                                              'a_plan_is_decided_in_chat', 'a_goal_is_paused_and_cleared_at_once',
                                                              'tokens_subagents_and_limits_are_known',
-                                                             'a_steer_goes_where_groks_own_setting_puts_it'))}
+                                                             'a_steer_goes_where_groks_own_setting_puts_it',
+                                                             'a_suggestion_in_the_prompt_holds_no_message_back',
+                                                             'a_switch_of_modes_keeps_the_chat'))}
 ALONE['grok-unified'] = ALONE['grok']
 
 
@@ -82,6 +84,7 @@ def main():
     parser.add_argument('--seed', type=int, action='append', help='Run this plan (repeatable): a failure names its own')
     parser.add_argument('--rounds', type=int, default=30, help='Messages in a plan (default 30)')
     parser.add_argument('--only', choices=['kill', 'leave', 'freeze', 'stall', 'none'], help='Disturb in this way only')
+    parser.add_argument('--minimal', action='store_true', help='Run Grok in its minimal mode')
     parser.add_argument('--trace', action='store_true', help='Keep each device\'s view of the chat in the logs')
     parser.add_argument('--log', type=Path, metavar='FILE', help='Append the results to this file: commit, plans, what became of the messages')
     parser.add_argument('--jobs', type=int, default=8, help='Runs at once (default 8)')
@@ -99,6 +102,8 @@ def main():
     # As helper/.cargo/config.toml sets them: a short root, since a socket's path is at most 104 bytes.
     Path('/tmp/dt-cargo').mkdir(exist_ok=True)
     env.update(TMPDIR='/tmp/dt-cargo', DISPATCH_TEST_ROOT='/tmp/dt-cargo', SHELL='/bin/sh', DISPATCH_TORTURE_ROUNDS=str(args.rounds))
+    if args.minimal:
+        env['DISPATCH_TEST_SCREEN'] = 'minimal'
     if args.only == 'none':
         env['DISPATCH_TORTURE_CALM'] = '1'
     elif args.only:

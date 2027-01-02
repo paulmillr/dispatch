@@ -625,8 +625,8 @@ xAI's Grok Build (`grok`), used through its own terminal UI as you run it. Dispa
 - **1.x**, the earlier one, still updated (`x.ai/cli/install.sh`). Observed with 1.0.122.
 
 The screen is nearly the same; where the conversation is kept is not ([below](#grok-20)). What follows is true of both
-unless it says otherwise. Both were run on macOS and on Linux (ARM64). The leader mode (`--leader`) and the minimal mode
-(`--minimal`) are untested.
+unless it says otherwise. Both were run on macOS and on Linux (ARM64), full screen and in the
+[minimal mode](#groks-minimal-mode). The leader mode (`--leader`) is untested.
 
 - **Discovery.** An interactive `grok` is found by its process: its installer makes `grok` a link, so the process is
   named for the file behind it (`grok-macos-aarch64`, cut to 16 characters). Which conversations it has open is in
@@ -662,6 +662,11 @@ unless it says otherwise. Both were run on macOS and on Linux (ARM64). The leade
 - **Input.** Messages are pasted into the prompt and sent with Return once it shows them; text already there refuses the
   send (`terminal_draft`). Several lines show as `[Pasted: 30 lines]`, which counts when the number is the message's, and a
   long line scrolls in its box, which counts when what shows is part of it.
+  - After each turn Grok suggests a next message in its empty prompt (`[ui] prompt_suggestions`, on by default). It is
+    drawn in italics from the cursor on, before the box's edge, as typed text never is, so the helper (`native.rs`
+    `suggestion`) and the Mac app (`cursorSuggestion`) read the prompt without it: it is no draft, and Return sends only
+    what was typed. Chat does not show the suggestion.
+  - A status line of your own (`[ui.status_line]`, up to five rows between the prompt and the hints) is allowed for.
   - Text that begins with `/` is a command to Grok however many lines it has, a space before it included, so a message goes
     in a code fence, as Claude's. A pasted `!` is literal.
   - Return while a turn runs queues the message in Grok's own queue. Steer follows Grok's own setting, `[ui]
@@ -727,6 +732,27 @@ unless it says otherwise. Both were run on macOS and on Linux (ARM64). The leade
   goal, so Stop on the strip says so instead of typing a command that does nothing.
 - **Steer:** as 1.x. A message taken into the turn is a record of its own there, shown in the turn it joined.
 - **Subagents** are named by the call that started them; `agent-host/data.sqlite` says which conversation is whose.
+
+##### Grok's minimal mode
+
+`--minimal`, `/minimal` or `[ui] screen_mode = "minimal"` (1.x and 2.0) has Grok draw no boxes and leave the conversation in
+the terminal's own scrollback. `/minimal` and `/fullscreen` switch in the middle of one, and Chat goes on in either. (What
+Grok calls inline, its choice in tmux's control mode, looks as the full screen does.) `grok/minimal.rs` reads it:
+
+- **The prompt** is a bare `❯` that any reply could hold too, so it counts only between the two rows that are always Grok's: its
+  status above (`minimal · /help`, a spinner, `◉ 1 command still running`) and the facts below (`Fixture One · 180 / 200k (0%) ·
+  ctrl+o transcript`), or the list a command opens. Those two rows also say whether a turn runs, whether messages wait, the
+  model, the mode and the context.
+- **Cards** are the full screen's without hints. A plan's review is two rows of letters, and one more for what to change.
+- **What the screen does not say:** whether the running turn is a goal's is taken from the conversation (to pause it at
+  once), and whether 2.0 paused a goal from the line Grok prints.
+- **Steer in 1.x** is one Return. Its minimal mode says `1 queued` whether the message waits for the turn's end or is about to
+  be taken into it, where a second Return would end the turn; the setting that decides is in `config.toml`, which Dispatch
+  never reads ([security](security.md#agent-chat)). So with Grok's default the message goes when the turn ends. 2.0 tells the
+  two apart, and Steer is as in the full screen.
+- **Several conversations** share one scrollback, and the last one in it is the one shown. Once its newest message has
+  scrolled off the screen, Chat goes by the one shown last, and types nothing where that is not proven.
+- There is no dashboard.
 
 ### Attachments
 

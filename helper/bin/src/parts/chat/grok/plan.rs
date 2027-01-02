@@ -1,7 +1,7 @@
 //! The review of a plan (1.0.122): `exit_plan_mode` shows the plan, a row of letters that decide on it and, under both, a
 //! box for what to change. The letters count only while the plan has the keys; in the box they are text. Its lower edge
 //! says which review it is ('Fixture One · plan approval'), the hints under it who has the keys.
-use super::{boxed, error, frame, holds, key, lines, unavailable, Reply, Screen, Step, AGENT};
+use super::{boxed, error, frame, holds, key, lines, minimal, unavailable, Reply, Screen, Step, AGENT};
 use crate::parts::chat::{backend, codex::native::menu::Input};
 use messages::api::{ChatChoice as Choice, ChatQuestion as Question};
 use std::io::Error;
@@ -17,6 +17,9 @@ pub(super) enum Focus {
 
 pub(super) fn focus(screen: &Screen) -> Option<Focus> {
     let all = lines(&screen.text)?;
+    if let Some((focus, _)) = minimal::review(&all) {
+        return Some(focus);
+    }
     let frame = frame(&all)?;
     let last = frame.label.rsplit(" · ").next()?;
     if last.starts_with("commenting L") {
@@ -25,7 +28,7 @@ pub(super) fn focus(screen: &Screen) -> Option<Focus> {
     if last != "plan approval" {
         return None;
     }
-    let hints = all[frame.bottom + 1..].iter().find(|row| !row.is_empty()).copied().unwrap_or_default();
+    let hints = all[frame.bottom + 1..].iter().rev().find(|row| !row.is_empty()).copied().unwrap_or_default();
     Some(if hints.contains("Tab:plan") { Focus::Prompt } else if hints.contains("Tab:prompt") { Focus::Plan } else { Focus::Other })
 }
 

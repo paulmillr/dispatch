@@ -146,6 +146,7 @@ final class SwiftBackend: TerminalBackend {
         let t = session.locked { session.surface.cursorFaintTail() }
         return (UInt32(t.x), UInt32(t.y), t.faint)
     }
+    func cursorSuggestion() -> Int { session.locked { session.surface.cursorSuggestion() } }
 }
 
 /// The surface's host: Dispatch's policy (and TermTool's ToolHost that the differential tests

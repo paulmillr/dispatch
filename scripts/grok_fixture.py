@@ -50,6 +50,8 @@ GOAL_PLAN = ('# Plan: Tidy the harbour notes\n\n## Goal kind\nanalysis\n\n## Acc
 # Copied from the caller; everything else (credentials, proxies, GROK_*, XAI_*, the caller's HOME and TMPDIR) is left out.
 PASSED = ('PATH', 'TERM', 'COLORTERM', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'LANG', 'USER', 'LOGNAME',
           'SHELL', 'TMUX', 'TMUX_PANE')
+# The next message Grok offers in its empty prompt after a turn, as it does unless turned off.
+SUGGESTION = 'review the staged changes'
 
 
 def prepare(state):
@@ -70,7 +72,7 @@ def prepare(state):
     return state
 
 
-def configure(home, port):
+def configure(home, port, status=False):
     """A profile whose only models are this server's; anything else in the folder (Dispatch's hooks) stays."""
     folder = home / '.grok'
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -83,6 +85,8 @@ def configure(home, port):
             lines += [f'[[model.{model}.reasoning_efforts]]', f'value = "{effort}"', f'label = "{effort.capitalize()}"',
                       f'default = {"true" if effort == "medium" else "false"}']
         lines.append('')
+    if status:
+        lines += ['[ui.status_line]', 'type = "builtin"', 'items = ["cwd", "model", "context"]', '']
     config = folder / 'config.toml'
     config.write_text('\n'.join(lines))
     config.chmod(0o600)
@@ -104,7 +108,7 @@ def environment(state, port, home, trusted=True, steer=False):
                GROK_TELEMETRY_EVENTS_URL='', GROK_TELEMETRY_EVENTS_API_KEY='', GROK_TELEMETRY_TRACE_UPLOAD='false',
                GROK_TRACE_UPLOAD='false', GROK_FEEDBACK_ENABLED='false', GROK_INSTRUMENTATION='disabled',
                OTEL_SDK_DISABLED='true', DISABLE_TELEMETRY='1', GROK_DISABLE_AUTOUPDATER='1',
-               GROK_PROMPT_SUGGESTIONS='false', GROK_TURN_SUMMARY='0', GROK_AGENT_ID='dispatch-fixture',
+               GROK_PROMPT_SUGGESTIONS='true', GROK_TURN_SUMMARY='0', GROK_AGENT_ID='dispatch-fixture',
                GROK_DEFAULT_PERMISSION_MODE='ask', GROK_FILE_LOCK_SLOT_DIR=str(state / 'tmp' / 'lock-slots'))
     if trusted:
         env['GROK_FOLDER_TRUST'] = '0'
@@ -207,6 +211,9 @@ def plan(body, prompt, work):
     """(scenario, frames): each frame is text, {'thought': text} or a list of calls, streamed as one SSE event."""
     thought = [{'thought': 'Synthetic fixture trace: '}, {'thought': 'checking the request.'}] if 'thinking' in prompt else []
     if not body.get('tools'):
+        # After each turn Grok asks for the user's likely next message and shows it, faint, in its empty prompt.
+        if body['messages'] and 'next message' in content(body['messages'][-1])[-200:]:
+            return 'suggestion', [SUGGESTION]
         return 'title', ['Fixture Conversation']
     if SUBAGENT_TASK in prompt:
         return 'subagent_work', [f'tick {i} ' for i in range(1, SUBAGENT_TICKS + 1)] + ['Subagent fixture report.']
@@ -551,6 +558,7 @@ def main():
                         help='Start grok in STATE/untrusted with folder trust on')
     parser.add_argument('--steer', action='store_true',
                         help='Have grok take a message sent while it works into the running turn')
+    parser.add_argument('--status-line', action='store_true', help="Show grok's own status line under its prompt")
     args, extra = parser.parse_known_args(arguments)
     try:
         if args.mode == 'serve':
@@ -573,7 +581,7 @@ def main():
             port = wait_for_server(state)
             os.umask(0o077)
             home = (args.home or state / 'grok-home').resolve()
-            configure(home, port)
+            configure(home, port, args.status_line)
             folder = state / (UNTRUSTED if args.untrusted else 'work')
             folder.mkdir(mode=0o700, exist_ok=True)
             if args.untrusted:

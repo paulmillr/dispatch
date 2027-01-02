@@ -63,18 +63,37 @@ pub(crate) struct Pane {
     /// Its screen as text at a version of `term` (`Pane::screen`): read again only once the terminal changed.
     screen: std::cell::RefCell<Option<(u64,std::rc::Rc<Screen>)>>,
 }
-/// What a terminal shows, as the native menus read it: its text, cursor and whether the rest of the cursor's row is faint.
+/// What a terminal shows, as the native menus read it: its text without what a program offers in its box (`suggestion`),
+/// its cursor and whether the rest of the cursor's row is faint.
 #[derive(Debug,PartialEq,Eq)]
 pub(crate) struct Screen {pub text:String,pub cursor:(u16,u16),pub faint_tail:bool}
 /// What a terminal shows, as the native menus read it (`Screen`).
 pub(crate) fn shown(term:&term::Term)->Screen{
     let snapshot=term.snapshot();let display=&snapshot.frame.display;let rows=&snapshot.buffers[usize::from(display.alt)];
-    let text=rows.iter().map(|row|row.line.cells.iter().filter(|cell|cell.wide!=term::Wide::Tail).map(|cell|if cell.text==0 {" ".into()}else{row.line.text(*cell)}).collect::<String>()).collect::<Vec<_>>().join("\n");
+    let offered=rows.get(usize::from(display.y)).and_then(|row|suggestion(&row.line,usize::from(display.x)));
+    let text=rows.iter().enumerate().map(|(y,row)|{
+        let offered=offered.as_ref().filter(|_|y==usize::from(display.y));
+        row.line.cells.iter().enumerate().filter(|(_,cell)|cell.wide!=term::Wide::Tail)
+            .map(|(x,cell)|if cell.text==0||offered.is_some_and(|cells|cells.contains(&x)) {" ".into()}else{row.line.text(*cell)}).collect::<String>()
+    }).collect::<Vec<_>>().join("\n");
     let faint_tail=rows.get(usize::from(display.y)).is_some_and(|row|{
         let mut cells=row.line.cells.iter().skip(usize::from(display.x)).filter(|cell|cell.wide!=term::Wide::Tail&&!row.line.text(**cell).trim().is_empty()).peekable();
         cells.peek().is_some()&&cells.all(|cell|row.line.attr(*cell).style.flags&term::flag::FAINT!=0)
     });
     Screen{text,cursor:(display.x,display.y),faint_tail}
+}
+
+/// The cells of what a program offers to type from the cursor on, as Grok does in its prompt after each turn: words all
+/// italic, then nothing but its box's edge, or nothing at all behind a bare prompt's '❯'. Nobody typed them, and a prompt does
+/// not draw typed text so.
+fn suggestion(line:&term::Line,cursor:usize)->Option<std::ops::Range<usize>> {
+    let mut end=None;
+    let mut cells=line.cells.iter().enumerate().skip(cursor).filter(|(_,cell)|cell.wide!=term::Wide::Tail&&cell.text!=0&&!line.text(**cell).trim().is_empty());
+    while let Some((x,cell))=cells.next() {
+        if line.attr(*cell).style.flags&term::flag::ITALIC!=0 {end=Some(x+1);continue}
+        return end.filter(|_|line.text(*cell)=="│"&&cells.next().is_none()).map(|end|cursor..end);
+    }
+    end.filter(|_|line.cells.first().is_some_and(|cell|cell.text!=0&&line.text(*cell)=="❯")).map(|end|cursor..end)
 }
 
 // A backend-scrolled pane's queue lives with the view that fills it (not feature-gated: the remote build has views too).
