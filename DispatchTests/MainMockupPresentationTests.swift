@@ -336,6 +336,18 @@ final class MainMockupPresentationTests: RecordedCase {
         controller.windowState.sidebarRail = false
         try await TestSupport.eventually { abs(split.arrangedSubviews[0].frame.width - controller.windowState.sidebarWidth) < 0.5 }
         XCTAssertTrue(controller.sidebarExpanded)
+
+        // In the light app a dark scheme's background, as the terminal has it.
+        controller.windowState.sidebarRail = true
+        for name in ["Root Access", "Red Alert", "Bluescreen"] {
+            var preferences = Preferences()
+            preferences.appTheme = .light; preferences.lightTheme = name
+            SidebarThemeStore.shared.current = .light
+            window.appearance = NSAppearance(named: .aqua)
+            try runtime.apply(preferences)
+            XCTAssertTrue(Chrome.rail.isDark, name)
+            _ = try await capture(window, "main-sidebar-rail-" + name.lowercased().replacingOccurrences(of: " ", with: "-"))
+        }
     }
 
     private func sidebarText(_ snapshot: PresentationTestSupport.Snapshot, window: NSWindow) throws -> String {

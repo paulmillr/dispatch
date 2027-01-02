@@ -2,8 +2,8 @@ import DispatchCore
 import Foundation
 import Observation
 
-/// One tab's Commits mode (H3, C2): the log page by page, the filters, the uncommitted row, and the commits opened from
-/// it with their files, diffs and signature checks. Reads go through `CommitsQueries` on the tab's repository; nothing
+/// One tab's Commits mode: the log page by page and in sections, the filters, the sizes of the commits in sight, the one
+/// unfolded in the list, and the commits' files, diffs and signature checks. Reads go through `CommitsQueries` on the tab's repository; nothing
 /// is written. A refresh (showing the mode, pull to refresh, the branch changing, a new connection) reads the refs and
 /// HEAD again and starts the pages over only when either moved, as the Mac's loader does; whether the work tree has
 /// changes is read beside it and never holds up the log.
@@ -19,7 +19,7 @@ final class CommitsLog {
         case failed(String)
     }
 
-    /// What a pushed commit (C2) shows: loading, its files, or why not.
+    /// What an unfolded commit lists: loading, its files, or why not.
     enum Detail: Equatable {
         case loading
         case loaded(GitCommitDetail)
@@ -51,7 +51,7 @@ final class CommitsLog {
 
     private(set) var phase: Phase = .idle
     /// The loaded log (refs merged), newest first.
-    private(set) var commits: [GitCommit] = []
+    private(set) var commits: [GitCommit] = [] { didSet { stamp &+= 1 } }
     private(set) var exhausted = false
     /// A further page is being read.
     private(set) var loadingMore = false
@@ -61,17 +61,31 @@ final class CommitsLog {
     private(set) var stale: String?
     /// HEAD's commit (the current branch's tip, or a detached HEAD).
     private(set) var head: String?
-    /// The work tree has changes: the hollow "Uncommitted changes" row.
+    /// The work tree has changes: the "Not committed" row.
     private(set) var uncommitted = false
+    /// Whether the work tree has changes is known, or could not be read.
+    private(set) var statusRead = false
+    /// How much is not committed, as the refresh's status counted it.
+    private(set) var uncommittedSize: GitCommitSize?
+    /// How much each commit changed, by hash: those of the rows that were in sight (`appeared`).
+    private(set) var sizes: [String: GitCommitSize] = [:]
+    /// Main's commits read apart from the log, for a main that went on since the branch left it.
+    private(set) var trunkKnown: Set<String> = [] { didSet { stamp &+= 1 } }
+    /// The commit unfolded in the list, by its full hash, or `GitHistory.uncommitted`.
+    private(set) var picked: String?
+    /// The commit tapped, which unfolds once its files are read (`pick`).
+    private(set) var pending: String?
+    /// The unfolded commit lists all its files, not the first few.
+    var listsAll = false
 
     /// This branch's history or every ref's.
-    var scope: GitLogScope = .branch { didSet { if scope != oldValue { restart() } } }
+    var scope: GitLogScope = .branch { didSet { if scope != oldValue { stamp &+= 1; restart() } } }
     /// The search (subjects, messages and authors, `--grep` and `--author`), as applied.
-    private(set) var search = ""
+    private(set) var search = "" { didSet { stamp &+= 1 } }
     /// One author's commits only (`--author`); the search then narrows them by subject.
-    var author: String? { didSet { if author != oldValue { restart() } } }
+    var author: String? { didSet { if author != oldValue { stamp &+= 1; restart() } } }
     /// Only commits whose headers carry a signature.
-    var signedOnly = false { didSet { if signedOnly != oldValue { automatic = 0 } } }
+    var signedOnly = false { didSet { if signedOnly != oldValue { stamp &+= 1; automatic = 0 } } }
     /// The search field shows in the bar.
     var searching = false
     /// What the search field holds; applied after a pause (`apply`).
@@ -86,7 +100,7 @@ final class CommitsLog {
 
     @ObservationIgnored private(set) var queries: CommitsQueries?
     @ObservationIgnored private var pages: GitLogPages?
-    @ObservationIgnored private var refs: [GitRefRecord] = []
+    private var refs: [GitRefRecord] = [] { didSet { stamp &+= 1 } }
     @ObservationIgnored private var wanted = GitLink.page
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var token = 0
@@ -95,6 +109,21 @@ final class CommitsLog {
     @ObservationIgnored private var detailOrder: [String] = []
     @ObservationIgnored private var textOrder: [String] = []
     @ObservationIgnored private let graphs = CommitsGraphCache()
+    /// Moves on with anything the sections are made of.
+    @ObservationIgnored private var stamp = 0
+    @ObservationIgnored private var historyCache: (stamp: Int, value: GitHistory)?
+    /// The rows in sight without a size, the read of some, and the commits git gave none for.
+    @ObservationIgnored private var sizesWanted: Set<String> = []
+    @ObservationIgnored private var sizing: Task<Void, Never>?
+    @ObservationIgnored private var sizedAlone: Set<String> = []
+    @ObservationIgnored private var unsized: Set<String> = []
+    @ObservationIgnored private var sizesPaused = false
+    @ObservationIgnored private var trunkRead: (key: String, task: Task<Void, Never>)?
+    @ObservationIgnored private var pendingTimer: Task<Void, Never>?
+    /// A commit to unfold once the log is read (`pick` before that), by any part of its hash's start.
+    @ObservationIgnored private var pickLater: String?
+    /// The iPad unfolded its first commit: one folded since stays folded (`pickFirst`).
+    @ObservationIgnored private var pickedFirst = false
 
     init() {}
 
@@ -104,6 +133,7 @@ final class CommitsLog {
         // A new connection to the same repository keeps what shows; the refresh it brings checks it.
         if let current = self.queries, current.root == queries.root, current.host == queries.host {
             self.queries = queries
+            sizesPaused = false
             return
         }
         let first = self.queries == nil
@@ -111,7 +141,11 @@ final class CommitsLog {
         if !first || !commits.isEmpty {
             commits = []; details = [:]; checks = [:]; unanswered = []; texts = [:]; pages = nil; refs = []; head = nil
             detailOrder = []; textOrder = []
-            exhausted = false; stale = nil; phase = .idle; uncommitted = false; automatic = 0
+            exhausted = false; stale = nil; phase = .idle; uncommitted = false; statusRead = false; automatic = 0
+            sizing?.cancel(); trunkRead?.task.cancel(); pendingTimer?.cancel()
+            sizing = nil; trunkRead = nil; pendingTimer = nil
+            sizes = [:]; sizesWanted = []; sizedAlone = []; unsized = []; sizesPaused = false; uncommittedSize = nil
+            trunkKnown = []; picked = nil; pending = nil; listsAll = false; pickedFirst = false
         }
     }
 
@@ -143,9 +177,29 @@ final class CommitsLog {
         return counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(limit).map(\.key)
     }
 
-    /// The graph of the shown rows (laid out again only when they change), for a list with room for `maxLanes`.
-    func graph(maxLanes: Int) -> GitGraph {
-        graphs.graph(shown, head: head, uncommitted: uncommitted && !filtered, linked: !filtered, maxLanes: maxLanes)
+    /// The log in sections, for the branch's whole history: main's commits apart, and each tag's. A filter's and every
+    /// branch's stay one list.
+    var history: GitHistory {
+        // Read for the observation: the cache goes by their stamp.
+        let shown = shown, refs = refs, known = trunkKnown, sections = sectioned
+        if let historyCache, historyCache.stamp == stamp { return historyCache.value }
+        var value = GitHistory(list: shown)
+        if sections {
+            value = GitHistory.split(shown, trunk: GitHistory.trunk(refs).flatMap { $0.itself ? nil : ($0.name, $0.tips) }, known: known)
+        }
+        historyCache = (stamp, value)
+        return value
+    }
+
+    /// The rows follow parent to child down the checked-out branch: they have sections.
+    var sectioned: Bool { !filtered && scope == .branch }
+
+    /// The graph of the history's rows (laid out again only when they change), for a list with room for `maxLanes`; none
+    /// under a filter, whose rows do not follow parent to child.
+    func graph(maxLanes: Int) -> CommitsGraph {
+        guard !filtered else { return CommitsGraph() }
+        let commits = history.commits
+        return graphs.graph(commits, head: head ?? (scope == .branch ? commits.first?.hash : nil), uncommitted: uncommitted, maxLanes: maxLanes)
     }
 
     /// The search after the pause: the log starts over with it.
@@ -166,6 +220,7 @@ final class CommitsLog {
     /// Reads the refs, HEAD and the work tree's state; the pages start over when the refs or HEAD moved (or none
     /// were read yet), else the loaded ones stay. Returns once the log answered.
     func refresh() async {
+        sizesPaused = false
         readStatus()
         await read(fresh: false)
     }
@@ -202,9 +257,13 @@ final class CommitsLog {
         statusToken += 1
         let token = statusToken
         Task {
-            guard let status = try? await queries.queries.status(), token == self.statusToken,
-                  self.queries?.root == queries.root else { return }
-            let changes = !status.changes.isEmpty || status.truncated
+            let status = try? await queries.queries.status()
+            guard token == self.statusToken, self.queries?.root == queries.root else { return }
+            defer { if !statusRead { statusRead = true } }
+            guard let status else { return }
+            let listed = status.changes, changes = !listed.isEmpty || status.truncated
+            let size = changes ? GitCommitSize(listed) : nil
+            if size != uncommittedSize { uncommittedSize = size }
             if changes != uncommitted { uncommitted = changes }
         }
     }
@@ -223,7 +282,7 @@ final class CommitsLog {
         loadingMore = false
         switch result {
         case .success(let read):
-            refs = read.refs
+            if refs != read.refs { refs = read.refs }
             head = read.head
             pages = read.pages
             let merged = GitRefs.merge(read.pages.commits, refs: read.refs)
@@ -236,6 +295,12 @@ final class CommitsLog {
                 for (hash, detail) in details {
                     if case .loaded(let loaded) = detail { details[hash] = .loaded(GitRefs.merge(loaded, refs: read.refs)) }
                 }
+            }
+            readTrunk()
+            readSizes()
+            if let id = pickLater {
+                pickLater = nil
+                pick(commits.first { $0.hash.hasPrefix(id) }?.hash)
             }
         case .failure(.cancelled):
             // Replaced or given up: what shows stays as it was.
@@ -272,6 +337,133 @@ final class CommitsLog {
         } catch {
             return .failure(CommitsError(error, host: commits.host))
         }
+    }
+
+    // MARK: Around the log
+
+    /// How much a commit changed, once it is read.
+    func size(_ id: String) -> GitCommitSize? { id == GitHistory.uncommitted ? uncommittedSize : sizes[id] }
+
+    /// A commit's row came in sight: its size is read, with those of the rows around it.
+    func appeared(_ hash: String) {
+        guard sizes[hash] == nil, !unsized.contains(hash) else { return }
+        sizesWanted.insert(hash)
+        readSizes()
+    }
+
+    func disappeared(_ hash: String) { sizesWanted.remove(hash) }
+
+    /// The sizes of the rows in sight, a batch in one git process, kept by hash. A batch that fails (one commit too large
+    /// for the helper's deadline) is asked for one by one, and the commit that fails alone not again; without an answer
+    /// nothing is asked until the next refresh.
+    private func readSizes() {
+        guard sizing == nil, !sizesPaused, !sizesWanted.isEmpty, let queries else { return }
+        sizing = Task {
+            // Rows come in sight one by one, and a flung list's are gone again.
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let wanted = sizesWanted.filter { sizes[$0] == nil && !unsized.contains($0) }.sorted()
+            let together = wanted.filter { !sizedAlone.contains($0) }
+            let batch = Array(together.isEmpty ? wanted.prefix(1) : together.prefix(GitQueries.sizesLimit))
+            guard !batch.isEmpty else { sizing = nil; return }
+            let result: Result<[String: GitCommitSize], GitError>
+            do throws(GitError) { result = .success(try await queries.queries.sizes(batch)) } catch { result = .failure(error) }
+            guard !Task.isCancelled else { return }
+            sizing = nil
+            var read: [String: GitCommitSize] = [:]
+            switch result {
+            case .success(let found): read = found
+            case .failure(.source), .failure(.unavailable), .failure(.notRepository):
+                sizesPaused = true
+                return
+            case .failure: break
+            }
+            if !read.isEmpty { sizes.merge(read) { _, new in new } }
+            let left = batch.filter { read[$0] == nil }
+            if batch.count > 1 { sizedAlone.formUnion(left) } else { unsized.formUnion(left) }
+            sizesWanted.subtract(read.keys)
+            readSizes()
+        }
+    }
+
+    /// Main's history read up to where it meets the log, this many pages at most.
+    static let trunkPages = 5
+
+    /// A main that went on since the branch left it stands at a commit this log does not hold: its own newest commits are
+    /// read, until they reach one that it does.
+    private func readTrunk() {
+        guard sectioned, let queries, let trunk = GitHistory.trunk(refs), !trunk.itself else { return }
+        let key = ([commits.first?.hash ?? "", String(commits.count)] + trunk.tips).joined(separator: " ")
+        guard trunkRead?.key != key else { return }
+        trunkRead?.task.cancel()
+        let loaded = Set(commits.map(\.hash)), missing = trunk.tips.filter { !loaded.contains($0) && !trunkKnown.contains($0) }
+        trunkRead = (key, Task {
+            var known: Set<String> = []
+            do throws(GitError) {
+                for tip in missing {
+                    for page in 0..<Self.trunkPages {
+                        let read = try await queries.queries.log(scope: .branch, skip: page * GitLink.page, count: GitLink.page, from: tip)
+                        let hashes = read.commits.map(\.hash)
+                        known.formUnion(hashes)
+                        if read.exhausted || hashes.contains(where: loaded.contains) { break }
+                    }
+                }
+            } catch {
+                // The next refresh asks again; the history stays one list until then.
+                if !Task.isCancelled { trunkRead = nil }
+            }
+            guard !Task.isCancelled, !known.isSubset(of: trunkKnown) else { return }
+            trunkKnown.formUnion(known)
+        })
+    }
+
+    // MARK: The unfolded commit
+
+    /// The longest a commit waits for its files before it unfolds without them.
+    static let pendingDelay = Duration.milliseconds(250)
+
+    /// Unfolds a commit in one step: with its files, once they are read, the one open now staying until then. Nil folds
+    /// it. Before the log is read it waits for it.
+    func pick(_ id: String?) {
+        pendingTimer?.cancel()
+        pendingTimer = nil
+        pending = nil
+        guard let id else {
+            picked = nil
+            pickLater = nil
+            return
+        }
+        pickedFirst = true
+        guard id != GitHistory.uncommitted else { return unfold(id) }
+        guard phase == .loaded else { pickLater = id; return }
+        if case .loaded? = details[id] { unfold(id) } else {
+            pending = id
+            pendingTimer = Task {
+                try? await Task.sleep(for: Self.pendingDelay)
+                if !Task.isCancelled, pending == id { unfold(id) }
+            }
+        }
+        Task {
+            await open(id)
+            // Given up: the row stays as it was.
+            if pending == id { if details[id] == nil { pending = nil } else { unfold(id) } }
+        }
+    }
+
+    private func unfold(_ id: String) {
+        pendingTimer?.cancel()
+        pendingTimer = nil
+        pending = nil
+        if picked != id { listsAll = false }
+        picked = id
+    }
+
+    /// The first commit unfolded where there is room for it and the history (an iPad): the uncommitted changes, else the
+    /// newest. Once: folded, it stays so.
+    func pickFirst() {
+        guard !pickedFirst, picked == nil, pending == nil, pickLater == nil, phase == .loaded, statusRead, !filtered else { return }
+        guard let first = uncommitted ? GitHistory.uncommitted : history.commits.first?.hash else { return }
+        pick(first)
     }
 
     // MARK: A commit
@@ -417,6 +609,13 @@ final class CommitsLog {
     }
 }
 
+/// The history's graph: each row's lanes by its commit's hash (the uncommitted changes' by `GitHistory.uncommitted`), none
+/// where the rows do not follow parent to child.
+struct CommitsGraph: Equatable {
+    var rows: [String: GitGraph.Row] = [:]
+    var lanes = 1
+}
+
 /// The graph of the shown rows, laid out again only when they (each commit and its parents, in order), HEAD, the
 /// uncommitted row or the room change.
 @MainActor final class CommitsGraphCache {
@@ -425,12 +624,11 @@ final class CommitsLog {
         var count: Int
         var head: String?
         var uncommitted: Bool
-        var linked: Bool
         var maxLanes: Int
     }
 
     private var key: Key?
-    private var value = GitGraph.empty
+    private var value = CommitsGraph()
 
     static func fingerprint(_ commits: [GitCommit]) -> Int {
         var hasher = Hasher()
@@ -441,12 +639,14 @@ final class CommitsLog {
         return hasher.finalize()
     }
 
-    func graph(_ commits: [GitCommit], head: String?, uncommitted: Bool, linked: Bool, maxLanes: Int) -> GitGraph {
-        let key = Key(rows: Self.fingerprint(commits), count: commits.count, head: head, uncommitted: uncommitted,
-                      linked: linked, maxLanes: maxLanes)
+    func graph(_ commits: [GitCommit], head: String?, uncommitted: Bool, maxLanes: Int) -> CommitsGraph {
+        let key = Key(rows: Self.fingerprint(commits), count: commits.count, head: head, uncommitted: uncommitted, maxLanes: maxLanes)
         if key != self.key {
             self.key = key
-            value = GitGraph.layout(commits, head: head, uncommitted: uncommitted, linked: linked, maxLanes: maxLanes)
+            let graph = GitGraph.layout(commits, head: head, uncommitted: uncommitted, maxLanes: maxLanes)
+            value = CommitsGraph(rows: Dictionary(zip(commits.map(\.hash), graph.rows), uniquingKeysWith: { first, _ in first }),
+                                 lanes: max(1, graph.lanes))
+            value.rows[GitHistory.uncommitted] = graph.top
         }
         return value
     }

@@ -103,6 +103,8 @@ struct ChatCodeBlock: View {
     var language = "text"
     var title: String?
     var firstLine: Int?
+    /// Fades the right edge while lines go on past it (`ChatCodeEdge`).
+    var fades = false
     /// A tall block shows its first 320 pt until Show All: never a vertical scroll area of its own, which would take
     /// the wheel from the transcript scrolling past it.
     @State private var expanded = false
@@ -142,7 +144,7 @@ struct ChatCodeBlock: View {
                         .fixedSize(horizontal: true, vertical: true)
                 }.font(theme.typography.codeDetail)
                     .frame(minWidth: max(0, geometry.size.width - 24), alignment: .leading).padding(12)
-            }
+            }.modifier(ChatCodeEdge(active: fades))
             }.frame(height: tall && !expanded ? 320 : max(44, natural) + scroller, alignment: .top).clipped()
             if tall {
                 Button(expanded ? "Show Less" : "Show All \(lines) Lines") { expanded.toggle() }

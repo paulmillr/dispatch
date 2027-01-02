@@ -4,10 +4,10 @@ import UIKit
 import XCTest
 @testable import DispatchMobile
 
-/// The uncommitted changes, Commits' first row opened as a commit (docs/ios.md, Files, Commits): the helper reader's git
+/// The uncommitted changes, Commits' first row unfolded as a commit (docs/ios.md, Files, Commits): the helper reader's git
 /// commands (the Mac's `GitQueries`), the status with its counts folded in, untracked diffs and errors;
-/// `WorkingTreeChanges`' one read at a time, kept status and cadence; the detail's grouping and words, a file's diff and
-/// Source, and the views.
+/// `WorkingTreeChanges`' one read at a time, kept status and cadence; the files listed, a file's diff and Source, and
+/// the view.
 @MainActor
 final class UncommittedChangesTests: RecordedCase {
     nonisolated private static let root = "/Users/alex/src/app"
@@ -262,31 +262,14 @@ final class UncommittedChangesTests: RecordedCase {
 
     private func sample() -> MobileWorkingTree { MobileWorkingTree(reader: { _ in WorkingTreeSample.reader }) }
 
-    /// The files as a commit lists them: Staged, Unstaged and Untracked headings only when more than one area has
-    /// changes, a path changed in two areas a row in each (counted once), ignored files never; the header's words.
-    func testTheFilesAreGroupedOnlyWhenTheyAreInMoreThanOneArea() {
-        let status = WorkingTreeSample.status(now: Date(timeIntervalSince1970: 0))
-        let groups = UncommittedFiles.groups(status)
-        XCTAssertEqual(groups.map(\.area), [.staged, .unstaged, .untracked])
-        XCTAssertEqual(groups.map(\.changes.count), [2, 4, 2])
-        XCTAssertEqual(UncommittedFiles.files(status), 8)
-        XCTAssertEqual(UncommittedFiles.summary(status), "8 files · +190 −18")
-
-        func make(_ changes: [GitChange]) -> GitStatus {
-            GitStatus(branch: "main", head: "3f2c1a0", upstream: nil, changes: changes, loadedAt: Date(timeIntervalSince1970: 0))
-        }
-        let one = make([GitChange(path: "a.ts", kind: .modified, area: .unstaged, additions: 1, deletions: 0),
-                          GitChange(path: "b.ts", kind: .modified, area: .unstaged, additions: 0, deletions: 2),
-                          GitChange(path: "build/", kind: .ignored, area: .untracked)])
-        XCTAssertEqual(UncommittedFiles.groups(one), [UncommittedFiles.Group(area: nil, changes: Array(one.changes.prefix(2)))],
-                       "one area: no heading, nothing ignored")
-        XCTAssertEqual(UncommittedFiles.summary(one), "2 files · +1 −2")
-        let both = make([GitChange(path: "a.ts", kind: .modified, area: .staged, additions: 1, deletions: 0),
-                           GitChange(path: "a.ts", kind: .modified, area: .unstaged, additions: 3, deletions: 1)])
-        XCTAssertEqual(UncommittedFiles.groups(both).map(\.area), [.staged, .unstaged])
-        XCTAssertEqual(UncommittedFiles.groups(both).map { $0.changes.map(\.path) }, [["a.ts"], ["a.ts"]], "a row in each area")
-        XCTAssertEqual(UncommittedFiles.summary(both), "1 file · +4 −1")
-        XCTAssertEqual(UncommittedFiles.groups(make([])), [])
+    /// The files listed: a path changed in two areas a row in each, ignored files never; a route finds its area's.
+    func testTheFilesListedLeaveOutWhatGitIgnores() {
+        let both = GitStatus(branch: "main", head: "3f2c1a0", upstream: nil, changes: [
+            GitChange(path: "a.ts", kind: .modified, area: .staged, additions: 1, deletions: 0),
+            GitChange(path: "a.ts", kind: .modified, area: .unstaged, additions: 3, deletions: 1),
+            GitChange(path: "build/", kind: .ignored, area: .untracked)], loadedAt: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(UncommittedFiles.listed(both).map(\.area), [.staged, .unstaged])
+        XCTAssertEqual(GitCommitSize(UncommittedFiles.listed(both)), GitCommitSize(files: 1, additions: 4, deletions: 1))
         XCTAssertEqual(UncommittedFiles.change(path: "a.ts", area: .unstaged, in: both)?.additions, 3)
         XCTAssertEqual(UncommittedFiles.change(path: "a.ts", area: nil, in: both)?.area, .staged, "the path's first")
     }
@@ -337,30 +320,48 @@ final class UncommittedChangesTests: RecordedCase {
         XCTAssertEqual(offline.load, .failed("mba2 can’t be read now."))
     }
 
-    /// The detail drawn: the CHANGED FILES header with the count and totals, the areas' headings, a row per change with
-    /// its letter and counts, each opening its file's diff.
-    func testTheDetailListsTheFilesAsACommitDoes() async throws {
+    /// What "Not committed" unfolds to, drawn: the total over the files, their folders, and a row per change with its
+    /// letter, its lines and whether it is staged, each opening its file.
+    func testNotCommittedListsItsFilesAsACommitDoes() async throws {
         AccessibilityLabelTests.enableAccessibility()
-        let store = sample()
-        let view = NavigationStack { UncommittedDetailBody(context: context(store)) }
+        let store = sample(), log = CommitsLog()
+        var opened: [String] = []
+        let view = ScrollView {
+            UncommittedUnfolded(context: context(store), log: log, files: CommitFiles.Layout()) { opened.append($0.path) }
+        }
         let (window, host) = try show(view)
         defer { AppReplay.retire { window.isHidden = true } }
         var labels: [String] = []
+        func read() { labels = AccessibilityLabelTests.elements(in: host.view).compactMap(\.accessibilityLabel) }
         try await TestSupport.eventually {
-            labels = AccessibilityLabelTests.elements(in: host.view).compactMap(\.accessibilityLabel)
-            return labels.contains { $0.hasPrefix("docs/theming.md") }
+            read()
+            return labels.contains("8 files, 190 added, 18 deleted")
         }
-        for row in ["src/theme.ts, Added, 31 added",
-                    "src/components/Sidebar.tsx, Modified, 14 added, 6 deleted",
-                    "tests/theme.test.ts, Untracked, 27 added",
+        for row in ["src/theme.ts, Added, 31 added, staged", "src/components", "src/components/Sidebar.tsx, Modified, 14 added, 6 deleted",
                     "docs/theming.md, Untracked, 40 added"] {
             XCTAssertTrue(labels.contains(row), "\(row) in \(labels)")
         }
-        XCTAssertTrue(labels.contains { $0.lowercased().hasPrefix("changed files") && $0.contains("8") }, "\(labels)")
-        for header in ["Staged", "Unstaged", "Untracked"] {
-            XCTAssertTrue(labels.contains { $0.lowercased().hasPrefix(header.lowercased()) }, "\(header) in \(labels)")
-        }
-        XCTAssertEqual(UncommittedDetailBody.title(.unavailable("no git")), "Git isn’t available")
+        let row = try XCTUnwrap(AccessibilityLabelTests.elements(in: host.view).first { $0.accessibilityLabel?.hasPrefix("docs/theming.md") == true })
+        XCTAssertTrue(row.accessibilityActivate())
+        XCTAssertEqual(opened, ["docs/theming.md"])
+    }
+
+    /// A commit of many files lists the ones it changed most until the total is tapped, and the open one.
+    func testALargeCommitListsItsLargestFiles() async throws {
+        AccessibilityLabelTests.enableAccessibility()
+        let log = CommitsLog()
+        let files = (1...12).map { GitChange(path: "src/part\($0)/file\($0).ts", kind: .modified, area: .staged, additions: $0 * 10, deletions: 0) }
+            + [GitChange(path: "yarn.lock", kind: .modified, area: .staged, additions: 9_000, deletions: 0)]
+        let view = ScrollView { CommitFiles(files: files, root: nil, layout: CommitFiles.Layout(), log: log, selected: "src/part6/file6.ts") { _ in } }
+        let (window, host) = try show(view)
+        defer { AppReplay.retire { window.isHidden = true } }
+        func rows() -> [String] { AccessibilityLabelTests.elements(in: host.view).compactMap(\.accessibilityLabel).filter { $0.contains(", Modified") } }
+        try await TestSupport.eventually(diagnostic: "\(rows())") { rows().count == 7 }
+        XCTAssertEqual(rows().first, "src/part12/file12.ts, Modified, 120 added")
+        XCTAssertEqual(rows().last, "src/part6/file6.ts, Modified, 60 added", "past the five, the open one")
+        XCTAssertFalse(rows().contains { $0.hasPrefix("yarn.lock") })
+        log.listsAll = true
+        try await TestSupport.eventually(diagnostic: "\(rows())") { Set(rows()).count == 13 }
     }
 
     private func show(_ view: some View, height: CGFloat = 900) throws -> (UIWindow, UIViewController) {

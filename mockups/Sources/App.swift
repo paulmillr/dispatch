@@ -36,8 +36,9 @@ enum Screens {
         case "B8d-title-capsule-long": CapsuleLongTitleScreen()
         // Pushed from them.
         case "F2-file": FilePreviewScreen()
-        case "C2-commit": CommitDetailScreen()
-        case "C2b-uncommitted": UncommittedDetailScreen()
+        case "C2-commit": HybridCommitsScreen(open: "c81a2f4")
+        case "C2b-uncommitted": HybridCommitsScreen(open: "uncommitted")
+        case "C2c-commit-file": CommitFileScreen()
         // Files unavailable, Commits offline.
         case "S1-no-helper": FilesUnavailableScreen(reason: .noHelper)
         case "S2-no-grant": FilesUnavailableScreen(reason: .noGrant)
@@ -110,7 +111,7 @@ enum Screens {
         // iPad.
         case "I1-split-files": PadStripScreen(detail: .files)
         case "I3-split-commits": PadStripScreen(detail: .commits)
-        case "I3b-split-commits-empty": PadStripScreen(detail: .commits, empty: true)
+        case "I3b-split-commits-file": PadStripScreen(detail: .commits, file: true)
         case "I4-split-chat": PadStripScreen(detail: .chat)
         case "I5-host-popover": PadStripScreen(detail: .files, popover: true)
         case "I7-full-width-terminal": PadStripScreen(detail: .terminal)

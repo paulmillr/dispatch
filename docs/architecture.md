@@ -342,6 +342,17 @@ with each app.
 - **Uncommitted changes.** The first row of Commits is selected like a commit (`FilesSession.uncommitted`). The picked
   file follows the status as it moves (`GitChangesText.reconciled`); once nothing is uncommitted the selection moves to
   HEAD's commit when the log holds it. `GitSourcePolicy` decides where a diff's Source reads the working tree.
+- **Around the log.** Beside the log's pages the loader reads (`GitLoader.overview`) the sizes of the rows in sight, a batch
+  in one git process and kept by hash (`GitItem.sizes`), and main's own newest commits when it has moved past what the log
+  holds (`trunkKnown`).
+  - `FilesSession.history` (`GitHistory`, the iPhone's too) is the log in sections, at main and at each tag, kept until the log, the refs or `trunkKnown`
+    change. Sections go by what a tag or main reaches, not by date, in an order where no commit comes before its children.
+  - No diff is read until a file is opened (`fileOpened`), and another commit closes it.
+  - A commit opens in one step: `FilesSession.pick` keeps the one open now until the new one's files are read
+    (`GitLoader.ahead`, at most `pendingDelay`), and sets the selection and its detail together (`open`). The row under a
+    resting pointer and the next one for the arrow keys are read ahead; details are kept by hash (`commitDetails`).
+  - A diff (`GitDiffView`) has no scroll view of its own. Beside the files its lines are in the history's lazy stack; in the
+    panel over it (`GitCommitsView.panel`) they are in the panel's.
 - **Copy and download.** Files copies and never moves. Both fetch through `FileTransferEngine` into a private folder
   ([security](security.md#agent-chat), Files copied or downloaded). Only cd Here types into the tab's terminal, at a
   prompt only (`FilesTerminalCommand`). Closing a tab or quitting asks first while a copy runs or

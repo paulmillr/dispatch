@@ -437,14 +437,31 @@ final class MobileTabs {
     var filesModes: [TabRef: FilesMode] = [:] {
         didSet { modeChanged?() }
     }
+    /// Unfolds a commit in a tab's log, or the uncommitted changes (`GitHistory.uncommitted`); set by the composition.
+    @ObservationIgnored var pickCommit: ((TabRef, String) -> Void)?
     /// A tab's segment or Files mode changed (the navigator keeps the shown tab's, on an iPad).
     @ObservationIgnored var modeChanged: (() -> Void)?
     /// Whether a tab's folder was a git repository when last asked (`SpaceGitFacts` answers first): kept with the iPad's
     /// split memory (`SpacesNavigator.rememberRepository`), so a launch's strip and mode are right from the first frame.
     /// Keyed by `repositoryKey`.
     @ObservationIgnored var knownRepositories: [String: Bool] = [:]
-    /// The iPad's Commits pane (`PadListPane`): the commit (or the uncommitted changes) each tab's log shows beside it.
+    /// The file whose code each tab's log shows, beside it or in a sheet (`CommitsHost`).
     var paneRoutes: [TabRef: [FilesMode: FilesRoute]] = [:]
+    /// How far those were read, until they close.
+    @ObservationIgnored private var readings: [TabRef: CommitReading] = [:]
+
+    func reading(_ tab: TabRef) -> CommitReading {
+        if let reading = readings[tab] { return reading }
+        let reading = CommitReading()
+        readings[tab] = reading
+        return reading
+    }
+
+    func closeCommitFile(_ tab: TabRef) {
+        paneRoutes[tab]?[.commits] = nil
+        readings[tab] = nil
+    }
+
     /// The segment shown before Files, for Files' "Not now" (S1, S2).
     @ObservationIgnored var segmentsBeforeFiles: [TabRef: TabSegment] = [:]
 

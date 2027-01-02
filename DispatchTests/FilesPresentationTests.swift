@@ -150,7 +150,7 @@ final class FilesPresentationTests: RecordedCase {
 
     /// With Liquid Glass the bar is the app's other glass chrome, the pane toggle on a glass pill; the same places as flat:
     /// the tab's name, where you are, the toggle last. A list's own tools are with it: Files' eye and search in its column
-    /// header, before the sorts; Commits' search in its footer.
+    /// header, before the sorts. Commits has one row of its own: where you are, then its search.
     func testHeaderIsGlassOnEveryTab() async throws {
         try XCTSkipUnless(LiquidGlassStore.supported, "Liquid Glass needs macOS 26")
         let original = LiquidGlassStore.shared.enabled
@@ -160,20 +160,19 @@ final class FilesPresentationTests: RecordedCase {
         repository(session)
         let window = window(session)
         _ = try await outlineView(in: window)
+        func frame(_ identifier: String) -> NSRect? { PresentationTestSupport.accessibilityFrames(identifier, in: window).first }
         for tab in FilesTab.allCases {
             session.tab = tab
             try await TestSupport.eventually(diagnostic: "the glass header did not settle on \(tab)") {
-                let title = PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first
-                let place = PresentationTestSupport.accessibilityFrames(tab == .files ? "files-crumbs" : "files-location",
-                                                                        in: window).first
-                let search = PresentationTestSupport.accessibilityFrames("files-search", in: window).first
-                let pane = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
-                guard let title, let place, let search, let pane else { return false }
-                // The Files list's hidden-files eye comes before its search; Commits has none.
-                let eye = PresentationTestSupport.accessibilityFrames("files-show-hidden", in: window).first
-                guard tab == .files ? eye.map({ $0.maxX <= search.minX + 0.5 && abs($0.midY - search.midY) < 1 }) == true : eye == nil
-                else { return false }
-                return title.maxX < place.minX && place.maxX < pane.minX && search.maxY <= title.minY && search.maxX <= 414
+                guard let search = frame("files-search") else { return false }
+                let title = frame("files-tab-title"), eye = frame("files-show-hidden"), pane = frame("files-views-toggle")
+                guard tab == .files else {
+                    guard let place = frame("files-location") else { return false }
+                    return title == nil && eye == nil && pane == nil && place.maxX < search.minX && abs(place.midY - search.midY) < 2
+                }
+                guard let title, let eye, let pane, let place = frame("files-crumbs") else { return false }
+                return eye.maxX <= search.minX + 0.5 && abs(eye.midY - search.midY) < 1
+                    && title.maxX < place.minX && place.maxX < pane.minX && search.maxY <= title.minY && search.maxX <= 414
                     && pane.maxX <= 1_180 - 12 + 0.5
             }
             _ = try await PresentationTestSupport.capture(window, named: "files-header-glass-\(tab)", in: "files-audit")
@@ -234,17 +233,14 @@ final class FilesPresentationTests: RecordedCase {
         XCTAssertLessThan(title.maxX, crumbs.minX, "the name leads the line")
         let search = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-search", in: window).first)
         XCTAssertLessThanOrEqual(search.maxY, crumbs.minY, "the search is the list's, under the header")
-        // The same place on every tab: the name first, the toggle at the trailing end, the search with the list under them.
-        for (tab, name) in [(FilesTab.files, "Files"), (.commits, "Commits")] {
-            session.tab = tab
-            try await says(name, "files-tab-title", in: window)
-            try await TestSupport.eventually(diagnostic: "the header did not settle on \(tab)") {
-                let search = PresentationTestSupport.accessibilityFrames("files-search", in: window).first
-                let pane = PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first
-                let title = PresentationTestSupport.accessibilityFrames("files-tab-title", in: window).first
-                guard let search, let pane, let title else { return false }
-                return title.maxX < pane.minX && search.maxY <= title.minY && pane.maxX <= 1_180 - 12 + 0.5
-            }
+        let pane = try XCTUnwrap(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).first)
+        XCTAssertLessThan(title.maxX, pane.minX)
+        XCTAssertLessThanOrEqual(pane.maxX, 1_180 - 12 + 0.5)
+        // Commits heads itself: none of this header there.
+        session.tab = .commits
+        try await TestSupport.eventually(diagnostic: "the files header stayed over Commits") {
+            PresentationTestSupport.accessibilityFrames("files-header", in: window).isEmpty
+                && !PresentationTestSupport.accessibilityFrames("git-overview-header", in: window).isEmpty
         }
         session.tab = .files
 
@@ -702,7 +698,7 @@ final class FilesPresentationTests: RecordedCase {
         // The file's bar takes the header's place, the toggle gone with it.
         XCTAssertTrue(PresentationTestSupport.accessibilityFrames("files-views-toggle", in: window).isEmpty)
         // Back, as esc: the list spans the view, with no divider and no preview.
-        session.goBack()
+        session.narrowDetail = false
         try await says("Show list and preview", "files-views-toggle", in: window)
         try await TestSupport.eventually(diagnostic: "the divider or the preview is still mounted") {
             self.divider(in: window) == nil && PresentationTestSupport.accessibilityFrames("file-preview", in: window).isEmpty

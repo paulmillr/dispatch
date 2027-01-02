@@ -29,10 +29,10 @@ struct RailHostsButton: View {
     var body: some View {
         Image(systemName: "gauge.with.dots.needle.33percent")
             .font(.system(size: typography.hostIconSize, weight: .medium))
-            .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
+            .foregroundStyle(hovered ? Chrome.rail.ink : Chrome.rail.secondary)
             .frame(width: size, height: size)
-            .background { if hovered { Circle().fill(Chrome.palette.hover) } }
-            .liquidGlass(in: Circle(), fallback: Chrome.palette.hover)
+            .background { if hovered { Circle().fill(Chrome.rail.hover) } }
+            .liquidGlass(in: Circle(), fallback: Chrome.rail.hover)
             .overlay(alignment: .bottomTrailing) { badge.offset(x: 3, y: 2) }
             .frame(maxWidth: .infinity)
             .overlay {
@@ -45,7 +45,7 @@ struct RailHostsButton: View {
                 .frame(width: size, height: size)
             }
             .popover(item: $widget, arrowEdge: .trailing) { host in
-                HostWidget(host: host.id, workspace: workspace) { widget = nil }
+                HostWidget(host: host.id, workspace: workspace) { widget = nil }.onAppGround()
             }
             // No tooltip: the card the pointer brings up says it all, and a tooltip would show beside it.
             .accessibilityElement(children: .ignore)
@@ -60,9 +60,9 @@ struct RailHostsButton: View {
     /// disc's activity badge is.
     @ViewBuilder private var badge: some View {
         if alert {
-            Circle().fill(Chrome.palette.warning).frame(width: 9, height: 9)
+            Circle().fill(Chrome.rail.warning).frame(width: 9, height: 9)
                 .padding(2)
-                .background(Circle().fill(SidebarFill.color ?? (LiquidGlassStore.shared.active ? Chrome.window : Chrome.sidebar)))
+                .background(Circle().fill(SidebarFill.rail))
                 .accessibilityHidden(true)
         }
     }

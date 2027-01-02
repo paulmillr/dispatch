@@ -6,6 +6,8 @@ import SwiftUI
 
 struct Rail: View {
     let model: SidebarModel
+    /// A host's spaces by letter where it has several; off only for the proposals' "before".
+    var letters = true
     @Environment(\.sidebarFollowsTerminal) private var follows
     /// SidebarFill: the terminal's background, else the glass panel or the flat fill.
     private var fill: Color { follows ? TerminalScheme.current.background : Mock.glass ? GlassTone.sidebar : Chrome.sidebar }
@@ -26,6 +28,8 @@ struct Rail: View {
                         disc(space, open: tray != nil).frame(height: pitch)
                         if let tray { tabs(tray) }
                     }
+                    // As wide as the rail, as the app's rows are: the ground spans it but for its padding.
+                    .frame(maxWidth: .infinity)
                     .background {
                         if tray != nil {
                             RoundedRectangle(cornerRadius: t.expanded(16).rounded(), style: .continuous).fill(ground(space.host))
@@ -58,10 +62,16 @@ struct Rail: View {
     }
 
     /// SpaceRailDisc: the shown space's 4 larger on the ink at 16%; over its open tray no circle of its own, the badge
-    /// then on the tabs' chips.
+    /// then on the tabs' chips. One of several spaces of its host is its letter.
     private func disc(_ space: SpaceItem, open: Bool) -> some View {
         let tint = space.host.tint, side = space.selected ? Self.disc + 4 : Self.disc
-        return MockHostGlyph(system: space.host.system, size: t.hostIconSize)
+        let several = letters && model.spaces.filter { $0.host == space.host }.count > 1
+        let letter = several ? space.name.first { $0.isLetter || $0.isNumber }.map { String($0.uppercased().prefix(1)) } : nil
+        return Group {
+            if let letter {
+                Text(letter).font(.system(size: t.expanded(15), weight: space.selected ? .bold : .semibold, design: .rounded))
+            } else { MockHostGlyph(system: space.host.system, size: t.hostIconSize) }
+        }
             .foregroundStyle(tint?.foreground ?? (space.selected ? p.ink : p.secondary))
             .frame(width: side, height: side)
             .background {
@@ -72,18 +82,24 @@ struct Rail: View {
                         .overlay(Circle().strokeBorder(GlassTone.trackEdge, lineWidth: 1))
                 } else { Circle().fill(p.hover) }
             }
-            .overlay { if !open { badge(space.activity, size: t.size(.label), side: Self.disc) } }
+            .overlay {
+                if !open {
+                    if letter == nil { badge(space.activity, size: t.size(.label), side: Self.disc) }
+                    else { badge(space.activity, size: t.size(.label) - 2, side: Self.disc, out: CGSize(width: t.expanded(6), height: t.expanded(5))) }
+                }
+            }
     }
 
     /// RailActivityBadge: the mark on the disc's corner, ringed in the rail's tone.
-    @ViewBuilder private func badge(_ activity: Activity, size: CGFloat, side: CGFloat, over: [Color] = []) -> some View {
+    @ViewBuilder private func badge(_ activity: Activity, size: CGFloat, side: CGFloat, over: [Color] = [],
+                                    out: CGSize = CGSize(width: 3, height: 2)) -> some View {
         if activity != .none && activity != .quiet {
             activity.glyph(size: size + 3).frame(width: size + 4, height: size + 4)
                 .background {
                     Circle().fill(fill)
                     ForEach(Array(over.enumerated()), id: \.offset) { Circle().fill($0.element) }
                 }
-                .offset(x: 3, y: 2).frame(width: side, height: side, alignment: .bottomTrailing)
+                .offset(out).frame(width: side, height: side, alignment: .bottomTrailing)
         }
     }
 

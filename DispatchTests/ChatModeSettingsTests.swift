@@ -9,9 +9,11 @@ import XCTest
         XCTAssertEqual(old.chatToolSteps, .working)
         let saved = try JSONDecoder().decode(Preferences.self, from: Data(#"{"chatToolSteps":"current"}"#.utf8))
         XCTAssertEqual(saved.chatToolSteps, .working, "the name earlier versions saved")
+        let all = try JSONDecoder().decode(Preferences.self, from: Data(#"{"chatToolSteps":"all"}"#.utf8))
+        XCTAssertEqual(all.chatToolSteps, .working, "All steps, which is gone, reads as the default")
         var changed = Preferences()
         changed.chatAgentStart = .terminal
-        changed.chatToolSteps = .all
+        changed.chatToolSteps = .collapsed
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(changed)), changed)
         let removed = try JSONDecoder().decode(Preferences.self, from: Data(#"{"chatEscapeStop":"once","chatControlDExits":false}"#.utf8))
         XCTAssertEqual(removed, old)
@@ -60,12 +62,12 @@ import XCTest
         let session = chat.session(for: System.uuid())
         let group = ChatToolGroup(id: "g", children: [])
         XCTAssertFalse(session.groupIsExpanded(group), "a finished group starts collapsed")
-        chat.toolSteps = .all
-        XCTAssertEqual(session.toolSteps, .all, "every chat takes the setting")
-        XCTAssertTrue(session.groupIsExpanded(group))
-        session.setGroupExpanded(group, false)
-        XCTAssertFalse(session.groupIsExpanded(group), "the user's choice wins")
-        XCTAssertEqual(chat.session(for: System.uuid()).toolSteps, .all, "and new chats start with it")
+        chat.toolSteps = .collapsed
+        XCTAssertEqual(session.toolSteps, .collapsed, "every chat takes the setting")
+        XCTAssertFalse(session.groupIsExpanded(group))
+        session.setGroupExpanded(group, true)
+        XCTAssertTrue(session.groupIsExpanded(group), "the user's choice wins")
+        XCTAssertEqual(chat.session(for: System.uuid()).toolSteps, .collapsed, "and new chats start with it")
     }
 
     func testQuickMessagesRoundTripAndAnEmptiedListStaysEmpty() throws {
@@ -101,6 +103,9 @@ import XCTest
         XCTAssertTrue(chat.offersQuickMessages(session), "typing keeps the row's place")
         chat.sendQuickMessage("Swarm it", to: session)
         XCTAssertEqual(session.draft, "Work on this", "a draft is never replaced")
+        XCTAssertFalse(chat.sendQuickMessage(at: 0, to: session), "nor by its key")
+        session.drafts.discard()
+        XCTAssertFalse(chat.sendQuickMessage(at: 1, to: session), "there is only one")
         session.turns = []
         XCTAssertFalse(chat.offersQuickMessages(session), "the agent has said nothing yet")
     }

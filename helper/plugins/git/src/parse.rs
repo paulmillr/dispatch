@@ -120,6 +120,24 @@ fn names(text: &str) -> Vec<(GitPaths, GitChangeKind)> {
     out
 }
 
+/// `show --numstat --format=%x00%H` of several commits: each one's files and lines. Cut output loses its last commit.
+fn sizes(text: &str, truncated: bool) -> Vec<GitCommitSize> {
+    let mut commits: Vec<_> = text.split('\0').skip(1).filter_map(|record| {
+        let (hash, files) = record.split_once('\n').unwrap_or((record, ""));
+        let mut size = GitCommitSize { hash: object(hash).then(|| hash.into())?, ..Default::default() };
+        for line in files.lines() {
+            let mut fields = line.split('\t');
+            let (Some(added), Some(deleted), Some(_)) = (fields.next(), fields.next(), fields.next()) else { continue };
+            size.files = size.files.saturating_add(1);
+            size.additions = size.additions.saturating_add(added.parse().unwrap_or(0));
+            size.deletions = size.deletions.saturating_add(deleted.parse().unwrap_or(0));
+        }
+        Some(size)
+    }).collect();
+    if truncated { commits.pop(); }
+    commits
+}
+
 pub fn refs(text: &str) -> Vec<GitRefRecord> {
     text.lines().filter_map(|line| {
         let parts: Vec<_> = line.split('\t').collect();
@@ -229,6 +247,7 @@ pub fn value(item: &GitItem, results: &[GitResult]) -> GitState {
         }
         GitItem::Source(_) => if first.truncated { failure("Over 2 MB · the terminal shows the rest") } else { source(text).map(|text| GitState::Source(GitStateSource { text })).unwrap_or_else(|| failure("git shows no lines of this file in the commit")) },
         GitItem::Signature(_) => GitState::Signature(check(text, first.status)),
+        GitItem::Sizes(_) => GitState::Sizes(GitStateSizes { commits: sizes(text, first.truncated) }),
         _ => panic!("a key git.open took has a known value"),
     }
 }

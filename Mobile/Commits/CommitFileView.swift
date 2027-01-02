@@ -2,7 +2,7 @@ import DispatchCore
 import SwiftUI
 import UIKit
 
-/// A commit's file, pushed from C2's CHANGED FILES (read-only): its diff in the commit (a merge's against its first
+/// A commit's file, opened from its row (read-only), beside the log or in a sheet over it: its diff in the commit (a merge's against its first
 /// parent) with old and new line numbers' gutter, tinted rows and the code palette, or (Source, the bottom bar's other
 /// half) the whole file as the commit left it with the commit's changes marked. Pinch zooms the code, as the turn's
 /// diff viewer does (`CodeFontSize`).
@@ -12,11 +12,9 @@ struct CommitFileScreen: View {
     let path: String
     let oldPath: String?
     let queries: CommitsQueries?
-    @State private var source = false
+    let reading: CommitReading
     @State private var fontSize = CodeFontSize.stored(.standard)
     @State private var pinchBase: Double?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.tabsColumnWidth) private var column
 
     private var change: GitChange? {
         guard case .loaded(let detail)? = log.detail(hash) else { return nil }
@@ -24,21 +22,13 @@ struct CommitFileScreen: View {
     }
 
     var body: some View {
-        let commit = log.commit(hash)
+        let commit = log.commit(hash), source = reading.source && !sourceless
         let text = log.text(commit?.hash ?? hash, path: path, source: source)
         content(text)
             .simultaneousGesture(pinch)
-            .tabsPushedScreen()
-            .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
-            .toolbar {
-                TabsScreenHeader(title: (path as NSString).lastPathComponent, column: column) {
-                    TabsBackPill(label: String((commit?.hash ?? hash).prefix(7))) { dismiss() }
-                } subtitle: {
-                    subtitle
-                } trailing: {
-                    menu
-                }
-            }
+            .modifier(CommitFileSwitch(reading: reading, sourceless: sourceless))
+            .modifier(CommitFileChrome(header: CommitFileHeader(path: path, subtitle: subtitle, diff: diffText),
+                                       commit: String((commit?.hash ?? hash).prefix(7)), reading: reading))
             .task(id: TaskKey(commit: commit?.hash, source: source)) {
                 if log.queries == nil { log.attach(queries) }
                 guard let commit else { return await log.open(hash) }
@@ -54,7 +44,7 @@ struct CommitFileScreen: View {
         let source: Bool
     }
 
-    private var subtitle: Text {
+    private var subtitle: String {
         let folder = (path as NSString).deletingLastPathComponent
         var parts = [folder.isEmpty ? "/" : folder]
         if let change {
@@ -63,18 +53,15 @@ struct CommitFileScreen: View {
                 .compactMap { $0 }.joined(separator: " ")
             if !counts.isEmpty { parts.append(counts) }
         }
-        return Text(parts.joined(separator: " · "))
+        return parts.joined(separator: " · ")
     }
 
-    private var menu: some View {
-        let diffText: String? = if case .diff(let diff)? = log.text(log.commit(hash)?.hash ?? hash, path: path, source: false), !diff.text.isEmpty { diff.text } else { nil }
-        return CommitFileMoreMenu(path: path, diffText: diffText)
+    private var diffText: String? {
+        if case .diff(let diff)? = log.text(log.commit(hash)?.hash ?? hash, path: path, source: false), !diff.text.isEmpty { diff.text } else { nil }
     }
 
-    /// Diff / Source; a file the commit deleted has no source.
-    private var bottomBar: some View {
-        CommitFileBottomBar(source: $source, sourceDisabled: change?.kind == .deleted || change?.binary == true)
-    }
+    /// A file the commit deleted has no source.
+    private var sourceless: Bool { change?.kind == .deleted || change?.binary == true }
 
     @ViewBuilder private func content(_ text: CommitsLog.Text?) -> some View {
         switch text {
@@ -99,6 +86,44 @@ struct CommitFileScreen: View {
     }
 }
 
+/// A file's header: beside the log on the file itself; in the sheet, whose pages have one for all (`CommitFilePager`), it is told
+/// there what to say.
+struct CommitFileChrome: ViewModifier {
+    let header: CommitFileHeader
+    /// The commit it is from, beside the log, which may have moved on to another.
+    var commit: String? = nil
+    let reading: CommitReading
+    @Environment(\.closeFilesPane) private var close
+    @Environment(\.commitFileInSheet) private var sheet
+    @Environment(\.commitPlace) private var place
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaBar(edge: .top, spacing: 0) {
+                if !sheet { CommitFileBar(header: header, place: commit, close: close) }
+            }
+            .onChange(of: header, initial: true) { _, header in
+                if let route = place?.route, reading.headers[route] != header { reading.headers[route] = header }
+            }
+    }
+}
+
+struct CommitFileBar: View {
+    let header: CommitFileHeader
+    /// "2 of 12", or the commit's hash.
+    let place: String?
+    let close: () -> Void
+
+    var body: some View {
+        PadPaneHeader(title: header.title) {
+            Text([place, header.subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+        } trailing: {
+            CommitFileMoreMenu(path: header.path, diffText: header.diff)
+            MobileBarButton(symbol: "xmark", label: "Close file", action: close)
+        }
+    }
+}
+
 struct CommitFileMoreMenu: View {
     let path: String
     let diffText: String?
@@ -113,13 +138,34 @@ struct CommitFileMoreMenu: View {
     }
 }
 
+/// Diff / Source under a file beside the log; in the sheet its pages have one for all (`CommitFilePager`), which this tells
+/// where there is no source.
+struct CommitFileSwitch: ViewModifier {
+    @Bindable var reading: CommitReading
+    let sourceless: Bool
+    @Environment(\.commitFileInSheet) private var sheet
+    @Environment(\.commitPlace) private var place
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                if !sheet { CommitFileBottomBar(source: $reading.source, sourceDisabled: sourceless) }
+            }
+            .onChange(of: sourceless, initial: true) { _, sourceless in
+                guard let route = place?.route, reading.sourceless.contains(route) != sourceless else { return }
+                if sourceless { reading.sourceless.insert(route) } else { reading.sourceless.remove(route) }
+            }
+    }
+}
+
 struct CommitFileBottomBar: View {
+    @Environment(\.commitFileInSheet) private var sheet
     @Binding var source: Bool
     let sourceDisabled: Bool
 
     var body: some View {
         HStack {
-            Picker("Show", selection: $source) {
+            Picker("Show", selection: Binding(get: { source && !sourceDisabled }, set: { source = $0 })) {
                 Text("Diff").tag(false)
                 Text("Source").tag(true)
             }
@@ -129,7 +175,15 @@ struct CommitFileBottomBar: View {
             Spacer()
         }
         .padding(.horizontal, 16)
+        .padding(.top, sheet ? 24 : 0)
         .padding(.bottom, 4)
+        .background {
+            if sheet {
+                LinearGradient(stops: [.init(color: .canvas.opacity(0), location: 0), .init(color: .canvas, location: 0.4)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -181,25 +235,41 @@ struct CommitCodeList: View {
     let rows: [CommitFileRows.Row]
     let metrics: DiffMetrics
 
+    /// Starts where it was read to, and keeps how far it is read (`CommitReading`).
+    @Environment(\.commitPlace) private var place
+    @State private var placed = false
+
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    switch row {
-                    case .note(let text):
-                        Text(text)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    case .hunk(let text):
-                        DiffHunkRow(text: text, metrics: metrics)
-                    case .line(let kind, let number, let text):
-                        DiffLineRow(kind: kind, number: number, text: text, metrics: metrics)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        switch row {
+                        case .note(let text):
+                            Text(text)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        case .hunk(let text):
+                            DiffHunkRow(text: text, metrics: metrics)
+                        case .line(let kind, let number, let text):
+                            DiffLineRow(kind: kind, number: number, text: text, metrics: metrics)
+                        }
                     }
                 }
+                .scrollTargetLayout()
+                .padding(.vertical, 8)
             }
-            .padding(.vertical, 8)
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.5) { rows in
+                if placed, let place, let top = rows.min() { place.reading.tops[place.route] = top }
+            }
+            .task {
+                if let top = place.flatMap({ $0.reading.tops[$0.route] }), top > 0, top < rows.count { proxy.scrollTo(top, anchor: .top) }
+                // The rows it opened on are not where it was read to.
+                try? await Task.sleep(for: .milliseconds(100))
+                placed = true
+            }
         }
         .background(Color.canvas)
     }

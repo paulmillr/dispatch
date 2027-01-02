@@ -172,46 +172,6 @@ struct Counts: View {
     }
 }
 
-/// The git status letter in a small square.
-struct StatusBadge: View {
-    let status: String
-    var color: Color {
-        switch status { case "A", "?": .added; case "D": .destructive; case "R": .codeType; default: .caution }
-    }
-    var body: some View {
-        Text(status).font(.system(.caption, design: .monospaced).weight(.bold))
-            .foregroundStyle(color)
-            .frame(width: 22, height: 22)
-            .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-/// A changed file's row (a commit's files, the uncommitted ones).
-struct ChangeRow: View {
-    let change: MockChange
-    var last = false
-    /// The row open beside the list (iPad).
-    var selected = false
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                StatusBadge(status: change.status)
-                HStack(spacing: 0) {
-                    Text(change.folder).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-                    Text(change.name).lineLimit(1).fixedSize().layoutPriority(1)
-                }
-                .font(.subheadline)
-                Spacer(minLength: 8)
-                Counts(add: change.add, del: change.del, font: .system(.caption, design: .monospaced))
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 11)
-            .background { if selected { Color.lens } }
-            if !last { Hairline(inset: 48) }
-        }
-    }
-}
-
 /// The app's own symbols (`dispatch.chat`, `.fill`, in the shared asset catalog), else the system's, as the app's
 /// `Image(symbol:)` (Mobile/App/MobileChrome.swift).
 extension Image {

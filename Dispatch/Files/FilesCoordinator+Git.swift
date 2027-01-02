@@ -80,7 +80,8 @@ extension FilesCoordinator {
         if tick || watch.prompted {
             watch.failed = nil
             // A detail or diff that failed is asked for again, once a tick rather than on every change.
-            for job in [watch.changes, watch.detail, watch.commit, watch.signature] {
+            watch.sizesPaused = false
+            for job in [watch.changes, watch.detail, watch.ahead, watch.commit, watch.signature, watch.trunk] {
                 guard let job, job.failed else { continue }
                 job.failed = false
                 job.input = nil
@@ -95,6 +96,7 @@ extension FilesCoordinator {
             watch.statusDue = true
             watch.refsDue = true
             watch.changes?.input = nil
+            watch.unsized = []
             // `git add` or a commit changes the blobs a binary's sizes describe.
             watch.statusCache.sized = [:]
         } else if tick {
@@ -121,7 +123,7 @@ extension FilesCoordinator {
     func busy(_ id: UUID) -> Bool {
         guard let watch = watches[id] else { return false }
         return watch.resolving != nil || watch.statusTask != nil || watch.logTask != nil
-            || [watch.changes, watch.detail, watch.commit].contains { $0?.task != nil }
+            || [watch.changes, watch.detail, watch.ahead, watch.commit, watch.sizes, watch.trunk].contains { $0?.task != nil }
     }
 
     /// What the cache holds for a folder of this source.
@@ -168,6 +170,7 @@ extension FilesCoordinator {
         detail(session, watch, queries, repository)
         signature(session, watch, queries, repository)
         commitDiff(session, watch, queries, repository)
+        overview(session, watch, queries, repository)
     }
 
     /// One observation at a time, like the files loader's: the session's git inputs wake `sync`.
@@ -186,6 +189,10 @@ extension FilesCoordinator {
             _ = session.commitFile
             _ = session.status
             _ = session.commitDetail
+            _ = session.fileOpened
+            _ = session.sizesWanted
+            _ = session.commitPending
+            _ = session.commitAhead
         } onChange: { [weak self, weak watch] in
             Task { @MainActor [weak self, weak watch] in
                 guard let self, let watch else { return }
@@ -205,14 +212,17 @@ extension FilesCoordinator {
         watch.logTask?.cancel()
         watch.logTask = nil
         watch.logAttempt = nil
-        for job in [watch.changes, watch.detail, watch.commit, watch.signature] {
+        for job in [watch.changes, watch.detail, watch.ahead, watch.commit, watch.signature, watch.sizes, watch.trunk] {
             job?.task?.cancel()
             job?.timer?.cancel()
         }
         watch.changes = nil
         watch.detail = nil
+        watch.ahead = nil
         watch.commit = nil
         watch.signature = nil
+        watch.sizes = nil
+        watch.trunk = nil
     }
 
     /// A different repository (or none): everything read from the last one goes, selections included.
@@ -235,6 +245,9 @@ extension FilesCoordinator {
         if session.selectedCommit != nil { session.selectedCommit = nil }
         if session.commitDetail != nil { session.commitDetail = nil }
         if session.commitDetailError != nil { session.commitDetailError = nil }
+        if session.commitPending != nil { session.commitPending = nil }
+        if session.commitAhead != nil { session.commitAhead = nil }
+        session.commitDetails = [:]
         if !session.signatureChecks.isEmpty { session.signatureChecks = [:] }
         if session.commitFile != nil { session.commitFile = nil }
         if session.commitDiff != nil { session.commitDiff = nil }
@@ -242,6 +255,11 @@ extension FilesCoordinator {
         // Another repository's branch names nothing here.
         if session.logRef != nil { session.logRef = nil }
         if !session.gitRefs.isEmpty { session.gitRefs = [] }
+        watch.sizedAlone = []
+        watch.unsized = []
+        if !session.commitSizes.isEmpty { session.commitSizes = [:] }
+        if !session.sizesWanted.isEmpty { session.sizesWanted = [] }
+        if !session.trunkKnown.isEmpty { session.trunkKnown = [] }
     }
 
     private func apply(_ state: GitState, _ session: FilesSession, _ watch: Watch) {
@@ -428,7 +446,13 @@ extension FilesCoordinator {
         guard let status = session.status, session.changesSelection != nil || session.showsUncommitted else { return }
         let selection = GitChangesText.reconciled(session.changesSelection, previous: previous,
                                                   current: GitChangesText.ordered(status))
-        if selection != session.changesSelection { session.changesSelection = selection }
+        guard selection != session.changesSelection else { return }
+        // A file whose change is gone closes rather than give way to the one now in its place.
+        if session.fileOpened {
+            let old = previous.first { $0.id == session.changesSelection }?.path
+            if old == nil || status.changes.first(where: { $0.id == selection })?.path != old { session.fileOpened = false }
+        }
+        session.changesSelection = selection
     }
 
     /// Size and modification time of the files the last status (`marks`) changed or left untracked whose folders are
@@ -615,6 +639,12 @@ extension FilesCoordinator {
                 session.selectedCommit = commits.first?.hash
             }
         }
+        if session.showsLog, !session.fileOpened {
+            // The files only list: none of their diffs is read until one is opened.
+            cancel(&watch.changes)
+            if session.changesDiff != nil { session.changesDiff = nil }
+            return
+        }
         guard session.showsUncommitted else {
             // Nothing left to pick (all committed): the last diff goes too; a pick left behind keeps its diff.
             if session.changesSelection == nil, session.changesDiff != nil {
@@ -683,10 +713,17 @@ extension FilesCoordinator {
         if let job = watch.detail, job.key == hash, job.input != nil { return }
         // Another commit's error is not this one's; a retry keeps its own until it answers.
         if watch.detail?.key != hash, session.commitDetailError != nil { session.commitDetailError = nil }
+        // Being read ahead: its answer comes here (`ahead`).
+        if let job = watch.ahead, job.key == hash, job.task != nil { return }
         cancel(&watch.detail)
         let source = queries.source
         let job = Job(key: hash, input: hash)
         watch.detail = job
+        if let known = session.commitDetails[hash] {
+            let merged = GitRefs.merge(known, refs: watch.refs)
+            if session.commitDetail != merged { session.commitDetail = merged }
+            return
+        }
         job.task = Task { [weak self, weak watch, weak job] in
             let result: Result<GitCommitDetail, GitError>
             do throws(GitError) { result = .success(try await queries.commit(hash)) } catch { result = .failure(error) }
@@ -697,6 +734,7 @@ extension FilesCoordinator {
             switch result {
             case .success(let detail):
                 let merged = GitRefs.merge(detail, refs: watch.refs)
+                session.commitDetails[hash] = merged
                 if session.commitDetail != merged { session.commitDetail = merged }
                 if session.commitDetailError != nil { session.commitDetailError = nil }
             case .failure(.source(.cancelled)):
@@ -728,6 +766,118 @@ extension FilesCoordinator {
         let old = detail.files.first { $0.path == path }?.oldPath, commit = detail.commit
         load(.commit, watch, key: key, input: key, fresh: fresh, repository: repository, source: queries.source) {
             () async throws(GitError) -> GitDiff in try await queries.commitDiff(commit, path: path, oldPath: old)
+        }
+    }
+
+    // MARK: Around the log
+
+    /// What Commits shows beyond the log: where the branch left main and the sizes of the
+    /// commits in sight. 
+    private func overview(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
+        guard session.showsLog, session.log != nil else { return }
+        ahead(session, watch, queries, repository)
+        trunk(session, watch, queries, repository)
+        sizes(session, watch, queries, repository)
+    }
+
+    /// Details kept (`FilesSession.commitDetails`).
+    static let detailsKept = 100
+
+    /// The detail of the commit clicked, which opens with it (`FilesSession.pick`), else of the one that may be next.
+    private func ahead(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
+        guard let hash = session.commitPending ?? session.commitAhead, hash != FilesSession.uncommitted,
+              session.commitDetails[hash] == nil, session.commitDetail?.commit.hash != hash else { return }
+        if let job = watch.ahead, job.key == hash, job.input != nil { return }
+        cancel(&watch.ahead)
+        let source = queries.source
+        let job = Job(key: hash, input: hash)
+        watch.ahead = job
+        job.task = Task { [weak self, weak watch, weak job] in
+            var detail: GitCommitDetail?
+            do throws(GitError) { detail = try await queries.commit(hash) } catch {}
+            guard let self, let watch, let job, watch.ahead === job else { return }
+            job.task = nil
+            job.failed = detail == nil
+            guard watch.shows, watch.source === source, let session = watch.session, session.git.repository == repository else { return }
+            if let detail {
+                if session.commitDetails.count >= Self.detailsKept { session.commitDetails = [:] }
+                session.commitDetails[hash] = GitRefs.merge(detail, refs: watch.refs)
+            }
+            // Without an answer it opens all the same: its own read says why.
+            if session.commitPending == hash || session.selectedCommit == hash { session.open(hash) }
+            self.sync(watch)
+        }
+    }
+
+    /// Main's history read up to where it meets the log, this many pages at most.
+    static let trunkPages = 5
+
+    /// A main that went on since the branch left it stands at a commit this log does not hold: its own newest commits are
+    /// read, until they reach one that it does.
+    private func trunk(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
+        guard let log = session.log, log.linked, log.scope == .branch,
+              let trunk = GitHistory.trunk(session.gitRefs, shown: log.ref), !trunk.itself else { return }
+        let key = ([log.commits.first?.hash ?? "", String(log.commits.count)] + trunk.tips).joined(separator: " ")
+        if let job = watch.trunk, job.key == key, job.input != nil { return }
+        cancel(&watch.trunk)
+        let job = Job(key: key, input: key)
+        watch.trunk = job
+        let loaded = Set(log.commits.map(\.hash)), missing = trunk.tips.filter { !loaded.contains($0) && !session.trunkKnown.contains($0) }
+        guard !missing.isEmpty else { return }
+        let source = queries.source
+        job.task = Task { [weak self, weak watch, weak job] in
+            var known: Set<String> = []
+            var failed = false
+            do throws(GitError) {
+                for tip in missing {
+                    for page in 0..<Self.trunkPages {
+                        let read = try await queries.log(scope: .branch, skip: page * GitLink.page, count: GitLink.page, from: tip)
+                        let hashes = read.commits.map(\.hash)
+                        known.formUnion(hashes)
+                        if read.exhausted || hashes.contains(where: loaded.contains) { break }
+                    }
+                }
+            } catch { failed = true }
+            guard let self, let watch, let job, watch.trunk === job else { return }
+            job.task = nil
+            job.failed = failed
+            guard watch.shows, watch.source === source, let session = watch.session, session.git.repository == repository else { return }
+            if !known.isSubset(of: session.trunkKnown) { session.trunkKnown.formUnion(known) }
+            self.sync(watch)
+        }
+    }
+
+    /// The sizes of the rows in sight, a batch in one git process, kept by hash. A batch that fails (one commit too large
+    /// for the helper's deadline) is asked for one by one, and the commit that fails alone not again until ⌘R.
+    private func sizes(_ session: FilesSession, _ watch: Watch, _ queries: GitQueries, _ repository: GitRepository) {
+        guard watch.sizes?.task == nil, !watch.sizesPaused else { return }
+        let wanted = session.sizesWanted.filter { session.commitSizes[$0] == nil && !watch.unsized.contains($0) }.sorted()
+        let together = wanted.filter { !watch.sizedAlone.contains($0) }
+        let batch = Array(together.isEmpty ? wanted.prefix(1) : together.prefix(GitQueries.sizesLimit))
+        guard !batch.isEmpty else { return }
+        let source = queries.source
+        let job = Job(key: batch[0], input: batch[0])
+        watch.sizes = job
+        job.task = Task { [weak self, weak watch, weak job] in
+            let result: Result<[String: GitCommitSize], GitError>
+            do throws(GitError) { result = .success(try await queries.sizes(batch)) } catch { result = .failure(error) }
+            guard let self, let watch, let job, watch.sizes === job else { return }
+            job.task = nil
+            guard watch.shows, watch.source === source, let session = watch.session, session.git.repository == repository else { return }
+            var read: [String: GitCommitSize] = [:]
+            switch result {
+            case .success(let sizes): read = sizes
+            case .failure(.source(.cancelled)), .failure(.source(.offline)), .failure(.source(.busy)),
+                 .failure(.unavailable), .failure(.notRepository):
+                // No answer: the next tick asks again.
+                watch.sizesPaused = true
+                return
+            case .failure: break
+            }
+            if !read.isEmpty { session.commitSizes.merge(read) { _, new in new } }
+            let left = batch.filter { read[$0] == nil }
+            if batch.count > 1 { watch.sizedAlone.formUnion(left) } else { watch.unsized.formUnion(left) }
+            self.sync(watch)
         }
     }
 
@@ -886,8 +1036,18 @@ extension FilesCoordinator {
 
         var changes: Job?
         var detail: Job?
+        /// A commit's detail before it opens.
+        var ahead: Job?
         var commit: Job?
         var signature: Job?
+
+        var sizes: Job?
+        var trunk: Job?
+        /// Commits of a batch that failed, asked for one at a time, and those that failed alone.
+        var sizedAlone: Set<String> = []
+        var unsized: Set<String> = []
+        /// The last read had no answer: the next waits for the tick.
+        var sizesPaused = false
 
         init(session: FilesSession) {
             self.session = session

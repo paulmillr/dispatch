@@ -45,7 +45,7 @@ for what they reach elsewhere, at the app's defaults. The terminal and chat colo
 a dependency, the build names it: add it to `Shims.swift`.
 
  **The kit** (`Kit/`) draws at the app's defaults (content size 14, icons sidebar, git branches hidden, Liquid Glass,
-chat in San Francisco, Tool steps at While working, the sidebar grouped by host):
+chat in San Francisco, Tool steps on, the sidebar grouped by host):
 
 | Piece | Draws |
 | --- | --- |
@@ -78,8 +78,11 @@ FilesPresentationTests GitCommitsPresentationTests` (more in `DispatchTests/*Pre
 the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-group-validation`, `chat-footer-validation`,
 `files-audit`, …). Check a capture's date against the app's commits before trusting it.
 
-**Groups** (`shoot.py mac list` prints each screen's title): `kit` is the reference, `files` draws what the app ships,
-`landing` the landing page. What ships is specified in [mac_ui](../docs/mac_ui.md), not here.
+**Groups** (`shoot.py mac list` prints each screen's title): `kit` is the reference, `files` draws Files and Commits as
+the app ships them, `git`, `git-graph` and `git-wide` Commits at 700 points, under 460 and in a whole window (they draw this
+checkout's own commits, read from git while rendering by `Kit/Repo.swift`; Q is Chat's quick messages in the composer),
+`rail` three ways to tell spaces apart by a letter in the compact sidebar (a proposal, not in the app), `landing` the
+landing page. What ships is specified in [mac_ui](../docs/mac_ui.md), not here.
 
 - `landing`, K3, J1 and J3 are the landing page's shots (dispatch.yachts, the `gh-pages` branch): L1 is rendered once per
   scheme for the theme picker, L6 is the app's own `ThemeMakerView`, and shots are cropped 80 pixels on each side to the
@@ -93,7 +96,8 @@ the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-grou
 | Platform | Ids | Notes |
 | --- | --- | --- |
 | iPhone | H, F, C, P, A, W, S, G, T, B | A tab's and a space's screens draw the app's header (`Sources/TitleCapsule.swift`), Spaces and Agents the root's chips (`SectionChips.swift`). |
-| iPhone | H3, C2b | The uncommitted changes are Commits' first row and open as a commit does. |
+| iPhone | H3, C2, C2b, C2c | Commits: the history, a commit unfolded in it, what is not committed, a commit's file in a sheet. |
+| iPad | I3, I3b | Commits across the column with a commit unfolded, and a file of it opened beside the log. |
 | iPhone | C1–C5, C6–C11 | The composer's modes; a thread's own states (`ChatThread.swift`, `QuickMessages.swift`): the working row, thoughts, an approval, queued messages, message details, quick messages. |
 | iPhone | W0–W7 | W1a–c the small stats sheet, W1–W3 the large one, W5–W7 disconnected, plain SSH, Low Power Mode. |
 | iPad | I1–I9, I11 | Landscape, the same target. I6 is Split View at 507 points, the phone's stack; I9 the space switcher; I11 two panes. |
@@ -103,13 +107,14 @@ the PNGs land in the run's `build/vm-tests/<run>/build/` (`ui-audit`, `chat-grou
 ## Decisions these screens carry
 
 - Glyphs: Chat is the app's own capsule, `dispatch.chat` (`.fill` lit; drawn with `Image(symbol:)`), Commits
-  `clock.arrow.circlepath`. Every agent's tab carries the Chat capsule, a shell the terminal glyph: the agent is not told
+  `scroll`. Every agent's tab carries the Chat capsule, a shell the terminal glyph: the agent is not told
   apart by its mark.
 - Agent tabs are titled by the conversation's title; the line under it is the current step while working (the time counts
   the turn, in amber), the question while waiting, the last message when done.
 - An agent's thoughts are one stack of cards between its messages, the newest in front; opened, it recedes and is dragged
   through. Its steps stay in the working row's log and in message details.
-- Commits are one line each with a continuous two-colour graph; there is no Review mode.
+- Commits are one line each under a graph whose dots say how large they are, main's under its name; one tapped unfolds
+  where it stands. There is no Review mode.
 - Host stats are a Stocks-style strip over one 15-minute sparkline; offline, the small sheet shows the connection facts and
   Connect instead.
 - The phone's root is one title over Spaces and Agents as chips, with no tab bar. Offline hosts gather under an Offline

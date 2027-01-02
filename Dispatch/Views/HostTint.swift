@@ -56,17 +56,18 @@ struct HostTint: Hashable, Sendable {
         static let darkColor = Tone(lightness: 0.65, chroma: 0.11)
         static let darkBorder = Tone(lightness: 0.75, chroma: 0.11)
         static let darkForeground = Tone(lightness: 0.78, chroma: 0.09)
-        static let darkTabForeground = Tone(lightness: 0.70, chroma: 0.04)
-        static let darkTabControl = Tone(lightness: 0.60, chroma: 0.05)
         // Light: washes are a vivid tone at low opacity, which reads as a clean pastel.
         static let lightColor = Tone(lightness: 0.68, chroma: 0.11)
         static let lightEdge = Tone(lightness: 0.62, chroma: 0.10)
         static let lightBorder = Tone(lightness: 0.70, chroma: 0.11)
         static let lightForeground = Tone(lightness: 0.50, chroma: 0.08)
-        static let lightTabForeground = Tone(lightness: 0.45, chroma: 0.05)
-        static let lightTabControl = Tone(lightness: 0.52, chroma: 0.07)
     }
-    @MainActor private var dark: Bool { Chrome.palette.isDark }
+    /// The ground it is drawn on where that is not the app's own (`on(dark:)`).
+    private var ground: Bool?
+    @MainActor private var dark: Bool { ground ?? Chrome.palette.isDark }
+    func on(dark: Bool) -> HostTint {
+        var copy = self; copy.ground = dark; return copy
+    }
     /// How far a role follows a colorblind look's lightness (`HostColor.look`): washes and borders all the way, edges
     /// squeezed into the range that keeps them 3:1 on the window, text not at all so it keeps 4.5:1.
     private enum Lift { case full, edge, none }
@@ -93,15 +94,8 @@ struct HostTint: Hashable, Sendable {
         if offline { return dark ? Color.white.opacity(0.08) : Chrome.border }
         return draw(.darkBorder, .lightBorder, lift: .full).opacity(dark ? 0.35 : 0.6)
     }
-    /// The tab strip's wash and the top of the fade below it: barely there, so the edge carries the host color.
-    @MainActor var stripWash: Color { color.opacity(dark ? (offline ? 0.04 : 0.06) : (offline ? 0.03 : 0.04)) }
-    @MainActor var fadeWash: Color { color.opacity(dark ? (offline ? 0.03 : 0.04) : (offline ? 0.02 : 0.03)) }
-    /// The Liquid Glass tab track's tint.
+    /// The tint of a host's mark on glass.
     @MainActor var glassWash: Color { color.opacity(0.1) }
-    // Inactive labels and controls, faintly in the host hue.
-    @MainActor var tabForeground: Color { offline ? Chrome.muted : draw(.darkTabForeground, .lightTabForeground) }
-    @MainActor var tabControl: Color { offline ? Chrome.muted : draw(.darkTabControl, .lightTabControl) }
-    @MainActor static var selectedTabRule: Color { Chrome.palette.isDark ? Color(red: 220.0 / 255, green: 220.0 / 255, blue: 224.0 / 255) : Chrome.ink }
 
     @MainActor var foreground: Color { offline ? Chrome.muted : draw(.darkForeground, .lightForeground) }
 
@@ -202,27 +196,14 @@ final class HostColorStore {
 
 #if canImport(AppKit)
 extension View {
-    func hostTintStrip(_ tint: HostTint?, surface: StripSurface = .solid) -> some View {
-        modifier(HostTintStrip(tint: tint, surface: surface))
-    }
+    func stripGround(_ surface: StripSurface) -> some View { modifier(StripGround(surface: surface)) }
 
-    func hostTintBorder(_ tint: HostTint?, surfaceID: UUID?, stripHeight: CGFloat) -> some View {
+    func hostTintBorder(_ tint: HostTint?, surfaceID: UUID?) -> some View {
         overlay(alignment: .top) {
-            HostBorder(tint: tint, stripHeight: stripHeight)
+            HostBorder(tint: tint)
                 .id(surfaceID)
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
-    }
-}
-
-private struct RemoteTabHighlightKey: EnvironmentKey {
-    static let defaultValue = RemoteTabHighlight.border
-}
-
-extension EnvironmentValues {
-    var remoteTabHighlight: RemoteTabHighlight {
-        get { self[RemoteTabHighlightKey.self] }
-        set { self[RemoteTabHighlightKey.self] = newValue }
     }
 }
 
@@ -234,60 +215,41 @@ enum StripSurface {
     case none
 }
 
-private struct HostTintStrip: ViewModifier {
-    let tint: HostTint?
+private struct StripGround: ViewModifier {
     let surface: StripSurface
-    @Environment(\.remoteTabHighlight) private var highlight
-    @MotionReduced private var reduceMotion
 
     @ViewBuilder func body(content: Content) -> some View {
-        if surface == .none {
-            content
-        } else {
-            painted(content)
-        }
-    }
-
-    private func painted(_ content: Content) -> some View {
-        content.background {
-            if let tint, highlight == .fade {
-                tint.stripWash
-                    .overlay(alignment: .bottom) { tint.border.frame(height: 1) }
-            } else if Chrome.palette.isDark {
+        switch surface {
+        case .none: content
+        case .solid:
+            content.background {
                 // Dark content shares the strip's near-black, so a hairline marks where the strip ends.
-                Chrome.border.frame(height: 1).frame(maxHeight: .infinity, alignment: .bottom)
+                if Chrome.palette.isDark { Chrome.border.frame(height: 1).frame(maxHeight: .infinity, alignment: .bottom) }
             }
+            // Its own surface in both themes: in dark, a clear strip read as part of the chat or terminal below.
+            .background(Chrome.window)
         }
-        // Its own surface in both themes: in dark, a clear strip read as part of the chat or terminal below.
-        // Over content (Liquid Glass) the flat strip frosts what scrolls under it instead.
-        .background(Chrome.window)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: tint)
     }
 }
 
+/// The host's color as a 2 pt edge.
 private struct HostBorder: View {
     let tint: HostTint?
-    let stripHeight: CGFloat
     @MotionReduced private var reduceMotion
-    @Environment(\.remoteTabHighlight) private var highlight
     @State private var displayedTint: HostTint?
     @State private var started: Date?
     @State private var startProgress = 0.0
     @State private var targetProgress = 0.0
     @State private var duration = 1.1
 
-    init(tint: HostTint?, stripHeight: CGFloat) {
+    init(tint: HostTint?) {
         self.tint = tint
-        self.stripHeight = stripHeight
         // An already-connected surface is fully drawn when selected. Only
         // connection changes on the same visible surface animate.
         _displayedTint = State(initialValue: tint)
         _startProgress = State(initialValue: tint == nil ? 0 : 1)
         _targetProgress = State(initialValue: tint == nil ? 0 : 1)
     }
-
-    /// Liquid Glass tints the strip instead of an edge; with no strip to tint, the edge marks the host.
-    private var washes: Bool { highlight == .fade && stripHeight > 0 }
 
     private func progress(at date: Date) -> Double {
         guard let started else { return targetProgress }
@@ -301,18 +263,8 @@ private struct HostBorder: View {
             GeometryReader { geometry in
                 if let color = reduceMotion ? tint : displayedTint {
                     let progress = reduceMotion ? (tint == nil ? 0.0 : 1.0) : progress(at: timeline.date)
-                    // Fade (Liquid Glass) under a strip: a faint wash fades linearly over 80 pt below it, with no edge.
-                    // Otherwise only a solid 2 pt edge.
-                    if washes {
-                        LinearGradient(colors: [color.fadeWash, color.color.opacity(0)],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: 80)
-                            .offset(y: stripHeight)
-                            .opacity(progress)
-                    } else {
-                        color.edge.frame(width: geometry.size.width * progress, height: 2)
-                    }
-                    if !washes && started != nil && !reduceMotion {
+                    color.edge.frame(width: geometry.size.width * progress, height: 2)
+                    if started != nil && !reduceMotion {
                         // The thinking-line sweep reveals the border on entry
                         // and follows its retracting edge on return to local.
                         LinearGradient(colors: [.clear, color.foreground.opacity(0.6), .clear], startPoint: .leading, endPoint: .trailing)
@@ -322,7 +274,7 @@ private struct HostBorder: View {
                 }
             }
         }
-        .frame(height: washes ? stripHeight + 80 : 2).clipped()
+        .frame(height: 2).clipped()
         .task(id: tint) {
             let now = Date()
             // Reversing an unfinished entrance starts from its current width.

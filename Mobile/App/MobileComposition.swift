@@ -187,14 +187,15 @@ final class MobileComposition {
             if let pushed, let path = pushed.path {
                 if pushed.detail == FilesRoute.directory { folder = absolute(path) } else { file = absolute(path) }
             }
-            // The iPad shows Commits' commit beside its list rather than pushing it.
+            // The commit whose file is open, else the one unfolded in the log.
             let route = pushed ?? tabs?.paneRoutes[ref]?[mode]
+            let picked = route.map { $0.revision ?? GitHistory.uncommitted } ?? commits.existing(ref)?.picked
             let commit: String? = if mode != .commits {
                 nil
-            } else if route?.isUncommitted == true {
-                UncommittedDetailScreen.title
+            } else if picked == GitHistory.uncommitted {
+                CommitRow.uncommitted
             } else {
-                route?.revision.flatMap { commits.existing(ref)?.commit($0)?.subject }
+                picked.flatMap { commits.existing(ref)?.commit($0)?.subject }
             }
             return mode.tab.tabName(file: file, folder: folder, home: home, branch: facts?.branch, commit: commit)
         }

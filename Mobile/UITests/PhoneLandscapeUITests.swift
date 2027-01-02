@@ -3,7 +3,7 @@ import XCTest
 /// An iPhone on its side (docs/ios.md, Landscape; `MobileLandscape`): no navigation bar, the chrome in one rail on the
 /// Dynamic Island's side (Back, the menu disc, the four modes, the mode's action) and the content the window's height
 /// and the rest of its width; the terminal's keys only on the keyboard, raised by the rail; Chat's empty composer
-/// folded into Reply; the uncommitted changes beside Commits' log; the mode kept across a turn. The Spaces sample; screenshots
+/// folded into Reply; a file's code beside Commits' log; the mode kept across a turn. The Spaces sample; screenshots
 /// attached to the result bundle. iPhone only: an iPad's window splits instead.
 @MainActor
 final class PhoneLandscapeUITests: XCTestCase {
@@ -159,19 +159,33 @@ final class PhoneLandscapeUITests: XCTestCase {
         attach("Replying on its side")
     }
 
-    /// Commits' first row on its side: the uncommitted changes open beside the log, as a commit does, both the window's
-    /// height; the rail's foot stays empty.
-    func testTheUncommittedChangesBesideTheLog() {
+    /// An uncommitted file on its side: its code opens beside the log, which was as wide as the window until then, and
+    /// closes again; the rail's foot stays empty.
+    func testAFileOpensBesideTheLog() {
         launch(["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files", "-DispatchTabsFilesMode", "commits",
                 "-DispatchTabsFilesRoute", "commits:uncommitted"])
         XCTAssertTrue(modes.buttons["Commits"].isSelected)
-        let file = app.buttons["uncommitted-file-src/components/Sidebar.tsx"]
-        XCTAssertTrue(file.waitForExistence(timeout: 10), "the changes in the pane")
-        let row = app.buttons["commits-uncommitted"]
-        XCTAssertTrue(row.exists, "the log")
-        XCTAssertTrue(file.frame.minX > row.frame.maxX - 1 || file.frame.maxX < row.frame.minX + 1, "the pane beside the log")
-        XCTAssertFalse(app.buttons["Create review"].exists, "Review is gone")
-        attach("The uncommitted changes on its side")
+        let file = app.buttons["uncommitted-file-src/components/Sidebar.tsx"], row = app.buttons["commits-uncommitted"]
+        XCTAssertTrue(file.waitForExistence(timeout: 10), "the changes unfolded in the log")
+        let wide = row.frame.width
+        file.tap()
+        let close = app.buttons["Close file"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the code beside it")
+        XCTAssertLessThan(row.frame.width, wide - 100)
+        XCTAssertGreaterThan(close.frame.minX, row.frame.maxX - 1)
+        attach("An uncommitted file on its side")
+        // Turned upright the code goes on in a sheet over the log, and back beside it.
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.scrollViews["commit-file-pager"].waitForExistence(timeout: 5), "the sheet")
+        attach("The same file upright")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.scrollViews["commit-file-pager"])
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "still open beside the log")
+        close.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: close)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(row.frame.width, wide, accuracy: 1)
     }
 
     /// The modes hold still from mode to mode: the rail keeps the foot's place whether the mode has an action there

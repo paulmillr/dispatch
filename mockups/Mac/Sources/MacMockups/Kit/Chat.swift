@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 
 // A chat pane (ChatView, ChatTranscriptView, ChatComposer), at the app's defaults. The transcript 22 points in: the
@@ -7,7 +8,7 @@ import SwiftUI
 // header alone); one such step is a lone tool card; a reply after steps is its own bubble with its time in the corner.
 // Thoughts are steps too (`ToolStep.think`); one that opens a turn shows its text until the agent writes a message. Steps
 // of a turn the agent starts by itself (a background task reported) join its last message.
-// A group shows its steps as Settings › Tool steps does by default (While working): the live turn's newest group lists
+// A group shows its steps as Settings › Tool steps does by default (on): the live turn's newest group lists
 // every step so far, every other group none. Then the composer, its footer carrying the agent's activity.
 // Colours are ChatColors (the terminal scheme's), metrics ChatType's (ChatTypography's).
 
@@ -174,7 +175,14 @@ struct ChatPane: View {
 }
 
 func markdown(_ text: String) -> AttributedString {
-    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+    var value = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+    // Inline code as ChatMarkdown draws it.
+    for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
+        value[run.range].swiftUI.font = AppFont.code(size: 14)
+        value[run.range].swiftUI.foregroundColor = ChatColors.current.blue
+        value[run.range].swiftUI.backgroundColor = ChatColors.current.ink.opacity(0.05)
+    }
+    return value
 }
 
 /// An agent bubble (ChatTranscriptRowView.standardBody, its rows drawn together): 16 points in, 12 above and below,
@@ -205,6 +213,7 @@ struct AgentBubble: View {
                 }
             }
             .padding(.top, 12).padding(.bottom, shown.isEmpty ? 12 : 3)
+            if let group, !shown.isEmpty, shown.count < group.steps.count { EarlierSteps(count: group.steps.count - shown.count) }
             ForEach(Array(shown.enumerated()), id: \.offset) { index, item in
                 ToolRow(step: item.step, column: true, rail: .init(kind: item.step.kind, failed: item.step.status == .failed,
                                                                   first: index == 0, last: index == shown.count - 1,
@@ -219,12 +228,12 @@ struct AgentBubble: View {
         .overlay(shape.strokeBorder(colors.border, lineWidth: 1))
     }
 
-    /// The steps a group shows (ChatSession.visibleTranscriptRows): all or none; the live group's last step runs.
+    /// The steps a group shows (ChatSession.visibleTranscriptRows): none, or its newest four; the live group's last runs.
     static func shownSteps(_ group: ChatPane.ToolGroup) -> [(step: ToolStep, running: Bool)] {
         let indices: [Int]
         switch group.shown {
         case .collapsed: indices = []
-        case .all: indices = Array(group.steps.indices)
+        case .all: indices = Array(group.steps.indices.suffix(4))
         }
         return indices.map { index in
             let running = group.live && index == group.steps.count - 1
@@ -232,6 +241,25 @@ struct AgentBubble: View {
             if running { step.status = .running }
             return (step, running)
         }
+    }
+}
+
+/// ChatEarlierSteps: "8 earlier steps" over the newest ones, the timeline passing it as three dots.
+private struct EarlierSteps: View {
+    let count: Int
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "chevron.up").frame(width: 14)
+            Text("\(count) earlier \(count == 1 ? "step" : "steps")").fixedSize()
+            Spacer(minLength: 0)
+        }
+        .font(ChatType.detail).foregroundStyle(ChatColors.current.muted).padding(.vertical, 4)
+        .padding(.leading, ToolRow.Rail.width + 8)
+        .overlay(alignment: .leading) {
+            VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(ChatColors.current.border).frame(width: 2.5, height: 2.5) } }
+                .frame(width: ToolRow.Rail.width)
+        }
+        .padding(.top, 3)
     }
 }
 
@@ -269,9 +297,13 @@ struct ToolGroupHeader: View {
         HStack(spacing: 8) {
             HStack(spacing: 10) {
                 RunChart(group: group, width: ChatType.characterWidth * 16)
-                Text(Self.caption(steps) + (known && !group.live ? " · " + Self.elapsed(total) : "")).fixedSize()
+                Text(Self.caption(steps) + (known && !group.live ? Self.summary(total).map { " · " + $0 } ?? "" : "")).fixedSize()
             }
             .frame(maxWidth: .infinity, minHeight: ChatType.detailLineHeight, alignment: .leading)
+            // Only thoughts: in an opened group that has other steps too.
+            if group.shown == .all, steps.contains(where: { $0.kind == .think }), steps.contains(where: { $0.kind != .think }) {
+                Image(systemName: "brain").frame(width: 24, height: ChatType.detailLineHeight)
+            }
             if let replyTime {
                 Text(replyTime).foregroundStyle(colors.muted.opacity(0.75)).fixedSize()
             }
@@ -287,6 +319,9 @@ struct ToolGroupHeader: View {
         if thoughts > 0 { parts.append("\(thoughts) \(thoughts == 1 ? "thought" : "thoughts")") }
         return parts.joined(separator: ", ")
     }
+
+    /// ChatTranscript.summaryElapsed: nothing under 5 s.
+    static func summary(_ seconds: Double) -> String? { seconds.rounded() < 5 ? nil : elapsed(seconds) }
 
     /// ChatTranscript.elapsed: 52s, 1m 26s, 2h 5m.
     static func elapsed(_ seconds: Double) -> String {
@@ -402,8 +437,8 @@ struct ToolRow: View {
             if step.status == .failed {
                 Text(step.exitCode.map { $0 != 0 ? "exit \($0)" : "Failed" } ?? "Failed").foregroundStyle(colors.yellow).fixedSize()
             }
-            if column && !running, let seconds = step.seconds {
-                Text(ToolGroupHeader.elapsed(seconds)).foregroundStyle(colors.muted.opacity(0.75)).fixedSize()
+            if column && !running, let time = step.seconds.flatMap(ToolGroupHeader.summary) {
+                Text(time).foregroundStyle(colors.muted.opacity(0.75)).fixedSize()
             }
             Group {
                 switch step.status {
@@ -478,8 +513,8 @@ struct Orbit: View {
 struct ComposerModel {
     /// The draft; nil shows the empty composer's "Reply…".
     var draft: String? = nil
-    /// The model's ID label (AgentModelMenu.label: claude-opus-5-5 → opus-5.5) and effort.
-    var model = "opus-5.5"
+    /// The model as the app names it ("opus 5.5") and its effort.
+    var model = AgentModelMenu.label(for: "claude-opus-5-5")
     var effort = "high"
     /// The agent is working: the footer's activity (a label of AgentWorkingState's: thinking, running, reading,
     /// searching, working, waiting on agents), the accent border and Stop; Send reads Queue.
@@ -488,6 +523,8 @@ struct ComposerModel {
     /// The pane is focused. Unfocused, the editor and the footer's details hide: on glass the round reply button
     /// stands where Send was (or, while the agent works, the footer's activity alone); flat, "Reply…".
     var focused = true
+    /// In the footer while the composer is empty and the agent done (`ChatQuickMessageRow`).
+    var quickMessages = ["Work on this", "Swarm it", "TL;DR"]
     /// Explorations: drawn in place of the footer's model and effort.
     var chip: AnyView? = nil
 }
@@ -501,24 +538,31 @@ struct ComposerCard: View {
     var handedOff = false
     var body: some View {
         let glass = Mock.glass
-        VStack(alignment: .leading, spacing: 8) {
-            // The quick messages (`ChatQuickMessageRow`): the agent is done and the composer empty.
-            if model.focused, model.working == nil, model.draft?.isEmpty != false { quickMessages }
-            card
-        }
+        card
             .padding(.horizontal, Chrome.paneContentInset)
             .padding(.top, glass ? 10 : 14).padding(.bottom, glass ? 6 : 14)
     }
 
+    private var offers: Bool { model.focused && model.working == nil && model.draft?.isEmpty != false }
+
+    /// As many as fit, the rest in a menu: a bolt with none beside it.
     private var quickMessages: some View {
-        HStack(spacing: 6) {
-            ForEach(["Work on this", "Swarm it", "TL;DR"], id: \.self) { message in
-                Text(message).font(ChatType.detail).foregroundStyle(ChatColors.current.ink)
-                    .padding(.horizontal, 10).frame(height: 24)
-                    .background(Mock.glass ? GlassTone.track : .clear, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Mock.glass ? GlassTone.trackEdge : ChatColors.current.border, lineWidth: 1))
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array((0...model.quickMessages.count).reversed()), id: \.self) { shown in
+                HStack(spacing: 6) {
+                    ForEach(model.quickMessages.prefix(shown), id: \.self) { chip(Text($0)) }
+                    if shown < model.quickMessages.count { chip(Text(Image(systemName: shown == 0 ? "bolt" : "ellipsis"))) }
+                }
+                .fixedSize()
             }
         }
+        .frame(minWidth: 0, idealWidth: 22, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chip(_ label: Text) -> some View {
+        label.font(ChatType.detail).foregroundStyle(ChatColors.current.ink.opacity(0.85)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 9).frame(height: 22)
+            .background(ChatColors.current.ink.opacity(0.07), in: Mock.glass ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: 6)))
     }
 
     private var line: CGFloat { ChatType.replyLineHeight + 14 }
@@ -532,8 +576,11 @@ struct ComposerCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Group {
                 if let draft = model.draft, !draft.isEmpty {
-                    Text(draft).font(ChatType.reply).foregroundStyle(colors.ink)
-                        + Text("|").font(ChatType.reply).foregroundStyle(colors.accent)
+                    HStack(spacing: 1) {
+                        Text(draft).font(ChatType.reply).foregroundStyle(colors.ink)
+                        // ChatCaretTextView's caret, in the ink.
+                        Rectangle().fill(colors.ink).frame(width: 1, height: ChatType.replyLineHeight)
+                    }
                 } else {
                     Text("Reply…").font(ChatType.reply).foregroundStyle(colors.muted)
                 }
@@ -575,7 +622,7 @@ struct ComposerCard: View {
     }
 
     /// ChatView.composerFooter: one row with everything, or one with every optional item folded at once
-    /// (FooterDensity): Send's key, the ⌘/ chip, effort as its meter, the activity's label, a long model name.
+    /// (FooterDensity): Send's key, effort as its meter, the activity's label, a long model name.
     private var footer: some View {
         ViewThatFits(in: .horizontal) {
             footerRow(.full)
@@ -623,15 +670,12 @@ struct ComposerCard: View {
                     .fixedSize()
                 }
             }
-            Spacer(minLength: 12)
+            if offers { quickMessages.padding(.horizontal, 12) } else { Spacer(minLength: 12) }
             HStack(spacing: 8) {
                 let side = max(24, ChatType.detailLineHeight + 10)
                 HStack(spacing: 2) {
                     Image(systemName: "paperclip").font(.system(size: ChatType.detailSize + 1, weight: .medium)).frame(width: side, height: side)
                     if model.dictation { Image(systemName: "mic").font(.system(size: ChatType.detailSize + 1, weight: .medium)).frame(width: side, height: side) }
-                    if !compact {
-                        Text("⌘/").font(.system(size: ChatType.detailSize + 2, weight: .medium, design: .monospaced)).frame(minWidth: side, minHeight: side)
-                    }
                 }
                 .foregroundStyle(colors.muted)
                 SendButton(title: model.working != nil ? "Queue" : "Send", enabled: model.draft?.isEmpty == false, showsKey: !compact)

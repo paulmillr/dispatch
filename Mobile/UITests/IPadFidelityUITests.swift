@@ -28,6 +28,7 @@ final class IPadFidelityUITests: XCTestCase {
     static let screens: [Screen] = [
         Screen(id: "I1", arguments: sample + dev + ["-DispatchTabsSegment", "files", "-DispatchFilesFolder", "src"]),
         Screen(id: "I3", arguments: commits + ["-DispatchTabsFilesRoute", "commits:c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2"]),
+        Screen(id: "I3c", arguments: commits + ["-DispatchTabsFilesRoute", "commits:c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2:src/components/Sidebar.tsx"]),
         Screen(id: "I3b", arguments: commits),
         // A hardware keyboard: the composer takes the focus, and the system's keyboard bar shows under it (a touch
         // iPad's thread opened short of its end, as on the base build).

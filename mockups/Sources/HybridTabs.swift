@@ -4,7 +4,7 @@ enum FilesTabMode: Int, CaseIterable, Identifiable {
     case files, commits
     var id: Int { rawValue }
     var title: String { switch self { case .files: "Files"; case .commits: "Commits" } }
-    var symbol: String { switch self { case .files: "folder"; case .commits: "clock.arrow.circlepath" } }
+    var symbol: String { switch self { case .files: "folder"; case .commits: "scroll" } }
 }
 
 /// A tab in Files, as the app ships it (`TabFilesSegment`): the shipped header (Back, the title capsule, the mode button
@@ -65,7 +65,9 @@ struct HybridFilesScreen: View {
     }
 }
 
+/// H3 the log, C2 a commit unfolded in it, C2b what is not committed.
 struct HybridCommitsScreen: View {
+    var open: String? = nil
     var body: some View {
         HybridShell(mode: .commits) {
             HStack(spacing: 4) {
@@ -76,7 +78,7 @@ struct HybridCommitsScreen: View {
         } trailing: {
             BarButton(symbol: "magnifyingglass"); BarButton(symbol: "line.3.horizontal.decrease")
         } accessory: { EmptyView() } content: {
-            ScrollView { CommitGraphList().padding(.top, 4) }
+            ScrollView { CommitGraphList(open: open).padding(.top, 4) }
         }
     }
 }

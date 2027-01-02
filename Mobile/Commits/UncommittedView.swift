@@ -2,7 +2,7 @@ import DispatchCore
 import SwiftUI
 import UIKit
 
-/// What the uncommitted detail sees of its tab: the working tree's place, the tab, the host's name, the branch the tab's
+/// What the uncommitted changes' row sees of its tab: the working tree's place, the tab, the host's name, the branch the tab's
 /// facts name, whether the host is offline (S3: the list dims), read through the composition's `MobileWorkingTree`.
 struct UncommittedContext {
     let store: MobileWorkingTree
@@ -15,39 +15,11 @@ struct UncommittedContext {
     @MainActor var changes: WorkingTreeChanges { store.changes(place) }
 }
 
-/// The uncommitted changes as a commit lists its files, apart from the views so the tests read them: the areas shown
-/// as groups only when more than one is present; a path changed in two areas is a row in each.
+/// The uncommitted changes as a commit lists its files, apart from the views so the tests read them; a path changed in two
+/// areas is a row in each.
 enum UncommittedFiles {
-    struct Group: Equatable {
-        /// Nil: the only area present, listed without a heading.
-        let area: GitChangeArea?
-        let changes: [GitChange]
-    }
-
     /// The changes to list (git's ignored files never are).
     static func listed(_ status: GitStatus) -> [GitChange] { status.changes.filter { $0.kind != .ignored } }
-
-    /// Staged, Unstaged, Untracked in that order, each only when it has changes; one group without a heading when only
-    /// one area has.
-    static func groups(_ status: GitStatus) -> [Group] {
-        let changes = listed(status)
-        let areas = GitChangeArea.allCases.filter { area in changes.contains { $0.area == area } }
-        if areas.count <= 1 { return changes.isEmpty ? [] : [Group(area: nil, changes: changes)] }
-        return areas.map { area in Group(area: area, changes: changes.filter { $0.area == area }) }
-    }
-
-    /// Changed files: a path in two areas counts once.
-    static func files(_ status: GitStatus) -> Int { Set(listed(status).map(\.path)).count }
-
-    /// "8 files · +190 −18", the header's line under "Uncommitted changes".
-    static func summary(_ status: GitStatus) -> String {
-        let files = files(status)
-        let counts = listed(status).reduce(into: (0, 0)) { $0.0 += $1.additions ?? 0; $0.1 += $1.deletions ?? 0 }
-        let words = [counts.0 > 0 ? "+\(FilesFormatting.count(counts.0))" : nil, counts.1 > 0 ? "−\(FilesFormatting.count(counts.1))" : nil]
-            .compactMap { $0 }.joined(separator: " ")
-        let named = "\(FilesFormatting.count(files)) \(files == 1 ? "file" : "files")"
-        return words.isEmpty ? named : named + " · " + words
-    }
 
     /// The letter `git status` gives the change, as a commit's row shows its own: A, M, D, R, C, T, U for a conflict,
     /// ? untracked.
@@ -64,168 +36,6 @@ enum UncommittedFiles {
     static func change(path: String, area: GitChangeArea?, in status: GitStatus?) -> GitChange? {
         let changes = status?.changes.filter { $0.path == path } ?? []
         return changes.first { $0.area == area } ?? changes.first
-    }
-}
-
-/// Commits' first row opened (C2's presentation for the working tree): pushed over the tab with the back pill
-/// "Commits", or in the iPad's pane beside the log (I3) with its own header. The header names "Uncommitted changes"
-/// with the branch beside it, the files and their counts under it; the body is `UncommittedDetailBody`.
-struct UncommittedDetailScreen: View {
-    let context: UncommittedContext
-    /// The iPad's pane beside the log: a header of its own instead of the stack's bar and back pill.
-    var pane = false
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.tabsColumnWidth) private var column
-
-    static let title = "Uncommitted changes"
-
-    var body: some View {
-        let status = context.changes.status
-        let branch = context.branch ?? status.map(GitChangesText.branch)
-        if pane {
-            UncommittedDetailBody(context: context)
-                .safeAreaBar(edge: .top, spacing: 0) {
-                    PadPaneHeader(title: Self.title) { subtitle(status, branch: branch) } trailing: { menu(status) }
-                }
-        } else {
-            UncommittedDetailBody(context: context)
-                .tabsPushedScreen()
-                .toolbar {
-                    TabsScreenHeader(title: Self.title, column: column, branch: branch) {
-                        TabsBackPill(label: "Commits") { dismiss() }
-                    } subtitle: {
-                        if let status { Text(UncommittedFiles.summary(status)) }
-                    } trailing: {
-                        menu(status)
-                    }
-                }
-        }
-    }
-
-    @ViewBuilder private func subtitle(_ status: GitStatus?, branch: String?) -> some View {
-        let parts = [branch, status.map(UncommittedFiles.summary)].compactMap { $0 }
-        if !parts.isEmpty { Text(parts.joined(separator: " · ")) }
-    }
-
-    /// "…": copy the changed paths, one a line.
-    private func menu(_ status: GitStatus?) -> some View {
-        TabsMoreMenu {
-            Button("Copy paths", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = (status.map(UncommittedFiles.listed) ?? []).map(\.path)
-                    .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: "\n")
-            }
-            .disabled(status.map(UncommittedFiles.listed)?.isEmpty ?? true)
-        }
-    }
-}
-
-/// The detail's body: CHANGED FILES with the count and the totals, then the files as a commit's are listed (STAGED,
-/// UNSTAGED, UNTRACKED headings only when more than one area has changes), each opening its diff. The status is
-/// `WorkingTreeChanges`' (read on appear, on the shared clock's 15 s ticks while shown, 30 s under frugal mode, on
-/// foregrounding, on pull and when an agent's turn ends); a failed read keeps the last list, and while the host is
-/// offline (S3) nothing is read.
-struct UncommittedDetailBody: View {
-    let context: UncommittedContext
-    @Environment(\.scenePhase) private var phase
-
-    var body: some View {
-        let changes = context.changes
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let status = changes.status {
-                    files(status, changes: changes)
-                }
-            }
-            .padding(.bottom, 24)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
-        }
-        .overlay { state(changes) }
-        .refreshable { await changes.refresh(fresh: true) }
-        .background(Color.canvas)
-        .task(id: context.place) { await changes.watch() }
-        .onChange(of: phase) { _, phase in
-            if phase == .active { Task { await changes.refresh(fresh: true) } }
-        }
-        .accessibilityIdentifier("uncommitted-detail")
-    }
-
-    @ViewBuilder private func files(_ status: GitStatus, changes: WorkingTreeChanges) -> some View {
-        let groups = UncommittedFiles.groups(status)
-        if !groups.isEmpty {
-            HStack(spacing: 6) {
-                Text("Changed files").textCase(.uppercase)
-                Text("\(UncommittedFiles.files(status))").foregroundStyle(.tertiary).monospacedDigit()
-                MobileCounts(added: status.additions, deleted: status.deletions, font: .system(.footnote, design: .monospaced))
-                    .padding(.leading, 18)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 6)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            ForEach(groups, id: \.area) { group in
-                if let area = group.area {
-                    MobileCountedSectionHeader(title: GitChangesText.title(area), count: group.changes.count)
-                }
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(group.changes.enumerated()), id: \.element.id) { index, change in
-                        NavigationLink(value: TabsRoute.files(context.tab, FilesRoute.uncommittedFile(change))) {
-                            MobileChangeRow(status: UncommittedFiles.letter(change.kind), path: GitChangesText.path(change),
-                                            added: change.additions ?? 0, deleted: change.deletions ?? 0,
-                                            last: index == group.changes.count - 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("uncommitted-file-\(change.path)")
-                    }
-                }
-                .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal, 12)
-            }
-            if status.truncated {
-                note("Too many changes: \(GitChangesText.truncated(status))")
-            }
-            if let failure = changes.failure, !context.offline, !failure.transient {
-                note(failure.message)
-            }
-        }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
-            .padding(.top, 14)
-            .frame(maxWidth: .infinity)
-    }
-
-    /// The empty, failed, offline and loading states, over the list's place (still pulled to refresh).
-    @ViewBuilder private func state(_ changes: WorkingTreeChanges) -> some View {
-        if let status = changes.status {
-            if UncommittedFiles.listed(status).isEmpty {
-                ContentUnavailableView("No changes", systemImage: "checkmark.circle",
-                                       description: Text("The working tree matches \(GitChangesText.branch(status))."))
-            }
-        } else if let failure = changes.failure, !context.offline {
-            ContentUnavailableView(Self.title(failure), systemImage: "exclamationmark.triangle", description: Text(failure.message))
-        } else if context.offline {
-            ContentUnavailableView("\(context.host) is offline", systemImage: "wifi.slash",
-                                   description: Text("The changes show once it is back."))
-        } else {
-            ProgressView().accessibilityLabel("Loading changes")
-        }
-    }
-
-    static func title(_ failure: WorkingTreeGitError) -> String {
-        switch failure {
-        case .notRepository: "Not a repository"
-        case .unavailable: "Git isn’t available"
-        case .failed, .source, .notFound, .notDirectory: "Couldn’t read the changes"
-        }
     }
 }
 
@@ -311,39 +121,29 @@ final class UncommittedFileModel {
     }
 }
 
-/// An uncommitted file, pushed from the uncommitted detail (read-only), as a commit's file is (`CommitFileScreen`): its
+/// An uncommitted file, opened from its row (read-only), as a commit's file is (`CommitFileScreen`): its
 /// diff with the line numbers' gutter, tinted rows and the code palette, or (Source, the bottom bar's other half) the
 /// file as the working tree has it with the change marked, where `GitSourcePolicy` lets the working tree stand for it.
 /// Pinch zooms the code.
 struct UncommittedFileScreen: View {
     let context: UncommittedContext
+    let reading: CommitReading
     @State private var model: UncommittedFileModel
-    @State private var source = false
     @State private var fontSize = CodeFontSize.stored(.standard)
     @State private var pinchBase: Double?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.tabsColumnWidth) private var column
     @Environment(\.scenePhase) private var phase
 
-    init(context: UncommittedContext, path: String, area: GitChangeArea?) {
+    init(context: UncommittedContext, path: String, area: GitChangeArea?, reading: CommitReading) {
         self.context = context
+        self.reading = reading
         _model = State(initialValue: UncommittedFileModel(path: path, area: area))
     }
 
     var body: some View {
         content
             .simultaneousGesture(pinch)
-            .tabsPushedScreen()
-            .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
-            .toolbar {
-                TabsScreenHeader(title: (model.path as NSString).lastPathComponent, column: column) {
-                    TabsBackPill(label: "Uncommitted") { dismiss() }
-                } subtitle: {
-                    Text(subtitle)
-                } trailing: {
-                    menu
-                }
-            }
+            .modifier(CommitFileSwitch(reading: reading, sourceless: !model.sourceAvailable))
+            .modifier(CommitFileChrome(header: CommitFileHeader(path: model.path, subtitle: subtitle, diff: diffText), reading: reading))
             .task(id: source) { await model.reload(context, source: source) }
             .onChange(of: context.store.turns[context.place.host]) { _, _ in
                 Task { await model.reload(context, source: source, refresh: true) }
@@ -353,6 +153,8 @@ struct UncommittedFileScreen: View {
             }
             .accessibilityIdentifier("uncommitted-file")
     }
+
+    private var source: Bool { reading.source }
 
     /// "src/components · unstaged · M · +14 −6".
     private var subtitle: String {
@@ -365,14 +167,8 @@ struct UncommittedFileScreen: View {
         return parts.joined(separator: " · ")
     }
 
-    private var menu: some View {
-        let diffText: String? = if case .loaded(let diff) = model.load, !diff.text.isEmpty { diff.text } else { nil }
-        return CommitFileMoreMenu(path: model.path, diffText: diffText)
-    }
-
-    /// Diff / Source, as a commit's file has them; Source off where the working tree does not show the change.
-    private var bottomBar: some View {
-        CommitFileBottomBar(source: $source, sourceDisabled: !model.sourceAvailable)
+    private var diffText: String? {
+        if case .loaded(let diff) = model.load, !diff.text.isEmpty { diff.text } else { nil }
     }
 
     @ViewBuilder private var content: some View {

@@ -623,14 +623,10 @@ struct ChatSendFlight: Equatable {
 }
 
 /// Settings › Chat mode's Tool steps, when a group's steps are listed (`ChatSession.toolSteps`) until the user opens or
-/// closes it: never, while the agent works on them, or always.
-enum ChatStepsListed: String, Codable, TitledChoice, Sendable {
+/// closes it: while the agent works on them (on), or never (off).
+enum ChatStepsListed: String, Codable, Sendable {
     /// Saved as "current", the name it had while it showed the current step alone.
-    case collapsed, working = "current", all
-    var id: Self { self }
-    var title: String {
-        switch self { case .collapsed: "Collapsed"; case .working: "While working"; case .all: "All steps" }
-    }
+    case collapsed, working = "current"
 }
 
 /// How much of a listed group shows until the user asks for the rest.
@@ -1118,17 +1114,7 @@ final class ChatSession: Identifiable {
     }
 
     func toolIsExpanded(_ row: ChatTranscriptRow) -> Bool {
-        guard let item = row.item, item.kind == .tool else { return false }
-        if expanded.contains(row.id) { return true }
-        // Diffs open by themselves only where Settings lists every step. One among steps about to fold stays open until
-        // they do.
-        guard toolSteps == .all else { return false }
-        let working = row.turnID != nil && row.turnID == liveTurnID || row.toolGroupID.map(heldSteps.contains) == true
-        let newestPatch = working &&
-            turns.last(where: { $0.id == row.turnID })?.items.last(where: {
-                $0.kind == .tool && ChatToolGroupHeader.category($0) == "Patch"
-            })?.id == item.id
-        return newestPatch && !collapsedLiveTools.contains(row.id)
+        row.item?.kind == .tool && expanded.contains(row.id)
     }
 
     /// Whether a group's steps are listed: as the user opened or closed it, else as Settings' Tool steps says. By default
@@ -1137,7 +1123,6 @@ final class ChatSession: Identifiable {
         if expandedToolGroups.contains(group.id) { return true }
         if collapsedToolGroups.contains(group.id) { return false }
         switch toolSteps {
-        case .all: return true
         case .working: return heldSteps.contains(group.id) || groupIsLive(group)
         case .collapsed: return false
         }
@@ -1154,10 +1139,10 @@ final class ChatSession: Identifiable {
         }?.group
     }
 
-    /// The steps an expanded group lists, by index: all of them where the user or Settings asked for them, else those of the
+    /// The steps an expanded group lists, by index: all of them where the user asked for them, else those of the
     /// turn at work, without the ones that folded before it.
     private func listedSteps(_ group: ChatToolGroup) -> Range<Int> {
-        guard !expandedToolGroups.contains(group.id), toolSteps != .all, let turn = group.children.last?.turnID,
+        guard !expandedToolGroups.contains(group.id), let turn = group.children.last?.turnID,
               let first = group.children.lastIndex(where: { $0.turnID != turn }) else { return 0..<group.children.count }
         return (first + 1)..<group.children.count
     }
@@ -1201,9 +1186,9 @@ final class ChatSession: Identifiable {
     }
 
     /// Of the steps `listed`, those that show: the newest, and before them any the user opened and the thought that
-    /// stands in for the message. Settings' All steps shows them all.
+    /// stands in for the message.
     private func shownSteps(_ group: ChatToolGroup, listed: [Int], opening: String?) -> [Int] {
-        guard toolSteps != .all, !unabridgedToolGroups.contains(group.id), let first = listed.first else { return listed }
+        guard !unabridgedToolGroups.contains(group.id), let first = listed.first else { return listed }
         var newest = listed[max(0, listed.count - ChatStepsShown.limit)]
         if !atEnd, let id = newestSteps[group.id], let read = group.children.lastIndex(where: { $0.id == id }), read < newest {
             newest = max(first, read); keepsReadSteps = true

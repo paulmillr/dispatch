@@ -716,7 +716,8 @@ final class WorkspaceTests: RecordedCase {
     func testLayoutNamesAndRefusals() throws {
         XCTAssertEqual(LayoutPreset.allCases.map(\.title),
                        ["Single", "Side by Side", "Stacked", "Two Above One", "Grid", "Grid of Six", "Grid of Eight"])
-        XCTAssertEqual(ShortcutRow.splitDigits, "Single · Side by Side · Two Above One · Grid · Grid of Six · Grid of Eight")
+        XCTAssertEqual(ShortcutRow.splitDigits, "show 1, 2, 3, 4, 6 or 8 panes")
+        XCTAssertEqual(LayoutPreset.allCases.compactMap(\.shortcutKey), ["1", "2", "3", "4", "6", "8"])
         let workspace = Workspace()
         workspace.newLocalSpace()
         workspace.newTab()

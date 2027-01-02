@@ -30,6 +30,8 @@ struct ChatTheme: Equatable, Sendable {
     var selection = Color(red: 46/255, green: 46/255, blue: 52/255)
     var selectedText = SidebarTheme.dark.palette.ink
     var isDark = true
+    /// A chosen color scheme's colours for Files and Commits (`Chrome.content`); nil for Dispatch's own.
+    var scheme: SidebarPalette.Scheme?
     /// Nautical's chat: the transcript is a radio log (time, call sign, message) and the composer transmits.
     var radioLog = false
     static let standard = ChatTheme()
@@ -65,8 +67,32 @@ struct ChatTheme: Equatable, Sendable {
         blue = colors[4]; accent = colors[5]; cyan = colors[6]
         keyword = colors[5]; string = colors[2]; number = colors[3]; comment = colors[8]
         radioLog = preferences.resolvedSidebarTheme == .nautical
+        let systemIsDark = SidebarThemeStore.systemIsDark
+        if !preferences.usesDefaultColorScheme(systemIsDark: systemIsDark),
+           !ThemeResolution.value(for: preferences.resolvedTheme(systemIsDark: systemIsDark)).missing {
+            scheme = Self.scheme(background: background, foreground: foreground, accent: accent, branch: green)
+        }
     }
     init() {}
+
+    /// A scheme's colours from its background and foreground. Its dimmer text is as far into the background as still reads:
+    /// 4.5:1, where the foreground itself does.
+    static func scheme(background: NSColor, foreground: NSColor, accent: Color, branch: Color) -> SidebarPalette.Scheme {
+        func blend(_ amount: CGFloat) -> NSColor { background.blended(withFraction: amount, of: foreground) ?? foreground }
+        func luminance(_ color: NSColor) -> CGFloat {
+            let rgb = color.usingColorSpace(.sRGB) ?? color
+            func linear(_ value: CGFloat) -> CGFloat { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        }
+        func contrast(_ color: NSColor) -> CGFloat {
+            let a = luminance(color), b = luminance(background)
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        let muted = stride(from: 0.6, through: 0.9, by: 0.05).first { contrast(blend($0)) >= 4.5 } ?? 0.9
+        return SidebarPalette.Scheme(background: Color(background), ink: Color(foreground), secondary: Color(blend(max(0.88, muted))),
+                                     muted: Color(blend(muted)), faint: Color(blend(0.3)), accent: accent, line: Color(blend(0.14)),
+                                     control: Color(blend(0.07)), raised: Color(blend(0.2)), branch: branch)
+    }
 }
 
 /// Nautical's names for chat: each terminal is a VHF channel and each agent a vessel calling from its host and space.
@@ -150,6 +176,18 @@ enum HarbourDistress {
 final class ChatThemeStore {
     static let shared = ChatThemeStore()
     var current = ChatTheme.standard
+}
+extension Chrome {
+    /// The palette for what stands on the terminal scheme's background (`ChatTheme.terminal`: Files and Commits): a chosen
+    /// scheme's own colours, as Chat's. Dispatch's own has the app's, of the side the background is on.
+    static var content: SidebarPalette {
+        let theme = ChatThemeStore.shared.current
+        var palette = Self.palette(onDark: theme.isDark)
+        palette.scheme = theme.scheme
+        return palette
+    }
+    /// The app's palette for the compact sidebar, which always stands on the scheme's background (`SidebarFill.rail`).
+    static var rail: SidebarPalette { palette(onDark: ChatThemeStore.shared.current.isDark) }
 }
 private struct ChatThemeKey: EnvironmentKey { static let defaultValue = ChatTheme.standard }
 extension EnvironmentValues {

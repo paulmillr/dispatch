@@ -565,7 +565,7 @@ final class FilesModeTests: RecordedCase {
         // In files mode the button names the files tab shown (the header no longer does); in the terminal, where a
         // click goes.
         let commits = State(mode: .files, chat: false, files: true, host: nil, tab: .commits)
-        XCTAssertEqual(commits.glyph, "clock.arrow.circlepath"); XCTAssertEqual(commits.value, "Commits selected")
+        XCTAssertEqual(commits.glyph, "scroll"); XCTAssertEqual(commits.value, "Commits selected")
         XCTAssertEqual(State(mode: .terminal, chat: false, files: true, host: nil, tab: .commits).glyph, "folder")
         // The button lays out every glyph it can show (one width, a cross-fade): each state's is among them.
         for mode in [TabMode.terminal, .chat, .files] {
@@ -603,6 +603,8 @@ final class FilesModeTests: RecordedCase {
         XCTAssertFalse(ShortcutRow.windowRows(keys).contains { $0.key == "⌃⌘1…4" })
         XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⇧⌘L" }, "Commits' letter is not a digit")
         XCTAssertTrue(ShortcutRow.windowRows(keys).contains { $0.key == "⌥⌘P" }, "the preview's chord is not a digit")
+        keys.splits = .control; keys.messages = [.control, .command]
+        XCTAssertNil(AppDelegate.modeModifiers(keys))
     }
 
     func testAChosenPreviewWidthCarriesToNewTabs() {
@@ -632,7 +634,6 @@ final class FilesModeTests: RecordedCase {
         XCTAssertNil(files.previewPreference(for: earlier))
         XCTAssertEqual(files.previewPreference(for: first), 420)
         XCTAssertNil(files.session(for: System.uuid()).oneView, "the views choice is per tab")
-        XCTAssertTrue(files.session(for: System.uuid()).paneShown, "and each tab's Files starts with its pane")
     }
 
     /// The Commits filter: another branch (only with the branch scope), the tagged commits, and back; each choice starts
@@ -720,7 +721,7 @@ final class FilesModeTests: RecordedCase {
         let fixture = fixture(agent: true), files = fixture.files, id = fixture.id
         let shown = files.session(for: id)
         files.switchMode(id, to: .files)
-        shown.tab = .commits; shown.selectedCommit = "4f2a9c1"; shown.commitFile = "README.md"; shown.pinnedRoot = "/work/app"
+        shown.tab = .commits; shown.selectedCommit = "4f2a9c1"; shown.commitFile = "README.md"; shown.fileOpened = true; shown.pinnedRoot = "/work/app"
         shown.selection = ["/work/app/README.md"]; shown.logScope = .all; shown.previewRendered = false
         files.retainView(id)
         files.forget(id); fixture.chat.close(id)
@@ -733,7 +734,7 @@ final class FilesModeTests: RecordedCase {
         XCTAssertFalse(restored === shown)
         XCTAssertEqual(files.mode(for: id), .files)
         XCTAssertEqual(restored.tab, .commits); XCTAssertEqual(restored.selectedCommit, "4f2a9c1")
-        XCTAssertEqual(restored.commitFile, "README.md"); XCTAssertEqual(restored.pinnedRoot, "/work/app")
+        XCTAssertTrue(restored.fileOpened); XCTAssertEqual(restored.commitFile, "README.md"); XCTAssertEqual(restored.pinnedRoot, "/work/app")
         XCTAssertEqual(restored.selection, ["/work/app/README.md"]); XCTAssertEqual(restored.logScope, .all)
         XCTAssertEqual(restored.previewRendered, false, "The source button's choice for Markdown comes back with the tab")
         XCTAssertTrue(fixture.chat.session(for: id).manualViewChoice, "Discovery must not cover the restored files with chat")
@@ -864,7 +865,7 @@ extension FilesModeTests {
         XCTAssertEqual(name(), "api", "selected on one view: the list shows")
         session.narrowDetail = true
         XCTAssertEqual(name(), "auth/token.ts", "open in the list's place")
-        session.goBack()
+        session.narrowDetail = false
         XCTAssertEqual(name(), "api")
         session.narrowDetail = true
         session.splitNarrow = false

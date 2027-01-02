@@ -1,3 +1,4 @@
+import DispatchCore
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -449,17 +450,18 @@ final class SpacesNavigator {
                     model.filesModes[ref] = mode
                 }
                 path = [.tab(ref)]
-                // `-DispatchTabsFilesRoute commits:<revision>[:<path>]`: a Files mode's screen pushed over the tab (C2);
-                // `commits:uncommitted[:<path>]` the uncommitted changes, or one of their files.
+                // `-DispatchTabsFilesRoute commits:<revision>[:<path>]`: a commit unfolded in the tab's log, or its
+                // file opened too; `commits:uncommitted[:<path>]` the uncommitted changes, or one of their files.
                 if let route = defaults.string(forKey: "DispatchTabsFilesRoute") {
                     let parts = route.split(separator: ":", maxSplits: 2).map(String.init)
                     if let mode = parts.first.flatMap(FilesMode.init(rawValue:)) {
                         let revision = parts.count > 1 && parts[1] != "uncommitted" ? parts[1] : nil
                         let route = FilesRoute(mode: mode, path: parts.count > 2 ? parts[2] : nil, revision: revision)
-                        // The iPad's strip opens a commit in the pane beside the log (I3).
-                        if (sidebarHides && split) || landscape, route.opensInPane {
+                        // A commit unfolds in its log, with or without a file of it open.
+                        if mode == .commits { model.pickCommit?(ref, revision ?? GitHistory.uncommitted) }
+                        if route.opensInPane {
                             model.paneRoutes[ref, default: [:]][mode] = route
-                        } else {
+                        } else if mode != .commits || route.path != nil {
                             path.append(.files(ref, route))
                         }
                     }

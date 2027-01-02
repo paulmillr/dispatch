@@ -198,6 +198,20 @@ final class SSHIntegrationPolicyTests: RecordedCase {
         XCTAssertTrue(HostIntegrationFeature.statistics.capabilities.contains("stats.processes"))
     }
 
+    /// Settings › Hosts sums a login up in a few chips: parts show only where they differ from the defaults.
+    @MainActor func testAHostsChipsSumUpItsPermissions() {
+        var draft = HostIntegrationDraft(current: nil, agents: [:])
+        func chips() -> [String] { SSHHostsSettings.summary(draft).map { $0.on ? $0.title : "-" + $0.title } }
+        XCTAssertEqual(chips(), ["Stats", "Files", "Chat"], "the defaults")
+        draft.toggle(.filesWrite); draft.toggle(.agent(.pi)); draft.toggle(.udp)
+        let agents = HostHookAgent.allCases.count
+        XCTAssertEqual(chips(), ["Stats", "Files · read-only", "Chat · \(agents - 1) of \(agents) agents", "UDP"])
+        for agent in HostHookAgent.allCases where agent != .pi { draft.toggle(.agent(agent)) }
+        XCTAssertEqual(chips()[2], "Chat · no hooks")
+        for choice in [HostIntegrationDraft.Choice.stats, .files, .chat, .udp] { draft.toggle(choice) }
+        XCTAssertEqual(chips(), ["-Stats", "-Files", "-Chat"])
+    }
+
     /// Files lists, reads and copies out; writing is Edit and copy in files, on by default and nested under Files: turning
     /// Files off turns it off, turning it on turns Files on. Saved grants keep what they allowed and stay current.
     func testCopyFilesInIsItsOwnFeatureUnderFiles() throws {

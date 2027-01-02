@@ -63,6 +63,16 @@ struct FilesDragPayload: Equatable, Sendable {
         }
         return merged
     }
+
+    /// Copy Path: the paths as text, one per line, and as `.filesPaths`, by which another files view copies the files and
+    /// a chat types them quoted. No file URLs: an app that takes files would paste those, not the paths.
+    func copy(to pasteboard: NSPasteboard) {
+        let item = NSPasteboardItem()
+        item.setPropertyList(propertyList, forType: .filesPaths)
+        item.setString(paths.joined(separator: "\n"), forType: .string)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+    }
 }
 
 /// The outline's drag sources and drop targets (F2b, F2c), one for every files view (`TerminalRuntime.shared.files`).
@@ -146,9 +156,10 @@ struct FilesDragPayload: Equatable, Sendable {
 
     /// `validateDrop` on a pasteboard: a copy for Finder files or rows of a files view, when drag and drop is on
     /// and the tab shows files. A drop that would copy a folder into itself, or rows into the folder they are in,
-    /// is refused, and so are rows dragged within their own list unless ⌥ is held.
-    func validate(_ pasteboard: NSPasteboard, onto directory: String, in session: FilesSession) -> NSDragOperation {
-        guard dragEnabled, let target = session.source else { return [] }
+    /// is refused, and so are rows dragged within their own list unless ⌥ is held. `pasted` (⌘V): the setting is not
+    /// asked, and a paste always copies.
+    func validate(_ pasteboard: NSPasteboard, onto directory: String, in session: FilesSession, pasted: Bool = false) -> NSDragOperation {
+        guard pasted || dragEnabled, let target = session.source else { return [] }
         // A host without Edit and copy in files takes nothing, and says so while the drag is over it.
         if target.readOnly {
             if FilesDragPayload.read(pasteboard) != nil || !Self.droppedFiles(pasteboard).isEmpty { refuse(session, target) }
@@ -158,7 +169,7 @@ struct FilesDragPayload: Equatable, Sendable {
             guard source(for: payload) != nil else { return [] }
             if payload.endpoint == target.endpoint, payload.paths.contains(where: { Self.contains($0, directory) }) { return [] }
             // Within its own list a drag would move in Finder; here only ⌥ copies, and the list says so.
-            if payload.session == session.id, payload.endpoint == target.endpoint, !optionHeld() {
+            if !pasted, payload.session == session.id, payload.endpoint == target.endpoint, !optionHeld() {
                 session.refuseMove()
                 return []
             }
@@ -173,8 +184,17 @@ struct FilesDragPayload: Equatable, Sendable {
         return .copy
     }
 
-    func accept(_ pasteboard: NSPasteboard, onto directory: String, in session: FilesSession) -> Bool {
-        guard validate(pasteboard, onto: directory, in: session) == .copy, let target = session.source else { return false }
+    /// ⌘V: rows copied in a files view (`FilesDragPayload.copy`) as a drop of them, else Finder's files.
+    @discardableResult
+    func paste(_ pasteboard: NSPasteboard, into directory: String, in session: FilesSession) -> Bool {
+        guard FilesDragPayload.read(pasteboard) != nil else {
+            return copyIn(dropped: Self.droppedFiles(pasteboard), into: directory, in: session)
+        }
+        return accept(pasteboard, onto: directory, in: session, pasted: true)
+    }
+
+    func accept(_ pasteboard: NSPasteboard, onto directory: String, in session: FilesSession, pasted: Bool = false) -> Bool {
+        guard validate(pasteboard, onto: directory, in: session, pasted: pasted) == .copy, let target = session.source else { return false }
         if let payload = FilesDragPayload.read(pasteboard) {
             guard let (source, origin) = source(for: payload) else { return false }
             if !source.endpoint.isLocal, !target.endpoint.isLocal, source.endpoint != target.endpoint, let origin {
@@ -543,51 +563,9 @@ final class FilesPromiseProvider: NSFilePromiseProvider, NSFilePromiseProviderDe
     }
 }
 
-// MARK: Copy and Download (the row menu)
+// MARK: Download (the row menu)
 
 extension FilesDragController {
-    /// Copy (⌘C) on rows: their paths at once, as text and `.filesPaths` (a terminal or chat here types them, another
-    /// files view copies them), and the files themselves for Finder and other apps: a local row's file URL; a remote
-    /// row's once fetched into a private folder (`FilesClipboardFolder`, a row "Copying … to Clipboard"), added only
-    /// while the clipboard still holds this copy. Rows sharing a name (from different folders) stay text.
-    func copyToClipboard(_ paths: [String], in session: FilesSession, pasteboard: NSPasteboard = .general) {
-        guard let source = session.source, !paths.isEmpty else { return }
-        let payload = FilesDragPayload(endpoint: source.endpoint, session: session.id, paths: paths)
-        if source.endpoint.isLocal {
-            Self.write(payload, files: paths.map { URL(fileURLWithPath: $0) }, to: pasteboard)
-            return
-        }
-        Self.write(payload, files: [], to: pasteboard)
-        let names = paths.map { ($0 as NSString).lastPathComponent }
-        guard Set(names).count == names.count, let local = localSource(),
-              let folder = try? FilesClipboardFolder.next() else { return }
-        let change = pasteboard.changeCount
-        engine.copy(items: paths, from: source, to: local, directory: folder.path, in: session, kind: .copyOut,
-                    label: "Clipboard", retryable: false) { transfer in
-            guard transfer.stage == .done, pasteboard.changeCount == change else {
-                FilesClipboardFolder.remove(folder)
-                return
-            }
-            Self.write(payload, files: names.map { folder.appendingPathComponent($0) }, to: pasteboard)
-            FilesClipboardFolder.keep(folder, whileOwnedBy: pasteboard, change: pasteboard.changeCount)
-        }
-    }
-
-    /// One item per row: the first carries every path as text and `.filesPaths`, each its file URL when it has one.
-    static func write(_ payload: FilesDragPayload, files: [URL], to pasteboard: NSPasteboard) {
-        let first = NSPasteboardItem()
-        first.setPropertyList(payload.propertyList, forType: .filesPaths)
-        first.setString(payload.paths.joined(separator: "\n"), forType: .string)
-        if let url = files.first { first.setString(url.absoluteString, forType: .fileURL) }
-        let rest = files.dropFirst().map { url in
-            let item = NSPasteboardItem()
-            item.setString(url.absoluteString, forType: .fileURL)
-            return item
-        }
-        pasteboard.clearContents()
-        pasteboard.writeObjects([first] + rest)
-    }
-
     /// Download…: `paths` fetched into a private folder, as a drag out is, then moved by the app to `destinations`
     /// (one URL per path, which a save or open panel let it write; the helper may not write in Downloads or Desktop).
     /// A destination that exists is replaced: the panel asked. `done` gets the failure, if any, once it settles.
@@ -630,72 +608,6 @@ extension FilesDragController {
         }
         return chosen
     }
-}
-
-/// The private folder a Copy of remote rows is fetched into, in the app's temporary folder: one at a time, the
-/// previous copy's removed when the next starts (a paste in Finder copies out of it; it never holds the original).
-enum FilesClipboardFolder {
-    static let prefix = "dispatch-clipboard-"
-
-    @MainActor static func next() throws -> URL {
-        if let current { remove(current) }
-        guard let owner = AgentProcess.capture(System.pid) else { throw POSIXError(.ESRCH) }
-        let name = [String(owner.pid), String(owner.startedSeconds), String(owner.startedMicroseconds), System.uuid().uuidString]
-            .joined(separator: "-")
-        let folder = System.temporary.appendingPathComponent(prefix + name)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        current = folder
-        return folder
-    }
-
-    /// The staged files live only while this copy still owns the pasteboard. A paste consumes their URLs but does not
-    /// change the pasteboard; replacing the clipboard does, and releases them on the next short poll.
-    @MainActor static func keep(_ folder: URL, whileOwnedBy pasteboard: NSPasteboard, change: Int) {
-        guard current == folder else { return remove(folder) }
-        ownership?.cancel()
-        ownership = Task { @MainActor in
-            while !Task.isCancelled, current == folder, pasteboard.changeCount == change {
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-            guard !Task.isCancelled, current == folder else { return }
-            remove(folder)
-        }
-    }
-
-    @MainActor static func remove(_ folder: URL) {
-        if current == folder {
-            current = nil
-            ownership?.cancel()
-            ownership = nil
-        }
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    /// Normal quit removes the backing copy for any file URLs this app put on the clipboard.
-    @MainActor static func removeAll() {
-        if let current { remove(current) }
-    }
-
-    /// Folders left by a crash have their creator's process identity in their name. A live other Dispatch keeps its
-    /// own even when pids have been recycled; folders from older name formats are stale too. Replay performs no sweep
-    /// (its reads and removals are not recorded), but inside a test's live work (`AppReplay.live`), which runs as it does.
-    @MainActor static func sweep() {
-        guard !AppReplay.replayed else { return }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: System.temporary.path)) ?? [] where name.hasPrefix(prefix) {
-            let suffix = name.dropFirst(prefix.count)
-            let parts = suffix.split(separator: "-", maxSplits: 3, omittingEmptySubsequences: false)
-            let pid = parts.count == 4 ? Int32(parts[0]) : nil
-            let seconds = parts.count == 4 ? UInt64(parts[1]) : nil
-            let microseconds = parts.count == 4 ? UInt64(parts[2]) : nil
-            let identifier = parts.count == 4 ? UUID(uuidString: String(parts[3])) : nil
-            let process = pid.flatMap(AgentProcess.capture)
-            let live = identifier != nil && process?.startedSeconds == seconds && process?.startedMicroseconds == microseconds
-            if !live { try? FileManager.default.removeItem(at: System.temporary.appendingPathComponent(name)) }
-        }
-    }
-
-    @MainActor private static var current: URL?
-    @MainActor private static var ownership: Task<Void, Never>?
 }
 
 /// The `scp` command that fetches rows of a remote files view into the current folder, by the destination the tab's

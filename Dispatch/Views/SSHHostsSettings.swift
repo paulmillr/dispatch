@@ -101,7 +101,7 @@ struct SSHHostsSettings: View {
 
     // MARK: Rows
 
-    /// A host, or a login not yet matched to one: its name and status, then
+    /// A host, or a login not yet matched to one: its name, address and status, then
     /// one line per login with the permissions its helper has.
     private func row(id: String, host: HostRecord?, logins: [Entry]) -> some View {
         let open = expanded == id
@@ -119,26 +119,30 @@ struct SSHHostsSettings: View {
                                 Image(systemName: "key").font(AppFont.ui(size: 10)).foregroundStyle(SettingsControlStyle.detail)
                             }
                         }.frame(width: typography.hostIconSize)
-                        Text(title).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
-                        status(host)
-                        Image(systemName: "chevron.right").font(AppFont.ui(size: 9, weight: .semibold))
-                            .foregroundStyle(SettingsControlStyle.detail).rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(logins) { entry in
-                            // The login beside its chips while both fit; else the chips go under it, the address whole.
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 10) { login(entry, host: host) }
-                                VStack(alignment: .leading, spacing: 3) { login(entry, host: host) }
-                            }
-                        }
-                        if logins.isEmpty, let destination = host?.destinations.first {
+                        Text(title).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                        Spacer(minLength: 0)
+                        // The address beside the status; several logins have theirs beside their chips.
+                        if host != nil, logins.count == 1, let entry = logins.first {
+                            loginAddress(entry)
+                        } else if logins.isEmpty, let destination = host?.destinations.first {
                             Text(destination.replacingOccurrences(of: "ssh://", with: ""))
                                 .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                                 .lineLimit(1).truncationMode(.middle)
                         }
-                    }.padding(.leading, 23)
+                        status(host)
+                        Image(systemName: "chevron.right").font(AppFont.ui(size: 9, weight: .semibold))
+                            .foregroundStyle(SettingsControlStyle.detail).rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    if !logins.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(logins) { entry in
+                                HStack(spacing: 10) {
+                                    if logins.count > 1 { loginAddress(entry) }
+                                    features(entry)
+                                }
+                            }
+                        }.padding(.leading, typography.hostTextInset)
+                    }
                 }.padding(.horizontal, 14).padding(.vertical, 9).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel(title)
@@ -149,15 +153,17 @@ struct SSHHostsSettings: View {
         }
     }
 
-    /// A login's address (under a saved host) and what its helper may do.
-    @ViewBuilder private func login(_ entry: Entry, host: HostRecord?) -> some View {
-        if host != nil {
-            Text(address(entry)).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
-                .lineLimit(1).truncationMode(.middle)
-                .help("\(address(entry))\nSSH executable: \(entry.scope.executable)\nSaved configuration: \(entry.scope.configurationFingerprint)")
-        }
+    /// A login's address; a long one is cut in the middle, whole in its tooltip.
+    private func loginAddress(_ entry: Entry) -> some View {
+        Text(address(entry)).font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+            .lineLimit(1).truncationMode(.middle)
+            .help("\(address(entry))\nSSH executable: \(entry.scope.executable)\nSaved configuration: \(entry.scope.configurationFingerprint)")
+    }
+
+    /// What a login's helper may do.
+    @ViewBuilder private func features(_ entry: Entry) -> some View {
         if permissions.unsupported(entry.scope) {
-            Text("helper not supported here").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail)
+            Text("helper not supported here").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail).fixedSize()
                 .padding(.horizontal, 5).padding(.vertical, 1)
                 .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
                 .help("This host’s platform has no Dispatch helper: it connects with plain SSH")
@@ -184,24 +190,40 @@ struct SSHHostsSettings: View {
         }
     }
 
-    /// Solid chips for what the helper may do, struck-through ones for what it may not; on more rows where one is too short.
+    /// A login's features in a few chips (`summary`), struck through where withheld.
+    /// The tooltip and VoiceOver name every permission.
     private func chips(_ draft: HostIntegrationDraft) -> some View {
         let allowed = HostIntegrationDraft.Choice.all.filter { draft.checked.contains($0) }.map(\.title)
         let withheld = HostIntegrationDraft.Choice.all.filter { !draft.checked.contains($0) }.map(\.title)
-        return WrappedRow(spacing: 4) {
+        let whole = !draft.helper ? ["Plain SSH, no helper"] :
+            ["Allowed: " + allowed.joined(separator: ", "), "Not allowed: " + withheld.joined(separator: ", ")]
+                .filter { !$0.hasSuffix(": ") }
+        return HStack(spacing: 4) {
             if draft.helper {
-                ForEach(HostIntegrationDraft.Choice.all, id: \.self) { choice in
-                    chip(Self.chipLabel(choice), on: draft.checked.contains(choice))
-                }
+                ForEach(Self.summary(draft), id: \.title) { chip($0.title, on: $0.on) }
             } else {
                 Text("Plain SSH").font(typography, .caption).foregroundStyle(SettingsControlStyle.detail)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(SettingsControlStyle.border) }
             }
-        }.accessibilityElement(children: .ignore)
-            .accessibilityLabel(!draft.helper ? "Plain SSH, no helper" :
-                ["Allowed: " + allowed.joined(separator: ", "), "Not allowed: " + withheld.joined(separator: ", ")]
-                    .filter { !$0.hasSuffix(": ") }.joined(separator: ". "))
+        }.fixedSize()
+            .help(whole.joined(separator: "\n"))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(whole.joined(separator: ". "))
+    }
+
+    /// Stats, Files and Chat, each saying what of it is off (writing files, some agents' hooks), and what is on beyond
+    /// the defaults: UDP, or hooks an older grant has without Chat.
+    static func summary(_ draft: HostIntegrationDraft) -> [(title: String, on: Bool)] {
+        let has = draft.checked.contains
+        let agents = HostHookAgent.allCases.count, hooked = HostHookAgent.allCases.filter { has(.agent($0)) }.count
+        let hooks = hooked == agents ? "" : hooked == 0 ? " · no hooks" : " · \(hooked) of \(agents) agents"
+        var chips = [(title: "Stats", on: has(.stats)),
+                     (title: has(.files) && !has(.filesWrite) ? "Files · read-only" : "Files", on: has(.files)),
+                     (title: has(.chat) ? "Chat" + hooks : "Chat", on: has(.chat))]
+        if !has(.chat), hooked > 0 { chips.append((title: "Agent hooks", on: true)) }
+        if has(.udp) { chips.append((title: "UDP", on: true)) }
+        return chips
     }
 
     private func chip(_ title: String, on: Bool) -> some View {
@@ -211,11 +233,6 @@ struct SSHHostsSettings: View {
             .padding(.horizontal, 5).padding(.vertical, 1)
             .background(on ? Chrome.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 4))
             .opacity(on ? 1 : 0.75)
-    }
-
-    /// A chip's words: the choice's title, Edit and copy in files shortened.
-    private static func chipLabel(_ choice: HostIntegrationDraft.Choice) -> String {
-        choice == .filesWrite ? "Edit and copy in" : choice.title
     }
 
     /// A choice in accessibility identifiers.
@@ -263,7 +280,7 @@ struct SSHHostsSettings: View {
                 Spacer(minLength: 0)
                 forgetControl(id: id, host: host, entry: entry)
             }
-        }.padding(.leading, 37).padding(.trailing, 14).padding(.bottom, 12)
+        }.padding(.leading, 14 + typography.hostTextInset).padding(.trailing, 14).padding(.bottom, 12)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings-host-editor-\(id)")
     }
@@ -534,7 +551,7 @@ struct SSHHostsSettings: View {
                     }
                     localSummary(launches).font(typography, .body)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 23)
+                        .padding(.leading, typography.hostTextInset)
                 }.padding(.horizontal, 14).padding(.vertical, 9).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel("This Mac")
@@ -573,7 +590,7 @@ struct SSHHostsSettings: View {
                     preview(Removal(id: Self.localID, machine: .local))
                 }.help("Quit Dispatch, then remove its hooks, Pi extension and helper files from this Mac")
             }
-        }.padding(.leading, 37).padding(.trailing, 14).padding(.bottom, 12)
+        }.padding(.leading, 14 + typography.hostTextInset).padding(.trailing, 14).padding(.bottom, 12)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings-host-editor-\(Self.localID)")
             // Asked each time it opens, so a CLI installed meanwhile gets its Install; a shell that cannot be asked
@@ -742,4 +759,9 @@ struct WrappedRow: Layout {
             subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: .unspecified)
         }
     }
+}
+
+private extension AppTypography {
+    /// From a host row's icon to its text: the icon and the row's spacing (10). What lies under the name starts there too.
+    var hostTextInset: CGFloat { hostIconSize + 10 }
 }

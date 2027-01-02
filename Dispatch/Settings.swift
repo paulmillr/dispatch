@@ -124,14 +124,6 @@ enum NewHostPolicy: String, CaseIterable {
     case ask, full, plain
 }
 
-/// How remote tabs show their host: Liquid Glass tints them (host wash and tinted tabs, no top border; a pane
-/// without a tab strip keeps the border); flat chrome draws the top border alone. Follows Liquid Glass; not a setting of its own.
-enum RemoteTabHighlight {
-    case fade, border
-
-    @MainActor static var current: Self { LiquidGlassStore.shared.active ? .fade : .border }
-}
-
 extension ChatFontChoice {
 
     /// The system font's own designs: drawn as the system font, never by name. San Francisco draws in SF Rounded,
@@ -272,8 +264,8 @@ struct Preferences: Codable, Equatable {
     /// With the helper allowed, new hosts get the sheet defaults, excluding UDP.
     var autoGrantNewHosts: Bool = false
     /// Programs in any tab, local or remote, can set the clipboard (OSC 52, kitty clipboard, tmux buffers). Stored under
-    /// its old name, from when it covered helper hosts only.
-    var allowClipboardWrites: Bool = false
+    /// its old name, from when it covered helper hosts only. On by default; a saved choice stays.
+    var allowClipboardWrites: Bool = true
     /// Unsafe clipboard pastes require confirmation unless explicitly allowed.
     var autoApproveUnsafePastes: Bool = false
     /// A helper connection lost while Dispatch runs logs back in by itself, with keys or the SSH agent only.
@@ -318,12 +310,13 @@ struct Preferences: Codable, Equatable {
     var gitEnabled: Bool = true
     /// Chat's Return while the agent works: queue the message (⌥⌘⏎ steers) or steer it into the turn (⌥⌘⏎ queues).
     var chatSendWhileWorking: ChatSendWhileWorking = .queue
-    /// The ready-made messages over Chat's composer once the agent is done, and whether they show (`ChatQuickMessages`).
+    /// The ready-made messages in Chat's composer once the agent is done, and whether they show (`ChatQuickMessages`).
     var chatQuickMessagesShown: Bool = true
     var chatQuickMessages: [String] = ChatQuickMessages.standard.texts
     /// A tab whose terminal starts an agent shows Chat, or stays on the terminal (`ChatCoordinator.agentStart`).
     var chatAgentStart: ChatAgentStart = .chat
-    /// When tool groups list their steps until opened or closed (`ChatSession.toolSteps`).
+    /// Whether the working turn lists its steps until opened or closed (`ChatSession.toolSteps`). The "all" earlier
+    /// versions saved reads as the default.
     var chatToolSteps: ChatStepsListed = .working
     /// Chat dictation's engine, and the Whisper model it uses when Whisper is chosen (DictationModelStore downloads it,
     /// and Parakeet's).

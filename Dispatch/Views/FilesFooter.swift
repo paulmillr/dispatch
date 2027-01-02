@@ -12,7 +12,7 @@ struct FilesFooter: View {
     @Environment(\.appTypography) private var typography
 
     var body: some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         let selected = session.selection.reduce(0) { $0 + (shown.contains($1) ? 1 : 0) }
         HStack(spacing: 0) {
             Text(Self.summary(items: itemCount, selected: selected))
@@ -26,7 +26,7 @@ struct FilesFooter: View {
         .font(typography, .caption)
         .foregroundStyle(palette.detail)
         // On glass the count sits on the list's own background, no bar (as the files header); flat, a bar with a rule.
-        .flatBackground(Chrome.window)
+        .flatBackground(Chrome.content.window)
         .flatHairline(.top, color: palette.separator)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("files-footer")

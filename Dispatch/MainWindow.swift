@@ -131,6 +131,13 @@ final class WindowState {
     var sidebarRail: Bool = WindowState.savedSidebarRail {
         didSet { if sidebarRail != oldValue { UserDefaults.app?.set(sidebarRail, forKey: Self.railKey) } }
     }
+    /// The window is too narrow for the column, so the rail shows whatever was chosen (`TerminalSplitView.squeezed`); the
+    /// choice and the column's width come back with the room. Never kept.
+    var sidebarSqueezed = false
+    /// The sidebar, where it shows, is its rail.
+    var showsRail: Bool { sidebarRail || sidebarSqueezed }
+    /// The content width from which the column shows, which MainView keeps.
+    var sidebarColumnRoom: CGFloat = 621
     /// The rail's width at the current text size (`SpaceSidebar.railWidth`), which MainView keeps: the strip leading
     /// the window starts that much sooner beside it (TabBarPlacement.leading).
     var railWidth: CGFloat = 52

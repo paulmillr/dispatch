@@ -54,6 +54,49 @@ final class SettingsSynchronizationTests: RecordedCase {
         store.current = scheme
         XCTAssertNil(SidebarFill.color)
         XCTAssertEqual(SidebarFill.divider, Chrome.palette.sidebarDivider)
+        // The compact sidebar has no text: it takes every scheme's, with icons for that ground.
+        XCTAssertEqual(SidebarFill.rail, scheme.terminal)
+        XCTAssertEqual(SidebarFill.railDivider, scheme.hairline)
+        XCTAssertFalse(Chrome.rail.isDark)
+        scheme.isDark = true
+        store.current = scheme
+        themes.current = .light
+        XCTAssertEqual(SidebarFill.rail, scheme.terminal)
+        XCTAssertEqual(Chrome.rail.ink, SidebarTheme.dark.palette.ink)
+        let tint = HostTint(hostID: "ground-fixture")
+        XCTAssertNotEqual(tint.foreground, tint.rail.foreground, "a host's colour too")
+    }
+
+    /// Files and Commits take a chosen scheme's colors, dark or light whatever the app is; Dispatch's own keeps the app's. The
+    /// dimmer text still reads, and added and removed keep the app's green and red.
+    func testFilesAndCommitsTakeAChosenSchemesColors() throws {
+        let store = ChatThemeStore.shared, themes = SidebarThemeStore.shared
+        let previous = (store.current, themes.current)
+        defer { store.current = previous.0; themes.current = previous.1 }
+        themes.current = .light
+        var preferences = Preferences()
+        preferences.appTheme = .light
+        store.current = ChatTheme(config: SwiftEngine.parse(SidebarTheme.light.defaultColorSchemeOverrides, dark: false), preferences: preferences)
+        XCTAssertEqual(Chrome.content, Chrome.palette, "the default is the app's")
+        func luminance(_ color: Color) -> Double {
+            let rgb = NSColor(color).usingColorSpace(.sRGB)!
+            func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        }
+        let themesFolder = System.checkout.appendingPathComponent("Vendor/Term/Resources/ghostty/themes")
+        for name in ["Root Access", "Red Alert", "Bluescreen"] {
+            preferences.lightTheme = name
+            let text = try String(contentsOf: themesFolder.appendingPathComponent(name), encoding: .utf8)
+            store.current = ChatTheme(config: SwiftEngine.parse(text, dark: false), preferences: preferences)
+            let palette = Chrome.content
+            XCTAssertTrue(palette.isDark, name)
+            XCTAssertEqual(palette.ink, store.current.ink, name)
+            XCTAssertEqual(palette.graphCurrent, store.current.green, name)
+            let muted = (luminance(palette.muted) + 0.05) / (luminance(store.current.terminal) + 0.05)
+            XCTAssertGreaterThanOrEqual(muted, 4.45, name)
+            XCTAssertNotEqual(palette.muted, palette.ink, name)
+            XCTAssertEqual(palette.green, SidebarTheme.dark.palette.green, name)
+        }
     }
 
     /// No color in a host's picker: it draws in gray beside colored hosts, the same gray for every such host, in every
@@ -74,7 +117,7 @@ final class SettingsSynchronizationTests: RecordedCase {
         colors.choose(.uncolored, for: tint.machine)
         for vision in ColorVision.allCases {
             colors.vision = vision
-            for color in [tint.color, tint.edge, tint.foreground, tint.tabForeground] {
+            for color in [tint.color, tint.edge, tint.foreground] {
                 let drawn = try XCTUnwrap(NSColor(color).usingColorSpace(.sRGB))
                 XCTAssertEqual(drawn.redComponent, drawn.greenComponent, accuracy: 0.002)
                 XCTAssertEqual(drawn.greenComponent, drawn.blueComponent, accuracy: 0.002)
@@ -149,7 +192,11 @@ final class SettingsSynchronizationTests: RecordedCase {
 
     func testKeyGroupsDefaultsPersistenceAndValidation() throws {
         let defaults = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).keyGroups
-        XCTAssertEqual([defaults.spaces, defaults.tabs, defaults.splits], [[.shift, .command], .command, .control])
+        XCTAssertEqual([defaults.spaces, defaults.tabs, defaults.splits, defaults.messages],
+                       [[.shift, .command], .command, .control, [.option, .command]])
+        // A file from before the quick messages had keys keeps its groups, even one on theirs.
+        let before = try JSONDecoder().decode(Preferences.self, from: Data(#"{"keyGroups":{"spaces":["option","command"],"tabs":["command"],"splits":["control"]}}"#.utf8)).keyGroups
+        XCTAssertEqual(before.spaces, [.option, .command]); XCTAssertEqual(before.messages, [])
         // [ and ] step through spaces and tabs with their digits' modifiers, always with ⌘ so they never type into a
         // shell, and never on a chord another step already holds.
         XCTAssertEqual(defaults.steps.spaces, [.shift, .command]); XCTAssertEqual(defaults.steps.tabs, .command)
@@ -167,11 +214,13 @@ final class SettingsSynchronizationTests: RecordedCase {
         var preferences = Preferences()
         preferences.keyGroups.spaces = [.option, .command]
         preferences.keyGroups.tabs = [.control, .shift]
+        XCTAssertThrowsError(try store.save(preferences), "the quick messages have ⌥⌘")
+        preferences.keyGroups.messages = [.control, .option]
         try store.save(preferences)
         XCTAssertEqual(SettingsStore(file: file).values, preferences)
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
         XCTAssertEqual(saved?["keyGroups"] as? [String: [String]],
-                       ["spaces": ["option", "command"], "tabs": ["control", "shift"], "splits": ["control"]])
+                       ["spaces": ["option", "command"], "tabs": ["control", "shift"], "splits": ["control"], "messages": ["control", "option"]])
         for invalid: NSEvent.ModifierFlags in [.shift, .control] {
             var rejected = preferences
             rejected.keyGroups.spaces = invalid
@@ -189,13 +238,15 @@ final class SettingsSynchronizationTests: RecordedCase {
         XCTAssertNil(unbound.keyGroups.shortcut(\.spaces, "1…9"))
     }
 
-    func testHostHighlightModesDrawBorderOrTintNotBoth() async throws {
+    /// A tab strip looks the same on every host: only the pane's top edge takes the host's color, where it is drawn.
+    func testARemoteHostColorsThePanesEdgeAndNotItsTabs() async throws {
         try DesktopTestSupport.requireUnlocked()
         let window = NSWindow(contentRect: NSRect(x: 600, y: 0, width: 240, height: 160),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let tint = HostTint(hostID: "remote-highlight-fixture")
-        let preview = NSHostingView(rootView: RemoteTabHighlightPreview(highlight: .fade, tint: tint))
+        var offline = tint; offline.offline = true
+        let preview = NSHostingView(rootView: HostEdgePreview(tint: tint))
         window.contentView = preview; window.orderFront(nil)
         defer { AppReplay.retire { window.orderOut(nil); window.contentView = nil; window.close() } }
         func pixel(_ bitmap: NSBitmapImageRep, y: CGFloat) throws -> NSColor {
@@ -204,40 +255,15 @@ final class SettingsSynchronizationTests: RecordedCase {
         func difference(_ a: NSColor, _ b: NSColor) -> CGFloat {
             max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
         }
-        // Liquid Glass's fade and flat chrome's border-only (RemoteTabHighlight.current).
-        for style: RemoteTabHighlight in [.fade, .border, .fade] {
-            preview.rootView = RemoteTabHighlightPreview(highlight: style, tint: tint)
+        for (name, tint) in [("connected", tint), ("offline", offline), ("local", nil)] as [(String, HostTint?)] {
+            preview.rootView = HostEdgePreview(tint: tint)
             try await Task.sleep(for: .milliseconds(150))
-            let snapshot = try await PresentationTestSupport.capture(window, named: "remote-tab-highlight-\(style)", in: "remote-highlight-validation")
-            let background = try pixel(snapshot.bitmap, y: 140)
-            if style == .border { XCTAssertGreaterThan(difference(try pixel(snapshot.bitmap, y: 1), background), 0.05, "Border-only draws the top border") }
-            else { XCTAssertLessThan(difference(try pixel(snapshot.bitmap, y: 1), try pixel(snapshot.bitmap, y: 15)), 0.005, "Fade tints without a top border") }
-            // On dark palettes the plain strip keeps a neutral hairline at its foot (y = 29.5).
-            for y: CGFloat in style == .border && Chrome.palette.isDark ? [15, 40, 70] : [15, 29.5, 40, 70] {
-                let delta = difference(try pixel(snapshot.bitmap, y: y), background)
-                if style == .border { XCTAssertLessThan(delta, 0.005, "Border-only removes the strip tint, bottom rule and fade at y=\(y)") }
-                else { XCTAssertGreaterThan(delta, 0.005, "Fade tints the strip and washes below it at y=\(y)") }
+            let snapshot = try await PresentationTestSupport.capture(window, named: "host-edge-\(name)", in: "remote-highlight-validation")
+            let background = try pixel(snapshot.bitmap, y: 140), edge = difference(try pixel(snapshot.bitmap, y: 1), background)
+            if tint == nil { XCTAssertLessThan(edge, 0.005, name) } else { XCTAssertGreaterThan(edge, 0.05, name) }
+            for y: CGFloat in [15, 40, 70] {
+                XCTAssertLessThan(difference(try pixel(snapshot.bitmap, y: y), background), 0.005, "\(name): the strip and what is under it stay plain at y=\(y)")
             }
-        }
-        // With no strip to tint, Liquid Glass falls back to the border alone.
-        preview.rootView = RemoteTabHighlightPreview(highlight: .fade, tint: tint, strip: false)
-        try await Task.sleep(for: .milliseconds(150))
-        let stripless = try await PresentationTestSupport.capture(window, named: "remote-tab-highlight-stripless", in: "remote-highlight-validation")
-        let ground = try pixel(stripless.bitmap, y: 140)
-        XCTAssertGreaterThan(difference(try pixel(stripless.bitmap, y: 1), ground), 0.05, "A stripless pane keeps the border")
-        for y: CGFloat in [15, 40, 70] {
-            XCTAssertLessThan(difference(try pixel(stripless.bitmap, y: y), ground), 0.005, "The border replaces the wash at y=\(y)")
-        }
-        // Border-only: an offline host keeps its border without fill; a local tab draws nothing.
-        var offline = tint; offline.offline = true
-        for tint in [offline, nil] {
-            preview.rootView = RemoteTabHighlightPreview(highlight: .border, tint: tint)
-            try await Task.sleep(for: .milliseconds(150))
-            let snapshot = try await PresentationTestSupport.capture(window)
-            let background = try pixel(snapshot.bitmap, y: 140)
-            XCTAssertLessThan(difference(try pixel(snapshot.bitmap, y: 40), background), 0.005)
-            if tint == nil { XCTAssertLessThan(difference(try pixel(snapshot.bitmap, y: 1), background), 0.005) }
-            else { XCTAssertGreaterThan(difference(try pixel(snapshot.bitmap, y: 1), background), 0.05) }
         }
     }
 
@@ -273,7 +299,6 @@ final class SettingsSynchronizationTests: RecordedCase {
                 for tint in tints {
                     let name = "\(vision) \(theme) \((tint.choice ?? tint.automatic).rawValue)"
                     XCTAssertGreaterThanOrEqual(contrast(tint.foreground, on: Chrome.sidebar), 4.5, name)
-                    XCTAssertGreaterThanOrEqual(contrast(tint.tabForeground, on: Chrome.window), 4.5, name)
                     XCTAssertGreaterThanOrEqual(contrast(tint.edge, on: Chrome.window), 3, name)
                 }
                 // The wash and mark colors keep about the generator's accent spacing; edges, held to 3:1 on the window,
@@ -335,8 +360,7 @@ final class SettingsSynchronizationTests: RecordedCase {
         let tints = (0..<72).map { HostTint(hostID: "light-palette-\($0)") }
             + HostColor.allCases.map { HostTint(hostID: "light-palette-0").showing($0) }
         let roles: [(String, (HostTint) -> Color)] = [("color", { $0.color }), ("edge", { $0.edge }), ("border", { $0.border }),
-                                                      ("foreground", { $0.foreground }), ("tabForeground", { $0.tabForeground }),
-                                                      ("tabControl", { $0.tabControl })]
+                                                      ("foreground", { $0.foreground })]
         store.current = .dark
         let darkHues = tints.map { oklch($0.color).hue }
         for theme in SidebarTheme.allCases {
@@ -353,12 +377,7 @@ final class SettingsSynchronizationTests: RecordedCase {
                 let difference = abs(oklch(tint.color).hue - darkHue)
                 XCTAssertLessThan(min(difference, 360 - difference), 3, "\(theme) \(name) changes color family between themes")
                 XCTAssertGreaterThanOrEqual(contrast(tint.foreground, on: Chrome.sidebar), 4.5, "\(theme) \(name)")
-                XCTAssertGreaterThanOrEqual(contrast(tint.tabForeground, on: Chrome.window), 4.5, "\(theme) \(name)")
                 XCTAssertGreaterThanOrEqual(contrast(tint.edge, on: Chrome.window), 3, "\(theme) \(name)")
-                // A pastel wash, never a gray band: the strip keeps a light window light.
-                if !theme.isDark {
-                    XCTAssertGreaterThan(luminance(rgb(tint.stripWash, over: Chrome.window)), 0.75, "\(theme) \(name)")
-                }
             }
         }
         // Automatic colors are the listed swatches, spread across the list.
@@ -1530,20 +1549,17 @@ final class SettingsSynchronizationTests: RecordedCase {
     }
 }
 
-private struct RemoteTabHighlightPreview: View {
-    let highlight: RemoteTabHighlight
+private struct HostEdgePreview: View {
     let tint: HostTint?
-    var strip = true
 
     var body: some View {
         VStack(spacing: 0) {
-            if strip { Color.clear.frame(height: 30).hostTintStrip(tint) }
+            Color.clear.frame(height: 30).stripGround(.solid)
             Color.clear
         }
         .frame(width: 240, height: 160)
         .background(Chrome.window)
-        .hostTintBorder(tint, surfaceID: nil, stripHeight: strip ? 30 : 0)
-        .environment(\.remoteTabHighlight, highlight)
+        .hostTintBorder(tint, surfaceID: nil)
         .id(tint)
     }
 }

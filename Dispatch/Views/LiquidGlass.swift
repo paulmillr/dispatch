@@ -88,14 +88,13 @@ private struct LiquidGlassBackground<S: Shape>: ViewModifier {
 private struct TabStripGlass: ViewModifier {
     @Environment(\.appTypography) private var typography
     @MotionReduced private var reduceMotion
-    let tint: HostTint?
     var bare = false
 
     func body(content: Content) -> some View {
         if LiquidGlassStore.shared.active, #available(macOS 26, *) {
             content.frame(height: StripTab.glassTrackHeight(typography))
                 .clipShape(Capsule())
-                .glassEffect(bare ? .identity : .regular.tint(tint?.glassWash), in: Capsule())
+                .glassEffect(bare ? .identity : .regular, in: Capsule())
                 .animation(InterfaceMotion.animation(reduce: reduceMotion), value: bare)
         } else {
             content
@@ -105,12 +104,10 @@ private struct TabStripGlass: ViewModifier {
 
 /// A split pane's glass strip (or a tmux pane's header): the lone strip's capsule, but holding the badge, tabs and
 /// buttons together from the strip's leading inset to its trailing one. They draw no glass of their own besides the selected tab's pill, so a
-/// grid reads as one bar per pane rather than a cluster of shapes. Remote strips tint it with the host color.
+/// grid reads as one bar per pane rather than a cluster of shapes.
 private struct StripCapsule: ViewModifier {
-    let tint: HostTint?
-
     func body(content: Content) -> some View {
-        content.modifier(TabStripGlass(tint: tint)).environment(\.stripActionsMerged, true)
+        content.modifier(TabStripGlass()).environment(\.stripActionsMerged, true)
     }
 }
 
@@ -225,14 +222,15 @@ struct StripActionHover: ViewModifier {
 struct GlassPanelControl: ViewModifier {
     var active = false
     @Environment(\.appTypography) private var typography
+    @Environment(\.groundPalette) private var ground
     @State private var hovering = false
 
     func body(content: Content) -> some View {
         let size = StripTab.glassTrackHeight(typography)
         content.font(.system(size: 14))
             .frame(width: size, height: size)
-            .foregroundStyle(active ? Chrome.accent : hovering ? Chrome.ink : Chrome.palette.detail)
-            .background(hovering ? Chrome.palette.hover : .clear, in: Capsule())
+            .foregroundStyle(active ? (ground ?? Chrome.palette).accent : hovering ? (ground ?? Chrome.palette).ink : (ground ?? Chrome.palette).detail)
+            .background(hovering ? (ground ?? Chrome.palette).hover : .clear, in: Capsule())
             .contentShape(Capsule())
             .onHover { hovering = $0 }
     }
@@ -283,13 +281,13 @@ extension View {
 
     /// Applied to a lone glass strip's scroll view.
     /// `bare`: the track without its glass.
-    @ViewBuilder func tabStripGlass(_ on: Bool, tint: HostTint?, bare: Bool = false) -> some View {
-        if on { modifier(TabStripGlass(tint: tint, bare: bare)) } else { self }
+    @ViewBuilder func tabStripGlass(_ on: Bool, bare: Bool = false) -> some View {
+        if on { modifier(TabStripGlass(bare: bare)) } else { self }
     }
 
     /// Applied to a split pane's whole glass strip, inside its padding.
-    @ViewBuilder func stripCapsule(_ on: Bool, tint: HostTint?) -> some View {
-        if on { modifier(StripCapsule(tint: tint)) } else { self }
+    @ViewBuilder func stripCapsule(_ on: Bool) -> some View {
+        if on { modifier(StripCapsule()) } else { self }
     }
 
     /// Applied to a whole strip, so its glass reads as a single bar.

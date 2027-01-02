@@ -3381,6 +3381,29 @@
       ]
     },
     {
+      "name": "git_commit_size",
+      "kind": "message",
+      "doc": "A commit's files and the lines they add and remove; a binary file counts as a file without lines.",
+      "fields": [
+        {
+          "name": "hash",
+          "type": "string"
+        },
+        {
+          "name": "files",
+          "type": "u32"
+        },
+        {
+          "name": "additions",
+          "type": "u64"
+        },
+        {
+          "name": "deletions",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "git_diff",
       "kind": "message",
       "doc": "One file's unified diff or binary sizes, with its paths already decoded.",
@@ -3608,6 +3631,17 @@
           "id": 10,
           "name": "branch",
           "doc": "The space header's branch from .git/HEAD, including worktrees; no git process is run. root can be any directory inside the work tree."
+        },
+        {
+          "id": 11,
+          "name": "sizes",
+          "doc": "How much each commit changed: show --numstat of them all at once, a merge's against its first parent. At most 64.",
+          "fields": [
+            {
+              "name": "hashes",
+              "type": "[string]"
+            }
+          ]
         }
       ]
     },
@@ -3949,6 +3983,17 @@
           "id": 10,
           "name": "failure",
           "type": "git_failure"
+        },
+        {
+          "id": 11,
+          "name": "sizes",
+          "fields": [
+            {
+              "name": "commits",
+              "type": "[git_commit_size]",
+              "doc": "In the order asked; one git's output was cut in is left out."
+            }
+          ]
         }
       ]
     },

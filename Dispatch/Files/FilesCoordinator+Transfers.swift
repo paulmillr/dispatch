@@ -8,25 +8,18 @@ extension FilesCoordinator {
     func paste(_ id: UUID) {
         guard let session = existing(id),
               let directory = session.root(tabDirectory: TerminalRuntime.shared.workspace?.liveTab(id)?.directory) else { return }
-        FilesDragController.shared.copyIn(dropped: FilesDragController.droppedFiles(.general), into: directory, in: session)
+        FilesDragController.shared.paste(.general, into: directory, in: session)
     }
 }
 
 extension TerminalRuntime {
     /// The one drag controller every files view's outline talks to.
     func installFileTransfers() {
-        FilesClipboardFolder.sweep()
         if files.dragDelegate == nil { files.dragDelegate = FilesDragController.shared }
     }
 }
 
 extension FilesCoordinator {
-    /// Copy (⌘C): the rows' files on the general pasteboard, remote ones once fetched (`FilesDragController.copyToClipboard`).
-    func copyFiles(_ id: UUID, paths: [String]) {
-        guard let session = existing(id) else { return }
-        FilesDragController.shared.copyToClipboard(paths, in: session)
-    }
-
     /// Download…: one row to a name and folder from a save panel (Downloads first), several into a folder from an
     /// open panel, each under its own name or Finder's "name 2" beside one already there. As a sheet on `window`.
     func download(_ id: UUID, paths: [String], window: NSWindow?) {

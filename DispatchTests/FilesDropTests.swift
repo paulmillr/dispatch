@@ -96,79 +96,27 @@ final class FilesDropTests: RecordedCase {
         XCTAssertEqual(pasteboard.pasteboardItems?.compactMap { $0.string(forType: .string) }, rows)
     }
 
-    /// Copy (⌘C) puts the files themselves on the pasteboard, which Finder pastes: a local row's file URL at once; a
-    /// remote row's path at once (a terminal here types it), then its file fetched into the app's private folder. A
-    /// copy of something else meanwhile wins: the fetched file is not put over it.
-    func testCopyPutsTheFilesThemselvesOnThePasteboard() async throws {
-        let session = coordinator.session(for: System.uuid())
-        session.availability = .available(FakeFilesSource(endpoint: .local))
-        let local = pasteboard()
-        let rows = ["/Users/ivan/src/api/README.md", "/Users/ivan/src/api/src"]
-        controller().copyToClipboard(rows, in: session, pasteboard: local)
-        XCTAssertEqual(FilesDragController.fileURLs(local).map(\.path), rows)
-        XCTAssertEqual(FilesDragPayload.read(local)?.paths, rows)
-        XCTAssertEqual(local.string(forType: .string), rows.joined(separator: "\n"))
+    /// Copy Path (⌘C) puts the paths on the pasteboard as text, with no file another app would paste instead; another
+    /// files view's paste copies the files, in the same list too and with drag and drop off.
+    func testCopyPutsThePathsOnThePasteboard() {
+        let payload = FilesDragPayload(endpoint: .remote(SSHConnectionID()), session: System.uuid(),
+                                       paths: ["/home/ivan/nightly/bench.json", "/home/ivan/nightly/run.log"])
+        let pasteboard = pasteboard()
+        payload.copy(to: pasteboard)
+        XCTAssertEqual(pasteboard.string(forType: .string), payload.paths.joined(separator: "\n"))
+        XCTAssertEqual(FilesDragController.fileURLs(pasteboard), [])
+        XCTAssertEqual(FilesDragPayload.read(pasteboard), payload)
 
-        let host = FakeFilesSource(endpoint: .remote(SSHConnectionID()), hostLabel: "homelab")
-        host.file("/home/ivan/nightly/bench.json", "{}")
-        host.file("/home/ivan/nightly/run.log", "ok")
-        let fetched = FakeFilesSource(endpoint: .local)
-        let remoteSession = coordinator.session(for: System.uuid())
-        remoteSession.availability = .available(host)
-        let remote = pasteboard()
-        controller(local: fetched).copyToClipboard(["/home/ivan/nightly/bench.json"], in: remoteSession, pasteboard: remote)
-        // The private folder is made on this Mac's disk; the fake local side learns of it before the copy runs.
-        fetched.directory(try XCTUnwrap(remoteSession.transfers.first?.targetPath))
-        XCTAssertEqual(remote.string(forType: .string), "/home/ivan/nightly/bench.json")
-        XCTAssertEqual(FilesDragController.fileURLs(remote), [], "Not on this Mac yet")
-        XCTAssertEqual(remoteSession.transfers.first?.targetLabel, "Clipboard")
-        try await TestSupport.eventually(diagnostic: "\(String(describing: remoteSession.transfers.first?.stage))") {
-            !FilesDragController.fileURLs(remote).isEmpty
-        }
-        let url = try XCTUnwrap(FilesDragController.fileURLs(remote).first)
-        XCTAssertEqual(url.lastPathComponent, "bench.json")
-        XCTAssertTrue(url.deletingLastPathComponent().lastPathComponent.hasPrefix(FilesClipboardFolder.prefix), url.path)
-        XCTAssertEqual(fetched.text(url.path), "{}")
-        XCTAssertEqual(remote.string(forType: .string), "/home/ivan/nightly/bench.json", "Still the host's path as text")
-        XCTAssertEqual(FilesDragPayload.read(remote)?.endpoint, host.endpoint)
-        remote.clearContents()
-        remote.setString("copied elsewhere", forType: .string)
-        try await TestSupport.eventually { !FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) }
-
-        controller(local: fetched).copyToClipboard(["/home/ivan/nightly/run.log"], in: remoteSession, pasteboard: remote)
-        let replacedFolder = try XCTUnwrap(remoteSession.transfers.last?.targetPath)
-        fetched.directory(replacedFolder)
-        remote.clearContents()
-        remote.setString("copied elsewhere", forType: .string)
-        try await TestSupport.eventually { remoteSession.transfers.last?.stage == .done }
-        XCTAssertEqual(remote.string(forType: .string), "copied elsewhere")
-        XCTAssertEqual(FilesDragController.fileURLs(remote), [])
-        try await TestSupport.eventually { !FileManager.default.fileExists(atPath: replacedFolder) }
-    }
-
-    /// The sweep reads the real temporary folder and process table and is skipped while a case replays: the whole test
-    /// is live work (`AppReplay.live`), in replay too, and records nothing.
-    func testClipboardSweepRemovesOnlyStaleDispatchFolders() throws {
-        try AppReplay.live { try clipboardSweepRemovesOnlyStaleDispatchFolders() }
-    }
-
-    private func clipboardSweepRemovesOnlyStaleDispatchFolders() throws {
-        defer { FilesClipboardFolder.removeAll() }
-        let current = try FilesClipboardFolder.next()
-        let stale = System.temporary.appendingPathComponent(FilesClipboardFolder.prefix + "99999999-" + System.uuid().uuidString)
-        let unrelated = System.temporary.appendingPathComponent("not-" + FilesClipboardFolder.prefix + System.uuid().uuidString)
-        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: unrelated) }
-        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
-
-        FilesClipboardFolder.sweep()
-
-        XCTAssertTrue(exists(current), "a running Dispatch keeps its clipboard folder")
-        XCTAssertFalse(exists(stale), "a crashed Dispatch's clipboard folder is removed")
-        XCTAssertTrue(exists(unrelated))
-        FilesClipboardFolder.removeAll()
-        XCTAssertFalse(exists(current), "quit cleanup removes the clipboard backing folder")
+        let source = FakeFilesSource(endpoint: payload.endpoint, hostLabel: "homelab")
+        source.file("/home/ivan/nightly/bench.json", "{}")
+        source.directory("/home/ivan/nightly/old")
+        let session = coordinator.session(for: payload.session)
+        session.availability = .available(source)
+        let controller = controller(enabled: { false })
+        XCTAssertFalse(controller.accept(pasteboard, onto: "/home/ivan/nightly/old", in: session), "a drop follows the setting")
+        XCTAssertEqual(controller.validate(pasteboard, onto: "/home/ivan/nightly/old", in: session, pasted: true), .copy)
+        XCTAssertEqual(controller.validate(pasteboard, onto: "/home/ivan/nightly", in: session, pasted: true), [], "Where it already is")
+        XCTAssertFalse(session.moveRefused)
     }
 
     func testDownloadReplacementIsBoundToTheApprovedObject() async throws {

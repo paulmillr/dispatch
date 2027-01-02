@@ -7,7 +7,7 @@ struct FileConflictPrompt: View {
     let transfer: FileTransfer
     let text: FileTransferText
 
-    private var palette: SidebarPalette { Chrome.palette }
+    private var palette: SidebarPalette { Chrome.content }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

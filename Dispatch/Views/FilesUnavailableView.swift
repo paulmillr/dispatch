@@ -41,7 +41,7 @@ struct FilesUnavailableView: View {
     }
 
     private func message(_ title: Text, detail: String, @ViewBuilder actions: () -> some View) -> some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         return VStack(spacing: 10) {
             title.foregroundStyle(palette.secondary)
                 .font(typography, .label)
@@ -92,7 +92,7 @@ struct FilesOfflineBar: View {
             // The age moves on by the minute without a listing to refresh it.
             TimelineView(.everyMinute) { _ in
                 Text(label(at: System.date()))
-                    .foregroundStyle(Color(nsColor: amber.blended(withFraction: 0.35, of: NSColor(Chrome.ink)) ?? amber))
+                    .foregroundStyle(Color(nsColor: amber.blended(withFraction: 0.35, of: NSColor(Chrome.content.ink)) ?? amber))
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 0)
@@ -110,7 +110,7 @@ struct FilesOfflineBar: View {
         .padding(.horizontal, 12)
         .frame(height: typography.expanded(34))
         .frame(maxWidth: .infinity)
-        .background(Color(nsColor: NSColor(Chrome.window).blended(withFraction: 0.09, of: amber) ?? NSColor(Chrome.window)))
+        .background(Color(nsColor: NSColor(Chrome.content.window).blended(withFraction: 0.09, of: amber) ?? NSColor(Chrome.content.window)))
         .overlay(alignment: .bottom) { Color(nsColor: amber).opacity(0.3).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("files-offline-bar")
@@ -130,7 +130,7 @@ struct FilesLoadingView: View {
     var body: some View {
         Text("Loading…")
             .font(typography, .body)
-            .foregroundStyle(Chrome.palette.detail)
+            .foregroundStyle(Chrome.content.detail)
             .opacity(shown ? 1 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
@@ -161,7 +161,7 @@ struct FilesButtonStyle: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
 
         var body: some View {
-            let palette = Chrome.palette
+            let palette = Chrome.content
             let fill: Color = if let tint { tint.opacity(0.18) } else if primary { palette.accent } else { palette.ink.opacity(0.07) }
             let ink: Color = if let tint { tint } else if primary { Color(nsColor: SSHReconnectControl.actionInk) }
                 else { palette.secondary }

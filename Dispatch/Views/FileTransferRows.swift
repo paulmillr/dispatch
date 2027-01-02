@@ -30,7 +30,7 @@ struct FileTransferRow: View {
     let transfer: FileTransfer
     let host: String
 
-    private var palette: SidebarPalette { Chrome.palette }
+    private var palette: SidebarPalette { Chrome.content }
     @Environment(\.appTypography) private var typography
 
     var body: some View {
@@ -168,7 +168,7 @@ private struct StageDots: View {
     @Environment(\.appTypography) private var typography
     let stage: FileTransfer.Stage
     let archived: Bool
-    private var palette: SidebarPalette { Chrome.palette }
+    private var palette: SidebarPalette { Chrome.content }
 
     var body: some View {
         let names = archived ? ["Packing", "Sending", "Unpacking"] : ["Sending"]
@@ -207,7 +207,7 @@ struct FileTransferButtonStyle: ButtonStyle {
     var quiet = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         configuration.label
             .font(typography, .body)
             .foregroundStyle(quiet ? palette.muted : palette.secondary)
@@ -225,7 +225,7 @@ struct FileTransferButtonStyle: ButtonStyle {
 /// panel floating over the list's foot, inset from its edges, its progress bar clipped to the panel's corners.
 private struct TransferRowChrome: ViewModifier {
     func body(content: Content) -> some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         if LiquidGlassStore.shared.active {
             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             content.clipShape(shape)

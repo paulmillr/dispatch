@@ -10,7 +10,7 @@ enum PadMode: Int, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .terminal: "apple.terminal"; case .chat: "dispatch.chat"; case .files: "folder"
-        case .commits: "clock.arrow.circlepath"
+        case .commits: "scroll"
         }
     }
     var title: String {
@@ -212,7 +212,8 @@ struct PadStripScreen: View {
     enum Detail { case terminal, chat, files, commits, panes }
     let detail: Detail
     var popover = false
-    var empty = false
+    /// A commit's file shows beside the log.
+    var file = false
     var sidebarHidden = false
     /// mba2's glyph in the sidebar, under the status bar; the popover's top.
     private static let glyph = CGRect(x: PadMetrics.sidebar - 36 - 34, y: 68, width: 34, height: 34)
@@ -228,7 +229,7 @@ struct PadStripScreen: View {
                 case .terminal: PadStripTerminal()
                 case .chat: PadStripChat(sidebarHidden: sidebarHidden)
                 case .files: PadStripFiles()
-                case .commits: PadStripCommits(empty: empty)
+                case .commits: PadStripCommits(file: file)
                 case .panes: PadPanesMock()
                 }
             }
@@ -293,7 +294,8 @@ struct PadStripFiles: View {
 }
 
 struct PadStripCommits: View {
-    var empty = false
+    /// A commit's file shows beside the log.
+    var file = false
     var body: some View {
         PadStripShell(mode: .commits, selectedTab: 1, shown: 4) {
             HStack(spacing: 4) {
@@ -304,7 +306,7 @@ struct PadStripCommits: View {
         } trailing: {
             BarButton(symbol: "magnifyingglass"); BarButton(symbol: "line.3.horizontal.decrease")
         } content: {
-            PadCommitsBody(empty: empty)
+            PadCommitsBody(file: file)
         }
     }
 }

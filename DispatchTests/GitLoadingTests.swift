@@ -587,6 +587,7 @@ final class GitLoadingTests: RecordedCase {
         f.session.tab = .commits
         f.session.selectedCommit = FilesSession.uncommitted
         f.session.changesSelection = "unstaged:src/routes/billing.ts"
+        f.session.fileOpened = true
         try await TestSupport.eventually { f.session.changesDiff?.diff != nil }
         XCTAssertEqual(f.session.changesDiff?.key, "unstaged:src/routes/billing.ts")
         XCTAssertEqual(f.session.changesDiff?.diff?.path, "src/routes/billing.ts")
@@ -598,11 +599,10 @@ final class GitLoadingTests: RecordedCase {
         try await f.tick()
         XCTAssertEqual(asks("change").count, diffs)
 
-        // A pick the status does not list falls to the first change, as the files show it.
+        // A pick the status does not list falls to the first change, and its file is no longer open.
         f.session.changesSelection = "staged:gone.ts"
-        try await TestSupport.eventually {
-            f.session.changesSelection == "staged:CHANGELOG.md" && f.session.changesDiff?.key == "staged:CHANGELOG.md"
-        }
+        try await TestSupport.eventually { f.session.changesSelection == "staged:CHANGELOG.md" && f.session.changesDiff == nil }
+        XCTAssertFalse(f.session.fileOpened)
         XCTAssertNil(f.session.commitDetail, "the uncommitted row has no commit to read")
 
         f.session.selectedCommit = hash
@@ -650,6 +650,7 @@ final class GitLoadingTests: RecordedCase {
         try await TestSupport.eventually { f.session.status?.changes.count == 6 }
         try await f.idle()
         f.session.changesSelection = "untracked:notes.md"
+        f.session.fileOpened = true
         try await TestSupport.eventually { f.session.changesDiff?.diff?.path == "notes.md" }
         XCTAssertTrue(f.session.changesDiff?.diff?.text.hasSuffix("@@ -0,0 +1 @@\n+one\n") == true)
 
@@ -755,8 +756,8 @@ final class GitLoadingTests: RecordedCase {
         XCTAssertNil(f.session.changesSelection, "Off the uncommitted row nothing is picked")
         f.session.tab = .commits
         f.session.selectedCommit = FilesSession.uncommitted
-        try await TestSupport.eventually { f.session.changesSelection == "staged:CHANGELOG.md" }
         f.session.changesSelection = "unstaged:src/lib/db.ts"
+        f.session.fileOpened = true
         try await TestSupport.eventually { f.session.changesDiff?.key == "unstaged:src/lib/db.ts" }
 
         // `git add src/lib/db.ts`: the same path, now staged.

@@ -30,7 +30,7 @@ enum FilesMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     var symbol: String {
         switch self {
         case .files: "folder"
-        case .commits: "clock.arrow.circlepath"
+        case .commits: "scroll"
         }
     }
 
@@ -116,9 +116,11 @@ struct FilesModeSlot {
     /// (`FilesOfflineAccessory`).
     var accessory: @MainActor (FilesModeContext) -> AnyView? = { _ in nil }
     var destination: @MainActor (TabRef, FilesRoute) -> AnyView = { _, route in AnyView(FilesModePlaceholder(mode: route.mode)) }
-    /// The iPad's pane beside the mode's list (`PadListPane`: a commit, the uncommitted changes) for a route that opens
-    /// there; nil: `destination`'s screen.
+    /// The code of a file opened in the mode's list (`CommitsHost`: a commit's file, an uncommitted one), for a route that
+    /// opens there; nil: `destination`'s screen.
     var pane: (@MainActor (TabRef, FilesRoute) -> AnyView)? = nil
+    /// The files listed with the route's, in their order, which a swipe goes through.
+    var siblings: @MainActor (TabRef, FilesRoute) -> [FilesRoute] = { _, route in [route] }
     /// Whether the pane's route still shows something; false empties the pane and forgets the route.
     var paneShows: @MainActor (TabRef, FilesRoute) -> Bool = { _, _ in true }
 }
@@ -146,6 +148,7 @@ struct FilesModeContent {
     @MainActor func accessory(_ context: FilesModeContext) -> AnyView? { slot(context.mode).accessory(context) }
     @MainActor func destination(_ tab: TabRef, _ route: FilesRoute) -> AnyView { slot(route.mode).destination(tab, route) }
     @MainActor func paneShows(_ tab: TabRef, _ route: FilesRoute) -> Bool { slot(route.mode).paneShows(tab, route) }
+    @MainActor func siblings(_ tab: TabRef, _ route: FilesRoute) -> [FilesRoute] { slot(route.mode).siblings(tab, route) }
     @MainActor func pane(_ tab: TabRef, _ route: FilesRoute) -> AnyView {
         slot(route.mode).pane?(tab, route) ?? destination(tab, route)
     }
@@ -170,6 +173,9 @@ struct FilesModePlaceholder: View {
 /// The Files segment (H1, H3; S1, S2, S3): the mode the tab's mode button chose (`TabModeButton`: Files, and Commits
 /// inside a git repository), alone under the tab's bar, its accessory in a glass capsule at the bottom. S1 and S2 take the whole segment: the host has no modes to offer.
 struct TabFilesSegment: View {
+    let model: MobileTabs
+    /// `CommitsHost`'s.
+    let beside: Bool
     let context: FilesModeContext
     let content: FilesModeContent
     @Binding var mode: FilesMode
@@ -192,7 +198,13 @@ struct TabFilesSegment: View {
     /// The mode alone under the tab's bar, and its accessory (offline) in a glass capsule at the bottom.
     private var shownMode: some View {
         let shown = FilesMode.available(repository: repository).contains(mode) ? mode : .files
-        return content.body(context.with(mode: shown))
+        return Group {
+            if shown == .commits {
+                CommitsHost(model: model, ref: context.tab.ref, files: content, beside: beside) { content.body(context.with(mode: shown)) }
+            } else {
+                content.body(context.with(mode: shown))
+            }
+        }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .opacity(context.availability.isOffline ? 0.45 : 1)
             .background(Color.canvas)

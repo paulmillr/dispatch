@@ -17,12 +17,6 @@ enum CommitsText {
         }
     }
 
-    /// The age as the detail's subtitle says it: "25m ago", "just now".
-    static func ago(_ date: Date, now: Date) -> String {
-        let age = age(date, now: now)
-        return age == "now" ? "just now" : age + " ago"
-    }
-
     /// The age spoken: "25 minutes ago".
     static func spokenAge(_ date: Date, now: Date) -> String {
         let formatter = RelativeDateTimeFormatter()
@@ -36,62 +30,39 @@ enum CommitsText {
         if filtered { return "\(number) matching" }
         return "\(number) \(shown == 1 && exhausted ? "commit" : "commits")"
     }
-
-    /// The detail's date: "Today, 1:43 AM", "Yesterday, 9:05 PM", "Oct 18, 2026, 3:12 PM".
-    static func date(_ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar,
-                                                    timeZone: calendar.timeZone))
-        if calendar.isDate(date, inSameDayAs: now) { return "Today, " + time }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return "Yesterday, " + time
-        }
-        let day = date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar,
-                                                   timeZone: calendar.timeZone))
-        return day + ", " + time
-    }
-
-    /// A date in full, in the zone the commit was made in, with that zone's offset: "Friday, October 31, 2026 at
-    /// 6:55:12 PM +0100". Without one (the raw headers not read yet) in this phone's zone, with its offset. The Mac
-    /// shows git's ISO form in the same zone (`GitCommitsText.fullTime`).
-    static func fullTime(_ date: Date, zone: String?, local: TimeZone = .current, locale: Locale = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.dateStyle = .full
-        formatter.timeStyle = .medium
-        let own = zone.flatMap(offset).flatMap(TimeZone.init(secondsFromGMT:))
-        formatter.timeZone = own ?? local
-        let offset: String
-        if let zone, own != nil {
-            offset = zone
-        } else {
-            let seconds = local.secondsFromGMT(for: date)
-            offset = String(format: "%@%02d%02d", seconds < 0 ? "-" : "+", abs(seconds) / 3600, abs(seconds) % 3600 / 60)
-        }
-        return formatter.string(from: date) + " " + offset
-    }
-
-    /// "+0530" as seconds east of UTC.
-    private static func offset(_ zone: String) -> Int? {
-        guard zone.count == 5, let sign = zone.first, sign == "+" || sign == "-",
-              let hours = Int(zone.dropFirst().prefix(2)), let minutes = Int(zone.suffix(2)) else { return nil }
-        return (sign == "-" ? -1 : 1) * (hours * 3600 + minutes * 60)
-    }
 }
 
-/// H3: the log under the capsule. A hollow "Uncommitted changes" row on top (it opens the working tree's changes as a
-/// commit opens, `UncommittedDetailScreen`), then one line per commit, its subject and its age in mono, over a
-/// continuous graph in the gutter: the current branch green, merged branches slate, rows inside a merged span indented
-/// past its lane. No separators. Pages load as the end comes into sight; pull to refresh reads the refs again.
+/// The log under the capsule, as the Mac's Commits tab has it: the history as one column, and the tapped commit unfolded
+/// in it where it stands, its message and its files by folder. Each commit's dot on the line says how large it is;
+/// main's commits stand under its name, and each tag's under the tag's; another branch's lane has a colour of its own.
+/// A file opens its code: pushed on the phone, beside the log on an iPad and on a phone on its side. Pages load as the
+/// end comes into sight; pull to refresh reads the refs again.
 struct CommitsListView: View {
     let log: CommitsLog
     let context: FilesModeContext
     let queries: CommitsQueries?
-    @State private var width: CGFloat = 402
+    /// The working tree's changes, which the "Not committed" row unfolds to; nil outside a repository.
+    var changes: UncommittedContext? = nil
+    @State private var size = CGSize(width: 402, height: 874)
     /// The list's end is on screen.
     @State private var footerVisible = false
+    /// A patch copied in part, or not at all.
+    @State private var patch: CommitsLog.Patch?
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 44
-    /// The iPad's pane shows this commit: its row is marked.
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.dynamicTypeSize) private var type
+    /// The file whose code shows beside the log: its row is marked.
     @Environment(\.filesPaneSelection) private var selection
+
+    /// A list this wide shows the files in columns, and the authors' names.
+    static let wide: CGFloat = 900
+    /// The line's place, and the titles' after it; each lane more that the graph has moves them on by a step.
+    static let line: CGFloat = 22, text: CGFloat = 40, step: CGFloat = 13, trailing: CGFloat = 16
+
+    /// The lanes a list this wide has room for.
+    static func lanes(_ width: CGFloat) -> Int { min(max(Int((width * 0.2 - text) / step) + 1, 2), width >= wide ? GitGraph.maxLanes : 5) }
+
+    private var wide: Bool { size.width >= Self.wide }
 
     /// What the list is read for: a new repository, connection or branch reads the refs again.
     private struct Reading: Equatable {
@@ -102,42 +73,122 @@ struct CommitsListView: View {
     }
 
     var body: some View {
-        let shown = log.shown
-        let graph = log.graph(maxLanes: CommitGraphCell.maxLanes(width: width))
+        let empty = log.shown.isEmpty
         Group {
             // Nothing to show yet, and no page left that could hold some: the state says why. While pages remain the
             // list stays, its end asking for them ("Looking further…").
-            if shown.isEmpty, !(log.uncommitted && !log.filtered), log.phase != .loaded || log.exhausted {
+            if empty, !(log.uncommitted && !log.filtered), log.phase != .loaded || log.exhausted {
                 state
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if let top = graph.top {
-                            CommitsUncommittedRow(row: top, lanes: graph.lanes, height: rowHeight,
-                                                  selected: selection == .uncommitted) { context.push(.uncommitted) }
-                        }
-                        ForEach(Array(zip(shown.indices, shown)), id: \.1.hash) { index, commit in
-                            CommitRow(commit: commit, row: index < graph.rows.count ? graph.rows[index] : nil, lanes: graph.lanes,
-                                      height: rowHeight, selected: selection?.revision == commit.hash && selection?.path == nil) {
-                                context.push(FilesRoute(mode: .commits, revision: commit.hash))
-                            }
-                        }
-                        footer
-                    }
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
-                }
+                list
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .refreshable { await log.refresh() }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .refreshable {
+            if log.picked == GitHistory.uncommitted { await changes?.changes.refresh(fresh: true) }
+            await log.refresh()
+        }
         .task(id: Reading(root: queries?.root, host: queries?.host, generation: queries?.identity,
                           branch: context.git?.branch)) {
             log.attach(queries)
             await log.refresh()
         }
+        // Where the history has room beside it, as on the Mac.
+        .onChange(of: log.phase == .loaded && log.statusRead && size.width >= 460 && size.height >= 600, initial: true) { _, ready in
+            if ready { log.pickFirst() }
+        }
+        .alert(patch.map(CommitMenuItems.title) ?? "", isPresented: Binding(get: { patch != nil }, set: { if !$0 { patch = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            if let patch { Text(CommitMenuItems.message(patch)) }
+        }
         .accessibilityIdentifier("commits-list")
+    }
+
+    private var list: some View {
+        let graph = log.graph(maxLanes: Self.lanes(size.width))
+        let rows = log.history.rows(uncommitted: log.uncommitted && !log.filtered)
+        let columns = CommitColumns(width: size.width, commits: log.commits, type: type)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { row in stop(row, graph: graph, columns: columns) }
+                    footer
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .animation(still ? nil : .smooth(duration: 0.28), value: log.picked)
+                .animation(still ? nil : .smooth(duration: 0.28), value: log.listsAll)
+            }
+            // The title in sight once the commit that was open above it has folded.
+            .onChange(of: log.picked, initial: true) { _, id in
+                guard let id else { return }
+                DispatchQueue.main.async { withAnimation(still ? nil : .smooth(duration: 0.28)) { proxy.scrollTo("title:" + id) } }
+            }
+            // The list grew narrower beside a file's code: its row stays in sight.
+            .onChange(of: selection) { _, route in
+                guard let path = route?.path else { return }
+                DispatchQueue.main.async { proxy.scrollTo("file:" + path) }
+            }
+        }
+    }
+
+    @ViewBuilder private func stop(_ row: GitHistory.Row, graph: CommitsGraph, columns: CommitColumns) -> some View {
+        let text = Self.text + Self.step * CGFloat(graph.lanes - 1)
+        switch row {
+        case .heading(let heading, let trunk, let first):
+            CommitHeading(heading: heading, rail: rail(first, graph, trunk: trunk), text: text)
+        case .uncommitted:
+            commit(GitHistory.uncommitted, nil, rail: rail(GitHistory.uncommitted, graph, trunk: false), text: text, columns: columns)
+        case .commit(let shown, let trunk, let release, let under):
+            commit(shown.hash, shown, rail: rail(shown.hash, graph, trunk: trunk), text: text, columns: columns, release: release, under: under)
+                .onAppear { log.appeared(shown.hash) }
+                .onDisappear { log.disappeared(shown.hash) }
+        }
+    }
+
+    private func rail(_ id: String, _ graph: CommitsGraph, trunk: Bool) -> GitRail {
+        GitRail(row: graph.rows[id] ?? GitRail.straight, lanes: graph.lanes, x: Self.line, step: Self.step, trunk: trunk)
+    }
+
+    private func commit(_ id: String, _ commit: GitCommit?, rail: GitRail, text: CGFloat, columns: CommitColumns,
+                        release: Bool = false, under: String? = nil) -> some View {
+        let open = log.picked == id
+        return VStack(alignment: .leading, spacing: 0) {
+            CommitRow(log: log, id: id, commit: commit, size: size(id), rail: rail, text: text, release: release, under: under,
+                      open: open, columns: columns, height: rowHeight, patched: { patch = $0 }) { log.pick(open ? nil : id) }
+                .id("title:" + id)
+            if open {
+                Group {
+                    if let commit {
+                        CommitUnfolded(log: log, commit: commit, columns: columns, files: layout(text), patched: { patch = $0 }) {
+                            context.push(FilesRoute(mode: .commits, path: $0.path, revision: commit.hash, detail: $0.oldPath))
+                        }
+                    } else if let changes {
+                        UncommittedUnfolded(context: changes, log: log, files: layout(text)) { context.push(.uncommittedFile($0)) }
+                    }
+                }
+                .padding(.leading, text).padding(.trailing, Self.trailing).padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Under the title, whose own line stops at its dot, the line runs on.
+                .background { rail.part(.below) }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    /// The files' columns in the room after the line: one, or two to four in a wide list.
+    private func layout(_ text: CGFloat) -> CommitFiles.Layout {
+        guard wide else { return CommitFiles.Layout() }
+        let inner = max(0, size.width - text - Self.trailing), gap = CommitFiles.gap
+        let count = min(4, max(2, Int((inner + gap) / (340 + gap))))
+        return CommitFiles.Layout(columns: count, column: max(0, (inner - gap * CGFloat(count - 1)) / CGFloat(count)))
+    }
+
+    private func size(_ id: String) -> GitCommitSize? {
+        if id == GitHistory.uncommitted, let status = changes?.changes.status { return GitCommitSize(UncommittedFiles.listed(status)) }
+        return log.size(id)
     }
 
     @ViewBuilder private var footer: some View {
@@ -367,175 +418,5 @@ struct CommitsBar: View {
             guard !Task.isCancelled else { return }
             log.apply(log.draft)
         }
-    }
-}
-
-/// One commit (H3): the graph's cell, the subject, the age in mono at the trailing edge.
-struct CommitRow: View {
-    let commit: GitCommit
-    let row: GitGraph.Row?
-    let lanes: Int
-    let height: CGFloat
-    /// The iPad's pane shows it.
-    var selected = false
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 0) {
-                CommitGraphCell(row: row, lanes: lanes, hollow: false, height: height)
-                Text(commit.subject)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 12)
-                TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                    Text(CommitsText.age(commit.date, now: timeline.date))
-                        .font(.system(.subheadline, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.trailing, 20)
-            .frame(minHeight: height)
-            .contentShape(Rectangle())
-            .background { if selected { Color.lens } }
-        }
-        .buttonStyle(CommitRowStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(Self.spoken(commit, now: Date()))
-        .accessibilityIdentifier("commit-\(commit.short)")
-    }
-
-    static func spoken(_ commit: GitCommit, now: Date) -> String {
-        var parts = [commit.subject, commit.author, CommitsText.spokenAge(commit.date, now: now)]
-        if commit.parents.count > 1 { parts.append("merge") }
-        if commit.signature != nil { parts.append("signed") }
-        let refs = commit.refs.map(\.name)
-        if !refs.isEmpty { parts.append(refs.joined(separator: ", ")) }
-        return parts.joined(separator: ", ")
-    }
-}
-
-/// The lens behind a row while it is pressed, as a list cell's highlight.
-private struct CommitRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background { if configuration.isPressed { Color.lens } }
-            .hoverEffect(.highlight)
-    }
-}
-
-/// The hollow ring on top: the work tree's changes, which open as a commit does (`UncommittedDetailScreen`).
-struct CommitsUncommittedRow: View {
-    let row: GitGraph.Row
-    let lanes: Int
-    let height: CGFloat
-    /// The iPad's pane shows them.
-    var selected = false
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 0) {
-                CommitGraphCell(row: row, lanes: lanes, hollow: true, height: height)
-                Text("Uncommitted changes")
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 12)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.trailing, 20)
-            .frame(minHeight: height)
-            .contentShape(Rectangle())
-            .background { if selected { Color.lens } }
-        }
-        .buttonStyle(CommitRowStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel("Uncommitted changes")
-        .accessibilityHint("Shows the changed files")
-        .accessibilityIdentifier("commits-uncommitted")
-    }
-}
-
-/// One row's lanes (H3's graph): the first lane 26 points in and 20 between lanes, lines 2.5 wide, a 6.5-point dot
-/// (a ring for the uncommitted changes) on the current branch's green or a merged branch's slate; the row's text starts
-/// 22 points past the last lane it uses, so a merged span indents. Deeper lanes than drawn are a count at the left edge.
-struct CommitGraphCell: View {
-    let row: GitGraph.Row?
-    let lanes: Int
-    let hollow: Bool
-    let height: CGFloat
-
-    static let first: CGFloat = 26
-    static let spacing: CGFloat = 20
-    static let gap: CGFloat = 22
-
-    static func x(_ lane: Int) -> CGFloat { first + spacing * CGFloat(lane) }
-
-    /// The lanes a list `width` wide draws: a quarter of it at most, two at least, never more than `GitGraph.maxLanes`.
-    static func maxLanes(width: CGFloat) -> Int {
-        guard width > 0 else { return GitGraph.maxLanes }
-        let room = Int(((width * 0.25 - first) / spacing).rounded(.down)) + 1
-        return min(max(room, 2), GitGraph.maxLanes)
-    }
-
-    /// The last lane the row draws in: its dot's, or a line's.
-    static func used(_ row: GitGraph.Row?, lanes: Int) -> Int {
-        guard let row else { return 0 }
-        var last = row.lane < lanes ? row.lane : 0
-        for line in row.lines { last = max(last, line.from, line.to) }
-        return min(last, max(lanes - 1, 0))
-    }
-
-    static func width(_ row: GitGraph.Row?, lanes: Int) -> CGFloat { x(used(row, lanes: lanes)) + gap }
-
-    var body: some View {
-        let green = Color.graphCurrent, slate = Color.graphMerged, canvas = Color.canvas
-        Canvas { context, size in
-            guard let row else { return }
-            let middle = size.height / 2
-            let stroke = StrokeStyle(lineWidth: 2.5, lineCap: .butt)
-            for line in row.lines {
-                let from = Self.x(line.from), to = Self.x(line.to)
-                var path = Path()
-                switch line.kind {
-                case .pass:
-                    path.move(to: CGPoint(x: from, y: 0))
-                    path.addLine(to: CGPoint(x: from, y: size.height))
-                case .into:
-                    path.move(to: CGPoint(x: from, y: 0))
-                    if from == to { path.addLine(to: CGPoint(x: to, y: middle)) } else {
-                        path.addQuadCurve(to: CGPoint(x: to, y: middle), control: CGPoint(x: from, y: middle))
-                    }
-                case .out:
-                    path.move(to: CGPoint(x: from, y: middle))
-                    if from == to { path.addLine(to: CGPoint(x: to, y: size.height)) } else {
-                        path.addQuadCurve(to: CGPoint(x: to, y: size.height), control: CGPoint(x: to, y: middle))
-                    }
-                }
-                context.stroke(path, with: .color(line.current ? green : slate), style: stroke)
-            }
-            let color = row.current ? green : slate
-            if row.lane < lanes {
-                let radius: CGFloat = hollow ? 6 : 6.5
-                let dot = Path(ellipseIn: CGRect(x: Self.x(row.lane) - radius, y: middle - radius, width: radius * 2, height: radius * 2))
-                if hollow {
-                    context.fill(dot, with: .color(canvas))
-                    context.stroke(dot, with: .color(color), lineWidth: 2.5)
-                } else {
-                    context.fill(dot, with: .color(color))
-                }
-            }
-            if row.hidden > 0 {
-                let count = Text(verbatim: "+\(row.hidden)").font(.caption2.monospacedDigit())
-                    .foregroundStyle(row.lane >= lanes ? color : Color.secondary)
-                context.draw(count, at: CGPoint(x: 2, y: middle), anchor: .leading)
-            }
-        }
-        .frame(width: Self.width(row, lanes: lanes), height: height)
-        .accessibilityHidden(true)
     }
 }

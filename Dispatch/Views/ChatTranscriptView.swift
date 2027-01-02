@@ -653,7 +653,8 @@ private struct ChatTranscriptRowView: View {
                             elapsed: theme.radioLog || row.timeline?.running == true ? nil : row.timeline?.step.seconds,
                             titleColumn: row.timeline == nil || theme.radioLog ? nil : theme.typography.stepTitleWidth)
         case .tool:
-            ChatToolCard(item: item, expanded: toolExpansion(item), directory: directory, embedded: true,
+            ChatToolCard(item: item, expanded: toolExpansion(item), directory: directory,
+                         home: session.toolIsExpanded(row) ? home : nil, embedded: true,
                          layouts: session.toolLayouts, layoutWidth: max(0, bubbleWidth - 32 - railWidth),
                          live: row.turnID != nil && row.turnID == session.liveTurnID,
                          elapsed: theme.radioLog || row.timeline?.running == true ? nil : row.timeline?.step.seconds,
@@ -673,13 +674,17 @@ private struct ChatTranscriptRowView: View {
             }
         }
     }
+    /// The home folder of the host the agent runs on.
+    private var home: String? {
+        guard let connection = session.helper?.endpoint.connection else { return System.home.path }
+        return TerminalRuntime.shared.ssh.links[connection]?.greeting.home
+    }
     private func toolExpansion(_ item: ChatItem) -> Binding<Bool> {
         return Binding(get: {
             session.toolIsExpanded(row)
         }, set: { value in
             session.atBottom = false; session.followRevision = nil
-            if value { session.expanded.insert(row.id); session.collapsedLiveTools.remove(row.id) }
-            else { session.expanded.remove(row.id); session.collapsedLiveTools.insert(row.id) }
+            if value { session.expanded.insert(row.id) } else { session.expanded.remove(row.id) }
         })
     }
     private var expansion: Binding<Bool> {

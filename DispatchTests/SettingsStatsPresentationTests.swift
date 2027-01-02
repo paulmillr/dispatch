@@ -334,7 +334,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
         for label in ["homelab", "ops@homelab.test", "Stats", "Other logins", "archive.test"] {
             XCTAssertTrue(compact(grouped).contains(compact(label)), grouped)
         }
-        XCTAssertTrue(grouped.contains("UDP transport"), "The chips wrap inside the card: \(grouped)")
+        for part in ["UDP", "Codex", "Edit and copy"] { XCTAssertFalse(grouped.contains(part), "The chips sum up: \(grouped)") }
         let homelab = try XCTUnwrap(grouped.range(of: "homelab")), carol = try XCTUnwrap(grouped.range(of: "archive.test"))
         XCTAssertTrue(homelab.lowerBound < carol.lowerBound, "Unmatched logins follow the hosts: \(grouped)")
 
@@ -355,7 +355,6 @@ final class SettingsStatsPresentationTests: RecordedCase {
             XCTAssertTrue(editorText.contains(label), editorText)
         }
         XCTAssertNil(permissions.agentHooks(reached)[.codex])
-        // The editor's switch: the row's chip above it says Codex too, and only shows.
         let codex = try XCTUnwrap(PresentationTestSupport.accessibilityFrames(matching: { $0.hasPrefix("settings-feature-codex-") }, in: window).first)
         try PresentationTestSupport.click(window, at: NSPoint(x: codex.midX, y: codex.midY))
         try await TestSupport.eventually { permissions.agentHooks(reached)[.codex] == true }
@@ -796,7 +795,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
         for words in ["Quick messages", "Add Message"] { XCTAssertTrue(text.contains(words), "\(words) in: \(text)") }
         XCTAssertEqual(PresentationTestSupport.accessibilityFrames("settings-quick-message", in: window).count, 3, "a field per message")
         // Each option's detail stays on one line beside its control: a wrapped one reads as two.
-        for detail in ["does the other", "a click sends one", "what a tab shows when an agent starts", "when a turn's steps are listed"] {
+        for detail in ["does the other", "a click sends one", "what a tab shows when an agent starts", "list a turn's newest steps"] {
             XCTAssertTrue(text.contains(detail), "\(detail) on one line in: \(text)")
         }
     }
@@ -848,7 +847,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
             ("General", ["Text", "Font", "Size", "line spacing", "Cursor", "Terminal",
                          "On launch", "Reopen spaces", "Scrollback", "Tabs & spaces", "login shell", "Startup command",
                          "Vertical tabs", "Show sidebar with one space", "Automatic tab names",
-                         "Security", "no clipboard writes", "Dispatch", "Import & export", "Troubleshooting"]),
+                         "Security", "programs can copy", "Dispatch", "Import & export", "Troubleshooting"]),
             ("Theme", ["Colors", "Follow system", "light or dark, as macOS is", "Appearance", "opacity, contrast, animations and glass",
                        "Color scheme", "Dark", "Light", "Dispatch", "Fun", "Your color schemes"]),
             ("Keyboard", ["Number keys", "Spaces", "Tabs", "Splits", "Key bindings", "Prefix keys", "Dictate", "Option as Alt"]),
@@ -915,7 +914,7 @@ final class SettingsStatsPresentationTests: RecordedCase {
             if tab == "Keyboard" {
                 // OCR misreads ⌃ and ⌘; the recorders report their shortcuts to accessibility.
                 let recorders = PresentationTestSupport.views(of: KeyGroupRecorder.RecorderView.self, in: root)
-                XCTAssertEqual(recorders.map { $0.accessibilityValue() as? String }, ["⇧⌘1…9", "⌘1…9", "⌃1…4, 6, 8"])
+                XCTAssertEqual(recorders.map { $0.accessibilityValue() as? String }, ["⇧⌘1…9", "⌘1…9", "⌃1…4, 6, 8", "⌥⌘1…9"])
             }
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("settings.json").path), "Opening Settings must not save or change preferences")

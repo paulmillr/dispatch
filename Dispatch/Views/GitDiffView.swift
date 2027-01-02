@@ -2,9 +2,8 @@ import DispatchCore
 import AppKit
 import SwiftUI
 
-/// One file's diff in the chat tool cards' style: Diff / Source, two line-number gutters, blue hunk headers, folds
-/// for unmodified runs, syntax colour over the add and remove tints (F3a). Commits shows it for a commit's files and
-/// for the uncommitted changes'.
+/// One file's diff among the rows of Commits' files, as wide as they are and as tall as its lines, in their scroll view:
+/// one gutter, blue hunk headers, folds for unmodified runs, syntax colour over the add and remove tints. Its lines wrap.
 ///
 /// Source shows the whole file when the caller can read it (`source`: the uncommitted changes read the working tree through
 /// `FilesSource.read`); without a reader it shows the new side as far as the diff holds it, numbered as in the file,
@@ -15,29 +14,13 @@ struct GitDiffView: View {
     /// `diff`'s lines as the data layer parsed them off the main thread; nil parses them here.
     var parsed: GitDiffParsed?
     @Binding var mode: GitDiffMode
-    /// Long lines wrap to the pane rather than scroll sideways; nil wraps in a compact split (`wraps`).
-    @Binding var wrap: Bool?
-    /// The status letter beside the path; nil draws none.
+    /// What a binary's or an empty diff's notice calls the change.
     var kind: GitChangeKind?
     /// Reads the file Source shows, as text; nil shows the diff's new side.
     var source: (@Sendable () async throws -> String)?
-    /// Bumped to give the diff the keyboard (⏎ in the files' list).
-    var focusRequest: UUID?
-    /// esc while the diff has the keyboard: the caller's list takes it back.
-    var onEscape: (() -> Void)?
-    /// The files tab showing the diff: ⌘F finds in the diff while it has the keyboard (`FilesSession.diffFocused`), as
-    /// the preview's find does on Files.
-    var session: FilesSession?
-    /// The diff takes the keyboard when it appears (a commit's file opened with ⏎ while its diff was loading).
-    var focusOnAppear = false
-    /// The files header names the file and has its options (`GitFileInfo`): no header here but the find's.
-    var headless = false
 
     @Environment(\.chatTheme) private var theme
     @Environment(\.appTypography) private var typography
-    /// Narrower than `FilesView.columnsWidth`: one gutter in Diff, lines wrapped unless the wrap button said otherwise,
-    /// Diff | Source as glyphs.
-    @Environment(\.filesCompact) private var compact
     @State private var model = GitDiffLines()
     /// Bumped when a hunk coloured in the background is ready: its rows draw again, in colour.
     @State private var coloredHunks = 0
@@ -46,11 +29,6 @@ struct GitDiffView: View {
     @State private var openedGaps: Set<Int> = []
     @State private var allOpen = false
     @State private var loaded: GitSourceText?
-    @State private var cursor: Int?
-    @FocusState private var focused: Bool
-    /// ⌘F's find in the diff's lines: "n of m", ⏎ and ⇧⏎ step, esc closes.
-    @State private var find = FilePreviewFind()
-    @FocusState private var findFocused: Bool
 
     private struct SourceKey: Equatable {
         let reading: Bool
@@ -67,25 +45,9 @@ struct GitDiffView: View {
         let wantsGaps = !model.presentation.gaps.isEmpty && (allOpen || !openedGaps.isEmpty)
         let key = SourceKey(reading: (mode == .source || wantsGaps) && source != nil && !isBinary, path: diff.path,
                             text: diff.text)
-        return VStack(spacing: 0) {
-            if !headless {
-                header
-                Rectangle().fill(theme.border).frame(height: 1)
-            } else if find.open {
-                HStack { Spacer(minLength: 0); findField }.padding(.horizontal, 12).frame(height: 34)
-                Rectangle().fill(theme.border).frame(height: 1)
-            }
-            content(rows)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        return content(rows)
+        .frame(maxWidth: .infinity)
         .background(theme.terminal)
-        .background {
-            // ⌘F while the diff has the keyboard, wherever the menu routes Edit › Find; opening twice is harmless.
-            Button(action: openFind) { Color.clear.frame(width: 0, height: 0) }
-                .buttonStyle(.plain).opacity(0).allowsHitTesting(false)
-                .keyboardShortcut(focused && !isBinary ? KeyboardShortcut("f", modifiers: .command) : nil)
-                .accessibilityHidden(true)
-        }
         .task(id: key) {
             guard key.reading, let source else { return }
             if loaded?.path != diff.path { loaded = GitSourceText(path: diff.path, state: .loading) }
@@ -100,124 +62,15 @@ struct GitDiffView: View {
             opened = []
             openedGaps = []
             allOpen = false
-            cursor = nil
         }
-        .onChange(of: mode) { cursor = nil }
-        .onChange(of: focusRequest) { focused = true }
-        .onChange(of: focused || findFocused) { _, has in session?.diffFocused = has }
-        .onChange(of: session?.findRequest) { if session?.diffFocused == true { openFind() } }
-        .onDisappear { if focused || findFocused { session?.diffFocused = false } }
-        .onAppear { if focusOnAppear { DispatchQueue.main.async { focused = true } } }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("git-diff")
     }
 
     private var isBinary: Bool { diff.binary || model.presentation.binary }
-
-    /// The lines wrap: as the wrap button set them, else in a compact split.
-    private var wraps: Bool { wrap ?? compact }
-
-    /// Diff numbers its lines in one gutter in a compact split: the new side's number, a removed line's old one faint.
-    private var oneGutter: Bool { compact && mode == .diff }
 
     /// The read file, when it is this diff's.
     private var sourceText: String? {
         guard let loaded, loaded.path == diff.path, case .text(let text) = loaded.state else { return nil }
         return text
-    }
-
-    // MARK: Header
-
-    private var header: some View {
-        let presentation = model.presentation
-        let title = TextRendering.visible(diff.oldPath.map { $0 == diff.path ? diff.path : "\($0) → \(diff.path)" } ?? diff.path)
-        return HStack(spacing: 10) {
-            if let kind { GitChangeBadge(kind: kind, side: 18, plain: true) }
-            Text(verbatim: title)
-                .font(typography, .content)
-                .foregroundStyle(theme.ink)
-                .lineLimit(1).truncationMode(.middle)
-                .layoutPriority(1)
-                .accessibilityIdentifier("git-diff-path")
-            // The file's counts as the files' list draws them.
-            GitCounts(additions: isBinary ? nil : presentation.additions, deletions: isBinary ? nil : presentation.deletions,
-                      binary: isBinary ? GitChangesText.binary(old: diff.oldSize, new: diff.newSize, kind: kind) : nil)
-                .font(typography, .body)
-                .accessibilityIdentifier("git-diff-meta")
-            Spacer(minLength: 0)
-            if find.open { findField }
-            if !isBinary {
-                // The file's whole diff as git prints it: a line's selection takes one line at a time.
-                Button { GitPasteboard.copy(diff.text) } label: {
-                    Image(systemName: "doc.on.clipboard").font(.system(size: 11)).frame(width: 14, height: 14)
-                }
-                .buttonStyle(FilePreviewIconButtonStyle(on: false))
-                .help("Copy the diff")
-                .accessibilityLabel("Copy diff")
-                .accessibilityIdentifier("git-diff-copy")
-            }
-            Button { wrap = !wraps } label: {
-                FileWrapGlyph().frame(width: 14, height: 14)
-            }
-            .buttonStyle(FilePreviewIconButtonStyle(on: wraps))
-            .help(wraps ? "Don’t wrap lines" : "Wrap lines")
-            .accessibilityLabel("Wrap lines")
-            .accessibilityValue(wraps ? "on" : "off")
-            .accessibilityIdentifier("git-diff-wrap")
-            GitDiffModePicker(mode: $mode, glyphs: compact)
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("git-diff-header")
-    }
-
-    private var findField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(theme.muted)
-            TextField("Find in diff", text: $find.query)
-                .textFieldStyle(.plain)
-                .focused($findFocused)
-                .onSubmit { if NSEvent.modifierFlags.contains(.shift) { find.previous() } else { find.next() } }
-                .onKeyPress(.escape) { closeFind(); return .handled }
-                .onExitCommand { closeFind() }
-                .onChange(of: find.query) { find.current = 0; find.step += 1 }
-                .accessibilityIdentifier("git-diff-find")
-            if !find.query.isEmpty {
-                Text(find.total == 0 ? "none" : "\(min(find.current + 1, find.total)) of \(find.total)")
-                    .foregroundStyle(theme.muted)
-                    .fixedSize()
-                    .accessibilityIdentifier("git-diff-find-count")
-            }
-        }
-        .font(typography, .label)
-        .padding(.horizontal, 8)
-        .frame(width: 190, height: 22)
-        .background(theme.window, in: RoundedRectangle(cornerRadius: 5))
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(theme.border))
-    }
-
-    private func openFind() {
-        guard !isBinary else { return }
-        find.open = true
-        DispatchQueue.main.async { findFocused = true }
-    }
-
-    private func closeFind() {
-        find.open = false
-        find.query = ""
-        focused = true
-    }
-
-    /// The query's matches among the rows shown, in reading order (the row each is on): only while the find is open.
-    private func findMatches(_ rows: [GitDiffDisplayRow]) -> [TextOccurrences.Match] {
-        guard find.open, !find.query.isEmpty else { return [] }
-        return TextOccurrences.scan(of: find.query, in: rows.lazy.map { model.text(of: $0) ?? "" }, limit: 10_000)
-    }
-
-    /// The find's query marked in a line's code.
-    private func marked(_ code: AttributedString) -> AttributedString {
-        find.open ? ChatSearchHighlight.text(code, query: find.query, theme: theme) : code
     }
 
     // MARK: Body
@@ -239,7 +92,7 @@ struct GitDiffView: View {
         if isBinary {
             notice(GitChangesText.binary(old: diff.oldSize, new: diff.newSize, kind: kind), identifier: "git-diff-binary")
         } else if mode == .source, source != nil, loaded?.path != diff.path || loaded?.isLoading == true {
-            GitDelayedSpinner()
+            GitDelayedSpinner().frame(height: 64)
         } else if mode == .source, source != nil, let loaded, case .failed(let message) = loaded.state {
             notice(message, identifier: "git-diff-source-error")
         } else if rows.isEmpty || (mode == .diff && model.presentation.hunks.isEmpty) {
@@ -263,72 +116,22 @@ struct GitDiffView: View {
             .lineSpacing(3)
             .textSelection(.enabled)
             .padding(.horizontal, 30)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
             .accessibilityIdentifier(identifier)
     }
 
-    private func rowsView(_ rows: [GitDiffDisplayRow]) -> some View {
+    @ViewBuilder private func rowsView(_ rows: [GitDiffDisplayRow]) -> some View {
         let metrics = FilePreviewMetrics.metrics(theme.typography)
         let whole = mode == .source && sourceText != nil
-        let single = mode == .source
         let gutter = Self.gutterWidth(digits: model.digits(source: whole),
                                       digitWidth: metrics.digitWidth * (theme.typography.size - 1.5) / theme.typography.size)
-        let codeLeading = single ? 14 + gutter + 10 + 14 : oneGutter ? gutter + 14 : gutter * 2 + 14
-        // Opened gaps draw the read file's lines among the diff's: the widest of either sets the width.
-        let gapLines = !single && rows.contains { if case .diff(.gapLine) = $0 { return true }; return false }
-        let widest = gapLines ? max(model.widest(source: false), model.widest(source: true)) : model.widest(source: whole)
-        let contentWidth = codeLeading + CGFloat(widest) * metrics.digitWidth + 14
-        let matches = findMatches(rows)
-        let found = matches.indices.contains(find.current) ? matches[find.current].line : nil
-        return GeometryReader { geometry in
-            // Every row as wide as the widest line, so the tints run the whole width when scrolled sideways (the code
-            // font is monospaced: characters times the digit's advance); wrapped, as wide as the pane.
-            let width = wraps ? geometry.size.width : max(geometry.size.width, contentWidth.rounded(.up))
-            let page = max(1, Int(geometry.size.height / metrics.rowHeight) - 2)
-            ScrollViewReader { proxy in
-                ScrollView(wraps ? [.vertical] : [.horizontal, .vertical]) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows, id: \.self) { row in
-                            self.row(row, gutter: gutter, width: width, metrics: metrics)
-                                .background(found.map { rows[$0] == row } == true ? theme.yellow.opacity(0.18)
-                                            : focused && cursorRow(rows) == row ? theme.ink.opacity(0.06) : .clear)
-                        }
-                    }
-                    .padding(.top, 4)
-                    .padding(.bottom, 10)
-                    // At least the pane's height, from the top: a two-axis scroll view centres smaller content.
-                    .frame(minWidth: width, minHeight: geometry.size.height, alignment: .topLeading)
-                    .background(alignment: .topLeading) {
-                        if single {
-                            Rectangle().fill(theme.border).frame(width: 1).padding(.leading, 14 + gutter + 10)
-                        }
-                    }
-                }
-                .focusable()
-                .focusEffectDisabled()
-                .focused($focused)
-                .onKeyPress(.downArrow) { move(1, rows, proxy) }
-                .onKeyPress(.upArrow) { move(-1, rows, proxy) }
-                .onKeyPress(.pageDown) { move(page, rows, proxy) }
-                .onKeyPress(.pageUp) { move(-page, rows, proxy) }
-                .onKeyPress(.home) { move(-rows.count, rows, proxy) }
-                .onKeyPress(.end) { move(rows.count, rows, proxy) }
-                .onKeyPress(.return) { openFold(at: cursorRow(rows)) }
-                .onKeyPress(.space) { openFold(at: cursorRow(rows)) }
-                .onKeyPress(.escape) {
-                    guard let onEscape else { return .ignored }
-                    onEscape()
-                    return .handled
-                }
-                .onChange(of: find.step) { if let found { proxy.scrollTo(rows[found], anchor: .center) } }
-                .onChange(of: matches.count, initial: true) {
-                    if find.total != matches.count { find.total = matches.count }
-                    if find.current >= matches.count, find.current != 0 { find.current = 0 }
-                }
-            }
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(rows, id: \.self) { self.row($0, gutter: gutter, metrics: metrics) }
         }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .font(theme.typography.codeFont())
-        .accessibilityIdentifier("git-diff-rows")
     }
 
     /// One hunk as git prints it: its header, then each line with its mark (`+`, `-`, a space).
@@ -349,33 +152,6 @@ struct GitDiffView: View {
         max(34, (CGFloat(digits) * digitWidth + 12).rounded(.up))
     }
 
-    private func cursorRow(_ rows: [GitDiffDisplayRow]) -> GitDiffDisplayRow? {
-        guard let cursor, rows.indices.contains(cursor) else { return nil }
-        return rows[cursor]
-    }
-
-    /// The keyboard's row in the focused diff: ↑↓, page up and down, home and end move it and scroll it into view.
-    private func move(_ delta: Int, _ rows: [GitDiffDisplayRow], _ proxy: ScrollViewProxy) -> KeyPress.Result {
-        guard !rows.isEmpty else { return .ignored }
-        let next = min(max((cursor ?? (delta > 0 ? -1 : rows.count)) + delta, 0), rows.count - 1)
-        cursor = next
-        proxy.scrollTo(rows[next])
-        return .handled
-    }
-
-    /// ⏎ or space on the keyboard's row: a fold or gap opens.
-    private func openFold(at row: GitDiffDisplayRow?) -> KeyPress.Result {
-        switch row {
-        case .diff(.fold(let start, _))?:
-            open(start, all: NSEvent.modifierFlags.contains(.option))
-        case .diff(.gap(let hunk, _))? where source != nil:
-            openGap(hunk, all: NSEvent.modifierFlags.contains(.option))
-        default:
-            return .ignored
-        }
-        return .handled
-    }
-
     private func open(_ start: Int, all: Bool) {
         if all { allOpen = true } else { opened.insert(start) }
     }
@@ -388,7 +164,7 @@ struct GitDiffView: View {
 
     /// The gap's row: a button that fills it from the file when there is a reader, else a line saying what git left
     /// out (a commit's file is not readable here).
-    @ViewBuilder private func gapRow(_ hunk: Int, count: Int, width: CGFloat) -> some View {
+    @ViewBuilder private func gapRow(_ hunk: Int, count: Int) -> some View {
         let label = HStack(spacing: 8) {
             if source != nil { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)) }
             Text(verbatim: GitChangesText.unmodified(count))
@@ -401,8 +177,8 @@ struct GitDiffView: View {
         .foregroundStyle(theme.muted)
         .lineLimit(1)
         .padding(.horizontal, 14)
-        .frame(minWidth: width, minHeight: 22, maxHeight: 22, alignment: .leading)
-        .background(Chrome.window)
+        .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+        .background(Chrome.content.window)
         .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
         .overlay(alignment: .bottom) { Rectangle().fill(theme.border).frame(height: 1) }
         .contentShape(Rectangle())
@@ -421,7 +197,7 @@ struct GitDiffView: View {
 
     // MARK: Rows
 
-    @ViewBuilder private func row(_ row: GitDiffDisplayRow, gutter: CGFloat, width: CGFloat,
+    @ViewBuilder private func row(_ row: GitDiffDisplayRow, gutter: CGFloat,
                                   metrics: FilePreviewMetrics.Metrics) -> some View {
         switch row {
         case .diff(.hunk(let index)):
@@ -432,9 +208,8 @@ struct GitDiffView: View {
             }
             .font(theme.typography.codeFont(offset: -1))
             .lineLimit(1)
-            .fixedSize(horizontal: !wraps, vertical: false)
             .padding(.horizontal, 14)
-            .frame(minWidth: width, minHeight: 22, maxHeight: 22, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
             .background(theme.blue.opacity(0.07))
             .contentShape(Rectangle())
             .contextMenu {
@@ -447,7 +222,7 @@ struct GitDiffView: View {
             .accessibilityAction(named: "Copy Hunk") { GitPasteboard.copy(Self.hunkText(model.presentation, index)) }
             .accessibilityIdentifier("git-diff-hunk-\(index)")
         case .diff(.line(let index)):
-            diffLine(index, gutter: gutter, width: width, metrics: metrics)
+            diffLine(index, gutter: gutter, metrics: metrics)
         case .diff(.fold(let start, let count)):
             Button {
                 open(start, all: NSEvent.modifierFlags.contains(.option))
@@ -459,8 +234,8 @@ struct GitDiffView: View {
                 .font(typography, .body)
                 .foregroundStyle(theme.muted)
                 .padding(.horizontal, 14)
-                .frame(minWidth: width, minHeight: 22, maxHeight: 22, alignment: .leading)
-                .background(Chrome.window)
+                .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+                .background(Chrome.content.window)
                 .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
                 .overlay(alignment: .bottom) { Rectangle().fill(theme.border).frame(height: 1) }
                 .contentShape(Rectangle())
@@ -469,37 +244,37 @@ struct GitDiffView: View {
             .help("Show the \(FilesFormatting.count(count)) lines · ⌥-click shows every fold")
             .accessibilityIdentifier("git-diff-fold-\(start)")
         case .diff(.gap(let hunk, let count)):
-            gapRow(hunk, count: count, width: width)
+            gapRow(hunk, count: count)
         case .diff(.gapLine(let old, let new)):
-            gapLine(old: old, new: new, gutter: gutter, width: width, metrics: metrics)
+            gapLine(old: old, new: new, gutter: gutter, metrics: metrics)
         case .diff(.noNewline(let index)):
             Text("No newline at end of file")
                 .font(typography, .caption)
                 .foregroundStyle(theme.muted)
-                .padding(.leading, mode == .diff ? gutter * (oneGutter ? 1 : 2) + 14 : 14 + gutter + 10 + 14)
-                .frame(minWidth: width, minHeight: 18, alignment: .leading)
+                .padding(.leading, mode == .diff ? gutter + 14 : 14 + gutter + 10 + 14)
+                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
                 .accessibilityIdentifier("git-diff-no-newline-\(index)")
         case .diff(.omitted(let after, let count)):
             Text("\(FilesFormatting.count(count)) \(count == 1 ? "line" : "lines") not in the diff")
                 .font(typography, .body)
                 .foregroundStyle(theme.muted)
                 .padding(.horizontal, 14)
-                .frame(minWidth: width, minHeight: 22, maxHeight: 22, alignment: .leading)
-                .background(Chrome.window)
+                .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+                .background(Chrome.content.window)
                 .accessibilityIdentifier("git-diff-omitted-\(after)")
         case .source(let index):
-            sourceLine(index, gutter: gutter, width: width, metrics: metrics)
+            sourceLine(index, gutter: gutter, metrics: metrics)
         case .truncated:
             Text("Output cut at the helper’s bound")
                 .font(typography, .body)
                 .foregroundStyle(theme.yellow)
                 .padding(.horizontal, 14)
-                .frame(minWidth: width, minHeight: 26, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 .accessibilityIdentifier("git-diff-truncated")
         }
     }
 
-    private func diffLine(_ index: Int, gutter: CGFloat, width: CGFloat, metrics: FilePreviewMetrics.Metrics) -> some View {
+    private func diffLine(_ index: Int, gutter: CGFloat, metrics: FilePreviewMetrics.Metrics) -> some View {
         let line = model.presentation.lines[index]
         let single = mode == .source
         let tint: Color = switch line.kind {
@@ -508,31 +283,25 @@ struct GitDiffView: View {
         default: .clear
         }
         let sign = line.kind == .added ? "+" : line.kind == .removed ? "−" : ""
-        let code = marked(model.attributed(index, theme: theme) { coloredHunks &+= 1 })
+        let code = model.attributed(index, theme: theme) { coloredHunks &+= 1 }
         // The 11 pt numbers sit on the 12.5 pt code's baseline.
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             if single {
                 number(line.new, width: gutter).padding(.leading, 14).padding(.trailing, 10 + 14)
             } else {
-                if oneGutter {
-                    number(line.new ?? line.old, width: gutter, faint: line.new == nil)
-                } else {
-                    number(line.old, width: gutter)
-                    number(line.new, width: gutter)
-                }
+                number(line.new ?? line.old, width: gutter, faint: line.new == nil)
                 Text(verbatim: sign)
                     .foregroundStyle(line.kind == .added ? theme.green : theme.red)
                     .frame(width: 14)
             }
             Text(code)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: !wraps, vertical: true)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         // Exactly the text preview's 20 pt row, the line centred in it: unwrapped rows never wrap, and the baseline
         // alignment of 11 pt numbers with 12.5 pt code would otherwise make the row taller than its text.
-        .frame(minWidth: width, maxWidth: wraps ? width : nil, minHeight: metrics.rowHeight,
-               maxHeight: wraps ? nil : metrics.rowHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: metrics.rowHeight, alignment: .leading)
         .background(tint)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.spoken(single ? [line.new] : [line.old, line.new], sign: single ? "" : sign, code))
@@ -540,38 +309,35 @@ struct GitDiffView: View {
     }
 
     /// An unmodified line of an opened gap, from the read file, numbered on both sides like the diff's own.
-    private func gapLine(old: Int, new: Int, gutter: CGFloat, width: CGFloat,
+    private func gapLine(old: Int, new: Int, gutter: CGFloat,
                          metrics: FilePreviewMetrics.Metrics) -> some View {
-        let code = marked(model.sourceAttributed(new - 1, theme: theme))
+        let code = model.sourceAttributed(new - 1, theme: theme)
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if !oneGutter { number(old, width: gutter) }
             number(new, width: gutter)
             Color.clear.frame(width: 14, height: 1)
             Text(code)
                 .foregroundStyle(theme.ink)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: !wraps, vertical: true)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .frame(minWidth: width, maxWidth: wraps ? width : nil, minHeight: metrics.rowHeight,
-               maxHeight: wraps ? nil : metrics.rowHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: metrics.rowHeight, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.spoken([old, new], code))
         .accessibilityIdentifier("git-diff-gap-line-\(new)")
     }
 
-    private func sourceLine(_ index: Int, gutter: CGFloat, width: CGFloat, metrics: FilePreviewMetrics.Metrics) -> some View {
-        let code = marked(model.sourceAttributed(index, theme: theme))
+    private func sourceLine(_ index: Int, gutter: CGFloat, metrics: FilePreviewMetrics.Metrics) -> some View {
+        let code = model.sourceAttributed(index, theme: theme)
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             number(index + 1, width: gutter).padding(.leading, 14).padding(.trailing, 10 + 14)
             Text(code)
                 .foregroundStyle(theme.ink)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: !wraps, vertical: true)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .frame(minWidth: width, maxWidth: wraps ? width : nil, minHeight: metrics.rowHeight,
-               maxHeight: wraps ? nil : metrics.rowHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: metrics.rowHeight, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.spoken([index + 1], code))
         .accessibilityIdentifier("git-diff-source-line-\(index + 1)")
@@ -647,14 +413,12 @@ struct GitSourceText: Equatable {
     private var coloringGeneration = 0
     /// A hunk longer than this is coloured off the main thread: lexing 64 KB took about 30 ms, a few frames.
     static let inlineColoring = 8 * 1024
-    private var widestDiff = 0
     private var digitsDiff = 1
     private var rowsKey: RowsKey?
     private var rows: [GitDiffDisplayRow] = []
     private var source = FileTextLines()
     private var sourceText: String?
     private var sourceRows: [GitDiffDisplayRow] = []
-    private var widestSource = 0
 
     /// `parsed`: the diff's lines as the data layer parsed them off the main thread, else parsed here.
     func prepare(_ diff: GitDiff, parsed: GitDiffParsed? = nil, theme: ChatTheme) {
@@ -674,15 +438,12 @@ struct GitSourceText: Equatable {
             presentation.lines[hunk.lines].reduce(0) { $0 + $1.text.utf8.count + 1 }
         }
         for (number, hunk) in presentation.hunks.enumerated() { for index in hunk.lines { hunkOf[index] = number } }
-        widestDiff = presentation.lines.reduce(0) { max($0, min($1.text.count, FileTextLines.lineLimit + 2)) }
         digitsDiff = String(presentation.lines.reduce(0) { max($0, $1.old ?? 0, $1.new ?? 0) }).count
         rowsKey = nil
     }
 
     /// Digits of the largest line number shown: the read file's line count, else the diff's numbers.
     func digits(source: Bool) -> Int { source && sourceText != nil ? String(self.source.lines.count).count : digitsDiff }
-
-    func widest(source: Bool) -> Int { source && sourceText != nil ? widestSource : widestDiff }
 
     func diffRows(opened: Set<Int>, allOpen: Bool, openedGaps: Set<Int>, sourceLines: Int?,
                   truncated: Bool) -> [GitDiffDisplayRow] {
@@ -716,22 +477,8 @@ struct GitSourceText: Equatable {
             source.prepare(.init(owner: ObjectIdentifier(source), count: text.utf8.count, language: key?.diff.path ?? "",
                                  theme: theme)) { text }
             sourceRows = source.lines.indices.map(GitDiffDisplayRow.source)
-            widestSource = source.lines.reduce(0) { max($0, min($1.count, FileTextLines.lineLimit + 2)) }
         }
         return sourceRows
-    }
-
-    private func sourceLine(_ index: Int) -> String? { source.lines.indices.contains(index) ? source.lines[index] : nil }
-
-    /// A row's line of code, as the find reads it: a diff line, a line of an opened gap or of Source; nil for a row
-    /// with none (a hunk's header, a fold).
-    func text(of row: GitDiffDisplayRow) -> String? {
-        switch row {
-        case .diff(.line(let index)): presentation.lines[index].text
-        case .diff(.gapLine(_, let new)): sourceLine(new - 1)
-        case .source(let index): sourceLine(index)
-        default: nil
-        }
     }
 
     func sourceAttributed(_ index: Int, theme: ChatTheme) -> AttributedString {
@@ -813,36 +560,29 @@ struct GitSourceText: Equatable {
     }
 }
 
-/// The Diff / Source switch in the diff's header (`.seg` at 20 pt).
+/// The Diff / Whole file switch over an opened file's code (`.seg` at 20 pt).
 struct GitDiffModePicker: View {
     @Environment(\.appTypography) private var typography
     @Binding var mode: GitDiffMode
-    /// A compact split's header: each mode as a glyph, its name in the help and for VoiceOver.
+    /// Glyphs for the words, where there is little room.
     var glyphs = false
-    /// What the panel calls the whole file (`GitFileInfo`).
-    var source = "Source"
     @Environment(\.chatTheme) private var theme
 
     var body: some View {
         HStack(spacing: 1) {
             segment("Diff", .diff, symbol: "plus.forwardslash.minus", help: "Show the changes")
-            segment(source, .source, symbol: "doc.plaintext", help: "Show the whole file")
+            segment("Whole file", .source, symbol: "doc.plaintext", help: "Show the whole file")
         }
-        .glassSegmentTrack(fallback: Chrome.palette.control, corner: 5, inset: 1)
+        .glassSegmentTrack(fallback: Chrome.content.control, corner: 5, inset: 1)
         .fixedSize()
     }
 
     private func segment(_ title: String, _ value: GitDiffMode, symbol: String, help: String) -> some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         let on = mode == value
         return Button { mode = value } label: {
             Group {
-                if glyphs {
-                    Image(systemName: symbol).font(.system(size: typography.size(offset: -2.5), weight: .medium))
-                        .frame(width: typography.expanded(16))
-                } else {
-                    Text(title).font(typography, .body)
-                }
+                if glyphs { Image(systemName: symbol).font(typography.symbol(.caption)) } else { Text(title).font(typography, .body) }
             }
                 .foregroundStyle(on ? palette.ink : palette.muted)
                 .padding(.horizontal, 8)

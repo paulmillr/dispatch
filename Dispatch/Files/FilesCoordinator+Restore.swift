@@ -28,13 +28,10 @@ struct RetainedTabView: Codable {
         /// The tab's views choice (`FilesSession.oneView`); nil follows the layout.
         var oneView: Bool? = nil
         var previewWidth: CGFloat?
-        /// The commit summary's height (`FilesSession.detailSummaryHeight`); absent from older saves.
-        var detailSummaryHeight: CGFloat? = nil
         /// The source button's choice for Markdown (`FilesSession.previewRendered`); nil shows it rendered, as older saves do.
         var previewRendered: Bool? = nil
         var changesSelection: String?
         var diffMode: GitDiffMode
-        var diffWrap: Bool?
         var logScope: GitLogScope
         /// The branch shown instead of HEAD's and the tagged-only choice; absent from older saves.
         var logRef: String? = nil
@@ -42,17 +39,19 @@ struct RetainedTabView: Codable {
         var logFilter: String
         var selectedCommit: String?
         var commitFile: String?
+        /// The picked file's code showed (`FilesSession.fileOpened`); absent from older saves.
+        var fileOpened: Bool? = nil
 
         @MainActor init(_ session: FilesSession) {
             tab = session.tab; pinnedRoot = session.pinnedRoot; expanded = session.expanded; selection = session.selection
             anchor = session.anchor; filter = session.filter; showHidden = session.showHidden; sort = session.sort
             sortDescending = session.sortDescending; previewHidden = session.oneView == true; oneView = session.oneView
             previewWidth = session.previewWidth; previewRendered = session.previewRendered
-            detailSummaryHeight = session.detailSummaryHeight
             changesSelection = session.changesSelection; diffMode = session.diffMode
-            diffWrap = session.diffWrap; logScope = session.logScope; logFilter = session.logFilter
+            logScope = session.logScope; logFilter = session.logFilter
             logRef = session.logRef; logTagged = session.logTagged
             selectedCommit = session.selectedCommit; commitFile = session.commitFile
+            fileOpened = session.fileOpened
         }
 
         @MainActor func apply(to session: FilesSession) {
@@ -60,11 +59,11 @@ struct RetainedTabView: Codable {
             session.anchor = anchor; session.filter = filter; session.showHidden = showHidden; session.sort = sort
             session.sortDescending = sortDescending; session.oneView = oneView ?? (previewHidden ? true : nil)
             session.previewWidth = previewWidth; session.previewRendered = previewRendered
-            session.detailSummaryHeight = detailSummaryHeight
             session.changesSelection = changesSelection; session.diffMode = diffMode
-            session.diffWrap = diffWrap; session.logScope = logScope; session.logFilter = logFilter
+            session.logScope = logScope; session.logFilter = logFilter
             session.logRef = logScope == .branch ? logRef : nil; session.logTagged = logTagged ?? false
-            session.selectedCommit = selectedCommit; session.commitFile = commitFile
+            session.selectedCommit = selectedCommit; session.fileOpened = fileOpened ?? false
+            session.commitFile = session.fileOpened ? commitFile : nil
         }
     }
 

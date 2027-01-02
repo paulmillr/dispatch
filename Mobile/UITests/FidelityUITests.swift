@@ -49,14 +49,14 @@ final class FidelityUITests: XCTestCase {
                                                   "-DispatchFilesFolder", "src"]),
             Screen(id: "F2", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchFilesPreview", "src/theme.ts"]),
-            // Commits (the sample's repository, `CommitsFixture`): the log, and its newest commit pushed (C2-commit: the
+            // Commits (the sample's repository, `CommitsFixture`): the log, and its newest commit unfolded in it (C2-commit: the
             // chat screens have a C2 of their own).
             Screen(id: "H3", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFilesMode", "commits"]),
             Screen(id: "C2-commit", arguments: sample + ["-DispatchTabsShow", "tab:tmux:app:1", "-DispatchTabsSegment", "files",
                                                   "-DispatchTabsFilesMode", "commits", "-DispatchTabsFilesRoute",
                                                   "commits:c81a2f49e0b3d5a7c1f2e4b6d8a0c3e5f7a9b1d2"]),
-            // Commits' first row opened: the uncommitted changes as a commit (C2b), and Commits offline (S3).
+            // Commits' first row unfolded: the uncommitted changes as a commit (C2b), and Commits offline (S3).
             Screen(id: "C2b", arguments: sample + FidelityUITests.commits + ["-DispatchTabsFilesRoute", "commits:uncommitted"]),
             Screen(id: "S3", arguments: sample + FidelityUITests.commits + ["-DispatchTabsFiles", "offline"]),
         ] + hostStats

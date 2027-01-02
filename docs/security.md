@@ -19,8 +19,8 @@ given in parentheses. Dispatch for iPhone has [its own section](#dispatch-for-ip
 - **Programs running as you are inside the boundary.** Any process of your user, on the Mac or (as your remote user) on
   a host, can reach Dispatch's helpers, sockets, tokens and files as you can. The checks on this page keep out other
   accounts, hosts and what terminals show, not your own programs.
-- **Unsafe pastes ask first by default** on Mac and phone. Programs need permission in Settings to replace clipboard
-  text. Saved values still apply, including those saved under earlier defaults.
+- **Unsafe pastes ask first by default** on Mac and phone. Programs on the Mac can replace clipboard text by
+  default, never read it. Saved values still apply, including those saved under earlier defaults.
 - **Local builds are ad-hoc signed.** The [release pipeline](releasing.md) signs Mac distributions with Developer ID and
   notarizes the app and DMG.
 
@@ -135,7 +135,7 @@ login that made them ends; a crash's leftovers are removed when a later helper s
 | `~/.dispatch/run/codex-<random>/` | The private Codex app-server's socket |
 | `/tmp/dispatch-socket-<random>/` | A link (folder 0700) to a socket's folder when its path is too long for macOS; removed once used |
 | `/tmp/dispatch-pi-<uid>/` | Sockets of Dispatch's Pi extension (0600, token required) |
-| `$TMPDIR/dispatch-*` | Copies in progress: drops, clipboard, downloads, drags to Finder, a playing video, packed archives and update downloads ([Files](#files-and-guarded-folders)) |
+| `$TMPDIR/dispatch-*` | Copies in progress: drops, downloads, drags to Finder, a playing video, packed archives and update downloads ([Files](#files-and-guarded-folders)) |
 
 ## Terminal content, clipboard, and links
 
@@ -143,7 +143,7 @@ login that made them ends; a crash's leftovers are removed when a later helper s
 
 - Programs cannot read your clipboard: OSC 52 and kitty clipboard reads are refused.
 - Programs can write to your clipboard without asking only while **Programs can copy** (Settings › General › Security)
-  is on (off by default). This covers OSC 52, the kitty clipboard protocol and tmux paste buffers up to 8 MiB.
+  is on (the default). This covers OSC 52, the kitty clipboard protocol and tmux paste buffers up to 8 MiB.
 - What a program writes stays on this Mac (`currentHostOnly`, so no Universal Clipboard) and is marked
   `org.nspasteboard.ConcealedType`, so clipboard managers that honor it do not keep it. Text you copy yourself is not
   marked.
@@ -443,9 +443,7 @@ or is cancelled, else at the next such drop. Nothing else in the guarded folder 
 
 **Files copied or downloaded from a host.**
 
-- Copy (⌘C) fetches the files into one private `$TMPDIR/dispatch-clipboard-<owner>-<random>/` folder, whose file URLs
-  join the clipboard only while it still holds that copy. Replacing the clipboard, a failed copy, the next copy or a
-  normal quit deletes the folder; the next launch removes one a crash left.
+- Copy Path (⌘C) writes the paths to the clipboard and fetches nothing. Pasted on another files view, they copy the files.
 - Download… fetches into `$TMPDIR/dispatch-download-<random>/`, then the app itself moves each item to the name and
   folder you chose. The helper is never given that folder. A new name is never replaced if something creates it
   meanwhile; a replacement the save panel approved is bound to that filesystem object and refused if it changes.
@@ -591,7 +589,9 @@ option, or no terminal, runs your own `mosh` unchanged.
   agents nothing and edits none of their configuration.
 - Settings › Hosts has Edit and copy in files, Chat and each agent's hooks apart. Hooks need Chat: turning Chat off turns them
   off, and turning one on turns Chat on. When these differ, the sheet's Files or Agents box shows a dash, and saving
-  without touching it keeps them as they are: a host that only reads gains no writing.
+  without touching it keeps them as they are: a host that only reads gains no writing. A host's closed row sums its
+  login up as Stats, Files and Chat, struck through where off, with what is missing ("Files · read-only", "Chat · 3 of 5
+  agents") and UDP only where it is on; its tooltip names every permission.
 - For `ssh`, the sheet comes before the login: only `ssh -G` has run by then.
 - Pressing **Don't connect** (Esc) or waiting 120 s aborts the `ssh` with status 130 and a line saying which. Dispatch
   never silently falls back to plain SSH then, and saves nothing.
@@ -765,6 +765,7 @@ the tab shows, and only to read.
 
 - **Commands:** `rev-parse`, `status`, `diff`, `log`, `show`, `for-each-ref` and `verify-commit --raw <hash>`, each with
   a fixed list of options. Nothing that commits, checks out, stashes, fetches or pushes runs.
+- **For the history's dots and headings:** `show --numstat` of the commits in sight, for their sizes, and main's own `log`.
 - **Refused:** `--output`, `--ext-diff`, `--textconv`, `--binary`, `-c`, `--git-dir`, `--work-tree` and `--exec-path`;
   paths that are not relative to the folder or climb out of it; and log and ref formats that name a configured format or
   would check a signature.
@@ -1425,7 +1426,8 @@ general file listings, reads and saves; Chat can still retrieve its own attachme
 - Files lists and reads what you open, and for a name search the folders below the shown one (at most 400, never `.git`
   or `node_modules`), only while the app is in the foreground. A file opens with its first 256 KB, the whole on Load
   all.
-- Spaces, Files and Commits run the read-only commands of [Git](#git), a signed commit you open included, and re-read an
+- Spaces, Files and Commits run the read-only commands of [Git](#git), the sizes of the commits in sight and a
+  signed commit you open included, and re-read an
   open repository every 15 s (30 s in Low Power or Low Data Mode). None of them writes to the host.
 - The editor and New File save [as on the Mac](#files-you-edit). While a file is edited on screen its version is asked
   every 5 s.

@@ -1,44 +1,40 @@
+import DispatchCore
 import SwiftUI
 
 extension MobileComposition {
-    /// The Files segment's Commits mode (`FilesModeSlot`, H3): the log under the capsule, its bar (branch, count, search,
-    /// filters), and the screens it pushes: a commit (C2, `FilesRoute.revision`) and a commit's file (`path`, a rename's
-    /// old path in `detail`); without a revision the uncommitted changes (`FilesRoute.uncommitted`) and their files (`path`,
-    /// the area in `detail`), shown as a commit and its files are.
+    /// The Files segment's Commits mode (`FilesModeSlot`): the log under the capsule, where a commit unfolds in place
+    /// (`CommitsLog.pick`), its bar (branch, count, search, filters), and a file's code, beside the log or in a sheet: a
+    /// commit's (`revision`, `path`, a rename's old path in `detail`), or without a revision an uncommitted one (`path`, the
+    /// area in `detail`).
     func installCommitsMode(_ slot: inout FilesModeSlot) {
         let commits = commits, workingTree = workingTree, gitFacts = gitFacts, tabs = tabs
         func uncommitted(_ tab: TabRef) -> UncommittedContext? {
             Self.uncommittedContext(tab, store: workingTree, gitFacts: gitFacts, tabs: tabs)
         }
+        func file(_ tab: TabRef, _ route: FilesRoute) -> AnyView {
+            let reading = tabs.reading(tab)
+            guard let path = route.path else { return AnyView(FilesModePlaceholder(mode: .commits)) }
+            if let revision = route.revision {
+                return AnyView(CommitFileScreen(log: commits.log(tab), hash: revision, path: path, oldPath: route.detail,
+                                                queries: commits.queries(tab), reading: reading))
+            }
+            guard let context = uncommitted(tab) else { return AnyView(FilesModePlaceholder(mode: .commits)) }
+            return AnyView(UncommittedFileScreen(context: context, path: path, area: route.uncommittedArea, reading: reading))
+        }
         slot.body = { context in
-            AnyView(CommitsListView(log: commits.log(context.tab.ref), context: context, queries: commits.queries(context.tab.ref)))
+            AnyView(CommitsListView(log: commits.log(context.tab.ref), context: context, queries: commits.queries(context.tab.ref),
+                                    changes: uncommitted(context.tab.ref)))
         }
         slot.bar = { context in AnyView(CommitsBar(log: commits.log(context.tab.ref), context: context)) }
-        slot.destination = { tab, route in
-            if route.isUncommitted {
-                guard let context = uncommitted(tab) else { return AnyView(FilesModePlaceholder(mode: .commits)) }
-                if let path = route.path {
-                    return AnyView(UncommittedFileScreen(context: context, path: path, area: route.uncommittedArea))
-                }
-                return AnyView(UncommittedDetailScreen(context: context))
+        slot.pane = { tab, route in file(tab, route) }
+        slot.siblings = { tab, route in
+            // As the commit's list has them.
+            @MainActor func ordered(_ files: [GitChange]) -> [GitChange] { GitFilePreview.listed(files, all: commits.existing(tab)?.listsAll == true) }
+            guard let revision = route.revision else {
+                return ordered(uncommitted(tab)?.changes.status.map(UncommittedFiles.listed) ?? []).map(FilesRoute.uncommittedFile)
             }
-            let log = commits.log(tab)
-            guard let revision = route.revision else { return AnyView(FilesModePlaceholder(mode: .commits)) }
-            if let path = route.path {
-                return AnyView(CommitFileScreen(log: log, hash: revision, path: path, oldPath: route.detail,
-                                                queries: commits.queries(tab)))
-            }
-            return AnyView(CommitDetailScreen(log: log, tab: tab, hash: revision, queries: commits.queries(tab)))
-        }
-        // The iPad: a commit, or the uncommitted changes, in the pane beside the log (`PadListPane`), with its own header.
-        slot.pane = { tab, route in
-            if route.isUncommitted {
-                guard let context = uncommitted(tab) else { return AnyView(FilesModePlaceholder(mode: .commits)) }
-                return AnyView(UncommittedDetailScreen(context: context, pane: true))
-            }
-            guard let revision = route.revision else { return AnyView(FilesModePlaceholder(mode: .commits)) }
-            return AnyView(CommitDetailScreen(log: commits.log(tab), tab: tab, hash: revision, queries: commits.queries(tab),
-                                              pane: true))
+            guard case .loaded(let detail)? = commits.existing(tab)?.detail(revision) else { return [route] }
+            return ordered(detail.files).map { FilesRoute(mode: .commits, path: $0.path, revision: revision, detail: $0.oldPath) }
         }
     }
 
@@ -57,6 +53,7 @@ extension MobileComposition {
     /// mockup's repository (`CommitsFixture.sample`) and working tree (`WorkingTreeSample`).
     func wireCommits(sample: Bool) {
         let gitFacts = gitFacts, tabs = tabs
+        tabs.pickCommit = { [commits] tab, id in commits.log(tab).pick(id) }
         #if DEBUG
         if sample {
             workingTree.reader = { _ in WorkingTreeSample.reader }

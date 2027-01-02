@@ -14,6 +14,8 @@ struct ChatMessageDetails: View {
     /// The conversation's tab, when the caller knows it.
     var tab: String? = nil
     let directory: String?
+    /// The host's homes, for "~" in a step's folder.
+    var homes = HomePath(account: nil)
     /// Quotes the message into the composer (the bubble menu's Reply); nil: no Reply.
     var reply: (() -> Void)? = nil
     /// Switches the tab to Terminal; nil where the tab has none.
@@ -239,7 +241,7 @@ struct ChatMessageDetails: View {
                 // M5d: a patch pushes the turn's changes (Code stream).
                 DiffView(session: session, steps: steps, opening: step, directory: directory, back: session.agentName)
             } else {
-                ChatStepOutput(session: session, step: step, directory: directory)
+                ChatStepOutput(session: session, step: step, directory: directory, homes: homes)
             }
         } label: { stepRow(step, nested: nested) }
         .buttonStyle(.plain)
@@ -387,11 +389,12 @@ struct ChatStepOutputSheet: View {
     let session: MobileChatSession
     let step: ChatStep
     var directory: String? = nil
+    var homes = HomePath(account: nil)
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ChatStepOutput(session: session, step: step, directory: directory)
+            ChatStepOutput(session: session, step: step, directory: directory, homes: homes)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .tint(Color.dispatchPink)
@@ -400,15 +403,18 @@ struct ChatStepOutputSheet: View {
 
 /// A step opened (from message details, or the working row's sheet), as the Mac opens one (`ChatToolCard`), from the
 /// same `ToolPresentation`: what it did (its title and summary, "Read · ChatWorkingRow.swift · lines 70–175") with its
-/// status, its folder, the command when the summary does not already say it, the documents it changed, and its output:
-/// a read's captured source highlighted at its own line numbers, else each output block as code, Markdown or a note,
-/// with Copy; "Done" or "Failed with no output" when there was none. Tool details opens the raw input and output. The
-/// full record is asked for (`chat.tools`) as it opens.
+/// status, its folder when it is not the conversation's, the command (when the summary does not already say it) with its
+/// output under it in one block, the documents it changed, and any other output: a read's captured source highlighted at
+/// its own line numbers, else each output block as code, Markdown or a note, with Copy; "Done" or "Failed with no output"
+/// when there was none. Tool details opens the raw input and output, where they say more than the step does. The full
+/// record is asked for (`chat.tools`) as it opens.
 struct ChatStepOutput: View {
     let session: MobileChatSession
     let step: ChatStep
     /// The conversation's folder, which summaries name paths from.
     var directory: String? = nil
+    /// The host's homes, for "~" in the step's folder.
+    var homes = HomePath(account: nil)
     @State private var record: HelperChat.Record?
     @State private var error: String?
     @State private var raw = false
@@ -420,8 +426,8 @@ struct ChatStepOutput: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header(tool, directory: directory)
-                if let folder = tool.directory ?? item.directory, !folder.isEmpty {
-                    Label(TextRendering.visible(folder), systemImage: "folder")
+                if let folder = tool.folder(besides: self.directory) {
+                    Label(TextRendering.visible(homes.abbreviate(folder)), systemImage: "folder")
                         .font(.caption).foregroundStyle(.secondary)
                         .lineLimit(2).truncationMode(.middle)
                 }
@@ -500,8 +506,16 @@ struct ChatStepOutput: View {
         }
         let checklist = tool.checklist
         if let checklist { ChatChecklistView(checklist: checklist) }
-        if checklist == nil, !tool.input.isEmpty, item.patch == nil, !tool.usesRawDetails {
-            ChatStepCodeBlock(title: tool.language == "shell" ? "Command" : "Input", code: tool.input, language: tool.language)
+        let showsInput = checklist == nil && !tool.input.isEmpty && item.patch == nil && !tool.usesRawDetails
+        let command = showsInput && tool.language == "shell" ? tool.input : nil
+        // Under the command in its block, unless documents or requests stand between the two.
+        let plain = tool.plainOutput
+        let together = command != nil && tool.requests.isEmpty && tool.documents.isEmpty
+        if let command {
+            ChatStepCommandBlock(command: command, output: together ? plain : nil, failed: tool.failed)
+        } else if showsInput {
+            ChatStepCodeBlock(title: "Input", code: tool.language == "json" ? ToolPresentation.readable(tool.input) : tool.input,
+                              language: tool.language)
         }
         ForEach(tool.requests) { request in
             let operation = ToolPresentation(request)
@@ -524,10 +538,11 @@ struct ChatStepOutput: View {
                 diff(document.diff)
             }
         }
-        let shownDiff = tool.documents.contains { !$0.diff.isEmpty } && (tool.output.contains("+++ ") || tool.output.contains("*** Update File:"))
         // A checklist says it all: what the agent was answered is in the raw details.
         if checklist != nil, !tool.failed {
-        } else if !tool.output.isEmpty, !shownDiff {
+        } else if let plain {
+            if !together { ChatStepCommandBlock(output: plain, failed: tool.failed) }
+        } else if !tool.output.isEmpty, !tool.outputRepeatsDiff {
             output(tool)
         } else if loading {
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading output…") }
@@ -583,8 +598,13 @@ struct ChatStepOutput: View {
         return (visible, visible.count < blocks.count)
     }
 
-    /// "Tool details" (or "Raw details" where the summary stands for the command): the raw input and output.
+    /// "Tool details" (or "Raw details" where the summary stands for the command): the raw input and output, each only
+    /// where it says more than the step does.
     @ViewBuilder private func rawDetails(_ tool: ToolPresentation, item: ChatItem) -> some View {
+        if tool.showsRawInput() || tool.showsRawOutput { rawDisclosure(tool, item: item) }
+    }
+
+    @ViewBuilder private func rawDisclosure(_ tool: ToolPresentation, item: ChatItem) -> some View {
         Button { withAnimation(.snappy(duration: 0.2)) { raw.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right").rotationEffect(.degrees(raw ? 90 : 0))
@@ -601,12 +621,12 @@ struct ChatStepOutput: View {
         if raw {
             VStack(alignment: .leading, spacing: 8) {
                 Text(TextRendering.visible(item.title)).font(.caption).foregroundStyle(.secondary)
-                if !item.text.isEmpty {
-                    ChatStepCodeBlock(title: "Raw input", code: item.text,
+                if tool.showsRawInput() {
+                    ChatStepCodeBlock(title: "Raw input", code: ToolPresentation.readable(item.text),
                                       language: tool.isOrchestration ? "javascript" : ToolPresentation.json(item.text) == nil ? "text" : "json")
                 }
-                if !item.output.isEmpty {
-                    ChatStepCodeBlock(title: "Raw output", code: item.output,
+                if tool.showsRawOutput {
+                    ChatStepCodeBlock(title: "Raw output", code: ToolPresentation.readable(item.output),
                                       language: ToolPresentation.json(item.output) == nil ? "text" : "json")
                 }
             }
@@ -625,6 +645,99 @@ struct ChatStepOutput: View {
             }
             if shown.truncated { Text("Diff preview truncated").font(.caption).foregroundStyle(.secondary) }
         }
+    }
+}
+
+/// An opened step's command, wrapped, over what it printed, which scrolls sideways: one block, as in a terminal (the Mac's
+/// `ChatCommandBlock`). Either half stands alone too. A failed command's output starts at its last lines, where the error
+/// is.
+struct ChatStepCommandBlock: View {
+    var command: String?
+    var output: (text: String, language: String)?
+    var failed = false
+    @State private var open = false
+    @State private var more = false
+    @Environment(\.chatTypography) private var typography
+    /// The lines of a failed command's output shown until opened.
+    private static let tail = 24
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let command { commandHalf(command) }
+            if command != nil, output != nil { Divider() }
+            if let output { outputHalf(output.text, language: output.language) }
+        }
+        .background(Color.faintFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func commandHalf(_ command: String) -> some View {
+        let shown = ToolExcerpt(command: command, limit: nil)
+        return HStack(alignment: .top, spacing: 8) {
+            Text("$").foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(CodeSyntax.lines(shown.text, language: "shell").enumerated()), id: \.offset) { _, line in
+                    Text(line).fixedSize(horizontal: false, vertical: true)
+                }
+                if shown.shortened { shortened }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            copy(command, label: "Copy Command")
+        }
+        .font(typography.code)
+        .padding(.leading, 10)
+        .padding(.vertical, 10)
+    }
+
+    private func outputHalf(_ text: String, language: String) -> some View {
+        let closed = ToolExcerpt(text, limit: failed ? Self.tail : nil, tail: failed)
+        let shown = open ? ToolExcerpt(text, limit: nil, tail: failed) : closed
+        return VStack(alignment: .leading, spacing: 0) {
+            if closed.hidden > 0 {
+                Button(open ? "Show Less" : "Show \(closed.hidden) Earlier \(closed.hidden == 1 ? "Line" : "Lines")") { open.toggle() }
+                    .font(.caption.weight(.semibold)).foregroundStyle(Color.dispatchPink)
+                    .frame(minHeight: 44).padding(.horizontal, 10)
+                    .accessibilityIdentifier("chat-step-earlier-lines")
+            }
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(CodeSyntax.lines(shown.text, language: language).enumerated()), id: \.offset) { _, line in Text(line) }
+                    }
+                    .font(typography.code)
+                    .padding(.leading, 10).padding(.trailing, 6)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .onScrollGeometryChange(for: Bool.self) {
+                    $0.contentOffset.x + $0.containerSize.width < $0.contentSize.width - 1
+                } action: { _, value in more = value }
+                .mask {
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: more ? 28 : 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                copy(text, label: "Copy full tool output")
+            }
+            .padding(.vertical, 10)
+            if shown.shortened, closed.hidden == 0 || open { shortened.padding(.horizontal, 10).padding(.bottom, 10) }
+        }
+    }
+
+    private var shortened: some View {
+        Text(TextRendering.shortenedNote).font(.caption).foregroundStyle(.secondary)
+    }
+
+    /// 44 points to touch, its symbol level with the half's first line.
+    private func copy(_ text: String, label: String) -> some View {
+        Button { UIPasteboard.general.string = text } label: {
+            Image(systemName: "doc.on.doc").font(.footnote).foregroundStyle(.secondary)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -14)
+        .accessibilityLabel(label)
     }
 }
 

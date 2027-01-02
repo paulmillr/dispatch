@@ -778,7 +778,98 @@ final class ChatFormattingTests: RecordedCase {
             // Vision reads the line's first letter as a capital L at some positions.
             let codeLine = try XCTUnwrap(rows.first { $0.topCandidates(1).first?.string.lowercased().contains("let key") == true })
             XCTAssertLessThan(codeLine.boundingBox.minX, 0.2, "Code must align with the left inset, even in a wide window")
-            if expanded { XCTAssertTrue(text.contains("Command"), text); XCTAssertTrue(text.contains("Tool details"), text) }
+            // The command and its output share a block, with no headers of their own; the raw input names the shell.
+            if expanded {
+                XCTAssertTrue(text.contains("printf"), text); XCTAssertTrue(text.contains("Tool details"), text)
+                for hidden in ["Command", "Output", "Text"] { XCTAssertFalse(text.contains(hidden), text) }
+            }
         }
+    }
+
+    func testToolDetailsHoldOnlyWhatTheStepDoesNotShow() {
+        func tool(_ input: String, title: String = "Bash", output: String = "done\n", exitCode: Int? = 0) -> ToolPresentation {
+            ToolPresentation(ChatItem(id: "x", kind: .tool, text: input, title: title, output: output, completed: true, exitCode: exitCode))
+        }
+        let plain = tool(#"{"command":"make lint"}"#)
+        XCTAssertFalse(plain.showsRawInput()); XCTAssertFalse(plain.showsRawOutput)
+        XCTAssertEqual(plain.plainOutput?.text, "done\n")
+        XCTAssertTrue(tool(#"{"command":"make lint","timeout":5}"#).showsRawInput(), "An argument shown nowhere else")
+        XCTAssertTrue(tool(#"{"command":"make lint","description":"Check the style"}"#).showsRawInput(),
+                      "A description the row does not carry")
+        XCTAssertFalse(tool(#"{"command":"make lint","workdir":"/srv/app"}"#).showsRawInput(), "The folder has its own line")
+        let search = tool(#"{"cmd":"rg -n reconnect Sources"}"#)
+        XCTAssertTrue(search.usesRawDetails && search.showsRawInput(), "Its summary stands for the command: only the raw input has it")
+        // A tool without a layout of its own shows its JSON as Input, whichever way it was spaced.
+        XCTAssertFalse(tool(#"{ "query" : "tabs" }"#, title: "mcp__notes__find").showsRawInput())
+        let envelope = tool(#"{"cmd":"make lint"}"#, title: "exec_command", output: #"{"output":"done\n","exit_code":0}"#, exitCode: nil)
+        XCTAssertTrue(envelope.showsRawOutput, "An envelope says more than the program's output")
+        let empty = tool(#"{"command":"make lint"}"#, output: "")
+        XCTAssertFalse(empty.showsRawOutput); XCTAssertNil(empty.plainOutput)
+        let image = tool("{}", title: "screenshot", output: #"[{"type":"image","data":"opaque"}]"#)
+        XCTAssertTrue(image.showsRawOutput, "An image's placeholder points to Tool details"); XCTAssertNil(image.plainOutput)
+    }
+
+    func testAPermissionCardKeepsTheAgentsDescriptionInToolDetails() throws {
+        let record = ChatItem(id: "x", kind: .tool, text: #"{"query":"tabs","description":"Find the notes"}"#, title: "find")
+        XCTAssertFalse(ToolPresentation(record).showsRawInput(), "Shown as its Input already")
+        var described = ChatItem(id: "y", kind: .tool, text: #"{"command":"make lint","description":"Check the style"}"#, title: "Bash")
+        described.output = ""
+        XCTAssertTrue(ToolPresentation(described).showsRawInput(requested: true))
+    }
+
+    func testAStepsFolderIsShownOnlyWhenItIsNotTheChats() {
+        let tool = ToolPresentation(ChatItem(id: "x", kind: .tool, text: #"{"cmd":"make","workdir":"/srv/app"}"#, title: "exec_command"))
+        XCTAssertNil(tool.folder(besides: "/srv/app")); XCTAssertNil(tool.folder(besides: "/srv/app/"))
+        XCTAssertEqual(tool.folder(besides: "/srv"), "/srv/app")
+        XCTAssertEqual(tool.folder(besides: nil), "/srv/app", "A permission card always says where")
+    }
+
+    func testRawJSONReadsWithoutEscapedSlashes() {
+        XCTAssertEqual(ToolPresentation.readable(#"{"path":"src\/app.py"}"#), #"{"path":"src/app.py"}"#)
+        // An escaped backslash before a slash is a backslash and a slash.
+        XCTAssertEqual(ToolPresentation.readable(#"{"a":"x\\/y","b":"\/\n"}"#), #"{"a":"x\\/y","b":"/\n"}"#)
+        XCTAssertEqual(ToolPresentation.readable(#"s/a\/b/c/"#), #"s/a\/b/c/"#, "Not JSON: as it came")
+    }
+
+    func testAClosedBlockShowsFirstLinesAndAFailedOnesLast() {
+        let output = (1...50).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        let head = ToolExcerpt(output, limit: 20), tail = ToolExcerpt(output, limit: 20, tail: true)
+        XCTAssertEqual(head.lines, 50, "The newline at the end starts no line"); XCTAssertEqual(head.hidden, 30)
+        XCTAssertTrue(head.text.hasPrefix("line 1\n")); XCTAssertTrue(head.text.hasSuffix("line 20"))
+        XCTAssertTrue(tail.text.hasPrefix("line 31\n")); XCTAssertTrue(tail.text.hasSuffix("line 50")); XCTAssertEqual(tail.hidden, 30)
+        XCTAssertEqual(ToolExcerpt(output, limit: nil, tail: true).text, output.trimmingCharacters(in: .newlines))
+        let long = String(repeating: "0123456789\r\n", count: 10_000) + "error: last"
+        let end = ToolExcerpt(long, limit: nil, tail: true)
+        XCTAssertTrue(end.shortened); XCTAssertTrue(end.text.hasPrefix("0123456789\n")); XCTAssertTrue(end.text.hasSuffix("error: last"))
+        XCTAssertLessThanOrEqual(end.text.unicodeScalars.count, ToolExcerpt.scalars)
+        let command = ToolExcerpt(command: "echo " + String(repeating: "word ", count: 1_000), limit: 20)
+        XCTAssertEqual(command.lines, 1); XCTAssertGreaterThan(command.hidden, 0, "One line that wraps past the block is cut too")
+        XCTAssertEqual(ToolExcerpt(command: "make lint", limit: 20).hidden, 0)
+    }
+
+    func testAnOpenedCommandWrapsOverItsOutputAndAFailureShowsItsEnd() async throws {
+        try DesktopTestSupport.requireUnlocked()
+        AppFont.register()
+        let command = "sed -n 1,60p scripts/fixture.py; grep -n subject scripts/fixture.py; python3 scripts/fixture.py --check --verbose FINISH"
+        let output = (1...60).map { "row number \($0)" }.joined(separator: "\n") + "\nValueError: broken fixture\n"
+        func text(exitCode: Int, name: String) async throws -> String {
+            let item = ChatItem(id: name, kind: .tool, text: TranscriptParser.printable(["command": command]), title: "Bash",
+                                output: output, completed: true, exitCode: exitCode)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { AppReplay.retire { window.close(); window.contentView = nil } }
+            window.contentView = NSHostingView(rootView: ChatToolCard(item: item, expanded: .constant(true), directory: "/tmp")
+                .padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Chrome.terminal).foregroundStyle(Chrome.ink).preferredColorScheme(.dark))
+            window.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(350))
+            return try await PresentationTestSupport.capture(window, named: name, in: "chat-formatting-validation").text()
+        }
+        let passed = try await text(exitCode: 0, name: "command-block")
+        for shown in ["FINISH", "number 1", "Show All 61 Lines"] { XCTAssertTrue(passed.contains(shown), passed) }
+        for hidden in ["ValueError", "Tool details", "Raw", "Copy"] { XCTAssertFalse(passed.contains(hidden), passed) }
+        let failed = try await text(exitCode: 1, name: "command-block-failed")
+        for shown in ["FINISH", "ValueError", "Earlier Lines"] { XCTAssertTrue(failed.contains(shown), failed) }
+        XCTAssertFalse(failed.contains("number 2\n"), failed)
     }
 }

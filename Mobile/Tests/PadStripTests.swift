@@ -139,7 +139,7 @@ final class PadStripTests: RecordedCase {
             XCTAssertEqual(PadMode(segment: mode.segment, files: mode.filesMode ?? .files), mode)
         }
         XCTAssertEqual(PadMode.files.symbol, "folder")
-        XCTAssertEqual(PadMode.commits.symbol, "clock.arrow.circlepath")
+        XCTAssertEqual(PadMode.commits.symbol, "scroll")
         XCTAssertEqual(PadMode.chat.symbol, "dispatch.chat")
     }
 
@@ -211,24 +211,23 @@ final class PadStripTests: RecordedCase {
         XCTAssertNil(duo.splitPath.tab, "The Duo's detail column empties")
     }
 
-    /// A commit and the uncommitted changes open in the pane beside Commits' list; files, a commit's file, an
-    /// uncommitted file and a mode's other screens are pushed. A closed tab's panes go with it.
-    func testPanesHoldCommitsAndTheUncommittedChanges() {
-        XCTAssertTrue(FilesRoute(mode: .commits, revision: "c81a2f4").opensInPane)
-        XCTAssertTrue(FilesRoute.uncommitted.opensInPane)
-        XCTAssertTrue(FilesRoute.uncommitted.isUncommitted)
-        XCTAssertFalse(FilesRoute(mode: .commits, revision: "c81a2f4").isUncommitted)
+    /// A commit's file and an uncommitted one open beside Commits' list, or in a sheet over it; Files' own are pushed, and a commit
+    /// unfolds in the list. A closed tab's panes go with it.
+    func testPanesHoldTheFilesOfCommits() {
+        XCTAssertTrue(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4").opensInPane)
+        XCTAssertFalse(FilesRoute(mode: .commits, revision: "c81a2f4").opensInPane, "no screen of its own")
+        XCTAssertFalse(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4").isUncommitted)
         let change = GitChange(path: "src/a.ts", kind: .modified, area: .unstaged)
-        XCTAssertFalse(FilesRoute.uncommittedFile(change).opensInPane, "An uncommitted file")
+        XCTAssertTrue(FilesRoute.uncommittedFile(change).opensInPane)
+        XCTAssertTrue(FilesRoute.uncommittedFile(change).isUncommitted)
         XCTAssertEqual(FilesRoute.uncommittedFile(change).uncommittedArea, .unstaged)
         XCTAssertNil(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4", detail: "staged").uncommittedArea,
                      "A commit's file names a rename's old path there")
-        XCTAssertFalse(FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4").opensInPane, "A commit's file")
         XCTAssertFalse(FilesRoute.preview("src/a.ts").opensInPane)
         let navigator = navigator()
         let claude = tab(mba2, "tmux:app:1")
         navigator.path = [.tab(claude)]
-        navigator.model.paneRoutes[claude] = [.commits: FilesRoute(mode: .commits, revision: "c81a2f4")]
+        navigator.model.paneRoutes[claude] = [.commits: FilesRoute(mode: .commits, path: "src/a.ts", revision: "c81a2f4")]
         navigator.closed(.tab(claude))
         XCTAssertNil(navigator.model.paneRoutes[claude])
     }

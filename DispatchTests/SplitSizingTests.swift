@@ -141,6 +141,47 @@ final class SplitSizingTests: RecordedCase {
         XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 300, accuracy: 0.01, "the chosen width comes back")
     }
 
+    /// A window without room for the column and the content asks for the rail, and for the column again with the room; the
+    /// choice between them and the column's width are not its to change.
+    func testAWindowTooNarrowForTheColumnAsksForTheRail() async throws {
+        let sidebar = TerminalSplitView()
+        sidebar.sidebar = true
+        sidebar.isVertical = true
+        sidebar.dividerStyle = .thin
+        sidebar.delegate = sidebar
+        sidebar.railWidth = 52
+        sidebar.addArrangedSubview(NSView())
+        sidebar.addArrangedSubview(NSView())
+        var asked: [Bool] = [], chosen: [Bool] = []
+        sidebar.onSqueeze = { asked.append($0); sidebar.applyRail($0) }
+        sidebar.onRailChange = { chosen.append($0) }
+        sidebar.frame.size = CGSize(width: 1200, height: 400)
+        resize(sidebar)
+        sidebar.applySidebarWidth(300)
+        sidebar.frame.size.width = 200 + 420 + sidebar.dividerThickness
+        resize(sidebar)
+        XCTAssertFalse(sidebar.squeezed)
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 200, accuracy: 0.01)
+        for width: CGFloat in [600, 235] {
+            sidebar.frame.size.width = width
+            resize(sidebar)
+            try await TestSupport.eventually { asked == [true] }
+            XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 52, accuracy: 0.01)
+            XCTAssertEqual(sidebar.splitView(sidebar, constrainSplitPosition: 200, ofSubviewAt: 0), 52, "a drag cannot open the column")
+        }
+        sidebar.frame.size.width = 1200
+        resize(sidebar)
+        try await TestSupport.eventually { asked == [true, false] }
+        XCTAssertEqual(sidebar.arrangedSubviews[0].frame.width, 300, accuracy: 0.01)
+        XCTAssertTrue(chosen.isEmpty)
+
+        let window = WindowState()
+        window.sidebarRail = false
+        window.sidebarSqueezed = true
+        XCTAssertTrue(window.showsRail)
+        XCTAssertFalse(window.sidebarRail, "what was chosen stays")
+    }
+
     /// A drag under halfway between the rail and the column's minimum snaps to the rail, one past it to the column at
     /// its minimum or more; the rail hides and shows as the column does, and the column comes back at its own width,
     /// even one chosen while the rail showed. Beside the rail the strip leading the window starts the rail sooner.

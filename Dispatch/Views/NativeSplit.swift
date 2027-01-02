@@ -21,6 +21,9 @@ struct NativeSplit: NSViewRepresentable {
     /// half the column's minimum snaps to it and writes `rail` back; one out past that point snaps to the column.
     var railWidth: CGFloat?
     var rail: Binding<Bool>?
+    /// Told as the view gets too narrow for the column beside the content, and as it has room for it again: the caller
+    /// then draws the rail (`rail`) whatever was chosen.
+    var squeezed: ((Bool) -> Void)?
     /// How far down the sidebar's divider starts: beside the rail the title row runs across it.
     var dividerTopInset: CGFloat = 0
     var initialFraction: CGFloat = 0.5
@@ -54,6 +57,7 @@ struct NativeSplit: NSViewRepresentable {
         split.addArrangedSubview(second)
         split.onSidebarResize = sidebarWidth.map { width in { width.wrappedValue = $0 } }
         split.railWidth = railWidth
+        split.onSqueeze = squeezed
         split.onRailChange = rail.map { rail in { rail.wrappedValue = $0 } }
         split.dividerTopInset = dividerTopInset
         split.applyRail(rail?.wrappedValue ?? false)
@@ -68,6 +72,7 @@ struct NativeSplit: NSViewRepresentable {
         split.onDividerChange = onDividerChange
         split.onSidebarResize = sidebarWidth.map { width in { width.wrappedValue = $0 } }
         split.onRailChange = rail.map { rail in { rail.wrappedValue = $0 } }
+        split.onSqueeze = squeezed
         split.dividerTopInset = dividerTopInset
         if split.railWidth != railWidth {
             split.railWidth = railWidth
@@ -118,6 +123,21 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     private(set) var rail = false
     /// A divider drag snapped to or from the rail.
     var onRailChange: ((Bool) -> Void)?
+    /// Too narrow for the sidebar's column at its minimum and the content beside it at its own (`sidebarContent`).
+    private(set) var squeezed = false
+    var onSqueeze: ((Bool) -> Void)?
+    /// What the content keeps beside the sidebar's column.
+    static let sidebarContent: CGFloat = 420
+    private var columnMinimum: CGFloat { max(200, firstMinimumSize.width) }
+
+    /// The rail is drawn by the caller, so it shows once its content does: neither is laid out at the other's width.
+    private func measureSqueeze() {
+        guard sidebar, railWidth != nil, bounds.width > 0 else { return }
+        let on = bounds.width - super.dividerThickness < columnMinimum + max(Self.sidebarContent, secondMinimumSize.width)
+        guard on != squeezed else { return }
+        squeezed = on
+        if let onSqueeze { DispatchQueue.main.async { onSqueeze(on) } }
+    }
     /// How far down the divider starts (flipped: from the top).
     var dividerTopInset: CGFloat = 0 {
         didSet { if dividerTopInset != oldValue { needsDisplay = true } }
@@ -314,6 +334,7 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         guard arrangedSubviews.count == 2 else { super.resizeSubviews(withOldSize: oldSize); return }
+        measureSqueeze()
         if let clip = arrangedSubviews[0] as? SidebarClipView {
             clip.pinnedWidth = sidebarHidden || sidebarAnimating ? columnPosition(length: bounds.width - super.dividerThickness) : nil
         }
@@ -350,10 +371,10 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
 
     private func clamped(_ value: CGFloat, length: CGFloat) -> CGFloat {
         guard length > 0 else { return 0 }
-        let minimum = sidebar ? max(200, firstMinimumSize.width) : (isVertical ? firstMinimumSize.width : firstMinimumSize.height)
-        // Beside the sidebar the content keeps 420 pt, which the window's minimum always leaves room for: a narrow
-        // window narrows the sidebar (to its 200) before the panes.
-        let secondMinimum = sidebar ? max(min(420, length - minimum), secondMinimumSize.width)
+        let minimum = sidebar ? columnMinimum : (isVertical ? firstMinimumSize.width : firstMinimumSize.height)
+        // Beside the sidebar the content keeps 420 pt: a narrow window narrows the sidebar (to its 200) before the panes,
+        // and a narrower one has the rail (`squeezed`).
+        let secondMinimum = sidebar ? max(min(Self.sidebarContent, length - minimum), secondMinimumSize.width)
             : (isVertical ? secondMinimumSize.width : secondMinimumSize.height)
         // Layout can update before the window grows to its new minimum size.
         // Keep temporary frames valid until that resize reaches this subtree.
@@ -364,7 +385,7 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
 
     func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         let length = (isVertical ? bounds.width : bounds.height) - dividerThickness
-        if sidebar, let railWidth, proposedPosition < Self.railSnap(rail: railWidth, column: max(200, firstMinimumSize.width)) {
+        if sidebar, let railWidth, squeezed || proposedPosition < Self.railSnap(rail: railWidth, column: columnMinimum) {
             return min(railWidth, max(0, length))
         }
         return clamped(proposedPosition, length: length)

@@ -200,6 +200,8 @@ targets:
       - Dispatch/Terminal/LineSpacing.swift
       - Dispatch/Terminal/TerminalFontScale.swift
       - Dispatch/Views/Chrome.swift
+      # The graph and the size marks of Commits, as on the Mac.
+      - Dispatch/Views/GitRail.swift
       - Dispatch/Views/HostGlyph.swift
       - Dispatch/Views/HostTint.swift
       # The new helper, linked into the app (helper/linked, in DispatchHelper.xcframework): its link and

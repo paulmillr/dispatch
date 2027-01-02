@@ -295,10 +295,6 @@ final class StepsFoldTests: RecordedCase {
         XCTAssertEqual(listed(session), [])
         session.setGroupExpanded(group, true)
         XCTAssertEqual(listed(session).first, "+4")
-        session.setGroupExpanded(group, false)
-        session.toolSteps = .all
-        session.collapsedToolGroups = []
-        XCTAssertEqual(listed(session).count, 8, "All steps means all")
     }
 
     func testAnOpenedStepStaysListedAmongTheNewest() throws {
@@ -337,16 +333,13 @@ final class StepsFoldTests: RecordedCase {
         XCTAssertFalse(rows.contains { $0.earlierThoughts })
     }
 
-    /// A diff opens by itself only where every step is listed.
-    func testDiffsStayClosedUnlessEveryStepIsListed() throws {
+    /// A diff never opens by itself, the newest one of a working turn included.
+    func testDiffsStayClosedUntilOpened() throws {
         let session = working(1)
         session.insert(.init(id: "patch", kind: .tool, text: "*** Begin Patch\n*** Update File: a.swift\n@@\n-a\n+b\n*** End Patch",
                              title: "apply_patch"), turnID: "turn")
         let row = try XCTUnwrap(session.visibleTranscriptRows.first { $0.item?.id == "patch" })
         XCTAssertFalse(session.toolIsExpanded(row))
-        session.toolSteps = .all
-        XCTAssertTrue(session.toolIsExpanded(row))
-        session.toolSteps = .working
         session.expanded.insert(row.id)
         XCTAssertTrue(session.toolIsExpanded(row), "opened by the user")
     }

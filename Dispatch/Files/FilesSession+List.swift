@@ -267,25 +267,17 @@ extension FilesSession {
     }
 
     /// ⌥⌘P and the header's views button: one view at a time, or the list with its detail, whichever is not shown, where
-    /// there is room for both. One view opens on the detail when it shows something (`detailShowing`), else on the list. The detail keeps `previewWidth` for when it returns; a preview
+    /// there is room for both. One view opens on the detail when it shows something, else on the list. The detail keeps `previewWidth` for when it returns; a preview
     /// that had the keyboard is unmounted with it, so the list takes the keyboard rather than leaving none.
     func toggleViews() {
-        guard canShowBoth else { return }
+        // Commits lays itself out.
+        guard canShowBoth, tab == .files else { return }
         let one = !splitNarrow
         oneView = one
         if one {
-            // One view shows what was being looked at: the file's preview, the change's diff, the commit, in the list's
-            // place; the list only when the detail shows nothing.
-            narrowDetail = detailShowing
+            // One view shows what was being looked at: the file's preview, in the list's place, else the list.
+            narrowDetail = preview != nil
             if !narrowDetail, previewFocused { previewFocused = false; focusRequest = System.uuid() }
-        }
-    }
-
-    /// The detail beside the list shows something of its own: a file's preview, a commit (or the uncommitted changes).
-    var detailShowing: Bool {
-        switch tab {
-        case .files: preview != nil
-        case .commits: selectedCommit != nil
         }
     }
 
@@ -354,10 +346,10 @@ extension FilesSession {
         return IndexSet(rows.indices.filter { rows[$0].isEntry && selection.contains(rows[$0].id) })
     }
 
-    /// ⌥⌘C and ⌘C: the selected rows' paths in row order, one per line. A selected path that does not show (filtered
+    /// The selected rows' paths in row order. A selected path that does not show (filtered
     /// out, in a closed folder) is not copied: the footer does not count it either.
-    func pathsText(in rows: [FilesRow]) -> String {
-        rows.lazy.filter { $0.isEntry && self.selection.contains($0.id) }.map(\.id).joined(separator: "\n")
+    func selectedPaths(in rows: [FilesRow]) -> [String] {
+        rows.filter { $0.isEntry && selection.contains($0.id) }.map(\.id)
     }
 
     /// ⇧⌘. and the header's eye: this tab's choice overrides the setting.

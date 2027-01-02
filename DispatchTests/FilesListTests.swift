@@ -359,11 +359,7 @@ final class FilesListTests: RecordedCase {
         let rows = session.rows(root: root, settingHidden: true)
         let readme = try row("README.md", in: rows), package = try row("package.json", in: rows)
         let src = try row("src", in: rows)
-        XCTAssertTrue(session.paneShown, "Files starts with the pane, as the git tabs do")
         XCTAssertNil(session.oneView, "the layout decides until the tab chooses")
-        session.tab = .commits
-        XCTAssertTrue(session.paneShown, "Commits' detail shows from the start")
-        session.tab = .files
         XCTAssertNil(session.previewWidth)
 
         // Laid out with both (FilesSplit sets these): the button gives one view.
@@ -412,20 +408,11 @@ final class FilesListTests: RecordedCase {
         XCTAssertFalse(session.narrowDetail)
         XCTAssertFalse(session.previewFocused)
         XCTAssertNotEqual(session.focusRequest, request)
-        // Commits alike: a commit, or the uncommitted changes.
+        // Commits lays itself out.
         session.tab = .commits
-        session.selectedCommit = FilesSession.uncommitted
-        session.splitNarrow = false; session.narrowDetail = false
+        session.splitNarrow = false
         session.toggleViews()
-        XCTAssertTrue(session.narrowDetail, "the uncommitted changes being read")
-        session.selectedCommit = nil
-        session.splitNarrow = false; session.narrowDetail = false
-        session.toggleViews()
-        XCTAssertFalse(session.narrowDetail, "no commit picked: the log")
-        session.selectedCommit = "a1b2c3d"
-        session.splitNarrow = false; session.narrowDetail = false
-        session.toggleViews()
-        XCTAssertTrue(session.narrowDetail, "the commit being read")
+        XCTAssertFalse(session.narrowDetail)
         session.tab = .files
 
         // Where both do not fit, the button does nothing.
@@ -453,7 +440,7 @@ final class FilesListTests: RecordedCase {
         XCTAssertEqual(session.selection, [package.id, readme.id])
         XCTAssertEqual(session.anchor, readme.id)
         XCTAssertTrue(session.preview === preview)
-        XCTAssertEqual(session.pathsText(in: rows), "\(package.id)\n\(readme.id)", "paths in row order, one per line")
+        XCTAssertEqual(session.selectedPaths(in: rows), [package.id, readme.id], "paths in row order")
         XCTAssertEqual(session.selectionIndexes(in: rows), IndexSet([6, 8]))
 
         // A refresh removes README and adds a file before package.json: selection follows the paths.
@@ -466,7 +453,7 @@ final class FilesListTests: RecordedCase {
         XCTAssertEqual(rows.firstIndex { $0.id == package.id }, 7)
         XCTAssertEqual(session.selectionIndexes(in: rows), IndexSet(integer: 7))
         XCTAssertEqual(session.selection, [package.id, readme.id], "a path that went away stays chosen")
-        XCTAssertEqual(session.pathsText(in: rows), package.id, "only the selected rows that show are copied")
+        XCTAssertEqual(session.selectedPaths(in: rows), [package.id], "only the selected rows that show are copied")
         // It comes back (an editor's atomic save): selected again.
         source.file(readme.id, "# api\n", modified: now)
         await load(source, session, root, at: now.addingTimeInterval(4))
@@ -646,26 +633,28 @@ final class FilesListTests: RecordedCase {
         XCTAssertNotNil(controller.outlineView(outline, child: 0, ofItem: file) as? FilesOutlineController.Node)
     }
 
-    /// The row menu: Copy (the files) and Copy Path, Download…, on this Mac Reveal in Finder and on a host Copy scp
-    /// Command; Edit for a file (FilesEditMenuTests); nothing opens the terminal or another app's editor.
-    func testRowMenuCopiesDownloadsAndOffersScpOnAHost() async throws {
+    /// The row menu by what was clicked: a file, a folder, several rows, or beside them. On this Mac it ends in Reveal in
+    /// Finder, on a host it has Copy scp Command; which files Edit is on for is FilesEditMenuTests'.
+    func testRowMenuFitsWhatWasClicked() async throws {
         let source = FakeFilesSource.mockupAPI()
         let session = await session(source)
         let (controller, _, update) = outline(session, builder: FilesRowBuilder())
         update()
-        let menu = NSMenu()
-        controller.menuNeedsUpdate(menu)
-        let titles = { menu.items.filter { !$0.isSeparatorItem }.map(\.title) }
-        XCTAssertEqual(titles(), ["Preview", "Edit", "New File", "Copy", "Copy Path", "Download…", "Show Enclosing Folder",
-                                  "Reveal in Finder", "Refresh"])
-        XCTAssertEqual(menu.items.first { $0.title == "Copy" }?.keyEquivalentModifierMask, [.command])
-        XCTAssertEqual(menu.items.first { $0.title == "Copy Path" }?.keyEquivalentModifierMask, [.command, .option])
+        let rows = session.rows(root: root, settingHidden: true)
+        let file = try XCTUnwrap(rows.first { $0.id == root + "/README.md" })
+        let folder = try XCTUnwrap(rows.first { $0.id == root + "/src" })
+        func groups(_ targets: [FilesRow]) -> [[String]] {
+            let menu = NSMenu()
+            controller.fill(menu, for: targets)
+            return menu.items.split(whereSeparator: \.isSeparatorItem).map { $0.map(\.title) }
+        }
+        XCTAssertEqual(groups([file]), [["Preview", "Edit"], ["Copy Path"], ["Download…", "Reveal in Finder"]])
+        XCTAssertEqual(groups([folder]), [["Open", "New File"], ["Copy Path"], ["Download…", "Reveal in Finder"]])
+        XCTAssertEqual(groups([folder, file]), [["Copy Path"], ["Download 2 Items…", "Reveal in Finder"]])
+        XCTAssertEqual(groups([]), [["New File"]])
         session.availability = .available(FakeFilesSource(endpoint: .remote(SSHConnectionID()), hostLabel: "homelab"))
-        controller.menuNeedsUpdate(menu)
-        XCTAssertEqual(titles(), ["Preview", "Edit", "New File", "Copy", "Copy Path", "Copy scp Command", "Download…",
-                                  "Show Enclosing Folder", "Refresh"])
-        XCTAssertFalse(titles().contains { $0.localizedCaseInsensitiveContains("terminal") })
-        XCTAssertFalse(titles().contains { $0.localizedCaseInsensitiveContains("editor") })
+        XCTAssertEqual(groups([file]), [["Preview", "Edit"], ["Copy Path", "Copy scp Command"], ["Download…"]])
+        XCTAssertEqual(groups([folder]), [["Open", "New File"], ["Copy Path", "Copy scp Command"], ["Download…"]])
     }
 
     func testCopyPathsCopiesTheSelectedRowsThatShow() async throws {
@@ -673,7 +662,7 @@ final class FilesListTests: RecordedCase {
         let session = await session(source)
         let rows = session.rows(root: root, settingHidden: true)
         session.selection = [root + "/README.md", root + "/package.json", root + "/src/gone.ts"]
-        XCTAssertEqual(session.pathsText(in: rows), "\(root)/package.json\n\(root)/README.md")
+        XCTAssertEqual(session.selectedPaths(in: rows), [root + "/package.json", root + "/README.md"])
     }
 
     /// The outline without a window: rows arrive by path, folders open and close with the session, a refresh changes
@@ -778,10 +767,8 @@ final class FilesListTests: RecordedCase {
         ], loadedAt: now)
     }
 
-    func testHeaderNamesTheTabAndTheRepository() {
+    func testCommitsIsOfferedInARepositoryAndNamesIt() {
         let session = FilesSession(id: System.uuid())
-        // The header leads with the tab's name; the strip's mode button and its menu switch the tabs.
-        XCTAssertEqual(FilesTab.allCases.map(FilesHeader.title), ["Files", "Commits"])
         session.git = .none
         XCTAssertFalse(session.showsGitTabs, "outside a repository: Files alone")
         XCTAssertFalse(session.canShow(.commits))
@@ -790,14 +777,14 @@ final class FilesListTests: RecordedCase {
         XCTAssertTrue(session.showsGitTabs)
         session.status = mockupStatus()
         // The branch and its distance from the upstream are where you are, not a tab.
-        XCTAssertEqual(FilesHeader.repositoryLabel(name: "api", status: session.status), "api · main · up to date with origin/main")
+        XCTAssertEqual(GitPlace.spoken(name: "api", status: session.status), "api · main · up to date with origin/main")
         session.status?.ahead = 2
         session.status?.behind = 1
-        XCTAssertEqual(FilesHeader.repositoryLabel(name: "api", status: session.status), "api · main · 2 ahead, 1 behind of origin/main")
+        XCTAssertEqual(GitPlace.spoken(name: "api", status: session.status), "api · main · 2 ahead, 1 behind of origin/main")
         session.status = mockupStatus(branch: nil)
-        XCTAssertEqual(FilesHeader.repositoryLabel(name: "api", status: session.status),
+        XCTAssertEqual(GitPlace.spoken(name: "api", status: session.status),
                        "api · detached at 4f1c2e9 · up to date with origin/main")
-        XCTAssertEqual(FilesHeader.repositoryLabel(name: "api", status: nil), "api", "no branch to name before the status")
+        XCTAssertEqual(GitPlace.spoken(name: "api", status: nil), "api", "no branch to name before the status")
 
         // Still resolving: Files alone on the Files tab; a git tab asked for stays while it waits.
         session.git = .loading
@@ -807,10 +794,8 @@ final class FilesListTests: RecordedCase {
         XCTAssertTrue(session.showsGitTabs)
     }
 
-    /// On one column the header's ↑↓ step through the log's rows, the uncommitted changes' first, and through the
-    /// files of the one opened (the uncommitted changes' in the list's order), stopping at either end; the Files tab
-    /// has nothing to step.
-    func testOneColumnStepsThroughTheRowsAndTheUncommittedFiles() {
+    /// The log's rows in their order: the uncommitted changes' first, while there are any.
+    func testTheLogsRowsStartWithTheUncommittedChanges() {
         let session = FilesSession(id: System.uuid())
         session.git = .repository(GitRepository(root: root))
         session.status = mockupStatus()
@@ -821,34 +806,9 @@ final class FilesListTests: RecordedCase {
                                email: "alex@example.com", date: now, refs: [])
         session.log = GitLog(commits: [first, second], exhausted: true, scope: .branch, filter: "", loadedAt: now)
         XCTAssertEqual(session.logRows, [FilesSession.uncommitted, "a1", "b2"])
-        session.selectedCommit = FilesSession.uncommitted
-        XCTAssertFalse(session.step(by: -1), "nothing above the uncommitted row")
-        XCTAssertTrue(session.step(by: 1))
-        XCTAssertEqual(session.selectedCommit, "a1")
-        XCTAssertTrue(session.step(by: 1))
-        XCTAssertEqual(session.selectedCommit, "b2")
-        XCTAssertFalse(session.step(by: 1))
-        XCTAssertTrue(session.step(by: -2))
-        XCTAssertEqual(session.selectedCommit, FilesSession.uncommitted)
-
-        // Its files once one is opened on one column.
-        let ordered = session.orderedChanges.map(\.id)
-        XCTAssertGreaterThan(ordered.count, 2)
-        session.splitNarrow = true; session.narrowDetail = true; session.narrowFile = true
-        session.changesSelection = ordered[0]
-        XCTAssertTrue(session.drilledFile)
-        XCTAssertFalse(session.step(by: -1), "nothing before the first")
-        XCTAssertTrue(session.step(by: 1))
-        XCTAssertEqual(session.changesSelection, ordered[1])
-        session.changesSelection = ordered.last
-        XCTAssertFalse(session.step(by: 1), "nothing after the last")
-        XCTAssertEqual(session.selectedCommit, FilesSession.uncommitted, "stepping files stays on the row")
-
         // Nothing uncommitted: the log's commits alone.
         session.status = GitStatus(branch: "main", head: "a1", changes: [], loadedAt: now)
         XCTAssertEqual(session.logRows, ["a1", "b2"])
-        session.tab = .files
-        XCTAssertFalse(session.step(by: 1))
     }
 
     /// Double ⌃D anywhere in files mode: a second press within a second completes the pair; another key in between, or a
@@ -864,18 +824,6 @@ final class FilesListTests: RecordedCase {
         XCTAssertTrue(pair.press(at: start.addingTimeInterval(2.5)))
     }
 
-    /// Diffs wrap in a compact split until the wrap button says otherwise, and never by default in a wide one.
-    func testDiffsWrapByDefaultOnlyInACompactSplit() {
-        let session = FilesSession(id: System.uuid())
-        XCTAssertNil(session.diffWrap)
-        XCTAssertTrue(session.wraps(compact: true))
-        XCTAssertFalse(session.wraps(compact: false))
-        session.diffWrap = false
-        XCTAssertFalse(session.wraps(compact: true), "turned off, a narrow diff scrolls")
-        session.diffWrap = true
-        XCTAssertTrue(session.wraps(compact: false))
-    }
-
     /// A narrow list keeps the names readable: Size goes first, then Modified (the outline and the column header share
     /// the rule).
     func testNarrowListsGiveUpSizeThenModified() {
@@ -888,19 +836,6 @@ final class FilesListTests: RecordedCase {
         XCTAssertTrue(FilesColumns.shown(width: 300, typography: typography) == (false, false))
         XCTAssertTrue(FilesColumns.shown(width: 600, typography: AppTypography(contentSize: 25)) == (true, false),
                       "larger text gives up a column sooner")
-    }
-
-    /// On one view the detail shows in the list's place once a row is chosen; another tab opens on its own list.
-    func testOneViewShowsTheDetailInTheListsPlace() {
-        let session = FilesSession(id: System.uuid())
-        session.tab = .commits
-        XCTAssertTrue(session.paneShown, "beside the list, a git tab's detail shows from the start")
-        session.splitNarrow = true
-        XCTAssertFalse(session.paneShown, "on one view the list shows")
-        session.narrowDetail = true
-        XCTAssertTrue(session.paneShown)
-        session.tab = .files
-        XCTAssertFalse(session.narrowDetail, "another tab opens on its own list")
     }
 
     func testFormatting() {
@@ -955,7 +890,6 @@ extension FilesListTests {
         let source = FakeFilesSource.mockupAPI()
         let session = await session(source)
         let readme = try row("README.md", in: session.rows(root: root, settingHidden: true))
-        XCTAssertTrue(session.paneShown, "the pane stays")
         session.toggleViews()
         XCTAssertEqual(session.oneView, true, "⌥⌘P switches to one view as on the git tabs")
         session.oneView = nil

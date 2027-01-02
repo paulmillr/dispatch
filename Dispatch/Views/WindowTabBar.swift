@@ -33,10 +33,6 @@ struct WindowTabBar: View {
 
     private var tabStyle: StripTab.Style { .current(controller.windowState) }
 
-    private var hostTint: HostTint? { space.activeTab.flatMap { TerminalRuntime.shared.ssh.tint(for: $0) } }
-    /// Tabs take the host color with Liquid Glass; flat chrome keeps just the pane's top border.
-    private var tabTint: HostTint? { RemoteTabHighlight.current == .fade ? hostTint : nil }
-
     /// The selected window's chat session, when that window is a single terminal; a split window's panes switch in
     /// their own headers.
     private var chatSession: ChatSession? {
@@ -50,7 +46,7 @@ struct WindowTabBar: View {
                placement: placement, paneID: paneID, paneFocused: selected == space.activeWindow?.id,
                chatSession: chatSession,
                reservesChatSwitch: tabs.contains { $0.arrangement.panes.count == 1 },
-               showsLayoutPicker: space.layoutTabCount > 1 && (group == nil || group?.id == space.windowPresentation?.layout.topRightPaneID), hostTint: hostTint,
+               showsLayoutPicker: space.layoutTabCount > 1 && (group == nil || group?.id == space.windowPresentation?.layout.topRightPaneID),
                host: TerminalRuntime.shared.ssh.stripHost(active: space.activeTab, among: tabs.flatMap(\.terminals)),
                overflowItems: { tabs.map { .init(id: $0.id, title: label($0), surfaceIDs: $0.terminals.flatMap(\.surfaceIDs)) } },
                select: { workspace.selectWindow($0) },
@@ -64,14 +60,13 @@ struct WindowTabBar: View {
         // A container, so the tabs and buttons inside keep their own identifiers instead of inheriting this one.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tmux-window-tabs")
-        .environment(\.remoteTabHighlight, .current)
     }
 
     private func row(_ tab: Space.Window, width: CGFloat, hovered: Bool) -> some View {
         let shortcut = space.tabShortcut(for: tab.id), title = label(tab)
         return StripTab(title: title, activityIDs: tab.terminals.map(\.id),
                         connecting: tab.terminals.contains { workspace.hostMoveMotion.connecting.contains($0.id) }, shortcut: shortcut,
-                        width: width, selected: selected == tab.id, hovered: hovered, hostTint: tabTint,
+                        width: width, selected: selected == tab.id, hovered: hovered,
                         closeHelp: "Close tab · asks first if something runs there",
                         select: { workspace.selectWindow(tab.id) }, close: { controller.closeWindow(tab.id) },
                         style: tabStyle, divider: tabStyle == .outlined && StripTab.divider(after: tab.id, in: tabs.map(\.id), selected: selected),

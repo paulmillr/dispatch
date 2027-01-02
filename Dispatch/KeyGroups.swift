@@ -2,12 +2,14 @@ import AppKit
 import Observation
 
 /// The modifiers that, with the digit keys, choose a space (1…9), a tab or split pane (1…9) and a
-/// layout (1…4, 6, 8). Settings › Keyboard records them; they are saved by name. A group with none is unbound: it has no
+/// layout (1…4, 6, 8), and send one of Chat's quick messages (1…9). Settings › Keyboard records them; they are saved by name. A group with none is unbound: it has no
 /// shortcut at all, and its digits stay typing.
 struct KeyGroups: Codable, Equatable {
     var spaces: NSEvent.ModifierFlags = [.shift, .command]
     var tabs: NSEvent.ModifierFlags = .command
     var splits: NSEvent.ModifierFlags = .control
+    /// As ⌥⌘⏎, the composer's other send.
+    var messages: NSEvent.ModifierFlags = [.option, .command]
 
     /// The modifiers a group can use, in the order macOS writes them.
     static let names: [(flag: NSEvent.ModifierFlags, symbol: String, name: String)] = [
@@ -42,21 +44,21 @@ struct KeyGroups: Codable, Equatable {
 
     /// Why these groups cannot be used, or nil.
     var problem: String? {
-        for (name, flags) in [("Spaces", spaces), ("Tabs", tabs), ("Splits", splits)]
+        for (name, flags) in [("Spaces", spaces), ("Tabs", tabs), ("Splits", splits), ("Quick messages", messages)]
         where !flags.isEmpty && flags.intersection([.control, .option, .command]).isEmpty {
             return "\(name) need ⌃, ⌥ or ⌘: digits with only ⇧ are typing."
         }
         // Unbound groups may share their lack of modifiers.
-        let bound = [spaces, tabs, splits].filter { !$0.isEmpty }
+        let bound = [spaces, tabs, splits, messages].filter { !$0.isEmpty }
         guard Set(bound.map(\.rawValue)).count == bound.count else {
-            return "Spaces, tabs and splits each need their own modifiers."
+            return "Spaces, tabs, splits and quick messages each need their own modifiers."
         }
         return nil
     }
 
     init() {}
 
-    private enum CodingKeys: String, CodingKey { case spaces, tabs, splits }
+    private enum CodingKeys: String, CodingKey { case spaces, tabs, splits, messages }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +71,9 @@ struct KeyGroups: Codable, Equatable {
         decoded.spaces = try flags(.spaces) ?? decoded.spaces
         decoded.tabs = try flags(.tabs) ?? decoded.tabs
         decoded.splits = try flags(.splits) ?? decoded.splits
+        // A file from before the quick messages had keys may use theirs for a group of its own, which keeps them.
+        let taken = [decoded.spaces, decoded.tabs, decoded.splits].contains(decoded.messages)
+        decoded.messages = try flags(.messages) ?? (taken ? [] : decoded.messages)
         // A hand-edited file that breaks the rules keeps the defaults rather than the other settings.
         self = decoded.problem == nil ? decoded : KeyGroups()
     }
@@ -79,6 +84,7 @@ struct KeyGroups: Codable, Equatable {
         try fields.encode(names(spaces), forKey: .spaces)
         try fields.encode(names(tabs), forKey: .tabs)
         try fields.encode(names(splits), forKey: .splits)
+        try fields.encode(names(messages), forKey: .messages)
     }
 }
 

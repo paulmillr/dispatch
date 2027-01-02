@@ -160,33 +160,26 @@ final class GitGraphTests: RecordedCase {
     // MARK: Texts
 
     #if canImport(AppKit)
-    func testHeaderFooterAndAgeTexts() {
+    func testPlaceAndAgeTexts() {
         let status = GitStatus(branch: "main", head: "c28855c", upstream: "origin/main", ahead: 2, changes: [
             GitChange(path: "a.ts", kind: .modified, area: .staged),
             GitChange(path: "a.ts", kind: .modified, area: .unstaged),
             GitChange(path: "b.ts", kind: .untracked, area: .untracked),
         ], loadedAt: now)
-        // One wording for the checkout: the header's branch segment.
         XCTAssertEqual(GitChangesText.branch(status), "main")
         let detached = GitStatus(head: "c28855c", changes: [], loadedAt: now)
         XCTAssertEqual(GitChangesText.branch(detached), "detached at c28855c")
-        XCTAssertEqual(FilesHeader.branchHelp(detached), "detached at c28855c")
+        XCTAssertEqual(GitPlace.branchHelp(detached), "detached at c28855c")
         var tracking = status
         tracking.upstream = "origin/main"
         tracking.ahead = 0
         tracking.behind = 0
-        XCTAssertEqual(FilesHeader.branchHelp(tracking), "main · up to date with origin/main")
+        XCTAssertEqual(GitPlace.branchHelp(tracking), "main · up to date with origin/main")
         tracking.ahead = 2
         tracking.behind = 1
-        XCTAssertEqual(FilesHeader.branchHelp(tracking), "main · 2 ahead, 1 behind of origin/main")
+        XCTAssertEqual(GitPlace.branchHelp(tracking), "main · 2 ahead, 1 behind of origin/main")
         XCTAssertEqual(status.changedFiles, 2, "the uncommitted row counts a file staged and unstaged once")
         XCTAssertEqual(GitCommitsText.files(1), "1 file")
-        let page = GitLog(commits: log(["b: a", "a"]), exhausted: false, scope: .all, filter: "", loadedAt: now)
-        XCTAssertEqual(GitCommitsText.footer(page), "2 loaded · scroll for more")
-        var all = page
-        all.exhausted = true
-        all.commits.removeLast()
-        XCTAssertEqual(GitCommitsText.footer(all), "1 loaded · all")
         XCTAssertEqual(GitCommitsText.ago(now.addingTimeInterval(-35 * 60), at: now), "35 min ago")
         XCTAssertEqual(GitCommitsText.ago(now.addingTimeInterval(-3_600), at: now), "1 hour ago")
         XCTAssertEqual(GitCommitsText.ago(now.addingTimeInterval(-3 * 86_400), at: now), "3 days ago")
@@ -221,104 +214,21 @@ final class GitGraphTests: RecordedCase {
     }
     #endif
 
-    #if canImport(AppKit)
-    func testANarrowListDrawsFewerLanes() {
-        // The graph takes a fifth of the list at most: two lanes at 320 pt, five at 500, never past eight.
-        XCTAssertEqual(GitGraphCell.maxLanes(width: 320, scale: 1), 2)
-        XCTAssertEqual(GitGraphCell.maxLanes(width: 500, scale: 1), 5)
-        XCTAssertEqual(GitGraphCell.maxLanes(width: 2_000, scale: 1), GitGraph.maxLanes)
-        XCTAssertEqual(GitGraphCell.maxLanes(width: 500, scale: 1.25), 3, "a larger text size takes more room a lane")
-        XCTAssertEqual(GitGraphCell.maxLanes(width: 0, scale: 1), GitGraph.maxLanes, "not laid out yet")
-        let tips = (0..<10).map { "t\($0): p\($0)" }, seconds = (0..<10).map { "p\($0): r" }
-        let graph = GitGraph.layout(log(tips + seconds + ["r"]), head: "t0", maxLanes: 3)
-        XCTAssertEqual(graph.lanes, 3)
-        XCTAssertEqual(graph.rows[3].hidden, 1, "the fourth tip's own lane is counted, not drawn")
-        XCTAssertTrue(graph.rows.allSatisfy { $0.lines.allSatisfy { $0.from < 3 && $0.to < 3 } })
-        // The refs take a third of the list, never under 64 pt.
-        XCTAssertEqual(GitRefChips.maxWidth(list: 620), 207)
-        XCTAssertEqual(GitRefChips.maxWidth(list: 120), 64)
-    }
-    #endif
-
-    #if canImport(AppKit)
-    func testFullTimesAndTheCommitterLine() {
-        let date = Date(timeIntervalSince1970: 1792349447)
-        XCTAssertEqual(GitCommitsText.fullTime(date, zone: "+0000"), "2026-10-18 18:50:47 +0000")
-        XCTAssertEqual(GitCommitsText.fullTime(date, zone: "-0730"), "2026-10-18 11:20:47 -0730", "in the commit's own offset")
-        XCTAssertEqual(GitCommitsText.fullTime(date, zone: nil, local: TimeZone(secondsFromGMT: 19_800)!),
-                       "2026-10-19 00:20:47 +0530", "without one, in this Mac's")
-        let commit = GitCommit(hash: String(repeating: "a", count: 40), parents: [], subject: "", body: "", author: "Sam Example",
-                               email: "sam@example.com", date: date, refs: [])
-        let later = date.addingTimeInterval(2 * 3_600)
-        let now = date.addingTimeInterval(3 * 3_600)
-        XCTAssertEqual(GitCommitsText.committed(GitPerson(name: "Robin Example", email: "robin@example.com", date: later,
-                                                          zone: "+0000"), of: commit, at: now),
-                       "Committed by Robin Example · 1 hour ago")
-        XCTAssertEqual(GitCommitsText.committed(GitPerson(name: "Sam Example", email: "sam@example.com", date: later,
-                                                          zone: "+0000"), of: commit, at: now),
-                       "Committed 1 hour ago", "the author, later: a rebase or an amend")
-        XCTAssertEqual(GitCommitsText.committed(GitPerson(name: "Robin Example", email: "robin@example.com", date: date,
-                                                          zone: "+0000"), of: commit, at: now),
-                       "Committed by Robin Example")
-    }
-    #endif
-
-    #if canImport(AppKit)
-    func testChipsPutTheCheckedOutBranchFirst() {
-        let refs = [GitRef(name: "v2.4.0", kind: .tag, current: false), GitRef(name: "origin/main", kind: .remote, current: false),
-                    GitRef(name: "main", kind: .branch, current: true), GitRef(name: "dev", kind: .branch, current: false)]
-        XCTAssertEqual(GitRefChip.ordered(refs).map(\.name), ["main", "dev", "origin/main", "v2.4.0"])
-        XCTAssertTrue(GitRefChip.filled(refs[2]))
-        XCTAssertFalse(GitRefChip.filled(refs[3]))
-    }
-    #endif
 }
 
 #if canImport(AppKit)
 extension GitGraphTests {
-    func testCommitAuthorsShowAsInitialsThenNamesAsTheListWidens() {
-        XCTAssertEqual(GitAuthorColumn.initials("Sam Example"), "SE")
-        XCTAssertEqual(GitAuthorColumn.initials("sam q. example"), "SE", "first and last words")
-        XCTAssertEqual(GitAuthorColumn.initials("Robin"), "R")
-        XCTAssertEqual(GitAuthorColumn.initials("dependabot[bot]"), "D")
-        XCTAssertEqual(GitAuthorColumn.initials(""), "")
-        XCTAssertEqual(GitAuthorColumn.name("Sam Example"), "Sam Example")
-        let long = GitAuthorColumn.name("Alexandra Example-Sampleton")
-        XCTAssertEqual(long.count, GitAuthorColumn.nameLimit)
-        XCTAssertEqual(long, "Alexandra Example-S…")
-
-        let typography = AppTypography()
-        let widths = stride(from: 200.0, through: 1_400, by: 20).map { GitAuthorColumn.style(width: $0, typography: typography) }
-        XCTAssertEqual(widths.first, .hidden)
-        XCTAssertEqual(widths.last, .name)
-        XCTAssertTrue(widths.contains(.initials))
-        let ranks = widths.map { [GitAuthorColumn.Style.hidden, .initials, .name].firstIndex(of: $0)! }
-        XCTAssertEqual(ranks, ranks.sorted(), "wider lists show more, never less")
-        XCTAssertGreaterThan(GitAuthorColumn.width(.name, typography: typography), GitAuthorColumn.width(.initials, typography: typography))
+    func testAuthorsInitials() {
+        XCTAssertEqual(GitPerson.initials("Sam Example"), "SE")
+        XCTAssertEqual(GitPerson.initials("sam q. example"), "SE", "first and last words")
+        XCTAssertEqual(GitPerson.initials("Robin"), "R")
+        XCTAssertEqual(GitPerson.initials("dependabot[bot]"), "D")
+        XCTAssertEqual(GitPerson.initials(""), "")
         // The Files list's column header and the preview header are one height, at every text size.
         for size in [10.0, 14, 20] {
             XCTAssertGreaterThanOrEqual(FilesColumns.headerHeight(AppTypography(contentSize: size)), 40)
         }
     }
 
-    /// A commit's summary and files over its diff: at most a third of the pane by default (160 pt at least), never more
-    /// than their own height; a dragged height holds within the minima, the diff keeping 160 pt.
-    func testCommitDetailSummaryHeightRule() {
-        func top(_ natural: CGFloat, _ height: CGFloat, _ preferred: CGFloat? = nil) -> CGFloat {
-            GitCommitDetailStack.top(natural: natural, height: height, preferred: preferred)
-        }
-        XCTAssertEqual(top(900, 900), 300, "a third of the pane")
-        XCTAssertEqual(top(900, 420), 160, "160 pt at least")
-        XCTAssertEqual(top(120, 900), 120, "a short summary keeps its own height")
-        XCTAssertEqual(top(900, 300), 140, "the diff keeps 160 pt")
-        XCTAssertEqual(top(900, 900, 500), 500, "a dragged height")
-        XCTAssertEqual(top(900, 900, 10), 64, "at least 64 pt")
-        XCTAssertEqual(top(200, 900, 500), 200, "never past the summary's own height")
-        XCTAssertEqual(top(900, 900, 800), 740)
-        XCTAssertEqual(GitCommitDetailStack.clamped(1_000, natural: 600, height: 900), 600)
-        XCTAssertEqual(GitCommitDetailStack.clamped(1_000, natural: 900, height: 900), 740)
-        XCTAssertEqual(GitCommitDetailStack.clamped(20, natural: 900, height: 900), 64)
-        XCTAssertEqual(GitCommitDetailStack.clamped(333.4, natural: 900, height: 900), 333)
-    }
 }
 #endif

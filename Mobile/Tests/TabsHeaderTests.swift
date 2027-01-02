@@ -165,10 +165,10 @@ extension TabsHeaderTests {
         XCTAssertEqual(TabModeButton.symbol(shown: .terminal, agent: true), "dispatch.chat")
         XCTAssertEqual(TabModeButton.symbol(shown: .terminal, agent: false), "folder")
         XCTAssertEqual(TabModeButton.symbol(shown: .files, agent: true), "folder")
-        XCTAssertEqual(TabModeButton.symbol(shown: .files, agent: false, filesMode: .commits), "clock.arrow.circlepath")
+        XCTAssertEqual(TabModeButton.symbol(shown: .files, agent: false, filesMode: .commits), "scroll")
         XCTAssertEqual(TabModeButton.filled("dispatch.chat"), "dispatch.chat.fill")
         XCTAssertEqual(TabModeButton.filled("folder"), "folder.fill")
-        XCTAssertEqual(TabModeButton.filled("clock.arrow.circlepath"), "clock.arrow.circlepath", "No filled clock")
+        XCTAssertEqual(TabModeButton.filled("scroll"), "scroll.fill")
     }
 
     /// Short or long title, with or without the needs-you badge, on Chat (the app's Chat controls, and conversation

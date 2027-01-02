@@ -306,15 +306,12 @@ final class MobileWorkingTree {
 }
 
 extension FilesRoute {
-    /// Commits' first row: the working tree's changes, shown as a commit is (no revision, no path).
-    static let uncommitted = FilesRoute(mode: .commits)
-
     /// An uncommitted change's diff: its path and its area (staged, unstaged, untracked), no revision.
     static func uncommittedFile(_ change: GitChange) -> FilesRoute {
         FilesRoute(mode: .commits, path: change.path, detail: change.area.rawValue)
     }
 
-    /// The uncommitted changes or one of their files (Commits' routes without a revision).
+    /// An uncommitted file (Commits' routes without a revision).
     var isUncommitted: Bool { mode == .commits && revision == nil }
 
     /// The area of an uncommitted change's route.

@@ -8,6 +8,8 @@ struct ChatToolCard: View {
     @Binding var expanded: Bool
     @MotionReduced private var reduceMotion
     let directory: String
+    /// The home folder of the agent's host, for "~" in the step's folder.
+    var home: String? = nil
     var requested = false
     var embedded = false
     var layouts: ChatToolLayoutCache?
@@ -45,8 +47,9 @@ struct ChatToolCard: View {
             }
             if expanded, let tool {
             VStack(alignment: .leading, spacing: 10) {
-                if let directory = tool.directory {
-                    Label(directory, systemImage: "folder").font(theme.typography.detail).foregroundStyle(theme.muted)
+                // A permission card always says where the command will run.
+                if let folder = tool.folder(besides: requested ? nil : directory) {
+                    Label(shortened(folder), systemImage: "folder").font(theme.typography.detail).foregroundStyle(theme.muted)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let state = item.patch?.state, [.interrupted, .failed, .declined].contains(state) {
@@ -58,8 +61,16 @@ struct ChatToolCard: View {
                 }
                 let checklist = tool.checklist
                 if let checklist { ChatChecklistView(checklist: checklist) }
-                if checklist == nil, !tool.input.isEmpty && item.patch == nil && (requested || !tool.usesRawDetails) {
-                    ChatCodeBlock(code: tool.input, language: tool.language, title: tool.language == "shell" ? "Command" : "Input")
+                let showsInput = checklist == nil && !tool.input.isEmpty && item.patch == nil && (requested || !tool.usesRawDetails)
+                let command = showsInput && tool.language == "shell" ? tool.input : nil
+                // Under the command in its block, unless documents or requests stand between the two.
+                let output = tool.plainOutput
+                let together = command != nil && tool.requests.isEmpty && tool.documents.isEmpty
+                if let command {
+                    ChatCommandBlock(command: command, output: together ? output : nil, failed: tool.failed)
+                } else if showsInput {
+                    ChatCodeBlock(code: tool.language == "json" ? ToolPresentation.readable(tool.input) : tool.input,
+                                  language: tool.language, title: "Input", fades: true)
                 }
                 ForEach(tool.requests) { request in
                     let operation = ToolPresentation(request)
@@ -88,16 +99,20 @@ struct ChatToolCard: View {
                 }
                 // A checklist says it all: what the agent was answered is under Tool details.
                 if checklist != nil, !tool.failed {
-                } else if !tool.output.isEmpty && !(tool.documents.contains { !$0.diff.isEmpty } && (tool.output.contains("+++ ") || tool.output.contains("*** Update File:"))) {
+                } else if let output {
+                    if !together { ChatCommandBlock(output: output, failed: tool.failed) }
+                } else if !tool.output.isEmpty && !tool.outputRepeatsDiff {
                     if let read = tool.sourceReadPreview {
                         ChatCodeBlock(code: tool.output, language: SyntaxHighlight.language((read.path as NSString).pathExtension),
-                                      title: "Captured output", firstLine: read.firstLine)
+                                      title: "Captured output", firstLine: read.firstLine, fades: true)
                     } else {
                         ChatToolOutput(output: tool.output, blocks: tool.outputBlocks)
                     }
                 } else if !tool.isPatch && tool.completed && tool.output.isEmpty && item.patch == nil {
                     Text(tool.failed ? "Failed with no output" : "Done").font(theme.typography.detail).foregroundStyle(theme.muted)
                 }
+                let rawInput = tool.showsRawInput(requested: requested), rawOutput = tool.showsRawOutput
+                if rawInput || rawOutput {
                 Button { state.rawExpanded.toggle() } label: {
                     HStack {
                         Image(systemName: state.rawExpanded ? "chevron.down" : "chevron.right")
@@ -112,9 +127,17 @@ struct ChatToolCard: View {
                     VStack(spacing: 8) {
                         Text(ChatSearchHighlight.text(AttributedString(item.title), query: query, theme: theme))
                             .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(theme.muted)
-                        if !item.text.isEmpty { ChatCodeBlock(code: item.text, language: tool.isOrchestration ? "javascript" : (ToolPresentation.json(item.text) == nil ? "text" : "json"), title: "Raw input") }
-                        if !item.output.isEmpty { ChatCodeBlock(code: item.output, language: ToolPresentation.json(item.output) == nil ? "text" : "json", title: "Raw output") }
+                        if rawInput {
+                            ChatCodeBlock(code: ToolPresentation.readable(item.text),
+                                          language: tool.isOrchestration ? "javascript" : (ToolPresentation.json(item.text) == nil ? "text" : "json"),
+                                          title: "Raw input", fades: true)
+                        }
+                        if rawOutput {
+                            ChatCodeBlock(code: ToolPresentation.readable(item.output),
+                                          language: ToolPresentation.json(item.output) == nil ? "text" : "json", title: "Raw output", fades: true)
+                        }
                     }.padding(.top, 6).font(theme.typography.detail).foregroundStyle(theme.muted)
+                }
                 }
             }.padding(.horizontal, 12).padding(.bottom, 10).padding(.top, 2)
             }
@@ -142,6 +165,11 @@ struct ChatToolCard: View {
         // async refill pushes visible messages by the entire output height.
         // Collapsed rows have a fixed header and can release their payload.
         .onDisappear { if !expanded { formatted = nil } }
+    }
+    /// `folder` from "~" inside the host's home.
+    private func shortened(_ folder: String) -> String {
+        guard let home, home.count > 1 else { return folder }
+        return folder == home ? "~" : folder.hasPrefix(home + "/") ? "~" + folder.dropFirst(home.count) : folder
     }
     private func rememberHeight(_ size: CGSize, cached: ToolPresentation?) {
         guard expanded,
@@ -177,8 +205,11 @@ struct ChatToolCard: View {
                         titleText.fixedSize().frame(minWidth: titleColumn, alignment: .leading)
                     }
                 } else { titleText.fixedSize() }
-                Text(ChatSearchHighlight.text(AttributedString(summary), query: query, theme: theme))
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(theme.muted)
+                let summaryText = Text(ChatSearchHighlight.text(AttributedString(summary), query: query, theme: theme))
+                    .foregroundStyle(theme.muted)
+                // Opened, a summary cut by a narrow window is whole on hover: Tool details leaves out what it says.
+                if expanded { summaryText.lineLimit(1).truncationMode(.middle).help(summary) }
+                else { summaryText.lineLimit(1).truncationMode(.middle) }
                 Spacer(minLength: 0)
                 if let result = tool?.confirmedResult {
                     Text(result).foregroundStyle(theme.green).lineLimit(1)

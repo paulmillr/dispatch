@@ -95,7 +95,6 @@ struct MainView: View {
 
     var body: some View {
         workspaceContent
-            .environment(\.remoteTabHighlight, .current)
             .onChange(of: settings.values.appTheme, initial: true) { _, _ in
                 SidebarThemeStore.shared.current = settings.values.resolvedSidebarTheme
                 controller.applySidebarTheme(settings.values.resolvedSidebarTheme)
@@ -113,10 +112,11 @@ struct MainView: View {
                 Rectangle().fill(Chrome.border).frame(height: 1)
             }
             NativeSplit(first: AnyView(spaceSidebar.accessibilityHidden(!sidebarVisible)), second: AnyView(contentColumn),
-                        axis: .columns, sidebar: true, sidebarDivider: SidebarFill.divider, firstHidden: !sidebarVisible, sidebarWidth: Binding(get: { controller.windowState.sidebarWidth },
+                        axis: .columns, sidebar: true, sidebarDivider: controller.windowState.showsRail ? SidebarFill.railDivider : SidebarFill.divider, firstHidden: !sidebarVisible, sidebarWidth: Binding(get: { controller.windowState.sidebarWidth },
                                                                                 set: { controller.windowState.sidebarWidth = $0 }),
                         railWidth: railWidth,
-                        rail: Binding(get: { controller.windowState.sidebarRail }, set: { controller.windowState.sidebarRail = $0 }),
+                        rail: Binding(get: { controller.windowState.showsRail }, set: { controller.windowState.sidebarRail = $0 }),
+                        squeezed: { controller.windowState.sidebarSqueezed = $0 },
                         dividerTopInset: railTopInset,
                         firstMinimumSize: CGSize(width: typography.expanded(200), height: 120),
                         secondMinimumSize: minimumTerminalSize)
@@ -184,6 +184,7 @@ struct MainView: View {
         }
         .onChange(of: settings.values.hideSingleSpace) { _, _ in controller.windowState.chooseSidebar(nil) }
         .onChange(of: railWidth, initial: true) { _, width in controller.windowState.railWidth = width }
+        .onChange(of: sidebarColumnRoom, initial: true) { _, width in controller.windowState.sidebarColumnRoom = width }
         // The runtime mirrors a saved choice as it applies it; this covers a value set without saving (tests).
         .onChange(of: settings.values.verticalTabs, initial: true) { _, vertical in workspace.verticalTabs = vertical }
         .onChange(of: minimumContentSize, initial: true) { _, size in controller.updateMinimumContentSize(size) }
@@ -222,11 +223,16 @@ struct MainView: View {
                      railTopInset: railTopInset)
     }
 
+    /// The content width the sidebar's column needs (`TerminalSplitView.squeezed`).
+    private var sidebarColumnRoom: CGFloat {
+        max(TerminalSplitView.sidebarContent, minimumTerminalSize.width) + max(200, typography.expanded(200)) + 1
+    }
+
     private var minimumContentSize: CGSize {
         let panes = minimumTerminalSize
-        let sidebar = sidebarExpanded ? max(420, panes.width) + typography.expanded(200) + 1
-            : sidebarVisible ? panes.width + railWidth + 1 : panes.width
-        return CGSize(width: max(620, sidebar),
+        // Beside the rail, which a window without room for the column has: the same for both, or the window would grow
+        // under the pointer as the sidebar turns into it.
+        return CGSize(width: panes.width + (sidebarVisible ? railWidth + 1 : 0),
                       height: max(400, panes.height + (showsHeader ? StripTab.titleRowHeight(typography) + 1 : 0)))
     }
 
@@ -287,12 +293,10 @@ struct MainView: View {
                                   identity: "\(space.id):\(space.layout)",
                                   spaceID: space.id, layout: space.layout, hostID: space.hostID, selectedTabID: space.activeWindow?.id)
                 }
-                // Split tmux windows give each group its own strip; with glass each washes below its own.
-                // As a pane's (PaneView): none with the sidebar shown or two tabs or more, whose strip is tinted.
-                .hostTintBorder(!space.structured || (groupedTmux(space) && glassStrips) || sidebarVisible || space.windows.count > 1
+                // As a pane's (PaneView.edgeTint): split tmux windows give each group its own strip, and with glass its edge.
+                .hostTintBorder(!space.structured || (glassStrips && (showTmuxTabs || groupedTmux(space))) || sidebarVisible || space.windows.count > 1
                                 ? nil : tmuxTint(space),
-                                surfaceID: space.activeTab?.focusedSurfaceID,
-                                stripHeight: showTmuxTabs ? tmuxStripHeight : 0)
+                                surfaceID: space.activeTab?.focusedSurfaceID)
                 .modifier(PaneFocusHighlight(workspace: workspace,
                     paneID: space.structured && space.numberedPaneIDs.count == 1 ? space.numberedPaneIDs.first : nil))
             } else {
@@ -354,7 +358,7 @@ struct MainView: View {
                 }
             } content: {
                 layout(node, space: space, groupHeaders: false, stripInset: glassStrips && strip ? tmuxStripHeight : 0)
-            }.hostTintBorder(glassStrips && strip && !sidebarVisible && group.windows.count <= 1 ? tmuxTint(space) : nil, surfaceID: group.selected, stripHeight: strip ? tmuxStripHeight : 0)
+            }.hostTintBorder(glassStrips && strip && !sidebarVisible ? tmuxTint(space) : nil, surfaceID: group.selected)
                 .id(group.id)
                 .modifier(PaneFocusHighlight(workspace: workspace, paneID: group.selected == space.activeWindow?.id ? group.id : nil)))
         }

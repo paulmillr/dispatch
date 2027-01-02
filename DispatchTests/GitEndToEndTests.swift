@@ -376,6 +376,7 @@ final class GitEndToEndTests: RecordedCase {
         XCTAssertEqual(session.status?.deletions, 1)
 
         session.changesSelection = "staged:src/routes/billing.ts"
+        session.fileOpened = true
         try await TestSupport.eventually(timeout: .seconds(20)) {
             session.changesDiff?.key == "staged:src/routes/billing.ts" && session.changesDiff?.diff != nil
         }

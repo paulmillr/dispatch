@@ -203,3 +203,12 @@ extension GlassTone {
         return isDark(backdrop) ? step(backdrop, 0.07, toward: .white) : step(backdrop, 0.22, toward: .black)
     }
 }
+
+/// The app's palette for text on the terminal scheme's background, as the app picks it (ChatTheme.swift).
+extension Chrome {
+    static var content: SidebarPalette {
+        let color = NSColor(TerminalScheme.current.background).usingColorSpace(.sRGB) ?? .black
+        let dark = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent < 0.5
+        return palette.isDark == dark ? palette : SidebarPalette(theme: dark ? .dark : .light)
+    }
+}

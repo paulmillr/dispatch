@@ -101,6 +101,7 @@ final class CommitsFixture: GitSource, @unchecked Sendable {
         case .change: "change"
         case .signature: "signature"
         case .branch: "branch"
+        case .sizes: "sizes"
         case .unknown: "unknown"
         }
     }
@@ -149,6 +150,12 @@ final class CommitsFixture: GitSource, @unchecked Sendable {
         case .signature(let key):
             guard let commit = commit(key.hash) else { return nil }
             return .signature(commit.signature == nil ? Api.GitSignatureCheck(verdict: Api.GitVerdict(rawValue: 6)) : verdict)
+        case .sizes(let key):
+            return .sizes(.init(commits: key.hashes.compactMap(commit).map { commit in
+                Api.GitCommitSize(hash: commit.hash, files: UInt32(commit.files.count),
+                                  additions: UInt64(commit.files.reduce(0) { $0 + $1.additions }),
+                                  deletions: UInt64(commit.files.reduce(0) { $0 + $1.deletions }))
+            }))
         case .change, .branch, .unknown: return nil
         }
     }

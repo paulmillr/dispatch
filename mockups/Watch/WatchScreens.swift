@@ -59,7 +59,7 @@ struct ThreadScreen: View {
             List {
                 HStack(spacing: 5) {
                     AgentGlyph(kind: "claude", size: 12)
-                    Text("Claude Code · opus-5.5").font(.caption2).foregroundStyle(.secondary)
+                    Text("Claude Code · opus 5.5").font(.caption2).foregroundStyle(.secondary)
                 }
                 .modifier(BareRow())
                 VStack(alignment: .leading, spacing: 3) {
@@ -95,7 +95,7 @@ struct ApprovalScreen: View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
-                Text("Codex · gpt-5-codex").font(.caption2).foregroundStyle(.secondary).modifier(BareRow())
+                Text("Codex · codex 5").font(.caption2).foregroundStyle(.secondary).modifier(BareRow())
                 VStack(alignment: .leading, spacing: 3) {
                     AgentBubble {
                         VStack(alignment: .leading, spacing: 6) {

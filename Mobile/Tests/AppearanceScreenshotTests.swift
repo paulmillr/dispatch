@@ -4,7 +4,7 @@ import XCTest
 @testable import DispatchMobile
 
 /// The screens the app's demo launches do not reach on their own, in light and dark: the diff viewer (M5d), the code
-/// composer (M5e) and the terminal (M6a), drawn in an iPhone 17 sized window and attached to the result bundle
+/// composer (M5e), an opened step's command block (M5f) and the terminal (M6a), drawn in an iPhone 17 sized window and attached to the result bundle
 /// (`<screen>-<scheme>`). The terminal keeps its own dark theme in light; its capsule follows the terminal.
 @MainActor
 final class AppearanceScreenshotTests: RecordedCase {
@@ -49,6 +49,18 @@ final class AppearanceScreenshotTests: RecordedCase {
             }
         }
         try await shoot("M5e", Composer())
+    }
+
+    func testStepBlocks() async throws {
+        let command = #"sed -n 1,60p scripts/fixture.py; grep -n "subject" scripts/fixture.py"#
+        let output = (1...40).map { "  \($0)  a fixture line long enough to go on past the right edge of a phone" }.joined(separator: "\n")
+        try await shoot("M5f", ScrollView {
+            VStack(spacing: 14) {
+                ChatStepCommandBlock(command: command, output: ("def main():\n    return 0\n", "text"))
+                ChatStepCommandBlock(command: "python3 scripts/fixture.py --check", output: (output + "\nValueError: broken fixture\n", "text"), failed: true)
+                ChatStepCommandBlock(command: "make lint")
+            }.padding(16)
+        })
     }
 
     func testTerminal() async throws {

@@ -1,141 +1,83 @@
 import SwiftUI
 
-struct RefChip: View {
-    let name: String
-    let kind: MockGit.Commit.Kind
-    var color: Color {
-        switch kind { case .current, .branch: .added; case .tag: .caution; case .remote: Color.secondary }
-    }
-    var body: some View {
-        Text(name)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(kind == .current ? Color.onAccent : color)
-            .padding(.horizontal, 6).frame(height: 17)
-            .background(kind == .current ? color : color.opacity(0.14), in: Capsule())
-            .overlay(Capsule().stroke(kind == .remote ? color.opacity(0.5) : .clear, lineWidth: 1))
-            .lineLimit(1)
-    }
-}
+/// A commit's file beside the log (iPad) or over it (phone): its diff, and Source for the whole file.
+struct CommitDiff: View {
+    private static let lines: [(Int, Character, String)] = [
+        (1, " ", "import { NavLink } from \"react-router\";"),
+        (2, "-", "import { useSettings } from \"../settings\";"),
+        (2, "+", "import { ThemeToggle } from \"./ThemeToggle\";"),
+        (3, "+", "import { useTheme } from \"../theme\";"),
+        (4, " ", ""),
+        (5, " ", "export function Sidebar({ spaces }: SidebarProps) {"),
+        (6, "-", "  const { theme } = useSettings();"),
+        (6, "+", "  const { theme, setTheme } = useTheme();"),
+        (7, " ", "  return ("),
+        (8, "-", "    <nav className={`sidebar sidebar-${theme}`}>"),
+        (8, "+", "    <nav className=\"sidebar\" data-theme={theme}>"),
+        (9, " ", "      <ul>"),
+        (10, " ", "        {spaces.map((space) => ("),
+        (11, "-", "          <li key={space.id} className={space.unread ? \"unread\" : \"\"}>"),
+        (12, "-", "            <NavLink to={space.path} end>"),
+        (13, "-", "              {space.unread && <span className=\"dot\" />}"),
+        (11, "+", "          <li key={space.id}>"),
+        (12, "+", "            <NavLink"),
+        (13, "+", "              to={space.path}"),
+        (14, "+", "              className={({ isActive }) =>"),
+        (16, "+", "              }"),
+        (17, "+", "            >"),
+        (18, " ", "              {space.name}"),
+        (19, " ", "            </NavLink>"),
+        (23, "+", "      <footer className=\"sidebar-footer\">"),
+        (24, "+", "        <ThemeToggle value={theme} onChange={setTheme} />"),
+        (25, "+", "      </footer>"),
+        (26, " ", "    </nav>"),
+    ]
 
-/// C2: one commit, pushed from the log.
-struct CommitDetailScreen: View {
-    let commit = MockGit.commits[0]
-    var body: some View {
-        PushedShell(back: "Commits", title: commit.hash) {
-            Text("\(commit.age) ago · \(commit.author)")
-        } trailing: {
-            Menu {
-                Button("Copy hash", systemImage: "doc.on.doc") {}
-                Button("Copy subject", systemImage: "text.quote") {}
-                Divider()
-                Button("Ask claude about this commit", systemImage: "bubble.left") {}
-                Button("git show in Terminal", systemImage: "apple.terminal") {}
-            } label: {
-                Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: Circle())
-            }
-            .buttonStyle(.plain)
-        } content: { CommitDetailBody(commit: commit) }
-    }
-}
-
-/// The commit's body: pushed on the phone, a pane beside the log on an iPad.
-struct CommitDetailBody: View {
-    let commit: MockGit.Commit
-    var body: some View {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(commit.subject).font(.title3.weight(.semibold))
-                        Text(commit.body).font(.subheadline).foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            ForEach(Array(commit.refs.enumerated()), id: \.offset) { _, ref in RefChip(name: ref.0, kind: ref.1) }
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 12).padding(.top, 8)
-                    VStack(spacing: 0) {
-                        // The signature's verdict is the Author row's badge (CommitSignatureBadge); the parent opens its commit.
-                        DetailRow(label: "Author", value: "Alex Rivera", seal: commit.signed)
-                        Hairline()
-                        DetailRow(label: "Date", value: "Today, 1:43 AM")
-                        Hairline()
-                        DetailRow(label: "Parent", value: "7d04e9b", mono: true, chevron: true)
-                    }
-                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 12).padding(.top, 12)
-                    HStack(spacing: 6) {
-                        SectionHeader(title: "Changed files", count: 4)
-                        Counts(add: 61, del: 9, font: .system(.footnote, design: .monospaced)).padding(.top, 12)
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(Array(MockGit.commitFiles.enumerated()), id: \.element.id) { index, change in
-                            ChangeRow(change: change, last: index == MockGit.commitFiles.count - 1)
-                        }
-                    }
-                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 12)
-                }
-            }
-    }
-}
-
-/// C2b: the uncommitted changes, opened from the log's first row as a commit is: "Uncommitted changes" with the
-/// branch beside it and the files and counts under it, then CHANGED FILES with the count and totals and the files under
-/// their areas (headings only when more than one area has changes), each opening its diff.
-struct UncommittedDetailScreen: View {
-    var body: some View {
-        PushedShell(back: "Commits", title: "Uncommitted changes") {
-            Text("8 files · +\(MockGit.additions) −\(MockGit.deletions)")
-        } trailing: {
-            Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: Circle())
-        } content: { UncommittedDetailBody() }
-    }
-}
-
-/// The uncommitted changes' body: pushed on the phone, a pane beside the log on an iPad.
-struct UncommittedDetailBody: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
-                    SectionHeader(title: "Changed files", count: MockGit.changes.count)
-                    Counts(add: MockGit.additions, del: MockGit.deletions, font: .system(.footnote, design: .monospaced)).padding(.top, 12)
-                }
-                ForEach([MockChange.Area.staged, .unstaged, .untracked], id: \.rawValue) { area in
-                    let rows = MockGit.changes.filter { $0.area == area }
-                    SectionHeader(title: area.rawValue, count: rows.count)
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, change in
-                            ChangeRow(change: change, last: index == rows.count - 1)
-                        }
+                Text("@@ -1,20 +1,28 @@").foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 6)
+                ForEach(Array(Self.lines.enumerated()), id: \.offset) { _, line in
+                    let tint: Color = line.1 == "+" ? .added : line.1 == "-" ? .destructive : .clear
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(line.0)").foregroundStyle(.tertiary).frame(width: 26, alignment: .trailing)
+                        Text(String(line.1)).foregroundStyle(tint == .clear ? Color.secondary : tint)
+                        Text(line.2).lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 8).frame(height: 20)
+                    .background(tint.opacity(0.13))
                 }
-                Color.clear.frame(height: 24)
             }
+            .font(.system(size: 13, design: .monospaced))
         }
+    }
+
+    static var modes: some View {
+        HStack {
+            Picker("Show", selection: .constant(0)) { Text("Diff").tag(0); Text("Source").tag(1) }.pickerStyle(.segmented).frame(width: 150)
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.bottom, 4)
     }
 }
 
-struct DetailRow: View {
-    let label: String
-    let value: String
-    var mono = false
-    var seal = false
-    var chevron = false
+/// C2c: a commit's file in a sheet over the log; a drag closes it, a swipe goes to the next file.
+struct CommitFileScreen: View {
     var body: some View {
-        HStack(spacing: 6) {
-            Text(label).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).font(mono ? .system(.subheadline, design: .monospaced) : .subheadline)
-            if seal { Image(systemName: "checkmark.seal.fill").font(.subheadline).foregroundStyle(Color.added) }
-            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+        HybridCommitsScreen(open: "c81a2f4").sheet(isPresented: .constant(true)) {
+            VStack(spacing: 0) {
+                PaneHeader(title: "Sidebar.tsx") {
+                    Text("1 of 4 · src/components · M · +14 −6")
+                } trailing: {
+                    BarButton(symbol: "ellipsis"); BarButton(symbol: "xmark")
+                }
+                .padding(.top, 18)
+                CommitDiff()
+                CommitDiff.modes.padding(.top, 8)
+            }
+            .background(Color.canvas)
+            .presentationDetents([.large]).presentationDragIndicator(.visible).presentationBackground(Color.canvas)
         }
-        .padding(.horizontal, 16).padding(.vertical, 11)
     }
 }

@@ -225,13 +225,6 @@ struct ChatView: View {
                     }.font(theme.typography.detail).foregroundStyle(theme.muted)
                         .modifier(QueueTipSurface()).accessibilityIdentifier("chat-queue-tip")
                 }
-                ChatInputFold(present: coordinator.offersQuickMessages(session), spacing: 8, reduceMotion: reduceMotion) {
-                    // Typing and another pane's focus only fade them: the transcript above must not move for either.
-                    let shown = focused && session.drafts.shape.isEmpty && session.draftUploads.isEmpty
-                    ChatQuickMessageRow(session: session, coordinator: coordinator)
-                        .opacity(shown ? 1 : 0).allowsHitTesting(shown).accessibilityHidden(!shown)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
-                }
                 VStack(spacing: 6) {
                     // Unfocused, the editor and details stay only while they hold a draft (composerShown); the footer only its activity.
                     Group {
@@ -411,8 +404,8 @@ struct ChatView: View {
     private enum FooterDensity {
         /// Everything, in words.
         case full
-        /// Send without its keycap, no ⌘/ chip (the shortcut still opens its sheet), effort as its meter, the activity
-        /// as orbit and time, drafts as an icon and count, and a model name truncated in the middle.
+        /// Send without its keycap, effort as its meter, the activity as orbit and time, drafts as an icon and count, and a
+        /// model name truncated in the middle.
         case compact
     }
 
@@ -432,8 +425,8 @@ struct ChatView: View {
                     .scrollIndicators(.never).frame(height: max(24, theme.typography.detailLineHeight))
                     stopControls
                 }
-                HStack(spacing: 12) {
-                    Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    gap
                     trailingControls(.compact)
                 }
             }
@@ -453,8 +446,22 @@ struct ChatView: View {
                     }.fixedSize()
                 }
             }
-            Spacer(minLength: 12)
+            gap
             trailingControls(density)
+        }
+    }
+
+    /// Between the footer's two ends: the quick messages while they can be sent, in the room there is. Typing and another
+    /// pane's focus only fade them, so that nothing in the footer moves for either.
+    @ViewBuilder private var gap: some View {
+        if coordinator.offersQuickMessages(session) {
+            let shown = focused && session.drafts.shape.isEmpty && session.draftUploads.isEmpty
+            ChatQuickMessageRow(session: session, coordinator: coordinator)
+                .padding(.horizontal, 12)
+                .opacity(shown ? 1 : 0).allowsHitTesting(shown).accessibilityHidden(!shown)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
+        } else {
+            Spacer(minLength: 12)
         }
     }
 

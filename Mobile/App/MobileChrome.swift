@@ -171,58 +171,6 @@ struct GitStatusBadge: View {
     }
 }
 
-/// A changed file's row (a commit's files, the uncommitted ones): the status letter, the folder dimmed and truncated
-/// from its head before the file name, the +n −m counts and a chevron. `selected` lights it with the lens
-/// (the row open beside the list, iPad). The caller puts it in a card and wraps it in its link or button.
-struct MobileChangeRow: View {
-    let status: String
-    /// The path relative to the repository: "src/components/Sidebar.tsx".
-    let path: String
-    var added = 0
-    var deleted = 0
-    var last = false
-    var selected = false
-
-    /// "src/components/" and "Sidebar.tsx".
-    static func split(_ path: String) -> (folder: String, name: String) {
-        guard let slash = path.lastIndex(of: "/") else { return ("", path) }
-        return (String(path[...slash]), String(path[path.index(after: slash)...]))
-    }
-
-    var body: some View {
-        let (folder, name) = Self.split(path)
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                GitStatusBadge(status: status)
-                HStack(spacing: 0) {
-                    Text(folder).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-                    Text(name).lineLimit(1).layoutPriority(1)
-                }
-                .font(.subheadline)
-                Spacer(minLength: 8)
-                MobileCounts(added: added, deleted: deleted, font: .system(.caption, design: .monospaced))
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .background { if selected { Color.lens } }
-            .contentShape(Rectangle())
-            if !last { MobileHairline(inset: 48) }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(status: status, path: path, added: added, deleted: deleted))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    static func accessibilityLabel(status: String, path: String, added: Int, deleted: Int) -> String {
-        let counts = MobileCounts.spoken(added: added, deleted: deleted)
-        return [path, GitStatusBadge.spoken(status), counts].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-}
-
 extension View {
     /// Outside a `contextMenu` or `Menu`: its items' icons take the text's colour, not the app tint they would inherit
     /// from the sections and sheets around it. Inside it, what the view itself draws keeps the tint only if set there.

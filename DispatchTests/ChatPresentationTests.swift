@@ -379,9 +379,9 @@ final class ChatPresentationTests: RecordedCase {
         XCTAssertFalse(compact.contains("editor"), compact)
     }
 
-    /// The quick messages over the composer of an agent that is done: typing and losing the focus hide them where they
-    /// are, so the composer and the transcript stay put; a working agent folds them away.
-    func testQuickMessagesStandOverTheComposerWithoutMovingIt() async throws {
+    /// The quick messages in the composer's footer once the agent is done: the composer stays as it is with them, as one
+    /// types, as the agent works and as the focus goes. A narrow pane has them in a menu.
+    func testQuickMessagesStandInTheFooterWithoutMovingTheComposer() async throws {
         try DesktopTestSupport.requireUnlocked(); AppFont.register()
         let previousTheme = ChatThemeStore.shared.current, glass = LiquidGlassStore.shared.enabled
         defer { AppReplay.retire { ChatThemeStore.shared.current = previousTheme; LiquidGlassStore.shared.enabled = glass } }
@@ -404,30 +404,43 @@ final class ChatPresentationTests: RecordedCase {
             func show(focused: Bool) { window.contentView = NSHostingView(rootView: ChatView(session: session, coordinator: coordinator, focused: focused, floatingSwitch: false)) }
             show(focused: true)
             window.makeKeyAndOrderFront(nil)
-            func shot(_ state: String) async throws -> String {
-                try await Task.sleep(for: .milliseconds(400))
-                return try await PresentationTestSupport.capture(window, named: "quick-messages-\(name)-\(state)", in: "chat-validation").text().lowercased()
+            /// The window's words once `word` shows, or is gone: the chips fade, and a busy machine takes its time.
+            func shot(_ state: String, _ word: String, shows: Bool) async throws -> String {
+                var text = ""
+                for _ in 0..<10 {
+                    try await Task.sleep(for: .milliseconds(400))
+                    text = try await PresentationTestSupport.capture(window, named: "quick-messages-\(name)-\(state)", in: "chat-validation").text().lowercased()
+                    if text.contains(word) == shows { break }
+                }
+                return text
             }
             func editor() throws -> CGRect {
                 let view = try XCTUnwrap(PresentationTestSupport.views(of: ChatComposer.ComposerTextView.self, in: XCTUnwrap(window.contentView)).first)
                 return view.convert(view.bounds, to: nil)
             }
-            let idle = try await shot("idle")
+            let idle = try await shot("idle", "swarm it", shows: true)
             XCTAssertTrue(idle.contains("work on this") && idle.contains("swarm it"), idle)
             let place = try editor()
             session.draft = "And then"
-            let typing = try await shot("typing")
+            let typing = try await shot("typing", "swarm it", shows: false)
             XCTAssertFalse(typing.contains("swarm it"), typing)
             XCTAssertEqual(try editor().maxY, place.maxY, accuracy: 0.5)
             session.drafts.discard()
             session.busy = true
-            let working = try await shot("working")
+            let working = try await shot("working", "swarm it", shows: false)
             XCTAssertFalse(working.contains("swarm it"), working)
+            XCTAssertEqual(try editor().maxY, place.maxY, accuracy: 0.5, "no room of their own over or under the editor")
             session.busy = false
-            let done = try await shot("done")
+            let done = try await shot("done", "swarm it", shows: true)
             XCTAssertTrue(done.contains("swarm it"), done)
+            XCTAssertTrue(PresentationTestSupport.accessibilityFrames("chat-quick-messages-more", in: window).isEmpty)
+            window.setContentSize(NSSize(width: 340, height: 420))
+            let narrow = try await shot("narrow", "tl;dr", shows: false)
+            XCTAssertFalse(narrow.contains("tl;dr"), narrow)
+            XCTAssertEqual(PresentationTestSupport.accessibilityFrames("chat-quick-messages-more", in: window).count, 1)
+            window.setContentSize(NSSize(width: 760, height: 420))
             show(focused: false)
-            let unfocused = try await shot("unfocused")
+            let unfocused = try await shot("unfocused", "swarm it", shows: false)
             XCTAssertFalse(unfocused.contains("swarm it"), unfocused)
         }
     }
@@ -498,9 +511,9 @@ final class ChatPresentationTests: RecordedCase {
         XCTAssertFalse(empty.contains("stop")); XCTAssertTrue(empty.contains("queue"))
         let editor = try XCTUnwrap(window.firstResponder as? ChatComposer.ComposerTextView)
         let shortcut = TerminalTestSupport.keyEvent(44, "/", in: window, modifiers: .command)
-        // ⌘/ is the app's keyboard sheet (the sidebar's), whose chat rows are Send and Steer alone.
+        // ⌘/ is the app's keyboard sheet (the sidebar's), whose chat rows are Send, Steer and the quick messages.
         XCTAssertFalse(editor.performKeyEquivalent(with: shortcut))
-        XCTAssertEqual(ShortcutRow.chatSend.map(\.key), ["⏎", "⌥⌘⏎"])
+        XCTAssertEqual(ShortcutRow.chatSend.map(\.key), ["⏎", "⌥⌘⏎", "⌥⌘1…9"])
         XCTAssertTrue(ShortcutRow.chatSend[1].explanation.hasPrefix("steer"), ShortcutRow.chatSend[1].explanation)
         // Remounting also proves the onboarding state is persisted, not tied to a view instance.
         mount()
@@ -876,13 +889,13 @@ final class ChatPresentationTests: RecordedCase {
         defer { AppReplay.retire { coordinator.stop() } }
         let session = coordinator.session(for: System.uuid())
         session.sessionID = "live-patch"; session.active = true; session.showChat = true
-        session.toolSteps = .all  // Where diffs open by themselves.
         session.busy = true; session.activeTurnID = "turn"; session.atBottom = false
         session.turns = [.init(id: "turn", items: [
             .init(id: "user", kind: .user, text: "Also cover invoice.paid."),
             .init(id: "assistant", kind: .assistant, text: "Moving the check into a shared middleware so both routes use it."),
             .init(id: "read", kind: .tool, text: #"{"cmd":"cat src/invoices.swift"}"#, title: "exec_command", completed: true),
             .init(id: "patch", kind: .tool, text: "*** Begin Patch\n*** Update File: src/billing.swift\n@@\n-let key = attempt.id\n+let key = event.id\n*** End Patch", title: "apply_patch")])]
+        session.expanded.insert(try XCTUnwrap(session.visibleTranscriptRows.first { $0.item?.id == "patch" }).id)
         session.usage = ChatUsage(Api.ChatUsage(input: 142000, output: 6940, last: 19000, window: 100000))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

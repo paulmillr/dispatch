@@ -24,18 +24,25 @@ struct GitChangeBadge: View {
             .accessibilityLabel(Self.name(kind))
     }
 
-    /// Added, modified and deleted in the app theme's colors; in colorblind mode the terminal scheme's green, yellow
+    /// Added, modified and deleted in the app's own colors, never a scheme's: its red and green can be one color, or
+    /// swapped (Red Alert, Hot Dog Stand). In colorblind mode the terminal scheme's green, yellow
     /// and red, which that mode's schemes keep apart, as chat diffs do.
     @MainActor static func color(_ kind: GitChangeKind) -> Color {
-        let palette = Chrome.palette, scheme = ChatThemeStore.shared.current
+        let palette = Chrome.content, scheme = ChatThemeStore.shared.current
         let colorblind = scheme.colorVision != .typical
         switch kind {
         case .modified, .typeChanged: return colorblind ? scheme.yellow : palette.warning
         case .added, .untracked, .copied: return colorblind ? scheme.green : palette.green
-        case .deleted, .conflicted: return colorblind ? scheme.red : Color(red: 236 / 255, green: 161 / 255, blue: 154 / 255)
+        case .deleted, .conflicted: return colorblind ? scheme.red : deleted(dark: palette.isDark)
         case .renamed: return SyntaxHighlight.function
         case .ignored: return palette.detail
         }
+    }
+
+    /// On a light background as on a dark one at least 4.5:1, for its counts and letters, over every bundled scheme but
+    /// Hot Dog Stand.
+    private static func deleted(dark: Bool) -> Color {
+        dark ? Color(red: 236 / 255, green: 161 / 255, blue: 154 / 255) : Color(red: 171 / 255, green: 47 / 255, blue: 58 / 255)
     }
 
     static func name(_ kind: GitChangeKind) -> String {
@@ -79,7 +86,7 @@ struct GitCentredNote: View {
     var body: some View {
         Text(verbatim: text)
             .font(typography, .body)
-            .foregroundStyle(Chrome.palette.detail)
+            .foregroundStyle(Chrome.content.detail)
             .multilineTextAlignment(.center)
             .textSelection(.enabled)
             .padding(.horizontal, 24)
@@ -99,7 +106,7 @@ struct GitFailureNote: View {
     @Environment(\.appTypography) private var typography
 
     var body: some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         VStack(spacing: 10) {
             Text(verbatim: title)
                 .font(typography, .label, weight: .semibold)
@@ -136,7 +143,7 @@ struct GitCounts: View {
     var totals = false
 
     var body: some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         if let binary {
             Text(verbatim: binary).foregroundStyle(palette.detail)
         } else if let counts = GitChangesText.counts(additions: additions, deletions: deletions) {
@@ -174,112 +181,5 @@ extension View {
                 .keyboardShortcut(active ? KeyboardShortcut("c", modifiers: .command) : nil)
                 .accessibilityHidden(true)
         }
-    }
-
-    /// Shared keyboard navigation (↑/↓/Home/End/⏎/→/←/⎋) for a commit's or working tree's changed-files list.
-    func gitFilesListKeyboard(
-        session: FilesSession,
-        focus: FocusState<GitCommitsFocus?>.Binding,
-        narrow: Bool,
-        hasSelection: Bool,
-        count: Int,
-        move: @escaping @MainActor (Int) -> KeyPress.Result
-    ) -> some View {
-        let open: () -> KeyPress.Result = {
-            guard hasSelection else { return .ignored }
-            if narrow { session.narrowFile = true }
-            session.commitDiffFocusPending = true
-            session.commitDiffFocus = System.uuid()
-            return .handled
-        }
-        let leave: () -> KeyPress.Result = {
-            session.narrowDetail = false
-            focus.wrappedValue = .list
-            return .handled
-        }
-        return self
-            .focusable()
-            .focusEffectDisabled()
-            .focused(focus, equals: .files)
-            .onKeyPress(.upArrow) { move(-1) }
-            .onKeyPress(.downArrow) { move(1) }
-            .onKeyPress(.home) { move(-count) }
-            .onKeyPress(.end) { move(count) }
-            .onKeyPress(.return) { open() }
-            .onKeyPress(.rightArrow) { open() }
-            .onKeyPress(.leftArrow) { leave() }
-            .onKeyPress(.escape) { leave() }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("git-commit-files")
-    }
-}
-
-/// Shared `"CHANGED FILES N  +A −D"` header bar above a commit's or working tree's file list.
-struct GitChangedFilesHeader: View {
-    let count: Int?
-    let additions: Int?
-    let deletions: Int?
-    var totals = false
-    var totalsIdentifier: String?
-    @Environment(\.appTypography) private var typography
-
-    var body: some View {
-        let palette = Chrome.palette
-        HStack(spacing: 0) {
-            Text("CHANGED FILES").tracking(0.4)
-            if let count {
-                Text(verbatim: " \(FilesFormatting.count(count))").foregroundStyle(palette.muted)
-            }
-            Spacer(minLength: 8)
-            if count != nil {
-                let counts = GitCounts(additions: additions, deletions: deletions, totals: totals)
-                    .font(typography, .body)
-                if let totalsIdentifier { counts.accessibilityIdentifier(totalsIdentifier) } else { counts }
-            }
-        }
-        .font(typography, .caption)
-        .foregroundStyle(palette.detail)
-        .padding(.horizontal, 16)
-        .frame(height: typography.expanded(28))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("git-commit-files-header")
-    }
-}
-
-/// Shared diff container for both commit diffs and uncommitted-change diffs.
-struct GitDiffContainer: View {
-    @Bindable var session: FilesSession
-    let framed: Bool
-    let hasSelection: Bool
-    let state: GitDiffState?
-    let identity: String
-    var kind: GitChangeKind? = nil
-    let source: (@Sendable () async throws -> String)?
-    let leave: () -> Void
-    let identifierPrefix: String
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if framed { Chrome.palette.controlBorder.frame(height: 1) }
-            if !hasSelection {
-                Color.clear
-            } else if let state, let diff = state.diff {
-                GitDiffView(diff: diff, parsed: state.parsed, mode: $session.diffMode, wrap: $session.diffWrap,
-                            kind: kind, source: source, focusRequest: session.commitDiffFocus,
-                            onEscape: leave, session: session, focusOnAppear: session.commitDiffFocusPending,
-                            headless: session.drilledFile)
-                    .id(identity)
-                    .onChange(of: session.diffFocused) { _, focused in
-                        if focused { session.commitDiffFocusPending = false }
-                    }
-            } else if let error = state?.error {
-                GitCentredNote(text: error, identifier: "\(identifierPrefix)-error")
-            } else {
-                GitDelayedSpinner().accessibilityIdentifier("\(identifierPrefix)-loading")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(identifierPrefix)
     }
 }

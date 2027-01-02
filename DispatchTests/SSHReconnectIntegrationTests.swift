@@ -1630,6 +1630,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(20)) { review.status?.changes.isEmpty == false }
         let change = try XCTUnwrap(review.status?.changes.first?.id)
         review.changesSelection = change
+        review.fileOpened = true
         app.workspace.newLocalSpace()
         let local = try XCTUnwrap(app.workspace.activeSurfaceID)
         try await app.wait { app.runtime.views[local].map { !TerminalTestSupport.screen(terminal: $0).isEmpty } == true }
@@ -1706,6 +1707,7 @@ final class SSHReconnectIntegrationTests: RecordedCase {
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: describe(review)) { review.status?.changes.isEmpty == false }
         let change = try XCTUnwrap(review.status?.changes.first?.id)
         review.changesSelection = change
+        review.fileOpened = true
         try await TestSupport.eventually(timeout: .seconds(20), diagnostic: describe(review)) { review.changesDiff != nil }
         let spaces = app.workspace.spaces.map(\.id), selected = app.workspace.selectedSpace
         let host = try XCTUnwrap(app.workspace.hosts.terminals[tabs[0]]).host

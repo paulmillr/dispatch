@@ -147,9 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     /// The sidebar shown as its column, not the rail: beside the rail the content lays out as with the sidebar hidden
     /// (the strip leading the window carries the sidebar toggle), only narrower.
-    var sidebarExpanded: Bool { sidebarVisible && !windowState.sidebarRail }
+    var sidebarExpanded: Bool { sidebarVisible && !windowState.showsRail }
     /// The sidebar shown as the rail of spaces.
-    var sidebarRail: Bool { sidebarVisible && windowState.sidebarRail }
+    var sidebarRail: Bool { sidebarVisible && windowState.showsRail }
 
     @objc func toggleSidebar() {
         let visible = !sidebarVisible
@@ -171,10 +171,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func focusSpaceSearch() {
+        guard makeRoomForSidebarColumn() else { return }
         windowState.sidebarVisibilityOverride = true
         // The rail has no search field: the column opens for it.
         windowState.sidebarRail = false
         windowState.spaceSearchFocusRequest = System.uuid()
+    }
+
+    /// Widens a window too narrow for the sidebar's column, which what was asked for needs. False where it cannot be (a
+    /// tiled or full-screen window).
+    private func makeRoomForSidebarColumn() -> Bool {
+        guard windowState.sidebarSqueezed else { return true }
+        guard !windowState.isFullScreen, let window, let content = window.contentView else { return false }
+        var frame = window.frame
+        frame.size.width += max(0, windowState.sidebarColumnRoom - content.bounds.width)
+        if let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX { frame.origin.x = max(screen.minX, screen.maxX - frame.width) }
+        window.setFrame(frame, display: true)
+        guard content.bounds.width >= windowState.sidebarColumnRoom else { return false }
+        windowState.sidebarSqueezed = false
+        return true
     }
 
     /// The keyboard to the sidebar's list (`SidebarKeyboard`), or back from it.
@@ -185,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             DispatchQueue.main.async { [runtime] in runtime.focusActive() }
             return
         }
+        guard makeRoomForSidebarColumn() else { return }
         windowState.sidebarVisibilityOverride = true
         // The rail's discs have no names to move through: the column opens for it.
         windowState.sidebarRail = false
@@ -225,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.titleVisibility = .hidden
         window.backgroundColor = NSColor(settings.values.resolvedSidebarTheme.palette.window)
         window.appearance = NSAppearance(named: settings.values.resolvedSidebarTheme.isDark ? .darkAqua : .aqua)
-        window.minSize = NSSize(width: 620, height: 400)
+        window.minSize = NSSize(width: 240, height: 400)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -390,7 +406,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ChatDraftRepository.shared.flush()
         AppLocalStores.checkpointAndClose()
         ChatAttachmentPreview.shared.removeAll()
-        FilesClipboardFolder.removeAll()
     }
     // Quick Look: the responder chain ends here, so the attachment preview takes the panel through the app delegate.
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { ChatAttachmentPreview.shared.acceptsControl }
@@ -975,7 +990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(togglePreview):
             let files = workspace.activeSurfaceID.flatMap { runtime.files.existing($0) }
             item.title = files?.splitNarrow == true ? "Show List and Detail" : "Show One View"
-            return NSApp.keyWindow === window && files?.visible == true && files?.canShowBoth == true
+            return NSApp.keyWindow === window && files?.visible == true && files?.tab == .files && files?.canShowBoth == true
         case #selector(saveEditedFile):
             return editingFiles.map { $0.editor?.edit.savable == true && $0.editConnected } == true
         case #selector(nextPane), #selector(previousPane):

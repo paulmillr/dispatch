@@ -384,6 +384,16 @@ final class ChatRenderingTests: RecordedCase {
 extension ChatRenderingTests {
     /// Message details' steps (M1): up to eight show as they are; past that the patches, the failed steps and the last
     /// stay, runs of two or more between them fold into a row saying what they did, and a run of one shows.
+    /// An opened step's command wraps, so all of it shows at any width, and its output goes on under it.
+    func testAnOpenedCommandWraps() {
+        let command = "sed -n 1,60p scripts/fixture.py; grep -n subject scripts/fixture.py; python3 scripts/fixture.py --check"
+        let short = size(ChatStepCommandBlock(command: "make")), wrapped = size(ChatStepCommandBlock(command: command))
+        XCTAssertEqual(wrapped.width, 402)
+        XCTAssertGreaterThan(wrapped.height, short.height + 20)
+        XCTAssertGreaterThan(size(ChatStepCommandBlock(command: command), width: 260).height, wrapped.height)
+        XCTAssertGreaterThan(size(ChatStepCommandBlock(command: "make", output: ("done\n", "text"))).height, short.height)
+    }
+
     func testMessageDetailsFoldLongStepLists() {
         func read(_ id: String) -> ChatStep {
             ChatStep(ChatItem(id: id, kind: .tool, text: #"{"file_path":"/w/\#(id).ts"}"#, title: "Read", completed: true), directory: "/w")

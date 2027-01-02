@@ -210,8 +210,9 @@ struct SpaceSidebar: View {
     /// A space's disc on the rail: its host's icon on a circle, as the icons style's but a size up.
     static func railDisc(_ typography: AppTypography) -> CGFloat { typography.expanded(28).rounded() }
 
-    /// The sidebar dragged under half its minimum (mockups/Mac R1): a disc per space in the sidebar's order, its host's
-    /// icon, the selected one larger on a lighter circle, its activity a badge on the disc's corner; under the pointer
+    /// The sidebar dragged under half its minimum (mockups/Mac R1): a disc per space in the sidebar's order, with its
+    /// host's icon, or the name's first letter where the host has several spaces; the selected one larger on a lighter
+    /// circle, its activity a badge on the disc's corner; under the pointer
     /// a card names the space with its host and folder. "+" under them makes a space (a right-click lists the
     /// backends). With Vertical tabs the selected space's tabs are a tray under its disc (`RailTabsTray`, mockups/Mac
     /// R2). Outside full screen the window's title row runs across the rail with the traffic lights; in full screen the
@@ -220,6 +221,7 @@ struct SpaceSidebar: View {
         let disc = Self.railDisc(typography), pitch = disc + typography.expanded(10).rounded()
         // Each disc's card names its space's shortcut, which the rail does not show (unbound: none).
         let shortcuts = StripSpaceMenu.shortcuts(workspace.presentationSpaces, keys: settings.values.keyGroups)
+        let hostSpaces = Dictionary(grouping: workspace.presentationSpaces, by: \.hostID).mapValues(\.count)
         return VStack(spacing: 0) {
             if windowControls {
                 Color.clear.frame(height: railTopInset)
@@ -234,6 +236,7 @@ struct SpaceSidebar: View {
                             let tray = selected && workspace.verticalTabs
                             VStack(spacing: 0) {
                                 SpaceRailRow(sidebar: self, space: space, selected: selected, tray: tray,
+                                             lettered: hostSpaces[space.hostID, default: 1] > 1,
                                              shortcut: shortcuts[space.id] ?? "", disc: disc, pitch: pitch).equatable()
                                 if tray {
                                     RailTabsTray(space: space, workspace: workspace, settings: settings, controller: controller,
@@ -279,12 +282,15 @@ struct SpaceSidebar: View {
         .background {
             VStack(spacing: 0) {
                 Color.clear.frame(height: windowControls ? railTopInset : 0)
-                if let fill { fill } else if glass { glassPanel } else { Chrome.sidebar }
+                SidebarFill.rail
             }
             .ignoresSafeArea()
         }
         .buttonStyle(.plain)
-        .font(typography.font(.label)).foregroundStyle(Chrome.ink)
+        .font(typography.font(.label)).foregroundStyle(Chrome.rail.ink)
+        // Its icons and glass are for the scheme's background, whichever side the app is on.
+        .environment(\.groundPalette, Chrome.rail)
+        .environment(\.colorScheme, Chrome.rail.isDark ? .dark : .light)
         .environment(\.appTypography, typography)
         .accessibilityIdentifier("sidebar-rail")
     }
@@ -294,8 +300,8 @@ struct SpaceSidebar: View {
 
     /// A rail row's body (`SpaceRailRow`): the disc, and over it the reorder view, which selects on a click, drags to
     /// reorder or takes a dropped tab, and shows the card.
-    fileprivate func railRowContent(_ space: Space, selected: Bool, tray: Bool, shortcut: String, disc: CGFloat, pitch: CGFloat,
-                                    hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
+    fileprivate func railRowContent(_ space: Space, selected: Bool, tray: Bool, lettered: Bool, shortcut: String, disc: CGFloat,
+                                    pitch: CGFloat, hovered: Bool, hovering: @escaping (Bool) -> Void) -> some View {
         let host = workspace.hosts.record(space.hostID)
         let name = workspace.liveName(space)
         let place = SpaceTabPlace.spaceDirectory(space, in: workspace)
@@ -307,7 +313,8 @@ struct SpaceSidebar: View {
         let surfaces = space.tabs.flatMap(\.surfaceIDs)
         return Button { workspace.selectSpace(space.id) } label: {
             // With its tray showing, the tabs' chips carry the activity: the disc shows no badge of its own.
-            SpaceRailDisc(host: host, surfaceIDs: tray ? [] : surfaces, muted: space.muted,
+            SpaceRailDisc(host: host, letter: lettered ? SpaceRailDisc.letter(name) : nil,
+                          surfaceIDs: tray ? [] : surfaces, muted: space.muted,
                           connecting: !tray && surfaces.contains { workspace.hostMoveMotion.connecting.contains($0) },
                           selected: selected, open: tray, hovered: hovered, size: disc, iconSize: typography.hostIconSize)
                 .frame(maxWidth: .infinity).frame(height: pitch)
@@ -1271,28 +1278,32 @@ private struct SpaceRailRow: View, Equatable {
     let selected: Bool
     /// Its tabs show in a tray under it (Vertical tabs).
     let tray: Bool
+    /// Its host has other spaces: a letter tells it from them.
+    let lettered: Bool
     let shortcut: String
     let disc: CGFloat
     let pitch: CGFloat
     @State private var hovered = false
 
     var body: some View {
-        sidebar.railRowContent(sidebar.workspace.liveSpace(space), selected: selected, tray: tray, shortcut: shortcut,
-                               disc: disc, pitch: pitch, hovered: hovered) { hovered = $0 }
+        sidebar.railRowContent(sidebar.workspace.liveSpace(space), selected: selected, tray: tray, lettered: lettered,
+                               shortcut: shortcut, disc: disc, pitch: pitch, hovered: hovered) { hovered = $0 }
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.space == rhs.space && lhs.selected == rhs.selected && lhs.tray == rhs.tray && lhs.shortcut == rhs.shortcut
-            && lhs.disc == rhs.disc && lhs.pitch == rhs.pitch
+        lhs.space == rhs.space && lhs.selected == rhs.selected && lhs.tray == rhs.tray && lhs.lettered == rhs.lettered
+            && lhs.shortcut == rhs.shortcut && lhs.disc == rhs.disc && lhs.pitch == rhs.pitch
     }
 }
 
-/// A space on the rail: its host's icon on a disc (glass on Liquid Glass), the selected one 4 points larger on a
+/// A space on the rail: its host's icon on a disc (glass on Liquid Glass), or its `letter`
+/// in the icon's place, in the host's colour. The selected one is 4 points larger on a
 /// lighter circle (in the host's wash), plain while its tabs are open under it (`RailTabsTray`, whose ground it stands
 /// on), the hovered one on the hover tone; its activity, when it has any, a badge on
 /// the lower trailing corner, cut out of the sidebar's colour.
 struct SpaceRailDisc: View {
     let host: HostRecord
+    var letter: String?
     let surfaceIDs: [UUID]
     var muted = false
     let connecting: Bool
@@ -1304,25 +1315,40 @@ struct SpaceRailDisc: View {
     @Environment(\.appTypography) private var typography
     @MotionReduced private var reduceMotion
 
+    /// The letter that stands for a space called `name`: its first letter or digit, as a capital; nil without one.
+    static func letter(_ name: String) -> String? {
+        name.first { $0.isLetter || $0.isNumber }.map { String($0.uppercased().prefix(1)) }
+    }
+
     var body: some View {
         let side = selected ? size + 4 : size
-        HostGlyph(host: host, size: iconSize)
-            .foregroundStyle(host.tint?.foreground ?? (selected ? Chrome.ink : Chrome.palette.secondary))
+        Group {
+            if let letter {
+                Text(verbatim: letter)
+                    .font(.system(size: typography.expanded(15), weight: selected ? .bold : .semibold, design: .rounded))
+            } else {
+                HostGlyph(host: host, size: iconSize)
+            }
+        }
+            .foregroundStyle(host.tint?.rail.foreground ?? (selected ? Chrome.rail.ink : Chrome.rail.secondary))
             .frame(width: side, height: side)
             .background {
                 if open {
                     EmptyView()
                 } else if selected {
-                    Circle().fill(host.tint?.glassWash ?? .clear).background(Circle().fill(Chrome.ink.opacity(0.16)))
+                    Circle().fill(host.tint?.rail.glassWash ?? .clear).background(Circle().fill(Chrome.rail.ink.opacity(0.16)))
                 } else if hovered {
-                    Circle().fill(Chrome.palette.hover)
+                    Circle().fill(Chrome.rail.hover)
                 }
             }
-            .liquidGlass(in: Circle(), fallback: Chrome.palette.hover, tint: host.tint?.glassWash, enabled: !selected)
+            .liquidGlass(in: Circle(), fallback: Chrome.rail.hover, tint: host.tint?.rail.glassWash, enabled: !selected)
             // On the unselected disc's corner whatever the disc's size, so selecting a space leaves its badge in place.
             .overlay {
-                RailActivityBadge(surfaceIDs: surfaceIDs, connecting: connecting, size: typography.size(.label), muted: muted)
-                    .offset(x: 3, y: 2).frame(width: size, height: size, alignment: .bottomTrailing)
+                // Beside a letter smaller, as a tab's chip has it, and further out: clear of the letter.
+                RailActivityBadge(surfaceIDs: surfaceIDs, connecting: connecting,
+                                  size: typography.size(.label) - (letter == nil ? 0 : 2), muted: muted)
+                    .offset(x: letter == nil ? 3 : typography.expanded(6), y: letter == nil ? 2 : typography.expanded(5))
+                    .frame(width: size, height: size, alignment: .bottomTrailing)
             }
             .animation(InterfaceMotion.animation(reduce: reduceMotion, duration: InterfaceMotion.spaceSwitchDuration), value: selected)
     }
@@ -1339,7 +1365,7 @@ struct RailActivityBadge: View {
     var muted = false
 
     /// The rail's own colour, which a badge's circle repeats.
-    @MainActor static var railColor: Color { SidebarFill.color ?? (LiquidGlassStore.shared.active ? Chrome.window : Chrome.sidebar) }
+    @MainActor static var railColor: Color { SidebarFill.rail }
 
     var body: some View {
         let activity = AgentActivity(tabIDs: surfaceIDs, connecting: connecting, muted: muted)
@@ -1384,11 +1410,11 @@ struct RailTabsTray: View {
     static var wellTone: Color { Chrome.ink.opacity(0.06) }
     /// What the shown space's disc and tabs stand on.
     static func ground(_ host: HostRecord) -> Color {
-        host.tint?.foreground.opacity(0.2) ?? Chrome.ink.opacity(Chrome.palette.isDark ? 0.13 : 0.1)
+        host.tint?.rail.foreground.opacity(0.2) ?? Chrome.rail.ink.opacity(Chrome.rail.isDark ? 0.13 : 0.1)
     }
     /// A pane's card: the focused one's reads as lifted, by its brightness where a shadow would not show.
     static func card(lifted: Bool) -> Color {
-        guard Chrome.palette.isDark else { return lifted ? .white : .black.opacity(0.04) }
+        guard Chrome.rail.isDark else { return lifted ? .white : .black.opacity(0.04) }
         return .white.opacity(lifted ? 0.12 : 0.03)
     }
     static func chip(_ typography: AppTypography) -> CGFloat { typography.expanded(24).rounded() }
@@ -1411,7 +1437,7 @@ struct RailTabsTray: View {
             // With two tabs or more, as a strip shows it.
             if space.layoutTabCount > 1 {
                 // Sets the tabs apart from what acts on them.
-                Rectangle().fill(Chrome.ink.opacity(0.18)).frame(width: chip - 4, height: 1)
+                Rectangle().fill(Chrome.rail.ink.opacity(0.18)).frame(width: chip - 4, height: 1)
                     .padding(.top, typography.expanded(3).rounded())
                     .accessibilityHidden(true)
                 LayoutPicker(space: space, workspace: workspace, plainSide: chip)
@@ -1424,7 +1450,7 @@ struct RailTabsTray: View {
     }
 
     private func card(_ tabs: [SidebarTab], in space: Space, lifted: Bool, ground: Color, size: CGFloat, pitch: CGFloat) -> some View {
-        let tone = Self.card(lifted: lifted), dark = Chrome.palette.isDark
+        let tone = Self.card(lifted: lifted), dark = Chrome.rail.isDark
         let shape = RoundedRectangle(cornerRadius: typography.expanded(10).rounded(), style: .continuous)
         return VStack(spacing: 0) {
             ForEach(tabs) { tab in
@@ -1482,12 +1508,12 @@ private struct SpaceRailTab: View {
         SpaceTabLabel.kind(tab, in: workspace)
             .symbolVariant(focused ? .fill : .none)
             .font(.system(size: typography.size(.label), weight: focused ? .semibold : .regular))
-            .foregroundStyle(focused ? (Chrome.palette.isDark ? Color.black : .white) : selection == .shown ? Chrome.ink : Chrome.palette.secondary)
+            .foregroundStyle(focused ? (Chrome.rail.isDark ? Color.black : .white) : selection == .shown ? Chrome.rail.ink : Chrome.rail.secondary)
             .frame(width: size, height: size)
             .background {
-                shape.fill(focused ? Chrome.accent : hovered ? Chrome.palette.selection : .clear)
+                shape.fill(focused ? Chrome.rail.accent : hovered ? Chrome.rail.selection : .clear)
             }
-            .overlay { if selection == .shown { shape.strokeBorder(Chrome.ink.opacity(0.4), lineWidth: 1.25) } }
+            .overlay { if selection == .shown { shape.strokeBorder(Chrome.rail.ink.opacity(0.4), lineWidth: 1.25) } }
             .overlay {
                 RailActivityBadge(surfaceIDs: tab.surfaceIDs, connecting: connecting, size: typography.size(.label) - 2, over: over)
                     .offset(x: 3, y: 2).frame(width: size, height: size, alignment: .bottomTrailing)
@@ -1530,13 +1556,15 @@ private struct PlainNewTabButton: View {
     let size: CGFloat
     let identifier: String
     @Environment(\.appTypography) private var typography
+    @Environment(\.groundPalette) private var ground
     @State private var hovered = false
     var body: some View {
+        let palette = ground ?? Chrome.palette
         Button { workspace.newTab() } label: {
             Image(systemName: "plus").font(.system(size: (size * 0.46).rounded(), weight: .medium))
-                .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
+                .foregroundStyle(hovered ? palette.ink : palette.secondary)
                 .frame(width: size, height: size)
-                .background { if hovered { Circle().fill(Chrome.palette.hover) } }
+                .background { if hovered { Circle().fill(palette.hover) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1555,10 +1583,10 @@ private struct RailNewSpaceButton: View {
     @State private var hovered = false
     var body: some View {
         Image(systemName: "plus").font(.system(size: (size * 0.42).rounded(), weight: .medium))
-            .foregroundStyle(hovered ? Chrome.ink : Chrome.palette.secondary)
+            .foregroundStyle(hovered ? Chrome.rail.ink : Chrome.rail.secondary)
             .frame(width: size, height: size)
-            .background { if hovered { Circle().fill(Chrome.palette.hover) } }
-            .liquidGlass(in: Circle(), fallback: Chrome.palette.sidebarAction)
+            .background { if hovered { Circle().fill(Chrome.rail.hover) } }
+            .liquidGlass(in: Circle(), fallback: Chrome.rail.sidebarAction)
             .allowsHitTesting(false)
             .overlay {
                 NewSpaceControl(workspace: workspace, host: nil, identifier: "sidebar-new-space")
@@ -1598,12 +1626,14 @@ private struct SpaceRowFrames: PreferenceKey {
 /// reads as hover.
 private struct FlatHeaderControl: ViewModifier {
     let active: Bool
+    @Environment(\.groundPalette) private var ground
     @State private var hovering = false
 
     func body(content: Content) -> some View {
+        let palette = ground ?? Chrome.palette
         content
-            .foregroundStyle(active ? Chrome.accent : hovering ? Chrome.ink : Chrome.palette.detailText)
-            .background(hovering ? Chrome.ink.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .foregroundStyle(active ? palette.accent : hovering ? palette.ink : palette.detailText)
+            .background(hovering ? palette.ink.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }
@@ -2590,12 +2620,28 @@ struct PointerTracker: NSViewRepresentable {
 /// The sidebar in the background the terminal and chat share (`ChatTheme.terminal`, the color scheme's), and its
 /// divider a hairline in the scheme's colors. Only while the scheme is as dark or light as the app: the sidebar's text
 /// keeps the app's colors, which a light scheme under a dark app (or the reverse) would leave unreadable; then the
-/// sidebar keeps its own glass or flat fill.
+/// sidebar keeps its own glass or flat fill. The compact sidebar has no text and takes every scheme's (`rail`).
 @MainActor enum SidebarFill {
     static var color: Color? { theme?.terminal }
+    /// The compact sidebar's, always the scheme's: it has icons and no text of its own, and they take their colors from
+    /// `Chrome.rail`.
+    static var rail: Color { ChatThemeStore.shared.current.terminal }
+    static var railDivider: Color { ChatThemeStore.shared.current.hairline }
     static var divider: Color { theme?.hairline ?? Chrome.palette.sidebarDivider }
     private static var theme: ChatTheme? {
         let theme = ChatThemeStore.shared.current
         return theme.isDark == Chrome.palette.isDark ? theme : nil
     }
+}
+
+extension View {
+    /// What opens from the compact sidebar stands on the app's ground again.
+    @MainActor func onAppGround() -> some View {
+        environment(\.groundPalette, nil).environment(\.colorScheme, Chrome.colorScheme)
+    }
+}
+
+extension HostTint {
+    /// As the compact sidebar draws it (`Chrome.rail`).
+    @MainActor var rail: HostTint { on(dark: Chrome.rail.isDark) }
 }

@@ -362,7 +362,7 @@ struct SettingsView: View {
     /// back to a plain shell, the app's anonymous diagnostics, and Reset, last. Folded; its title opens it too. The
     /// detail names what is on, or what is inside while nothing is, and SSH fallbacks once there are some.
     @ViewBuilder private var experimentsOptions: some View {
-        let fold = Fold(title: "Troubleshooting", changed: changed { [$0.enableDiagnostics, $0.chatLog] },
+        let fold = Fold(title: "Troubleshooting", changed: changed { [AnyHashable($0.enableDiagnostics), $0.chatLog] },
                         isExpanded: $experimentsExpanded)
         let setup = SSHSetupLog.shared
         let fallbacks = setup.fallbacks.values.reduce(0, +)
@@ -637,7 +637,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-chat-send-while-working")
                         .help("Queue sends the message after the turn; Steer sends it into the turn.")
                 }
-                cardOption("Quick messages", detail: "above the composer once the agent is done · a click sends one",
+                cardOption("Quick messages", detail: "in the composer’s footer once the agent is done · a click sends one",
                            detailBelow: true) {
                     settingToggle("Quick messages", isOn: $draft.chatQuickMessagesShown)
                         .accessibilityIdentifier("settings-chat-quick-messages")
@@ -649,10 +649,11 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-chat-agent-start")
                         .help("For an agent started in the tab's terminal. The tab's Chat switch shows the other.")
                 }
-                cardOption("Tool steps", detail: "when a turn's steps are listed", detailBelow: true) {
-                    // A range, from none to every step, set as Line spacing is: a slider with a stop per choice.
-                    stopSliderRow("Tool steps", identifier: "settings-chat-tool-steps", selection: $draft.chatToolSteps,
-                                  choices: [.collapsed, .working, .all], valueWidth: typography.expanded(92), title: \.title)
+                cardOption("Tool steps", detail: "list a turn's newest steps while the agent works", detailBelow: true) {
+                    settingToggle("Tool steps", isOn: Binding(get: { draft.chatToolSteps == .working },
+                                                              set: { draft.chatToolSteps = $0 ? .working : .collapsed }))
+                        .accessibilityIdentifier("settings-chat-tool-steps")
+                        .help("Off, a turn's steps stay folded until you open them.")
                 }
             }.accessibilityElement(children: .contain).accessibilityIdentifier("settings-agents")
             if let chatError = TerminalRuntime.shared.chat.error {
@@ -1020,12 +1021,11 @@ struct SettingsView: View {
     private var keySettings: some View {
         VStack(spacing: 8) {
             settingsGroup("Number keys") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("click, then hold the modifiers and release · ⌫ removes · esc cancels")
-                    // What the modifier symbols on this page stand for, in the order macOS writes them.
-                    Text(KeyGroups.names.map { "\($0.symbol) \($0.name.capitalized)" }.joined(separator: "   "))
-                        .accessibilityIdentifier("settings-key-symbols")
-                }.font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
+                // One line: how to record, and what the modifier symbols on this page stand for, in the order macOS writes
+                // them. ⌫ and Esc are in each recorder's tooltip.
+                Text("click, hold modifiers, release · " + KeyGroups.names.map { "\($0.symbol) \($0.name.capitalized)" }.joined(separator: "  "))
+                    .accessibilityIdentifier("settings-key-symbols")
+                    .font(typography, .body).foregroundStyle(SettingsControlStyle.detail)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
                 // Worded as in the ⌘/ shortcut sheet.
                 row("Spaces", detail: ShortcutRow.spaceDigits) { keyRecorder("Spaces", \.spaces, digits: "1…9") }
@@ -1034,12 +1034,16 @@ struct SettingsView: View {
                 screenshotWarning(\.tabs, digits: 9)
                 row("Splits", detail: ShortcutRow.splitDigits) { keyRecorder("Splits", \.splits, digits: "1…4, 6, 8") }
                 screenshotWarning(\.splits, digits: 4) // 6 and 8 are no screenshot keys
+                row("Quick messages", detail: draft.chatQuickMessagesShown ? ShortcutRow.messageDigits : "Quick messages are off in Features") {
+                    keyRecorder("Quick messages", \.messages, digits: "1…9").disabled(!draft.chatQuickMessagesShown)
+                }
+                screenshotWarning(\.messages, digits: 9)
                 if let keyError {
                     Text(keyError).font(typography, .body).foregroundStyle(.red)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                         .accessibilityIdentifier("settings-keys-error")
                 }
-                let conflicts = [("spaces", \KeyGroups.spaces, 9), ("splits", \KeyGroups.splits, 4)].compactMap { name, group, count in
+                let conflicts = [("spaces", \KeyGroups.spaces, 9), ("splits", \KeyGroups.splits, 4), ("quick messages", \KeyGroups.messages, 9)].compactMap { name, group, count in
                     let symbols = draft.keyGroups.symbols(group), flags = draft.keyGroups[keyPath: group]
                     let digits = flags.isEmpty ? [] : ApplicationMenu.desktopShortcutConflicts(modifiers: flags).filter { $0 <= count }
                     return digits.isEmpty ? nil : (name, digits.map { "\(symbols)\($0)" })
@@ -1088,8 +1092,10 @@ struct SettingsView: View {
         if draft.keyGroups[keyPath: group] == [.shift, .command] {
             let keys = [3, 4, 5].filter { $0 <= digits }.map { "⇧⌘\($0)" }
             let list = keys.count > 1 ? keys.dropLast().joined(separator: ", ") + " and " + keys.last! : keys.joined()
-            warningNote("macOS takes \(list) for screenshots first. To use them here, turn those off in System Settings › Keyboard › Keyboard Shortcuts › Screenshots.",
+            // One line; the way there is in the tooltip.
+            warningNote("macOS takes \(list) for screenshots first · see System Settings",
                         identifier: "settings-screenshot-shortcut-conflict")
+                .help("To use them here, turn those off in System Settings › Keyboard › Keyboard Shortcuts › Screenshots.")
         }
     }
 
@@ -1098,7 +1104,7 @@ struct SettingsView: View {
             var next = draft.keyGroups
             let previous = next[keyPath: group]
             // Taking another group's modifiers swaps the two; unbinding takes nothing from anyone.
-            for other in [\KeyGroups.spaces, \.tabs, \.splits] where !flags.isEmpty && other != group && next[keyPath: other] == flags {
+            for other in [\KeyGroups.spaces, \.tabs, \.splits, \.messages] where !flags.isEmpty && other != group && next[keyPath: other] == flags {
                 next[keyPath: other] = previous
             }
             next[keyPath: group] = flags
@@ -1375,7 +1381,7 @@ struct SettingsView: View {
             Searchable(title: "Navigate by voice", tab: .features, place: "Dictation", open: dictation),
             Searchable(title: "Wake words", tab: .features, place: "Dictation", open: dictation),
             Searchable(title: "Read replies aloud", tab: .features, place: "Dictation", words: "speech", open: dictation),
-            Searchable(title: "Number keys", tab: .keyboard, place: "Keyboard", words: "spaces tabs splits digits modifiers shortcuts"),
+            Searchable(title: "Number keys", tab: .keyboard, place: "Keyboard", words: "spaces tabs splits quick messages digits modifiers shortcuts"),
             Searchable(title: "Prefix keys", tab: .keyboard, place: "Key bindings", words: "ctrl-b tmux"),
             Searchable(title: "Dictate", tab: .keyboard, place: "Key bindings", words: "voice key"),
             Searchable(title: "Option as Alt", tab: .keyboard, place: "Key bindings", words: "meta"),
@@ -1574,7 +1580,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func stopSliderRow<T: Equatable>(_ label: String, identifier: String, selection: Binding<T>,
-                                             choices: [T], valueWidth: CGFloat? = nil,
+                                             choices: [T],
                                              title: @escaping (T) -> String) -> some View {
         if choices.count >= 2 {
             let pick = { (value: Double) in choices[min(choices.count - 1, max(0, Int(value.rounded())))] }
@@ -1587,7 +1593,7 @@ struct SettingsView: View {
                     .frame(height: 20)
                 Text(title(selection.wrappedValue)).foregroundColor(Chrome.ink)
                     .font(typography, .label).fixedSize()
-                    .frame(width: valueWidth ?? sliderValueWidth, alignment: .trailing)
+                    .frame(width: sliderValueWidth, alignment: .trailing)
             }.frame(width: pickerWidth)
         }
     }

@@ -228,7 +228,7 @@ extension AppDelegate {
     /// ⌃⌘ for the modes' digits, or nil while a Settings › Keyboard group already uses ⌃⌘ for its own.
     static func modeModifiers(_ groups: KeyGroups) -> NSEvent.ModifierFlags? {
         let modifiers: NSEvent.ModifierFlags = [.control, .command]
-        return [groups.spaces, groups.tabs, groups.splits].contains(modifiers) ? nil : modifiers
+        return [groups.spaces, groups.tabs, groups.splits, groups.messages].contains(modifiers) ? nil : modifiers
     }
 
     @objc func closeMainWindow() { window?.performClose(nil) }
@@ -302,6 +302,15 @@ extension AppDelegate {
         if !groups.splits.isEmpty, modifiers == groups.splits, let preset = LayoutPreset.shortcut(keyCode: keyCode) {
             guard NSApp.keyWindow === window else { return nil }
             applyLayoutOrExplain(preset)
+            return true
+        }
+        // Chat's quick messages (⌥⌘1…9 by default), only while the focused pane shows Chat: elsewhere the chord is its own.
+        if !groups.messages.isEmpty, modifiers == groups.messages {
+            guard NSApp.keyWindow === window, let id = workspace.activeSurfaceID, !runtime.chat.quickMessages.isEmpty,
+                  runtime.files.existing(id)?.visible != true else { return nil }
+            let session = runtime.chat.session(for: id)
+            guard session.showChat else { return nil }
+            if !runtime.chat.sendQuickMessage(at: index, to: session) { NSSound.beep() }
             return true
         }
         guard !groups.tabs.isEmpty, modifiers == groups.tabs else { return nil }

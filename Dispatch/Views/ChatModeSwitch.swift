@@ -38,13 +38,13 @@ struct ModeSwitchState: Equatable {
     }
 
     /// Every glyph the button can show: it lays them all out, so it keeps one width whichever shows.
-    static let glyphs = ["text.bubble", "folder", "clock.arrow.circlepath"]
+    static let glyphs = ["text.bubble", "folder", "scroll"]
 
-    /// A files tab's glyph: the folder, Commits the clock.
+    /// A files tab's glyph: the folder, Commits the scroll.
     static func glyph(_ tab: FilesTab) -> String {
         switch tab {
         case .files: "folder"
-        case .commits: "clock.arrow.circlepath"
+        case .commits: "scroll"
         }
     }
 

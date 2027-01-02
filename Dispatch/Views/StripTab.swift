@@ -14,7 +14,6 @@ struct StripTab: View {
     let width: CGFloat
     let selected: Bool
     let hovered: Bool
-    let hostTint: HostTint?
     let closeHelp: String
     let select: () -> Void
     let close: () -> Void
@@ -111,7 +110,7 @@ struct StripTab: View {
         .overlay(alignment: .bottom) {
             if selected && style == .strip && !alone {
                 // Nautical tunes the selected channel in: a heavier rule in the radar's green.
-                Rectangle().fill(nautical ? Chrome.accent : hostTint == nil ? Chrome.ink.opacity(0.7) : HostTint.selectedTabRule)
+                Rectangle().fill(nautical ? Chrome.accent : Chrome.ink.opacity(0.7))
                     .frame(height: nautical ? 2 : 1).allowsHitTesting(false)
             }
         }
@@ -121,7 +120,7 @@ struct StripTab: View {
                     .offset(x: 0.5).allowsHitTesting(false)
             }
         }
-        .foregroundStyle(selected ? Chrome.ink : (hostTint?.tabForeground ?? Chrome.muted))
+        .foregroundStyle(selected ? Chrome.ink : Chrome.muted)
         .contentShape(Rectangle())
     }
 

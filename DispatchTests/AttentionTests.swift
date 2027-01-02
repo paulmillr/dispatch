@@ -50,7 +50,7 @@ final class AttentionTests: RecordedCase {
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: Data(#"{"fontFamily":"Hack"}"#.utf8)).fontFamily, TerminalFontScale.lowercaseHeight("Hack") == nil ? "Menlo" : "Hack")
         XCTAssertFalse(old.shipsBell, "Nautical's bell is off until chosen")
         XCTAssertTrue(old.enableHostDetection)
-        XCTAssertFalse(old.allowClipboardWrites)
+        XCTAssertTrue(old.allowClipboardWrites, "Programs can copy by default")
         XCTAssertFalse(old.autoApproveUnsafePastes)
         XCTAssertEqual(old.newHostPolicy, .ask, "Existing settings keep asking")
         let plain = try JSONDecoder().decode(Preferences.self, from: Data(#"{"enableHostDetection":false}"#.utf8))
@@ -65,7 +65,7 @@ final class AttentionTests: RecordedCase {
         updated.attentionSound = false
         updated.shipsBell = true
         updated.enableHostDetection = false
-        updated.allowClipboardWrites = true
+        updated.allowClipboardWrites = false
         updated.autoApproveUnsafePastes = true
         XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(updated)), updated)
     }

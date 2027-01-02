@@ -129,7 +129,7 @@ Rules the shared code keeps for both apps:
 | Chat | `Mobile/Chat`, `Mobile/Agents` | `MobileChatSession`, Agents list, thread, approvals, queue, side conversations, New chat |
 | Terminal | `Mobile/Terminal` | `TerminalHostView`, `TerminalFeed` (`MobilePaneFeed`), `TerminalPresence`, key capsule, search |
 | Transport | `Mobile/Transport` | The linked helper's library; `Integration`: opening a host through the helper's `ssh.open` (credentials, host key, plain SSH as an ordinary route) |
-| Code, Files, Commits | `Mobile/Code`, `Files`, `Commits` | Diff viewer and code composer; Files listing and preview; the Commits log, a commit, the uncommitted changes (`MobileWorkingTree`) |
+| Code, Files, Commits | `Mobile/Code`, `Files`, `Commits` | Diff viewer and code composer; Files listing and preview; the Commits log with a commit or the uncommitted changes (`MobileWorkingTree`) unfolded in it, a commit's file |
 | Stats | `Mobile/Stats` | `HostStatistics` per `HostSession`, the host sheet and popover |
 | Resilience, Settings, Watch | `Mobile/Resilience`, `Settings`, `Watch` | Network watching, launch cache, background refresh, notifications; Settings; the phone's side of the watch link |
 
@@ -412,11 +412,24 @@ The policies below are the ones a change must keep; the screens themselves are d
   [security](security.md#dispatch-for-iphone).
   - A folder's repository and branch are `SpaceGitFacts`, once per folder and connection, the branch on the shared
     ticks (Traffic) only while something shows it.
-  - Commits' first row opens the uncommitted changes as a commit opens (`UncommittedDetailScreen`), under Staged,
-    Unstaged and Untracked when more than one area has changes. Their status is one list per host and repository root
-    (`WorkingTreePlace`), read on appear, on the shared ticks while shown, on foregrounding, on pull to refresh and
-    when an agent's turn on that host ends; a failed read keeps the last list. Source is the working tree's file only
-    where `GitSourcePolicy` lets it stand for the change.
+  - **Commits** is the Mac's one column ([mac_ui](mac_ui.md#files-and-commits)) with the same rules from `DispatchCore`
+    (`GitHistory`, `GitFolder`, `GitCommitSize`) and the same graph (`GitRail`): dots as large as their commits, main and
+    each tag over their commits, other branches in lanes of their own colour. A tapped commit unfolds where it stands
+    (`CommitsLog.pick`), once its files are read or after a quarter second. Its hash is a menu of copies (so is a long
+    press on a row), its author and age open who and when.
+  - A file's code shows beside the log where the tab is at least 800 points wide, and on a phone on its side; the log is as
+    wide as the tab until then. Else it is a sheet over the log: a drag closes it, a swipe goes to the commit's next file.
+    One route says which file is open (`MobileTabs.paneRoutes`) and the tab's width where it shows (`CommitsHost`,
+    `CommitFileSheet`), so turning the device or hiding the sidebar moves it, with Diff or Source and how far it was read kept (`CommitReading`).
+  - From 460 points the log's rows have initials, from 900 names and the files columns; a large commit
+    shows its largest files first, as on the Mac. A list with room (460 by
+    600 points) opens on its first commit, once; a phone opens on the history.
+  - The sizes are read for the rows in sight, together (`CommitsLog.appeared`), and main's own commits only where it went
+    on past the log.
+  - "Not committed", the first row, unfolds to the working tree's changes. Their status is one list per host and repository
+    root (`WorkingTreePlace`), read when it unfolds, on the shared ticks while it shows, on foregrounding, on pull to
+    refresh and when an agent's turn on that host ends; a failed read keeps the last list. Source is the working tree's
+    file only where `GitSourcePolicy` lets it stand for the change.
   - *Open in Terminal* (`FilesTerminalTyping`) types a `cd` into the pane's shell, so it must know what it types into.
     It works only on tmux, only while the
     pane's program is a shell with no full-screen program up, and never for a folder name with control characters. It
@@ -509,7 +522,7 @@ The policies below are the ones a change must keep; the screens themselves are d
     (`CodeComposer.sendOptions`): Send; Send now and Queue while the agent can take the draft into its turn; Queue alone
     while it cannot, since "Send" would promise what the tap does not do. Settings › Chat › While the agent works can
     make the tap Send now.
-  - *Quick messages* (`ChatQuickMessageRow`; the Mac's too, `ChatQuickMessages`) stand over the composer once the agent
+  - *Quick messages* (`ChatQuickMessageRow`; the Mac's stand in its footer, `ChatQuickMessages`) stand over the composer once the agent
     has answered and is done, while the composer is empty (`MobileChatSession.offersQuickMessages`): "Work on this",
     "Swarm it" and "TL;DR" until Settings › Chat › Quick messages changes them or turns the row off. A tap sends one as if
     typed, with a reply's quote; a hold offers Edit First. They are this device's own.
@@ -537,6 +550,9 @@ The policies below are the ones a change must keep; the screens themselves are d
     the turn ends a busy state that ran through it keeps the row away. Busy work that starts after the end (another
     device's prompt) shows the row at once, a running background shell keeps it throughout, and a turn left open by an
     idle agent shows neither.
+  - An opened step (`ChatStepOutput`) follows the Mac's: the command wrapped over its output in one block
+    (`ChatStepCommandBlock`), a failed command's output from its last 24 lines, the folder only when it is not the
+    conversation's, and Tool details only where the raw call says more.
   - *Thinking* is a step, for every agent: the working row's log lists it while the turn runs, message details afterwards.
     The thread keeps the thoughts under each message as a stack of cards (`ChatThoughtBubble`): the newest in front on up
     to three lines, the edges of at most two before it behind, during the turn and after it. A tap opens the stack: older

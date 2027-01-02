@@ -12,7 +12,7 @@ struct TabBarPlacement {
     @MainActor func leading(_ window: WindowState, sidebarVisible: Bool) -> CGFloat {
         if sidebarSlot { return 0 }
         if titlebar?.leading == true {
-            let rail = sidebarVisible && window.sidebarRail && !window.isFullScreen ? window.railWidth + 1 : 0
+            let rail = sidebarVisible && window.showsRail && !window.isFullScreen ? window.railWidth + 1 : 0
             return max(Chrome.stripInset, window.controlsInset - rail)
         }
         return Chrome.stripInset
@@ -94,7 +94,6 @@ struct TabBar<Row: View>: View {
     /// Some tab in the strip has a switch, so it keeps its place on the others.
     let reservesChatSwitch: Bool
     let showsLayoutPicker: Bool
-    let hostTint: HostTint?
     /// Leads a lone strip's tabs (StripHostMark).
     var host: StripHost?
     /// Built only while the overflow control shows.
@@ -129,13 +128,11 @@ struct TabBar<Row: View>: View {
     private var height: CGFloat { StripTab.barHeight(titlebar: placement.titlebar, style: style, split: split, typography: typography) }
     /// The tabs' row: the strip's height, or inside a split pane's capsule the capsule's.
     private var rowHeight: CGFloat { capsule ? StripTab.glassTrackHeight(typography) : height }
-    /// Tabs take the host color with Liquid Glass; flat chrome keeps just the pane's top border.
-    private var tabTint: HostTint? { RemoteTabHighlight.current == .fade ? hostTint : nil }
     private var edges: TabStripEdges {
         TabStripEdges(frames: frames, scroll: scrollOffset, viewport: tabViewport)
     }
-    /// The host mark: a lone strip's, or in a split layout only the first pane's; the others show their host by tint
-    /// alone. With other spaces to switch to, a local strip leads with the Mac's muted mark, in a window and full screen
+    /// The host mark: a lone strip's, or in a split layout only the first pane's; the tabs look the same on every host.
+    /// With other spaces to switch to, a local strip leads with the Mac's muted mark, in a window and full screen
     /// alike. A visible sidebar already lists the spaces under their hosts, so it takes the mark's place.
     private var mark: StripHost? {
         guard !controller.sidebarVisible else { return nil }
@@ -241,7 +238,7 @@ struct TabBar<Row: View>: View {
         }
         // A split pane's capsule spans the strip inside its padding and sits at its bottom: a lone strip's margin
         // above it, none below.
-        .stripCapsule(capsule, tint: tabTint)
+        .stripCapsule(capsule)
         .padding(.leading, placement.leading(controller.windowState, sidebarVisible: controller.sidebarVisible))
         .padding(.trailing, Chrome.stripInset)
         // A split pane's capsule clips what it holds, so its mark's ripple and pulse are drawn over it instead.
@@ -257,9 +254,9 @@ struct TabBar<Row: View>: View {
             }
         }
         .buttonStyle(.plain).frame(height: height, alignment: .bottom)
-        .foregroundStyle(tabTint?.tabControl ?? Chrome.ink)
+        .foregroundStyle(Chrome.ink)
         .glassBar(style)
-        .hostTintStrip(hostTint, surface: LiquidGlassStore.shared.active ? .none : .solid)
+        .stripGround(LiquidGlassStore.shared.active ? .none : .solid)
         .background(GeometryReader { proxy in
             Color.clear.onAppear { barWidth = proxy.size.width }
                 .onChange(of: proxy.size.width) { _, value in barWidth = value }
@@ -326,7 +323,7 @@ struct TabBar<Row: View>: View {
             }
             .animation(nil, value: typography)
             .animation(InterfaceMotion.animation(reduce: reduceMotion), value: mark != nil)
-            list.tabStripGlass(pill, tint: tabTint, bare: bareTitle)
+            list.tabStripGlass(pill, bare: bareTitle)
                 // The tabs ease to their new width as the mark comes or goes. Keyed to that alone and scoped to the
                 // tabs, so nothing else changing in the same update (a font size, the sidebar) animates with it. The
                 // mark follows the sidebar, so a font size landing with a sidebar toggle snaps the tabs instead.

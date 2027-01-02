@@ -28,7 +28,7 @@ REPO = ROOT.parent
 GROUPS = {
     'phone': {
         'tab': ['H0-terminal', 'H1-files', 'H3-commits', 'B8c-title-capsule-menu', 'B8d-title-capsule-long'],
-        'pushed': ['F2-file', 'C2-commit', 'C2b-uncommitted'],
+        'pushed': ['F2-file', 'C2-commit', 'C2b-uncommitted', 'C2c-commit-file'],
         'spaces': ['P1-spaces', 'W0-spaces-tree', 'W0b-offline-collapsed', 'W0c-offline-menu', 'P2-space', 'P2b-space-swipe',
                    'P2c-space-menu', 'P2d-space-edit', 'P2e-space-new-tab', 'P2f-space-new-chat', 'P2g-space-sort'],
         'agents': ['A1-agents', 'A1b-agents-needs-you', 'A1c-agents-menu', 'A1d-agents-scrolled', 'A1e-agents-by-host',
@@ -47,7 +47,7 @@ GROUPS = {
                    'C10b-checklist', 'C11-quick-messages'],
     },
     'ipad': {
-        'ipad': ['I1-split-files', 'I3-split-commits', 'I3b-split-commits-empty', 'I4-split-chat', 'I5-host-popover',
+        'ipad': ['I1-split-files', 'I3-split-commits', 'I3b-split-commits-file', 'I4-split-chat', 'I5-host-popover',
                  'I7-full-width-terminal', 'I8-sidebar-hidden', 'I9-space-switcher', 'I11-panes'],
         'ipad-rail': ['I10c-rail-names'],
         'ipad-half': ['I6-half-width', 'I6b-half-width-spaces'],

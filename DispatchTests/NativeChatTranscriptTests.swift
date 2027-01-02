@@ -701,7 +701,8 @@ final class NativeChatTranscriptTests: RecordedCase {
         let fixture = try Fixture()
         defer { AppReplay.retire { fixture.close() } }
         let cache = ChatToolLayoutCache()
-        let item = ChatItem(id: "details", kind: .tool, text: #"{"cmd":"echo sample"}"#,
+        // A timeout the step does not show: without one there would be no Tool details to open.
+        let item = ChatItem(id: "details", kind: .tool, text: #"{"cmd":"echo sample","timeout":5}"#,
                             title: "exec_command", output: "sample", completed: true, exitCode: 0)
         let detailsLabel = ToolPresentation(item).usesRawDetails ? "Raw details" : "Tool details"
         fixture.document.update(ids: fixture.ids, topInset: 22, bottomInset: 23) { id, width in

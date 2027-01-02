@@ -17,6 +17,7 @@ DispatchTests/LocalToolAudit/
 /Packages/Dictation/.swiftpm/
 /Packages/DispatchCore/.build/
 /Packages/DispatchCore/.swiftpm/
+/mockups/Mac/.build/
 
 # Private prompt history and raw conversation captures stay local.
 /docs/STEPS.md

@@ -180,7 +180,7 @@ private struct FilePreviewDetail: View {
                     .contextMenu { Button("Copy Path", action: copyPath) }
                     .accessibilityIdentifier("file-preview-name")
                 if editor?.edit.dirty == true {
-                    Circle().fill(Chrome.accent).frame(width: 7, height: 7).padding(.leading, 7)
+                    Circle().fill(Chrome.content.accent).frame(width: 7, height: 7).padding(.leading, 7)
                         .accessibilityElement()
                         .accessibilityLabel("Unsaved edits")
                         .accessibilityIdentifier("file-edit-unsaved")
@@ -205,7 +205,7 @@ private struct FilePreviewDetail: View {
         .padding(.leading, bar ? 12 : 14).padding(.trailing, bar ? 12 : 14)
         // The list's column header beside it is as tall (FilesColumns.headerHeight); as the bar, the files header is.
         .frame(height: bar ? FilesHeader.height(typography) : FilesColumns.headerHeight(typography))
-        .flatBackground(Chrome.window, when: bar)
+        .flatBackground(Chrome.content.window, when: bar)
         .flatHairline(.bottom, when: bar)
         .background {
             // Edit › Find reaches the preview through `findRequest`; this keeps ⌘F working while the preview has
@@ -709,12 +709,12 @@ struct FileSaveButtonStyle: ButtonStyle {
             let shape = Self.glassChipShape(corner: 5)
             configuration.label
                 .font(typography, .body, weight: .semibold)
-                .foregroundStyle(enabled ? Chrome.window : theme.ink.opacity(0.4))
+                .foregroundStyle(enabled ? Chrome.content.window : theme.ink.opacity(0.4))
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 11)
                 .frame(height: 22)
-                .background(enabled ? Chrome.accent.opacity(configuration.isPressed ? 0.8 : 1) : theme.ink.opacity(0.07), in: shape)
+                .background(enabled ? Chrome.content.accent.opacity(configuration.isPressed ? 0.8 : 1) : theme.ink.opacity(0.07), in: shape)
                 .contentShape(shape)
         }
     }

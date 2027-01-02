@@ -58,7 +58,7 @@ struct FilesOutlineStyle: Equatable {
     var iconSize: CGFloat
 
     @MainActor init(typography: AppTypography) {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         nameFont = AppFont.native(size: typography.size(.content))
         metaFont = AppFont.native(size: typography.size(.body))
         text = NSColor(palette.secondary)
@@ -84,13 +84,13 @@ struct FilesOutlineStyle: Equatable {
 
     private struct CacheKey: Equatable {
         let typography: AppTypography
-        let theme: SidebarTheme
+        let palette: SidebarPalette
     }
 
     /// The style for this text size and the app theme, made again only when one of them changes: the list's body runs
     /// on every refresh, and resolving fonts and colours each time is wasted work.
     @MainActor static func cached(typography: AppTypography) -> FilesOutlineStyle {
-        let key = CacheKey(typography: typography, theme: SidebarThemeStore.shared.current)
+        let key = CacheKey(typography: typography, palette: Chrome.content)
         if let cache, cache.key == key { return cache.style }
         let style = FilesOutlineStyle(typography: typography)
         cache = (key, style)
@@ -291,7 +291,7 @@ final class FilesOutlineView: NSOutlineView {
         return true
     }
 
-    @objc func copy(_ sender: Any?) { controller?.copyFiles() }
+    @objc func copy(_ sender: Any?) { controller?.copyPaths() }
     @objc func paste(_ sender: Any?) { controller?.paste() }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -668,8 +668,9 @@ final class FilesOutlineView: NSOutlineView {
         guard pendingFocus, let outline, outline.window != nil else { return }
         pendingFocus = false
         // After this update: the window may still be laying out the view that holds the list.
-        DispatchQueue.main.async { [weak outline] in
-            guard let outline, let window = outline.window else { return }
+        // A new file's name being typed keeps the keyboard: losing it would drop the file.
+        DispatchQueue.main.async { [weak self, weak outline] in
+            guard let self, session?.newFile == nil, let outline, let window = outline.window else { return }
             window.makeFirstResponder(outline)
         }
     }
@@ -688,24 +689,13 @@ final class FilesOutlineView: NSOutlineView {
 
     /// The selected rows' paths, in the list's order.
     private var selectedPaths: [String] {
-        guard let session else { return [] }
-        return rows.filter { $0.isEntry && session.selection.contains($0.id) }.map(\.id)
+        session?.selectedPaths(in: rows) ?? []
     }
 
-    /// Copy (⌘C): the files themselves, which Finder pastes (`FilesCoordinator.copyFiles`).
-    func copyFiles() {
-        guard let session, !selectedPaths.isEmpty else { return }
-        TerminalRuntime.shared.files.copyFiles(session.id, paths: selectedPaths)
-    }
-
-    /// Copy Path (⌥⌘C): the paths as text.
+    /// Copy Path (⌘C, and ⌥⌘C as in the preview): the paths as text. Another files view that pastes them copies the files.
     func copyPaths() {
-        guard let session else { return }
-        let text = session.pathsText(in: rows)
-        guard !text.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        guard let session, let endpoint = session.source?.endpoint, !selectedPaths.isEmpty else { return }
+        FilesDragPayload(endpoint: endpoint, session: session.id, paths: selectedPaths).copy(to: .general)
     }
 
     /// ⌘E: the previewed file's editor.
@@ -861,36 +851,42 @@ final class FilesOutlineView: NSOutlineView {
         if clicked >= 0, node(at: clicked)?.row.isEntry == true, !outline.selectedRowIndexes.contains(clicked) {
             outline.selectRowIndexes([clicked], byExtendingSelection: false)
         }
-        let targets = clicked >= 0 ? selectedRows : []
-        let single = targets.count == 1 ? targets.first : nil
-        func add(_ title: String, _ action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = [.command],
-                 enabled: Bool) {
+        fill(menu, for: clicked >= 0 && node(at: clicked)?.row.isEntry == true ? selectedRows : [])
+    }
+
+    /// The menu for `targets`, by what it does: open or make, copy as text, take the files elsewhere. One file has Preview
+    /// and Edit, one folder Open and New File, several rows neither; beside the rows there is only New File.
+    func fill(_ menu: NSMenu, for targets: [FilesRow]) {
+        func add(_ title: String, _ action: Selector, key: String = "", enabled: Bool = true) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            item.keyEquivalentModifierMask = modifiers
             item.target = self
             item.isEnabled = enabled
             menu.addItem(item)
         }
-        add(single?.isDirectory == true ? "Open" : "Preview", #selector(menuOpen), enabled: single != nil)
-        add("Edit", #selector(menuEdit), key: "e", enabled: single.map { session?.canEdit($0) == true } == true)
-        menu.addItem(.separator())
-        add("New File", #selector(menuNewFile), enabled: session?.source.map { !$0.readOnly } == true && root != nil)
-        menu.addItem(.separator())
-        add("Copy", #selector(menuCopyFiles), key: "c", enabled: !targets.isEmpty)
-        add("Copy Path", #selector(menuCopy), key: "c", modifiers: [.command, .option], enabled: !targets.isEmpty)
-        if session?.source?.endpoint.isLocal == false {
-            add("Copy scp Command", #selector(menuCopyScp), enabled: !targets.isEmpty
-                && session.map { TerminalRuntime.shared.files.scpCommand($0.id, paths: targets.map(\.id)) != nil } == true)
+        func addNewFile() {
+            add("New File", #selector(menuNewFile), enabled: session?.source.map { !$0.readOnly } == true && root != nil)
+        }
+        guard !targets.isEmpty else { return addNewFile() }
+        let local = session?.source?.endpoint.isLocal
+        if targets.count == 1, let row = targets.first {
+            if row.isDirectory {
+                add("Open", #selector(menuOpen))
+                addNewFile()
+            } else {
+                add("Preview", #selector(menuOpen))
+                add("Edit", #selector(menuEdit), key: "e", enabled: session?.canEdit(row) == true)
+            }
+            menu.addItem(.separator())
+        }
+        add("Copy Path", #selector(menuCopy), key: "c")
+        if local == false {
+            add("Copy scp Command", #selector(menuCopyScp),
+                enabled: session.map { TerminalRuntime.shared.files.scpCommand($0.id, paths: targets.map(\.id)) != nil } == true)
         }
         menu.addItem(.separator())
-        add(targets.count > 1 ? "Download \(targets.count) Items…" : "Download…", #selector(menuDownload), enabled: !targets.isEmpty)
-        menu.addItem(.separator())
-        add("Show Enclosing Folder", #selector(menuEnclosingFolder), enabled: (single?.depth ?? 0) > 0)
+        add(targets.count > 1 ? "Download \(targets.count) Items…" : "Download…", #selector(menuDownload))
         // This Mac's files are Finder's too, as the crumbs' menu offers.
-        if session?.source?.endpoint.isLocal == true {
-            add("Reveal in Finder", #selector(menuRevealInFinder), enabled: !targets.isEmpty)
-        }
-        add("Refresh", #selector(menuRefresh), key: "r", enabled: true)
+        if local == true { add("Reveal in Finder", #selector(menuRevealInFinder)) }
     }
 
     @objc private func menuOpen() { openSelection() }
@@ -898,14 +894,13 @@ final class FilesOutlineView: NSOutlineView {
         guard let row = primaryRow else { return }
         session?.edit(row)
     }
-    /// In the clicked folder, beside the clicked file, or in the list's own folder.
+    /// In the clicked folder, or in the list's own.
     @objc private func menuNewFile() {
         guard let session, let outline, let root else { return }
         let row = node(at: outline.clickedRow)?.row
         session.beginNewFile(in: row.map { $0.isDirectory ? $0.id : $0.parent } ?? root)
     }
     @objc private func menuCopy() { copyPaths() }
-    @objc private func menuCopyFiles() { copyFiles() }
     @objc private func menuCopyScp() {
         guard let session else { return }
         TerminalRuntime.shared.files.copyScpCommand(session.id, paths: selectedPaths)
@@ -914,16 +909,10 @@ final class FilesOutlineView: NSOutlineView {
         guard let session else { return }
         TerminalRuntime.shared.files.download(session.id, paths: selectedPaths, window: outline?.window)
     }
-    @objc private func menuRefresh() { refresh() }
 
     @objc private func menuRevealInFinder() {
         let urls = selectedPaths.map { URL(fileURLWithPath: $0) }
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
-    }
-
-    @objc private func menuEnclosingFolder() {
-        guard let session, let row = primaryRow else { return }
-        session.pin(row.parent, selecting: row.id)
     }
 
     // MARK: Drag and drop

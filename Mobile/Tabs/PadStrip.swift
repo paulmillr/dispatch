@@ -913,11 +913,12 @@ struct PadBanner<Content: View>: View {
     }
 }
 
-/// Commits' list beside its pane (I3): the list at 360 points (300 on a phone on its side, `MobileLandscape.listWidth`),
-/// a hairline, the pane; before a row is chosen the pane says how to fill it (I3b).
+/// Commits' list, and beside it the code of the file opened in it (I3): the list across the whole column until then, and
+/// at 360 points beside it (300 on a phone on its side, `MobileLandscape.listWidth`), a hairline between them.
 struct PadListPane<List: View, Pane: View>: View {
     /// Nil: the iPad's `listWidth`.
     var listWidth: CGFloat? = nil
+    let shows: Bool
     @ViewBuilder var list: List
     @ViewBuilder var pane: Pane
 
@@ -925,42 +926,22 @@ struct PadListPane<List: View, Pane: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            list.frame(width: listWidth ?? Self.listWidth)
-            Rectangle().fill(Color.hairline).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
-            pane.frame(maxWidth: .infinity, maxHeight: .infinity)
+            list.frame(maxWidth: shows ? listWidth ?? Self.listWidth : .infinity)
+            if shows {
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.hairline).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
+                    pane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
     }
 }
 
 extension FilesRoute {
-    /// Whether the screen opens in the iPad's pane beside its mode's list rather than over the tab: a commit or the
-    /// uncommitted changes (Commits); a file, a commit's file or an uncommitted file is pushed.
-    var opensInPane: Bool {
-        switch mode {
-        case .commits: path == nil
-        case .files: false
-        }
-    }
-}
-
-/// The pane before a row is chosen (I3b): the mode's glyph and a line.
-struct PadPaneEmpty: View {
-    let mode: FilesMode
-
-    var text: String { mode == .commits ? "Select a commit" : "Select a file" }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: mode.symbol)
-                .font(.system(size: 36, weight: .light))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("pad-pane-empty")
-    }
+    /// Whether the file opens beside its mode's list or in a sheet over it (`CommitsHost`) rather than on the tab's stack: a
+    /// commit's or an uncommitted one (Commits); Files' own are pushed.
+    var opensInPane: Bool { mode == .commits && path != nil }
 }
 
 /// A pane's own header (I2, I3), where a pushed screen has its bar: the title and a line under it, the controls trailing.
@@ -986,8 +967,10 @@ struct PadPaneHeader<Subtitle: View, Trailing: View>: View {
 }
 
 extension EnvironmentValues {
-    /// The iPad's Commits pane: the route the pane shows, so its list marks the row (`PadListPane`).
+    /// The Commits file whose code shows, so its list marks the row (`CommitsHost`).
     @Entry var filesPaneSelection: FilesRoute? = nil
+    /// Closes that file: the list has the whole column again.
+    @Entry var closeFilesPane: () -> Void = {}
 }
 
 /// The strip's mode and layout buttons on one glass pill, as the Mac's (`stripActionsPill`); the buttons on it draw

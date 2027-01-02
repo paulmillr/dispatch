@@ -70,6 +70,14 @@ final class SpaceHoverCardTests: RecordedCase {
         XCTAssertNil(row.hover.panel)
     }
 
+    /// One of a host's several spaces is a letter on the rail: the name's first letter or digit, never two.
+    func testRailLetterIsTheNamesFirst() {
+        XCTAssertEqual(["api-refactor", "billing", "~/work", "2048", "🚀 launch", "ßeta", "éclair"].map(SpaceRailDisc.letter),
+                       ["A", "B", "W", "2", "L", "S", "É"])
+        XCTAssertNil(SpaceRailDisc.letter("~"), "Nothing to show: the host's icon stays")
+        XCTAssertNil(SpaceRailDisc.letter(""))
+    }
+
     /// The rail's footer is one disc, a gauge with a warning dot while a host is disconnected; it shows every host beside the
     /// rail with its CPU and memory (the disconnected one by its state), and a host's row opens that host's widget.
     func testRailHostsDiscListsEveryHostAndOpensAHostsWidget() async throws {

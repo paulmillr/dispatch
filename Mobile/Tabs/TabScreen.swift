@@ -101,6 +101,17 @@ struct TabScreen<Terminal: View, Chat: View>: View {
     private var sideways: Bool { landscape && !strip && !splitDetail }
     /// The strip's layout, on an iPad or on a phone's side: the four modes are the model's (`MobileTabs.modes`).
     private var wide: Bool { strip || sideways }
+    /// Nil until it is measured.
+    @State private var width: CGFloat?
+    /// Commits has room for a file's code beside its log (`CommitsHost`); on a phone on its side always, as a sheet there
+    /// would be too short to read in.
+    private var beside: Bool { sideways || (width ?? 0) >= CommitsHost<EmptyView>.besideWidth }
+
+    private func showsCommits(_ tab: MobileTab) -> Bool {
+        guard let workspace = model.workspace(ref.host), MobileFilesAvailability(workspace.host).showsModes else { return false }
+        if strip { return model.modes(tab, facts: gitFacts).shown.filesMode == .commits }
+        return current(tab) == .files && currentMode == .commits && repository(tab) == true
+    }
 
     var body: some View {
         let tab = model.tab(ref)
@@ -112,6 +123,8 @@ struct TabScreen<Terminal: View, Chat: View>: View {
                 standardBody(tab, workspace: workspace)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .modifier(CommitFileSheet(model: model, ref: ref, files: files, applies: width != nil && !beside && tab.map(showsCommits) == true))
         .onAppear {
             guard let tab else { return }
             model.opened(tab)
@@ -161,7 +174,7 @@ struct TabScreen<Terminal: View, Chat: View>: View {
                     } else { TabNoAgent() }
                 case .files:
                     if let workspace {
-                        TabFilesSegment(context: filesContext(tab, host: workspace.host), content: files,
+                        TabFilesSegment(model: model, beside: beside, context: filesContext(tab, host: workspace.host), content: files,
                                         mode: Binding(get: { currentMode }, set: { pick($0) }),
                                         repository: repository(tab) == true,
                                         notNow: { notNow(tab) }, changeIntegration: { changeIntegration(ref.host) })
@@ -325,9 +338,8 @@ struct TabScreen<Terminal: View, Chat: View>: View {
         return FilesModeContext(tab: tab, host: host, mode: currentMode, directory: directory, git: facts,
                                 availability: MobileFilesAvailability(host),
                                 push: { route in
-                                    // The iPad's Commits opens a commit (or the uncommitted changes) in its pane,
-                                    // as a phone's on its side.
-                                    if wide, route.opensInPane {
+                                    // Commits' files open beside its log or in a sheet over it (`CommitsHost`).
+                                    if route.opensInPane {
                                         model.paneRoutes[ref, default: [:]][route.mode] = route
                                     } else {
                                         path.append(.files(ref, route))
@@ -514,23 +526,11 @@ struct TabScreen<Terminal: View, Chat: View>: View {
                         files.body(shown)
                     }
                 case .commits:
-                    let chosen = model.paneRoutes[ref]?[mode]
-                    let stale = chosen.map { !files.paneShows(ref, $0) } ?? false
-                    let selection = stale ? nil : chosen
-                    PadListPane(listWidth: sideways ? MobileLandscape.listWidth : nil) {
+                    CommitsHost(model: model, ref: ref, files: files, beside: beside, listWidth: sideways ? MobileLandscape.listWidth : nil) {
                         VStack(spacing: 0) {
                             header
-                            files.body(shown).environment(\.filesPaneSelection, selection)
+                            files.body(shown)
                         }
-                    } pane: {
-                        if let selection {
-                            files.pane(ref, selection).id(selection)
-                        } else {
-                            PadPaneEmpty(mode: mode)
-                        }
-                    }
-                    .onChange(of: stale, initial: true) { _, stale in
-                        if stale { model.paneRoutes[ref]?[mode] = nil }
                     }
                 }
             }
@@ -881,7 +881,7 @@ struct TabModeButton: View {
     }
 
     /// `symbol`'s filled form where it has one: the app's own symbols their `.fill` asset, the system's their `.fill`
-    /// name when the system has it (Commits' clock has none and stays outlined).
+    /// name when the system has it.
     static func filled(_ symbol: String) -> String {
         if symbol.hasPrefix("dispatch.") { return symbol + ".fill" }
         return UIImage(systemName: symbol + ".fill") == nil ? symbol : symbol + ".fill"

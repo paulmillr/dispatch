@@ -11,20 +11,24 @@ struct ShortcutRow: Identifiable {
     /// What each digit group does; Settings › Keyboard describes its recorders the same way.
     static let tabDigits = "switch to tab (or pane when split) · 9 the last tab"
     static let spaceDigits = "switch to space · 9 the last space"
-    /// The layouts by the names the View menu and the layout picker give them, in their keys' order.
-    static var splitDigits: String { LayoutPreset.allCases.filter { $0.shortcutKey != nil }.map(\.title).joined(separator: " · ") }
+    static let messageDigits = "send a quick message in Chat"
+    /// Each layout's key is its number of panes. Their names are too long for Settings' one line.
+    static let splitDigits = "show 1, 2, 3, 4, 6 or 8 panes"
 
     /// What the everyday table leaves out, first under More: a local space, voice, and sending in chat.
     @MainActor static var secondary: [ShortcutRow] {
         [.init("⇧⌘N", "new local space")] + [voiceNavigation].compactMap { $0 } + chatSend
     }
 
-    /// Chat's two sends, the only composer keys the sheet lists: Return, and steering a working agent's turn (⌥⌘⏎, or
+    /// Chat's sends, the only composer keys the sheet lists: the quick messages' digits while there are any, Return, and steering a working agent's turn (⌥⌘⏎, or
     /// Return itself when Settings › Features › Chat mode makes it steer).
     @MainActor static var chatSend: [ShortcutRow] {
-        TerminalRuntime.shared.chat.sendWhileWorking == .steer
+        let chat = TerminalRuntime.shared.chat
+        let quick = chat.quickMessages.isEmpty ? nil : KeyGroupsStore.shared.current.shortcut(\.messages, "1…9")
+        return (chat.sendWhileWorking == .steer
             ? [.init("⏎", "send in chat · steers a working agent")]
-            : [.init("⏎", "send in chat"), .init("⌥⌘⏎", "steer · joins the agent’s turn now")]
+            : [.init("⏎", "send in chat"), .init("⌥⌘⏎", "steer · joins the agent’s turn now")])
+            + (quick.map { [.init($0, messageDigits)] } ?? [])
     }
 
     /// The prefix table the focused terminal answers (Settings › Keyboard › Prefix keys), nil while it has none.

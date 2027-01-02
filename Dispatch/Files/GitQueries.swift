@@ -147,6 +147,19 @@ struct GitQueries: Sendable {
         return GitCommitDetail(commit: GitLink.commit(detail.commit), files: detail.files.map(GitLink.change))
     }
 
+    /// The most commits `sizes` takes at once (helper/plugins/git SIZES).
+    static let sizesLimit = 64
+
+    /// How much each commit changed, from one read of them all; one git's output was cut in is missing.
+    func sizes(_ hashes: [String]) async throws(GitError) -> [String: GitCommitSize] {
+        var checked: [String] = []
+        for hash in hashes.prefix(Self.sizesLimit) { checked.append(try Self.checked(hash)) }
+        guard case .sizes(let sizes)? = try await read(.sizes(.init(hashes: checked))) else { throw GitError.failed("git gave no sizes") }
+        return Dictionary(sizes.commits.map { size in
+            (size.hash, GitCommitSize(files: Int(size.files), additions: Int(clamping: size.additions), deletions: Int(clamping: size.deletions)))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// One file's diff in a commit (`show --format= -U3 <hash> -- path`). A merge's is against its first parent
     /// (`diff -U3 <parent> <hash> -- path`), which is what its file counts describe: `show` prints a merge's combined
     /// diff only for files both sides changed.

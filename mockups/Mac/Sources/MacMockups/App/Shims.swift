@@ -32,12 +32,6 @@ extension ChatFontChoice {
     var active = true
 }
 
-/// Settings.swift's: how remote tabs show their host.
-enum RemoteTabHighlight {
-    case fade, border
-    @MainActor static var current: Self { LiquidGlassStore.shared.active ? .fade : .border }
-}
-
 /// StripTab.swift's host mark, by size only (Chrome.sidebarSlotWidth): on glass as tall as the track, flat as tall as
 /// the flat new-tab button.
 enum StripHostMark {

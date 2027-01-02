@@ -24,10 +24,10 @@ struct FilesView: View {
         content(root)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.terminal)
-            .foregroundStyle(Chrome.ink)
+            .foregroundStyle(Chrome.content.ink)
             .environment(\.chatTheme, theme)
             .environment(\.appTypography, typography)
-            .environment(\.colorScheme, Chrome.colorScheme)
+            .environment(\.colorScheme, Chrome.content.isDark ? .dark : .light)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("files-view")
     }
@@ -49,7 +49,8 @@ struct FilesView: View {
         VStack(spacing: 0) {
             // One column with a file previewed in the list's place: the preview's header is the only row (the way back,
             // the file and its controls); search and the pane's toggle have nothing to act on there.
-            if !(session.drilled && session.tab == .files) {
+            // Commits heads itself.
+            if !session.drilled, session.tab == .files {
                 FilesHeader(session: session, root: root)
             }
             if let offline { FilesOfflineBar(session: session, host: offline.host, since: offline.since) }
@@ -67,7 +68,8 @@ struct FilesView: View {
                         .overlay { FilesWriteRefusal(session: session) }
                         .transition(tabTransition)
                 case .commits:
-                    GitCommitsView(session: session, focused: focused).transition(tabTransition)
+                    GitCommitsView(session: session, focused: focused)
+                    .transition(tabTransition)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -202,7 +204,7 @@ struct FilesSplit<List: View, Detail: View>: View {
                     .allowsHitTesting(!drilled)
                     .accessibilityHidden(drilled)
                 if shape.showsPane {
-                    Chrome.border
+                    Chrome.content.border
                     // Not mounted while hidden or on one column: the pane's task is what loads the selection.
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -212,20 +214,12 @@ struct FilesSplit<List: View, Detail: View>: View {
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(ChatThemeStore.shared.current.terminal)
                         // Esc the detail did not take itself (a find field, a diff's own) goes back to the list.
-                        .onExitCommand { session.goBack() }
+                        .onExitCommand { session.narrowDetail = false }
                 }
             }
-            .environment(\.filesSplitNarrow, single)
-            .environment(\.filesCompact, size.width < FilesView.columnsWidth)
             // The header's toggle and ⌥⌘P act on what this layout shows.
             .onChange(of: fits, initial: true) { _, fits in
                 if session.canShowBoth != fits { session.canShowBoth = fits }
-            }
-            .onChange(of: { if case .stacked = shape { true } else { false } }(), initial: true) { _, stacked in
-                if session.stackedViews != stacked { session.stackedViews = stacked }
-            }
-            .onChange(of: size.width < FilesView.columnsWidth, initial: true) { _, compact in
-                if session.compactView != compact { session.compactView = compact }
             }
             .onChange(of: single, initial: true) { _, single in
                 if session.splitNarrow != single { session.splitNarrow = single }
@@ -319,37 +313,16 @@ extension View {
     func filesExitPair(_ session: FilesSession) -> some View { modifier(FilesExitPairModifier(session: session)) }
 }
 
-private struct FilesSplitNarrowKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-private struct FilesCompactKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 private struct FilesOneAtATimeKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
-    /// The split is a single column (`FilesSplit`): choosing a row shows its detail in the list's place.
-    var filesSplitNarrow: Bool {
-        get { self[FilesSplitNarrowKey.self] }
-        set { self[FilesSplitNarrowKey.self] = newValue }
-    }
-
     /// The tab's space has `FilesView.oneAtATimePanes` panes or more (TerminalContentView): the split is one column
     /// whatever its size (`FilesView.shape`).
     var filesOneAtATime: Bool {
         get { self[FilesOneAtATimeKey.self] }
         set { self[FilesOneAtATimeKey.self] = newValue }
-    }
-
-    /// The split is narrower than `FilesView.columnsWidth` (stacked or one column): diffs keep one gutter and wrap,
-    /// Diff | Source are glyphs and a commit's summary takes three lines.
-    var filesCompact: Bool {
-        get { self[FilesCompactKey.self] }
-        set { self[FilesCompactKey.self] = newValue }
     }
 }
 
@@ -505,7 +478,7 @@ private struct FilesRootErrorLine: View {
     @Environment(\.appTypography) private var typography
 
     var body: some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle").font(typography.symbol(.micro))
             Text(verbatim: message).lineLimit(1).truncationMode(.tail)
@@ -552,7 +525,7 @@ private struct FilesListState: View {
     private func centred(_ text: String, identifier: String) -> some View {
         Text(text)
             .font(typography, .body)
-            .foregroundStyle(Chrome.palette.detail)
+            .foregroundStyle(Chrome.content.detail)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

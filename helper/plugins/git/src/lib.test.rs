@@ -139,6 +139,8 @@ fn key(root: &str, item: GitItem) -> GitKey { GitKey { root: root.into(), item }
 fn commit(hash: &str, merge: Option<&str>) -> GitCommit { GitCommit { hash: hash.into(), merge: merge.map(Into::into), ..Default::default() } }
 fn paths(path: &str) -> GitPaths { GitPaths { path: path.into(), old: None } }
 fn file(commit: GitCommit, paths: GitPaths) -> GitCommitFile { GitCommitFile { commit, paths } }
+fn sizes(hashes: &[&str]) -> GitItem { GitItem::Sizes(GitItemSizes { hashes: hashes.iter().map(|hash| (*hash).into()).collect() }) }
+
 fn change(cached: bool, paths: GitPaths) -> GitItem { GitItem::Change(GitItemChange { cached, paths }) }
 fn history(filter: GitFilter) -> GitHistory { GitHistory { all: false, filter, tagged: false, tip: None } }
 fn page(history: &GitHistory, index: u64) -> GitItem { GitItem::Page(GitItemPage { history: history.clone(), index: index as u32 }) }
@@ -379,6 +381,7 @@ fn refused() {
         GitItem::File(file(commit(NOTE, Some("main..x")), paths("a"))), bad("/etc/passwd"), bad("a/../../b"), bad(""), bad("a\0b"), bad("caf\u{fffd}.txt"),
         GitItem::Count(history(GitFilter::Author(GitFilterAuthor { text: "a\0b".into() }))), page(&history(GitFilter::Everything), u32::MAX.into()),
         GitItem::Unknown(42, vec![]), GitItem::Count(history(GitFilter::Unknown(9, vec![]))),
+        sizes(&[]), sizes(&[NOTE, "--all"]), sizes(&[NOTE; 65]),
     ];
     assert!(items.iter().all(|item| crate::runs(item, 10).is_none()));
     let renamed = change(false, GitPaths { path: "a[1].txt".into(), old: Some(":old".into()) });
@@ -604,4 +607,20 @@ fn a_commit_is_read_with_bounded_parents_and_refs() {
     let commits = crate::parse::log(&record);
     assert_eq!(commits.len(), 1);
     assert_eq!((commits[0].parents.len(), commits[0].refs.len()), (crate::parse::PARENTS, crate::parse::REFS));
+}
+
+/// Many commits' sizes from one `show`: files and lines each, a binary a file without lines, an empty commit none; output
+/// cut at the bound leaves its last commit out rather than count part of it.
+#[test]
+fn sizes_of_many_commits_come_from_one_run() {
+    let item = sizes(&[NOTE, MERGE, PARENT]);
+    assert_eq!(crate::runs(&item, 0).unwrap(), [(vec!["show", "--numstat", "--format=%x00%H", NOTE, MERGE, PARENT].into_iter().map(String::from).collect::<Vec<_>>(), 0)]);
+    let output = format!("\0{NOTE}\n\n8\t2\ta.txt\n-\t-\tlogo.png\n\n\0{MERGE}\n\0{PARENT}\n\n1\t0\t\"odd\\tname\"\n");
+    let read_sizes = |truncated| {
+        let Read::Done(Some(GitState::Sizes(sizes))) = read(&item, &[GitResult { output: output.clone(), truncated, ..Default::default() }]) else { panic!("sizes") };
+        sizes.commits.into_iter().map(|c| (c.hash, c.files, c.additions, c.deletions)).collect::<Vec<_>>()
+    };
+    let all = vec![(NOTE.to_string(), 2, 8, 2), (MERGE.to_string(), 0, 0, 0), (PARENT.to_string(), 1, 1, 0)];
+    assert_eq!(read_sizes(false), all);
+    assert_eq!(read_sizes(true), all[..2]);
 }

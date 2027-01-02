@@ -94,9 +94,6 @@ import Foundation
     /// default (`FilesCoordinator.previewPreference`, `FilesView.layout`). Kept while the view is too narrow for it,
     /// so the pane comes back at the width the user chose.
     var previewWidth: CGFloat?
-    /// The commit summary and files' height over the diff as the divider left it on this tab (Commits); nil takes the
-    /// last one chosen on any tab, else the default (`FilesCoordinator.detailSummaryPreference`, `GitCommitDetailStack`).
-    var detailSummaryHeight: CGFloat?
     /// The header's views button and ⌥⌘P on this tab: one view at a time (true: the list, a chosen row's detail in its
     /// place) or the list with its detail beside or under it (false). Nil follows the layout (`FilesView.shape`: one at
     /// a time in a space of four panes or more, or where two do not fit the view's size). Either choice holds only where
@@ -105,39 +102,24 @@ import Foundation
     /// The view has room for the list and its detail together (`FilesView.fitsBoth`), as `FilesSplit` last laid it
     /// out: the views button shows only then.
     var canShowBoth = true
-    /// Both views show one over the other (`FilesSplitShape.stacked`), as `FilesSplit` last laid them out.
-    var stackedViews = false
-    /// The view is narrower than `FilesView.columnsWidth`, as `FilesSplit` last laid it out: diffs wrap there by default.
-    var compactView = false
     /// Settings › Features › Files › Disable file previews, inverted: off, the Files tab's preview still shows and
     /// names the selected file, its kind, size and date from the listing, but reads none of it (`FilePreviewLoader`):
     /// no text, image, video or bytes.
     static var previews: Bool { TerminalRuntime.shared.preferences.filesPreviews }
     /// A view too narrow for two columns and too short to stack them has room for one (`splitNarrow`, as `FilesSplit`
-    /// last laid it out, `FilesSplitShape.single`): a row chosen there (a git row's click or ⏎, a file's ⏎ or double
-    /// click) shows its detail or preview in the list's place, the header's tab name turned into a button back to the
+    /// last laid it out, `FilesSplitShape.single`): a file's ⏎ or double click
+    /// shows its preview in the list's place, the header's tab name turned into a button back to the
     /// list (or esc). Kept while the view is wide.
-    var narrowDetail = false { didSet { if !narrowDetail { narrowFile = false } } }
+    var narrowDetail = false
     var splitNarrow = false
-    /// One column shows a row's detail in the list's place: the header goes back from it and steps through the rows.
-    var drilled: Bool { splitNarrow && narrowDetail }
-    /// One column, drilled into a commit: the picked file's diff takes the commit's place, all of the pane's height
-    /// (`GitCommitDetailPane`); Back and esc return to the commit's files, ↑ ↓ step through them.
-    var narrowFile = false
-    var drilledFile: Bool { drilled && tab == .commits && narrowFile && pickedFile != nil }
+    /// One column shows a file in the list's place: its header goes back from it.
+    var drilled: Bool { tab == .files && splitNarrow && narrowDetail }
 
-    /// Back one level on one column: from a commit's file to the commit, else from a detail to the list.
-    func goBack() {
-        if drilledFile { narrowFile = false } else { narrowDetail = false }
-    }
-    /// Back to the list on one column, from any level.
+    /// Back to the list on one column.
     func showList() {
         narrowDetail = false
         focusRequest = System.uuid()
     }
-    /// The pane shows: beside the list, or on one column in its place.
-    var paneShown: Bool { splitNarrow ? narrowDetail : true }
-
     // Transfers under the list (F2b, F2c).
     var transfers: [FileTransfer] = []
 
@@ -159,10 +141,7 @@ import Foundation
     var changesSelection: String?
     var changesDiff: GitDiffState?
     var diffMode: GitDiffMode = .diff
-    /// The diffs' long lines wrap to the pane instead of scrolling sideways (the header's wrap button); nil wraps in a
-    /// view narrower than `FilesView.columnsWidth` and scrolls in a wider one (`wraps(compact:)`).
-    var diffWrap: Bool?
-    var log: GitLog?
+    var log: GitLog? { didSet { historyStamp &+= 1 } }
     /// Why the last log read failed, until one succeeds: Commits shows it in place of "Loading the log…".
     var logError: String?
     var logScope: GitLogScope = .branch
@@ -172,7 +151,7 @@ import Foundation
     /// Commits lists only the commits a tag names.
     var logTagged = false
     /// The repository's branches and tags as the log last read them: the filter menu's choices.
-    var gitRefs: [GitRefRecord] = []
+    var gitRefs: [GitRefRecord] = [] { didSet { historyStamp &+= 1 } }
     var logFilter = ""
     /// How many commits the Commits tab wants loaded (200 a page): the view raises it near the end of the list,
     /// the git data layer fills `log` up to it.
@@ -194,27 +173,53 @@ import Foundation
     /// The hash selected in the Commits list (`uncommitted` for the uncommitted changes' row), its detail, the file
     /// picked there and that file's diff. Another commit leaves the file a one-column view had open (`narrowFile`) for
     /// that commit's files.
-    var selectedCommit: String? { didSet { if selectedCommit != oldValue { narrowFile = false } } }
+    var selectedCommit: String? {
+        didSet {
+            guard selectedCommit != oldValue else { return }
+            fileOpened = false
+            fileCursor = nil
+            listsAllFiles = false
+            commitPending = nil
+            // Another commit opens on its files, none of them picked.
+            commitFile = nil
+        }
+    }
     var commitDetail: GitCommitDetail?
     /// Why the selected commit's detail did not load; the loader tries again on its tick and on ⌘R.
     var commitDetailError: String?
     var commitFile: String?
     var commitDiff: GitDiffState?
-    /// Bumped by ⏎ or → in a commit's files: the file's diff takes the keyboard (`commitDiffFocusPending` while it is
-    /// still to appear).
-    var commitDiffFocus: UUID?
-    var commitDiffFocusPending = false
     /// Signatures checked so far, by commit hash: the selected signed commit is checked once, and the log's rows keep
     /// what was found.
     var signatureChecks: [String: GitSignatureCheck] = [:]
+
+    // What Commits shows of them (FilesSession+Commits.swift): read only while it shows.
+    /// The picked file shows its diff; until then a commit's files only list.
+    var fileOpened = false
+    /// The keyboard's file among them (`GitChange.id`); nil while the keys step through the commits.
+    var fileCursor: String?
+    /// The picked commit lists all its files by folder, not the largest ones.
+    var listsAllFiles = false
+    /// Commits' sizes by hash, and the hashes of the rows in sight, whose sizes the loader reads.
+    var commitSizes: [String: GitCommitSize] = [:]
+    var sizesWanted: Set<String> = []
+    /// The commit clicked, which opens once its files are read (`pick`), and one that may be next: both read ahead.
+    var commitPending: String?
+    var commitAhead: String?
+    /// The details read, by hash: a commit does not change, so it opens at once another time.
+    @ObservationIgnored var commitDetails: [String: GitCommitDetail] = [:]
+    @ObservationIgnored var pendingTimer: Task<Void, Never>?
+    /// Commits of main the log does not reach by itself (`GitHistory.split`).
+    var trunkKnown: Set<String> = [] { didSet { historyStamp &+= 1 } }
+    /// `history` as last split, and the count of changes to what it is made of.
+    @ObservationIgnored var historyCache: (stamp: Int, value: GitHistory)?
+    @ObservationIgnored private(set) var historyStamp = 0
 
     /// Bumped when the files view should take keyboard focus.
     var focusRequest: UUID?
     /// Bumped by Edit › Find (⌘F): the filter field takes it, or the preview's find when `previewFocused`.
     var findRequest: UUID?
     var previewFocused = false
-    /// A git tab's diff (or its find) has the keyboard: ⌘F finds in the diff rather than filter the list.
-    var diffFocused = false
 
     init(id: UUID) {
         self.id = id
@@ -302,45 +307,10 @@ import Foundation
     var showsLog: Bool { tab == .commits }
 
     /// `selectedCommit` for the uncommitted changes' row: never a hash, which is hexadecimal.
-    static let uncommitted = "uncommitted"
+    nonisolated static let uncommitted = GitHistory.uncommitted
     /// Commits shows the uncommitted changes as its selected commit: their files are the status's, the picked one is
     /// `changesSelection` and its diff `changesDiff`.
     var showsUncommitted: Bool { tab == .commits && selectedCommit == Self.uncommitted }
-    /// The file picked in the selected commit: a path, or for the uncommitted changes a `GitChange.id`.
-    var pickedFile: String? { selectedCommit == Self.uncommitted ? changesSelection : commitFile }
-
-    /// Whether the diffs wrap in a view that is `compact` (narrower than `FilesView.columnsWidth`).
-    func wraps(compact: Bool) -> Bool { diffWrap ?? compact }
-
-    /// The uncommitted changes' files in their order (staged, unstaged, untracked).
-    var orderedChanges: [GitChange] {
-        guard let status else { return [] }
-        return GitChangesText.ordered(status)
-    }
-
-    /// The header's ↑↓ on one column: the change or commit `delta` rows on from the shown one. False when there is none.
-    @discardableResult func step(by delta: Int) -> Bool {
-        switch tab {
-        case .commits where drilledFile && showsUncommitted:
-            let files = orderedChanges.map(\.id)
-            guard let current = changesSelection.flatMap({ files.firstIndex(of: $0) }),
-                  files.indices.contains(current + delta) else { return false }
-            changesSelection = files[current + delta]
-        case .commits where drilledFile:
-            let files = (commitDetail?.files ?? []).map(\.path)
-            guard let current = commitFile.flatMap({ files.firstIndex(of: $0) }),
-                  files.indices.contains(current + delta) else { return false }
-            commitFile = files[current + delta]
-        case .commits:
-            let hashes = logRows
-            guard let current = selectedCommit.flatMap({ hash in hashes.firstIndex(of: hash) }),
-                  hashes.indices.contains(current + delta) else { return false }
-            selectedCommit = hashes[current + delta]
-        case .files:
-            return false
-        }
-        return true
-    }
 
     /// The Commits list's rows in order: the uncommitted changes' row while it shows, then the loaded commits' hashes.
     var logRows: [String] {

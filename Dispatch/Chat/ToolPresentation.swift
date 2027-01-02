@@ -29,6 +29,8 @@ struct ToolPresentation: Sendable {
     var failed: Bool { outputFailed || (exitCode.map { $0 != 0 } ?? false) }
     let additions: Int
     let deletions: Int
+    /// What the raw call says beyond the opened step (`noteRaw`).
+    private var rawInput = true, rawDescription = false, rawOutput = true
 
     init(_ item: ChatItem) {
         if let record = item.source {
@@ -83,6 +85,7 @@ struct ToolPresentation: Sendable {
             isPatch = tool?.patch ?? false
             additions = tool?.additions ?? 0
             deletions = tool?.deletions ?? 0
+            noteRaw(item)
             return
         }
         let value = Self.json(item.text)
@@ -186,6 +189,7 @@ struct ToolPresentation: Sendable {
             language = value == nil ? "text" : "json"
             summary = object?["description"] as? String ?? object?["query"] as? String ?? ""
         }
+        noteRaw(item)
     }
 
     func displaySummary(in directory: String) -> String {
@@ -520,4 +524,128 @@ struct ChatChecklist: Equatable {
 extension ToolPresentation {
     /// Its input as a checklist, for the tools whose input is one.
     var checklist: ChatChecklist? { symbol == "checklist" && !input.isEmpty ? ChatChecklist(input) : nil }
+}
+
+/// How an opened step lays out its command, its output and the raw call, on the Mac (`ChatToolCard`) and the iPhone
+/// (`ChatStepOutput`).
+extension ToolPresentation {
+    /// Whether the output only repeats the changes its documents already show.
+    var outputRepeatsDiff: Bool {
+        documents.contains { !$0.diff.isEmpty } && (output.contains("+++ ") || output.contains("*** Update File:"))
+    }
+
+    /// An output that is one piece of code or text, with its language: it goes under its command in one block. Nil for
+    /// Markdown, several blocks, a read's numbered source, or an output the step leaves out.
+    var plainOutput: (text: String, language: String)? {
+        guard !output.isEmpty, outputBlocks.count == 1, case .code(let language) = outputBlocks[0].kind,
+              sourceReadPreview == nil, !outputRepeatsDiff, failed || checklist == nil else { return nil }
+        return (outputBlocks[0].text, language)
+    }
+
+    /// Whether the raw input says more than the step shows. On a permission card (`requested`) the agent's own
+    /// description counts too: the card never shows it.
+    func showsRawInput(requested: Bool = false) -> Bool { rawInput || (requested && rawDescription) }
+    /// Whether the raw output differs from the output shown.
+    var showsRawOutput: Bool { rawOutput }
+
+    private mutating func noteRaw(_ item: ChatItem) {
+        (rawInput, rawDescription) = unshownInput(item)
+        rawOutput = !item.output.isEmpty && plainOutput.map { Self.trimmed($0.text) != Self.trimmed(item.output) } ?? true
+    }
+
+    private func unshownInput(_ item: ChatItem) -> (input: Bool, description: Bool) {
+        guard !item.text.isEmpty else { return (false, false) }
+        // A summary in the command's place, a patch and a checklist never show the input as it came.
+        guard !input.isEmpty, item.patch == nil, !usesRawDetails, checklist == nil else { return (true, false) }
+        if item.text == input { return (false, false) }
+        guard let value = Self.json(item.text) else { return (true, false) }
+        if let shown = Self.json(input), (value as AnyObject).isEqual(shown) { return (false, false) }
+        guard let object = value as? [String: Any] else { return (true, false) }
+        var described = false
+        for (key, value) in object {
+            switch (key, value as? String) {
+            case ("command", input), ("cmd", input): continue
+            case ("cwd", directory?), ("workdir", directory?): continue
+            // The step's row says it (180 characters of it, `ChatToolCard.header`).
+            case ("description", summary) where summary.unicodeScalars.count <= 180: described = true
+            default: return (true, false)
+            }
+        }
+        return (false, described)
+    }
+
+    private static func trimmed(_ text: String) -> Substring {
+        var text = text[...]
+        while let last = text.last, last.isNewline { text.removeLast() }
+        return text
+    }
+
+    /// The step's folder, unless it is the chat's own (`chat`), which every step would repeat.
+    func folder(besides chat: String?) -> String? {
+        guard let directory, !directory.isEmpty else { return nil }
+        func plain(_ path: String) -> String { path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path }
+        return chat.map { plain($0) == plain(directory) } == true ? nil : directory
+    }
+
+    /// Raw JSON as people write it: the helper's writer escapes every slash (`\/`), as Foundation's does.
+    static func readable(_ raw: String) -> String {
+        guard raw.contains("\\/"), json(raw) != nil else { return raw }
+        var result = String.UnicodeScalarView(), escaped = false
+        for scalar in raw.unicodeScalars {
+            if escaped {
+                if scalar != "/" { result.append("\\") }
+                result.append(scalar); escaped = false
+            } else if scalar == "\\" { escaped = true } else { result.append(scalar) }
+        }
+        return String(result)
+    }
+}
+
+/// The part of a command or an output its block draws: 32 K characters at most, and while closed its first lines, or
+/// the last ones of a failed command's output, where the error is.
+struct ToolExcerpt: Equatable {
+    static let scalars = 32_768
+    let text: String
+    /// Lines left out that opening the block shows.
+    let hidden: Int
+    /// Lines the opened block has.
+    let lines: Int
+    /// Even the opened block does not have all of it.
+    let shortened: Bool
+
+    init(_ full: String, limit: Int?, tail: Bool = false) {
+        var bounded: String
+        if tail {
+            let scalars = full.unicodeScalars
+            let start = scalars.index(scalars.endIndex, offsetBy: -Self.scalars, limitedBy: scalars.startIndex) ?? scalars.startIndex
+            shortened = start != scalars.startIndex
+            bounded = String(scalars[start...])
+            // The first line is cut anywhere: start at the next.
+            if shortened, let newline = bounded.firstIndex(where: \.isNewline), bounded.index(after: newline) != bounded.endIndex {
+                bounded = String(bounded[bounded.index(after: newline)...])
+            }
+        } else {
+            let prefix = TextRendering.prefix(full, scalars: Self.scalars)
+            (bounded, shortened) = (prefix.text, prefix.truncated)
+        }
+        let rows = bounded.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+        // The newline that ends the last line starts none.
+        let all = rows.count > 1 && rows.last?.isEmpty == true ? rows.dropLast() : rows[...]
+        lines = all.count
+        guard let limit, all.count > limit else {
+            text = all.joined(separator: "\n"); hidden = 0
+            return
+        }
+        text = (tail ? all.suffix(limit) : all.prefix(limit)).joined(separator: "\n")
+        hidden = all.count - limit
+    }
+
+    /// A command, whose lines wrap: closed, as many characters as fill those lines too.
+    init(command full: String, limit: Int?) {
+        let excerpt = ToolExcerpt(full, limit: limit)
+        let cut = limit.map { TextRendering.prefix(excerpt.text, scalars: $0 * 80) }
+        text = cut?.truncated == true ? (cut?.text ?? "") + "…" : excerpt.text
+        hidden = cut?.truncated == true ? max(1, excerpt.hidden) : excerpt.hidden
+        lines = excerpt.lines; shortened = excerpt.shortened
+    }
 }

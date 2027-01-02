@@ -240,6 +240,38 @@ extension Api {
         }
     }
 
+    /// A commit's files and the lines they add and remove; a binary file counts as a file without lines.
+    public struct GitCommitSize: Hashable, Sendable, WireNested, WireWritable {
+        public var hash: Swift.String
+        public var files: Swift.UInt32
+        public var additions: Swift.UInt64
+        public var deletions: Swift.UInt64
+
+        public init(hash: Swift.String = "", files: Swift.UInt32 = 0, additions: Swift.UInt64 = 0, deletions: Swift.UInt64 = 0) {
+            self.hash = hash
+            self.files = files
+            self.additions = additions
+            self.deletions = deletions
+        }
+
+        /// Its body, as a container holds it.
+        public func write(_ w: inout WireWriter) {
+            w.text(self.hash)
+            w.varint(Swift.UInt64(self.files))
+            w.varint(Swift.UInt64(self.additions))
+            w.varint(Swift.UInt64(self.deletions))
+        }
+
+        public static func body(_ c: inout WireCursor) -> GitCommitSize? {
+            var v = GitCommitSize()
+            guard c.field(&v.hash, { c in c.text() }) else { return nil }
+            guard c.field(&v.files) else { return nil }
+            guard c.field(&v.additions) else { return nil }
+            guard c.field(&v.deletions) else { return nil }
+            return v
+        }
+    }
+
     /// One file's unified diff or binary sizes, with its paths already decoded.
     public struct GitDiff: Hashable, Sendable, WireNested, WireWritable {
         public var path: Swift.String
@@ -460,6 +492,7 @@ extension Api {
         case change(Api.GitItemChange)
         case signature(Api.GitItemSignature)
         case branch
+        case sizes(Api.GitItemSizes)
         /// A variant this version does not know: its tag and its bytes, kept.
         case unknown(Swift.UInt16, [Swift.UInt8])
 
@@ -499,6 +532,9 @@ extension Api {
             case .branch:
                 w.varint(10)
                 w.sized { _ in }
+            case .sizes(let v):
+                w.varint(11)
+                w.sized { w in v.write(&w) }
             case .unknown(let tag, let bytes):
                 w.varint(Swift.UInt64(tag))
                 w.sized { $0.out.append(contentsOf: bytes) }
@@ -520,6 +556,7 @@ extension Api {
                 case 8: Api.GitItemChange.body(&c).map { GitItem.change($0) }
                 case 9: Api.GitItemSignature.body(&c).map { GitItem.signature($0) }
                 case 10: GitItem.branch
+                case 11: Api.GitItemSizes.body(&c).map { GitItem.sizes($0) }
                 default: GitItem.unknown(Swift.UInt16(tag), Swift.Array(c.rest()))
                 }
             }
@@ -589,6 +626,25 @@ extension Api {
         public static func body(_ c: inout WireCursor) -> GitItemSignature? {
             var v = GitItemSignature()
             guard c.field(&v.hash, { c in c.text() }) else { return nil }
+            return v
+        }
+    }
+
+    public struct GitItemSizes: Hashable, Sendable, WireNested, WireWritable {
+        public var hashes: [Swift.String]
+
+        public init(hashes: [Swift.String] = []) {
+            self.hashes = hashes
+        }
+
+        /// Its body, as a container holds it.
+        public func write(_ w: inout WireWriter) {
+            w.list(self.hashes) { w, v in w.text(v) }
+        }
+
+        public static func body(_ c: inout WireCursor) -> GitItemSizes? {
+            var v = GitItemSizes()
+            guard c.field(&v.hashes, { c in c.list { c in c.text() } }) else { return nil }
             return v
         }
     }
@@ -948,6 +1004,7 @@ extension Api {
         case signature(Api.GitSignatureCheck)
         case branch(Api.GitStateBranch)
         case failure(Api.GitFailure)
+        case sizes(Api.GitStateSizes)
         /// A variant this version does not know: its tag and its bytes, kept.
         case unknown(Swift.UInt16, [Swift.UInt8])
 
@@ -987,6 +1044,9 @@ extension Api {
             case .failure(let v):
                 w.varint(10)
                 w.sized { w in v.write(&w) }
+            case .sizes(let v):
+                w.varint(11)
+                w.sized { w in v.write(&w) }
             case .unknown(let tag, let bytes):
                 w.varint(Swift.UInt64(tag))
                 w.sized { $0.out.append(contentsOf: bytes) }
@@ -1008,6 +1068,7 @@ extension Api {
                 case 8: Api.GitSignatureCheck.body(&c).map { GitState.signature($0) }
                 case 9: Api.GitStateBranch.body(&c).map { GitState.branch($0) }
                 case 10: Api.GitFailure.body(&c).map { GitState.failure($0) }
+                case 11: Api.GitStateSizes.body(&c).map { GitState.sizes($0) }
                 default: GitState.unknown(Swift.UInt16(tag), Swift.Array(c.rest()))
                 }
             }
@@ -1090,6 +1151,26 @@ extension Api {
         public static func body(_ c: inout WireCursor) -> GitStateBranch? {
             var v = GitStateBranch()
             guard c.field(&v.branch, { c in c.option { c in c.text() } }) else { return nil }
+            return v
+        }
+    }
+
+    public struct GitStateSizes: Hashable, Sendable, WireNested, WireWritable {
+        /// In the order asked; one git's output was cut in is left out.
+        public var commits: [Api.GitCommitSize]
+
+        public init(commits: [Api.GitCommitSize] = []) {
+            self.commits = commits
+        }
+
+        /// Its body, as a container holds it.
+        public func write(_ w: inout WireWriter) {
+            w.list(self.commits) { w, v in w.sized { v.write(&$0) } }
+        }
+
+        public static func body(_ c: inout WireCursor) -> GitStateSizes? {
+            var v = GitStateSizes()
+            guard c.field(&v.commits, { c in c.list { c in Api.GitCommitSize.element(&c) } }) else { return nil }
             return v
         }
     }

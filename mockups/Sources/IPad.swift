@@ -47,19 +47,6 @@ struct PaneHeader<Subtitle: View, Trailing: View>: View {
     }
 }
 
-/// The pane before a row is picked.
-struct PaneEmpty: View {
-    let symbol: String
-    let text: String
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 36, weight: .light)).foregroundStyle(.tertiary)
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 /// The list + hairline + pane layout of Commits.
 struct ListPane<List: View, Pane: View>: View {
     @ViewBuilder var list: List
@@ -136,26 +123,28 @@ struct PopoverFrame<Content: View>: View {
 
 // MARK: Bodies
 
+/// I3: the log across the column, a commit unfolded in it. I3b: a file of it opened, its code beside the log.
 struct PadCommitsBody: View {
-    var empty = false
-    let commit = MockGit.commits[0]
+    var file = false
     var body: some View {
+        if file {
             ListPane {
-                ScrollView { CommitGraphList(selected: empty ? nil : 1).padding(.top, 4) }
+                ScrollView { CommitGraphList(open: "c81a2f4", file: "src/components/Sidebar.tsx", width: PadMetrics.list).padding(.top, 4) }
             } pane: {
-                if empty {
-                    PaneEmpty(symbol: "clock.arrow.circlepath", text: "Select a commit")
-                } else {
-                    VStack(spacing: 0) {
-                        PaneHeader(title: commit.hash) {
-                            Text("\(commit.age) ago · \(commit.author)")
-                        } trailing: {
-                            BarButton(symbol: "ellipsis")
-                        }
-                        CommitDetailBody(commit: commit)
+                VStack(spacing: 0) {
+                    PaneHeader(title: "Sidebar.tsx") {
+                        Text("c81a2f4 · src/components · M · +14 −6")
+                    } trailing: {
+                        BarButton(symbol: "ellipsis"); BarButton(symbol: "xmark")
                     }
+                    CommitDiff().safeAreaBar(edge: .bottom, spacing: 0) { CommitDiff.modes }
                 }
             }
+        } else {
+            GeometryReader { place in
+                ScrollView { CommitGraphList(open: "c81a2f4", width: place.size.width).padding(.top, 4) }
+            }
+        }
     }
 }
 

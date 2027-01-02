@@ -18,8 +18,13 @@ struct PaneView: View {
     /// This pane's strip shows its ⌘N badge, which marks focus in place of the accent border.
     @State private var shortcutBadgeShown = false
     private var hostTint: HostTint? { pane.activeTab.flatMap { TerminalRuntime.shared.ssh.tint(for: $0) } }
-    /// Tabs take the host color with Liquid Glass; flat chrome keeps just the pane's top border.
-    private var tabTint: HostTint? { RemoteTabHighlight.current == .fade ? hostTint : nil }
+    /// The host's edge across the pane's top, only where nothing else names it: the sidebar does, and a lone strip's mark.
+    /// In a split only the first pane's strip has that mark, so each has its edge.
+    private var edgeTint: HostTint? {
+        guard !space.structured, !controller.sidebarVisible,
+              space.panes.count > 1 || pane.tabs.count <= 1 && !overlaidStrip else { return nil }
+        return hostTint
+    }
     private var window: Space.Window? { space.windows.first { $0.arrangement.panes.contains { $0.id == pane.id } } }
     /// Live: a title change re-renders the views that show it, not the window (`Workspace.liveTab`).
     private func label(_ tab: TerminalTab) -> String {
@@ -109,11 +114,7 @@ struct PaneView: View {
                 }.padding(.top, overlaidStrip ? 0 : stripInset)
             }
         }
-        // The host's edge across the pane's top only where nothing else marks it: the sidebar shows the host, and with
-        // two tabs or more their strip is tinted already.
-        .hostTintBorder(!space.structured && !controller.sidebarVisible && pane.tabs.count <= 1 ? hostTint : nil,
-                        surfaceID: pane.activeTab?.focusedSurfaceID,
-                        stripHeight: showTabs ? tabBarHeight : 0)
+        .hostTintBorder(edgeTint, surfaceID: pane.activeTab?.focusedSurfaceID)
         .frame(minWidth: 180, maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
         .font(typography.font(.label))
         .foregroundStyle(Chrome.ink)
@@ -139,7 +140,6 @@ struct PaneView: View {
                 workspace.moveTab(id, to: pane.id)
             }
         }
-        .environment(\.remoteTabHighlight, .current)
     }
 
     private func tabHoverDetails(_ tab: TerminalTab) -> SpaceHoverDetails {
@@ -164,7 +164,7 @@ struct PaneView: View {
         // button's slot, as a native strip does.
         .padding(.leading, placement.sidebarSlot ? Chrome.sidebarSlotWidth(typography) : glassStrip ? 12 : 0)
         .padding(.trailing, glassStrip ? 4 : 0)
-        .stripCapsule(glassStrip, tint: tabTint)
+        .stripCapsule(glassStrip)
         .padding(.horizontal, Chrome.stripInset)
         .frame(height: glassStrip ? StripTab.barHeight(titlebar: nil, style: .outlined, split: true, typography: typography)
                                   : typography.expanded(26), alignment: .bottom)
@@ -210,7 +210,7 @@ struct PaneView: View {
                       placement: placement, paneID: pane.id, paneFocused: space.focusedPane == pane.id,
                       // Files are possible on every tab, so each one has the switch.
                       chatSession: session, reservesChatSwitch: true,
-                      showsLayoutPicker: pane.id == space.layout.topRightPaneID && space.layoutTabCount > 1, hostTint: hostTint,
+                      showsLayoutPicker: pane.id == space.layout.topRightPaneID && space.layoutTabCount > 1,
                       host: TerminalRuntime.shared.ssh.stripHost(active: pane.activeTab, among: pane.tabs),
                       overflowItems: { pane.tabs.map { .init(id: $0.id, title: label($0), surfaceIDs: $0.surfaceIDs) } },
                       select: { workspace.selectTab($0) },
@@ -226,7 +226,7 @@ struct PaneView: View {
     private func tabRow(_ tab: TerminalTab, width: CGFloat, hovered: Bool) -> some View {
         let connecting = tab.surfaceIDs.contains { workspace.hostMoveMotion.connecting.contains($0) }
         return StripTab(title: label(tab), activityIDs: tab.surfaceIDs, connecting: connecting, shortcut: space.tabShortcut(for: tab.id),
-                        width: width, selected: pane.selected == tab.id, hovered: hovered, hostTint: tabTint,
+                        width: width, selected: pane.selected == tab.id, hovered: hovered,
                         closeHelp: "Close tab",
                         select: { workspace.selectTab(tab.id) }, close: { controller.closeTab(tab.id) }, style: tabStyle,
                         divider: tabStyle == .outlined && StripTab.divider(after: tab.id, in: pane.tabs.map(\.id), selected: pane.selected),

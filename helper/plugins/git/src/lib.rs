@@ -11,7 +11,7 @@ pub use state;
 
 pub use messages::api::{
     GitCommit, GitCommitFile, GitFilter, GitFilterAuthor, GitFilterMessage, GitHistory, GitItem, GitItemChange, GitItemPage,
-    GitItemSignature, GitKey, GitPaths, GitState, GitValue,
+    GitItemSignature, GitItemSizes, GitKey, GitPaths, GitState, GitValue,
 };
 
 /// A command's internal answer. Raw git text never crosses the git part's protocol boundary.
@@ -30,6 +30,8 @@ const FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x
 const REFS: &str = "--format=%(refname)%09%(objectname)%09%(HEAD)%09%(*objectname)";
 /// The most a status or its counts print (the app's bound; 0 is the helper's default elsewhere).
 const STATUS: u64 = 8 << 20;
+/// The most commits one sizes read takes.
+const SIZES: usize = 64;
 /// Context lines that make a file's diff one hunk holding all of it: the largest file the app shows whole.
 const SOURCE: u64 = 2_000_000;
 
@@ -39,7 +41,7 @@ pub type Run = (Vec<String>, u64);
 /// What a commit holds is fixed by its hash: the sender reads it once, the receiver keeps it and never asks again. Its
 /// refs (`%D` in a commit's record) are those it had then: the branches key has them now.
 pub fn fixed(item: &GitItem) -> bool {
-    matches!(item, GitItem::Commit(_) | GitItem::File(_) | GitItem::Source(_) | GitItem::Signature(_))
+    matches!(item, GitItem::Commit(_) | GitItem::File(_) | GitItem::Source(_) | GitItem::Signature(_) | GitItem::Sizes(_))
 }
 
 /// The runs of the item, as the helper runs them (`read` puts their results together); `count` is the history's commit
@@ -88,6 +90,11 @@ pub fn runs(item: &GitItem, count: u64) -> Option<Vec<Run>> {
             vec![run(&[side, &["-U3"]].concat(), &paths, 0), run(&[side, &["--stat"]].concat(), &paths, 0)]
         }
         GitItem::Signature(GitItemSignature { hash: commit }) => vec![run(&["verify-commit", "--raw"], &[hash(commit)?], 0)],
+        // The paths go unread, so they need no -z: a commit's record starts at its NUL.
+        GitItem::Sizes(GitItemSizes { hashes }) => {
+            (1..=SIZES).contains(&hashes.len()).then_some(())?;
+            vec![run(&["show", "--numstat", "--format=%x00%H"], &hashes.iter().map(|text| hash(text)).collect::<Option<Vec<_>>>()?, 0)]
+        }
         GitItem::Unknown(..) => return None,
     })
 }

@@ -413,7 +413,7 @@ struct ChatThreadView: View {
             }
         }
         .sheet(item: $step) { step in
-            ChatStepOutputSheet(session: session, step: step, directory: directory)
+            ChatStepOutputSheet(session: session, step: step, directory: directory, homes: homes)
         }
         .sheet(isPresented: $session.choosingSettings) {
             ChatSettingsSheet(session: session, memory: memory)
@@ -823,7 +823,7 @@ struct ChatThreadView: View {
     /// A message's details (M5b), whose Reply and Show in Terminal return to the thread first.
     private func messageDetails(_ row: ChatThreadRow) -> ChatMessageDetails {
         let terminal: (() -> Void)? = showTerminal.map { terminal in { details = nil; terminal.show() } }
-        return ChatMessageDetails(session: session, row: row, space: space, tab: tab, directory: directory,
+        return ChatMessageDetails(session: session, row: row, space: space, tab: tab, directory: directory, homes: homes,
                                   reply: { details = nil; reply(to: row) }, showTerminal: terminal)
     }
 

@@ -18,8 +18,6 @@ enum TabMode: String, Hashable, Sendable {
     /// The preview width last chosen on any tab: every tab without a width of its own lays out at it
     /// (`previewPreference`), so it reaches tabs whose session existed before the choice. In memory only.
     var lastPreviewWidth: CGFloat?
-    /// The commit summary's height last chosen on any tab (`detailSummaryPreference`), as `lastPreviewWidth`.
-    var lastDetailSummaryHeight: CGFloat?
     /// Closed tabs' views, oldest first, for Restore (FilesCoordinator+Restore.swift).
     @ObservationIgnored var retainedViews: [UUID: RetainedTabView] = [:]
     @ObservationIgnored var retainedOrder: [UUID] = []
@@ -52,19 +50,6 @@ enum TabMode: String, Hashable, Sendable {
     /// The width `FilesView.layout` starts from: the tab's own choice, else the last one made anywhere, else nil for
     /// the default rule.
     func previewPreference(for session: FilesSession) -> CGFloat? { session.previewWidth ?? lastPreviewWidth }
-
-    /// A drag on the line between a commit's summary and its diff (nil, its double-click: the default again), remembered
-    /// for the tabs that have not chosen one.
-    func chooseDetailSummaryHeight(_ height: CGFloat?, for session: FilesSession) {
-        if session.detailSummaryHeight != height { session.detailSummaryHeight = height }
-        if lastDetailSummaryHeight != height { lastDetailSummaryHeight = height }
-    }
-
-    /// The height `GitCommitDetailStack` gives the summary at most: the tab's own choice, else the last one made
-    /// anywhere, else nil for the default.
-    func detailSummaryPreference(for session: FilesSession) -> CGFloat? {
-        session.detailSummaryHeight ?? lastDetailSummaryHeight
-    }
 
     func isShowing(_ id: UUID) -> Bool { sessions[id]?.visible == true }
 

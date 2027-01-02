@@ -66,8 +66,6 @@ struct TabStrip: View {
     private var backdrop: NSColor? { follows ? TerminalScheme.current.backgroundNS : nil }
     private var p: SidebarPalette { Chrome.palette }
     private var t: AppTypography { Mock.typography }
-    /// Tabs take the host colour on glass (RemoteTabHighlight.fade); flat keeps the pane's top edge.
-    private var tint: HostTint? { Mock.glass ? model.host?.tint : nil }
     var body: some View {
         if Mock.glass { glass } else { flat }
     }
@@ -93,7 +91,6 @@ struct TabStrip: View {
                     if let layout = model.layout { layoutButton(layout) }
                 }
                 .frame(height: track)
-                .background(Capsule().fill(tint?.glassWash ?? .clear))
                 .background(Capsule().fill(GlassTone.track(over: backdrop)))
                 .overlay(Capsule().strokeBorder(GlassTone.trackEdge(over: backdrop), lineWidth: 0.5))
                 .shadow(color: GlassTone.shadow, radius: 2, y: 1)
@@ -114,7 +111,7 @@ struct TabStrip: View {
                 .padding(.leading, 4)
             }
         }
-        .foregroundStyle(tint?.tabControl ?? p.ink)
+        .foregroundStyle(p.ink)
         .padding(.trailing, Chrome.stripInset)
         .frame(height: bar, alignment: .bottom)
         .frame(maxWidth: .infinity)
@@ -122,8 +119,7 @@ struct TabStrip: View {
     }
 
     private func glassShape<S: Shape>(_ shape: S) -> some View {
-        shape.fill(tint?.glassWash ?? .clear)
-            .background(shape.fill(GlassTone.track(over: backdrop)))
+        shape.fill(GlassTone.track(over: backdrop))
             .overlay(shape.stroke(GlassTone.trackEdge(over: backdrop), lineWidth: 0.5))
             .shadow(color: GlassTone.shadow, radius: 2, y: 1)
     }
@@ -214,7 +210,7 @@ struct TabStrip: View {
         HStack(spacing: 0) {
             ForEach(Array(model.tabs.enumerated()), id: \.element.id) { index, tab in
                 let next = index + 1 < model.tabs.count ? model.tabs[index + 1] : nil
-                TabCell(tab: tab, alone: model.tabs.count == 1, glass: glass, tint: model.host?.tint,
+                TabCell(tab: tab, alone: model.tabs.count == 1, glass: glass,
                         divider: next != nil && !tab.selected && next?.selected == false)
                     .background { if glass && tab.selected && model.tabs.count > 1 { Capsule().fill(GlassTone.selected(over: backdrop)).padding(2) } }
             }
@@ -245,7 +241,6 @@ struct TabCell: View {
     let tab: TabItem
     let alone: Bool
     let glass: Bool
-    var tint: HostTint?
     var divider = false
     private var p: SidebarPalette { Chrome.palette }
     private var t: AppTypography { Mock.typography }
@@ -271,12 +266,12 @@ struct TabCell: View {
                 }
             }
         }
-        .foregroundStyle(tab.selected ? p.ink : (glass ? tint?.tabForeground : nil) ?? Chrome.muted)
+        .foregroundStyle(tab.selected ? p.ink : Chrome.muted)
         .frame(minWidth: t.expanded(120), maxWidth: .infinity)
         .frame(height: glass ? StripTab.glassTrackHeight(t) : t.expanded(30))
         .overlay(alignment: .bottom) {
             if !glass && tab.selected && !alone {
-                Rectangle().fill(tint == nil ? p.ink.opacity(0.7) : HostTint.selectedTabRule).frame(height: 1)
+                Rectangle().fill(p.ink.opacity(0.7)).frame(height: 1)
             }
         }
         .overlay(alignment: .trailing) {

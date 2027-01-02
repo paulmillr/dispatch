@@ -108,7 +108,7 @@ import SwiftUI
         text.separatorColor = NSColor(theme.border)
         text.numberFont = font
         text.lineColor = NSColor(theme.ink).withAlphaComponent(0.05)
-        text.insertionPointColor = NSColor(Chrome.accent)
+        text.insertionPointColor = NSColor(Chrome.content.accent)
         text.typingAttributes = base
     }
 
@@ -441,7 +441,7 @@ struct FileEditNotice: View {
     let edit: FileEdit
 
     var body: some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         if let notice = shown {
             HStack(spacing: 8) {
                 Image(systemName: notice.symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.warning)

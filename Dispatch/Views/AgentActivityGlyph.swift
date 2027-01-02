@@ -118,6 +118,7 @@ struct AgentActivityGlyph: View {
     var showsQuiet = true
     var muted = false
     @MotionReduced private var reduceMotion
+    @Environment(\.groundPalette) private var ground
     @Environment(\.appTypography) private var typography
     var body: some View {
         let activity = AgentActivity(tabIDs: tabIDs, connecting: connecting, muted: muted)
@@ -126,8 +127,9 @@ struct AgentActivityGlyph: View {
         let state: ActivityMark = offline ? .offline : blocked ? .blocked : failed ? .failed : activity.bellOnly ? .bell
             : finished ? .finished : working ? .working : .quiet
         // Needs you is green everywhere (strips, tiles, the attention banner, the sidebar's "needs you").
-        let tint = offline ? Chrome.muted : blocked ? Chrome.palette.green
-            : failed ? Chrome.palette.warning : finished ? Chrome.accent : working ? Chrome.ink : Chrome.muted
+        let palette = ground ?? Chrome.palette
+        let tint = offline ? palette.muted : blocked ? palette.green
+            : failed ? palette.warning : finished ? palette.accent : working ? palette.ink : palette.muted
         Group {
             if reconnecting {
                 // Match a monospace status glyph's visible width, not its font point size.
@@ -149,21 +151,23 @@ struct AgentActivityGlyph: View {
 /// A muted space's bell, struck through, in the quiet tone.
 struct MutedMark: View {
     let size: CGFloat
+    @Environment(\.groundPalette) private var ground
     var body: some View {
-        Image(systemName: "bell.slash.fill").font(.system(size: size)).foregroundStyle(Chrome.muted).accessibilityLabel("Muted")
+        Image(systemName: "bell.slash.fill").font(.system(size: size)).foregroundStyle((ground ?? Chrome.palette).muted).accessibilityLabel("Muted")
     }
 }
 
 struct SSHConnectingIndicator: View {
     let reduceMotion: Bool
     var size: CGFloat = 9
+    @Environment(\.groundPalette) private var ground
     var body: some View {
         TimelineView(.animation(minimumInterval: 1/30, paused: reduceMotion)) { timeline in
             Circle().trim(from: 0.125, to: 0.875)
                 .stroke(style: StrokeStyle(lineWidth: 1.5 * size / 9, lineCap: .butt))
                 .frame(width: size, height: size)
                 .rotationEffect(.degrees(reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) * 400))
-                .foregroundStyle(Chrome.palette.warning)
+                .foregroundStyle((ground ?? Chrome.palette).warning)
         }
         .accessibilityIdentifier("ssh-connecting-spinner")
     }

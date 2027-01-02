@@ -78,7 +78,7 @@ final class ChatCoordinator {
     @ObservationIgnored var withdrawing: [UUID: (HelperWorkspace.Endpoint, Task<Void, Never>)] = [:]
     /// Settings › Chat mode's choice for Return while the agent works (`returnSteers`).
     var sendWhileWorking = ChatSendWhileWorking.queue
-    /// Settings › Chat mode: the ready-made messages over the composer; none while they are turned off.
+    /// Settings › Chat mode: the ready-made messages in the composer's footer; none while they are turned off.
     var quickMessages: [String] = []
     /// Settings › Chat mode: a tab whose terminal starts an agent shows Chat, or stays on its terminal.
     var agentStart = ChatAgentStart.chat
@@ -541,6 +541,14 @@ final class ChatCoordinator {
         guard offersQuickMessages(session), session.drafts.shape.isEmpty else { return }
         session.draft = message
         sendFromComposer(session, alternate: false)
+    }
+
+    /// The one at `index` by its key; false where there is none or it cannot be sent now (a draft, an agent at work).
+    func sendQuickMessage(at index: Int, to session: ChatSession) -> Bool {
+        guard quickMessages.indices.contains(index), offersQuickMessages(session), session.drafts.shape.isEmpty,
+              session.draftUploads.isEmpty else { return false }
+        sendQuickMessage(quickMessages[index], to: session)
+        return true
     }
 
     /// Puts a ready-made message in the empty composer, the caret after it.

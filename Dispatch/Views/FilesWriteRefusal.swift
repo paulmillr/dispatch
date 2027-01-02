@@ -47,12 +47,12 @@ struct FilesWriteRefusal: View {
     }
 
     private func notice(title: String, detail: String, symbol: String, identifier: String) -> some View {
-        let palette = Chrome.palette
+        let palette = Chrome.content
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol).font(.system(size: typography.size(offset: 2), weight: .semibold))
                 .foregroundStyle(palette.warning).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).foregroundStyle(Chrome.ink)
+                Text(title).foregroundStyle(Chrome.content.ink)
                 Text(detail)
                     .font(typography, .body).foregroundStyle(palette.detail)
                     .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +61,7 @@ struct FilesWriteRefusal: View {
         .font(typography, .label)
         .padding(.horizontal, 14).padding(.vertical, 11)
         .frame(maxWidth: 360, alignment: .leading)
-        .background(Chrome.window, in: RoundedRectangle(cornerRadius: 10))
+        .background(Chrome.content.window, in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(palette.warning.opacity(0.45)) }
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
         .accessibilityElement(children: .combine)
@@ -76,9 +76,9 @@ struct FilesReadOnlyTag: View {
     var body: some View {
         Text("read-only")
             .font(typography, .caption)
-            .foregroundStyle(Chrome.palette.detail)
+            .foregroundStyle(Chrome.content.detail)
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .overlay { Capsule().strokeBorder(Chrome.palette.detail.opacity(0.5)) }
+            .overlay { Capsule().strokeBorder(Chrome.content.detail.opacity(0.5)) }
             .fixedSize()
             .help("Edit and copy in files is off for this host. Turn it on under Settings › Hosts, then reconnect.")
             .accessibilityIdentifier("files-read-only")
